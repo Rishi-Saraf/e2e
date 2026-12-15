@@ -183,7 +183,7 @@ on purpose.
 | `scrollUntilVisible: { centerElement, visibilityPercentage }` | No exact match. After it resolves, read `boundingBox()`, then `screen.swipe({ direction, momentum: 'slow' })` if the node is off center |
 | Device logs and crash reports beside a failure | `adb logcat` or `xcrun simctl spawn <udid> log stream`, collected in a fixture |
 | `maestro hierarchy` as a terminal command | A one-line test that calls `screen.debug()` |
-| `--device-locale` | `context.setLocale('de-DE')` before the app launches (from `@e2e-dev/mobile` 0.14.0), see [Run the app in another language](/mobile#run-the-app-in-another-language) |
+| `--device-locale` | `context.setLocale('de-DE')` before the app launches, see [Run the app in another language](/mobile#run-the-app-in-another-language) |
 | Maestro Cloud | Your [CI](/ci) with a [hosted device provider](/mobile#hosted-devices) |
 | JUnit `properties`, a JUnit path with `--output` | Ids in tags or the title; copy `.e2e/junit.xml` after the run |
 

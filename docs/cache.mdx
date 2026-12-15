@@ -248,8 +248,8 @@ at the first gap. e2e stores nothing after it, and replay hands the step to the
 live agent there. A gap is:
 
 - a mutating [project tool](/tools), a read-only project tool whose call can't
-  replay ([Cached runs](/tools#cached-runs), available from `e2e` 0.27.0), or
-  from `e2e` 0.27.0 a tool a [custom executor](/executors#replay-cache) brings
+  replay ([Cached runs](/tools#cached-runs)), or
+  a tool a [custom executor](/executors#replay-cache) brings
   itself,
 - typing a value the agent read off the screen (like a freshly generated
   one-time code or token), worked out from the current date, or read from
@@ -367,8 +367,6 @@ CI=1 bunx e2e run --strict-cache
 Both failures exit 2 without a retry, and strict mode never writes or
 deletes cache files. Only the built-in file store can tell a changed cache
 key apart: with a custom `cache.store`, that step fails as missing. `--strict-cache` with the cache off is a config error.
-`REPLAY_MISSING` is available from `e2e` 0.27.0: earlier releases run a
-step with no replayable recording live.
 
 To record a missing step or refresh a stale one:
 

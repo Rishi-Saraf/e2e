@@ -7,8 +7,9 @@
 import { navigationLabel } from '../internal/urls.ts';
 import { timestamp } from '../internal/ids.ts';
 import { bound } from '../internal/text.ts';
+import { FIRST_SCREEN } from './contract.ts';
 import type { LogLocation } from '../types.ts';
-import type { EngineEvent } from './index.ts';
+import type { EngineEvent, EngineLogOrigin } from './index.ts';
 import type { AppEvent, AppLogEntry, AppLogRoute, DownloadRoute, EnvironmentFacts } from './surface.ts';
 
 /**
@@ -185,6 +186,22 @@ function errorPartsOf(value: unknown): ErrorParts | undefined | null {
   return { name, message, stack };
 }
 
+/** The origin fields of a `console` or `pageError` event with their fields only, null when they are malformed. */
+function originOf(event: EngineLogOrigin): EngineLogOrigin | null {
+  const screenId: unknown = event.screenId;
+  const firstScreen: unknown = event.firstScreen;
+  const traceOnly: unknown = event.traceOnly;
+  if (screenId !== undefined && (typeof screenId !== 'string' || screenId === '' || screenId === FIRST_SCREEN)) return null;
+  if (firstScreen !== undefined && typeof firstScreen !== 'boolean') return null;
+  if (firstScreen === true && screenId === undefined) return null;
+  if (traceOnly !== undefined && typeof traceOnly !== 'boolean') return null;
+  return {
+    ...(screenId === undefined ? {} : { screenId }),
+    ...(firstScreen === true ? { firstScreen: true } : {}),
+    ...(traceOnly === true ? { traceOnly: true } : {}),
+  };
+}
+
 /** Whether `value` is a line of text with something in it. */
 function isLine(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
@@ -215,30 +232,33 @@ export type LogEvent =
  * both the app log and `onEvent`; undefined when it is malformed.
  */
 export function acceptLogEvent(event: Extract<EngineEvent, { type: 'console' | 'pageError' }>): LogEvent | undefined {
-  const traceOnly: unknown = event.traceOnly;
-  if (traceOnly !== undefined && typeof traceOnly !== 'boolean') return undefined;
-  const audience = traceOnly === true ? { traceOnly } : {};
+  const origin = originOf(event);
+  if (origin === null) return undefined;
   if (event.type === 'console') {
     const location = locationOf(event.location);
     if (!CONSOLE_LEVELS.has(event.level) || !isLine(event.text) || location === null) return undefined;
-    return { type: 'console', level: event.level, text: event.text, ...(location === undefined ? {} : { location }), ...audience };
+    return { type: 'console', level: event.level, text: event.text, ...(location === undefined ? {} : { location }), ...origin };
   }
 
   const error = errorPartsOf(event.error);
   if (error === null) return undefined;
   const text = isLine(event.text) ? event.text : event.text === undefined && error !== undefined ? errorLine(error) : undefined;
   if (text === undefined) return undefined;
-  return { type: 'pageError', text, ...(error === undefined ? {} : { error }), ...audience };
+  return { type: 'pageError', text, ...(error === undefined ? {} : { error }), ...origin };
 }
 
 /** An accepted `console` or `pageError` event as an app log entry. */
 export function logEventEntry(event: LogEvent): AppLogEntry {
-  const audience = event.traceOnly === true ? { traceOnly: true } : {};
+  const origin = {
+    ...(event.screenId === undefined ? {} : { screenId: event.screenId }),
+    ...(event.firstScreen === true ? { firstScreen: true } : {}),
+    ...(event.traceOnly === true ? { traceOnly: true } : {}),
+  };
   if (event.type === 'console') {
-    return { source: 'console', level: event.level, text: event.text, ...(event.location === undefined ? {} : { location: event.location }), ...audience };
+    return { source: 'console', level: event.level, text: event.text, ...(event.location === undefined ? {} : { location: event.location }), ...origin };
   }
 
-  return { source: 'error', level: 'error', text: event.text, ...(event.error === undefined ? {} : { error: event.error }), ...audience };
+  return { source: 'error', level: 'error', text: event.text, ...(event.error === undefined ? {} : { error: event.error }), ...origin };
 }
 
 /**

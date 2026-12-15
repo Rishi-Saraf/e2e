@@ -694,8 +694,7 @@ const conditions = browser.locator(
   `screen` entram. Veja [Shadow DOM](#shadow-dom).
 
 Passe `within` para rodar o seletor dentro de outro localizador, como faz o
-`within.locator(selector)` do Playwright. Disponível a partir do `e2e` 0.27.0
-e do `@e2e-dev/web` 0.18.0:
+`within.locator(selector)` do Playwright:
 
 ```ts
 const row = screen.getByRole('row', { name: /Ada Lovelace/ });
@@ -1238,9 +1237,6 @@ export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | P
 
 #### Abas
 
-Disponível a partir do `@e2e-dev/web` 0.18.0 com o `e2e` 0.27.0: nas releases
-anteriores, `screen` segue a aba ativa.
-
 Cada aba é uma tela do [`context`](/reference/context) do teste. `screen` é a
 primeira aba durante o teste inteiro, e
 [`context.waitForScreen()`](/reference/context#waitforscreen) retorna uma aba
@@ -1269,8 +1265,8 @@ continua onde estava. Quando a aba ativa fecha, a aba que a abriu volta a ficar
 ativa ou, quando essa aba de origem também já fechou, a aba aberta que ficou
 ativa mais recentemente.
 
-Os métodos de aba do `browser` e `BrowserTab` estão obsoletos a partir do
-`@e2e-dev/web` 0.18.0: use [`context.screens()`](/reference/context#screens),
+Os métodos de aba do `browser` e `BrowserTab` estão obsoletos: use
+[`context.screens()`](/reference/context#screens),
 [`context.waitForScreen()`](/reference/context#waitforscreen) e
 [`context.newScreen()`](/reference/context#newscreen), e `activate()` em uma
 tela para torná-la a aba ativa. Serão removidos não antes de

@@ -2,11 +2,9 @@
  * Fails when a docs page names a version of an e2e package that was never
  * released and is not the next release.
  *
- * Every "<package> <version>" in a page's prose, such as the marker
- * "Available from `e2e` 0.27.0." on an API that hasn't shipped yet, must name
- * a package under `packages/` and a version its `CHANGELOG.md` or
- * `package.json` lists, or the pending changesets will release
- * (`docs-versions.ts` says why).
+ * Every "<package> <version>" in a page's prose must name a package under
+ * `packages/` and a version its `CHANGELOG.md` or `package.json` lists, or the
+ * pending changesets will release (`docs-versions.ts` says why).
  *
  * Usage: `node scripts/check-docs-versions.ts`, part of `pnpm docs:check`.
  * Exits 1 listing every bad version with its page and line.
@@ -53,7 +51,7 @@ for (const path of pages(DOCS)) {
 
 if (problems.length > 0) {
   process.stderr.write(
-    `${problems.join('\n')}\n\nMark an unreleased API with the version the next release ships. See authoring-docs, "Unreleased APIs".\n`,
+    `${problems.join('\n')}\n\nAny package version named in docs must be released or scheduled by pending changesets.\n`,
   );
   process.exitCode = 1;
 } else {

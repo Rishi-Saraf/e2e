@@ -991,8 +991,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
         rejectUnknownOptions('context.waitForResponse', options, ['timeout']);
         const failures = predicateFailures();
         const match = waitMatcher(toWaitPattern('context.waitForResponse', pattern), (response: Response) => response.request(), failures);
-        const wait = { ...call, timeoutMs: waitDeadline(call.timeoutMs).remaining() };
-        return surface.guard(wait, 'waitForResponse', async (currentOperation) => {
+        return surface.guard(call, 'waitForResponse', async (currentOperation) => {
           // On the context: the tab that answers need not be the active one, as `screen` stays on the first.
           const browserContext = surface.requireContext();
           // Ends the body reads of the responses the wait passed over once it settles,
@@ -1019,8 +1018,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
         rejectUnknownOptions('context.waitForRequest', options, ['timeout']);
         const failures = predicateFailures();
         const match = waitMatcher(toWaitPattern('context.waitForRequest', pattern), (request: Request) => request, failures);
-        const wait = { ...call, timeoutMs: waitDeadline(call.timeoutMs).remaining() };
-        return surface.guard(wait, 'waitForRequest', async (currentOperation) => {
+        return surface.guard(call, 'waitForRequest', async (currentOperation) => {
           const view = viewOnce(webRequest);
           const request = await surface.requireContext().waitForEvent('request', {
             predicate: match(view),

@@ -70,12 +70,10 @@ process.exitCode = result.exitCode;
 | `onEvent` | `(event) => {}` | `RunEventSink` | - |
 
 - `run` selects tests with every [`list` option](#list), under the same
-  names and with the same meaning. The options past `files`,
-  `changedSince`, and `sinceLastRun` are available from `e2e` 0.27.0.
+  names and with the same meaning.
 - `files` takes paths, globs, bare names, or `file:line`.
 - `changedSince` works as [`--changed-since`](/filters).
 - `sinceLastRun` works as [`--since-last-run`](/reference/cli#since-last-run).
-  Available from `e2e` 0.27.0.
 - Aborting `interruptSignal` interrupts tests and executes teardown.
 - `onEvent` receives typed progress events. Terminal progress is off. It
   must not block. A throwing or rejecting callback is disabled without
@@ -249,7 +247,7 @@ process sees an edit.
 - `lastFailed` keeps only tests the previous run did not pass, read from
   `report.json` under `output`.
 - `sinceLastRun` works as `--since-last-run`. It records the working tree
-  in git, and writes no `since-last-run.json`. Available from `e2e` 0.27.0.
+  in git, and writes no `since-last-run.json`.
 - `changedSince` works as `--changed-since`. The [test filters](/filters)
   run in the calling process; `list` prints none of their lines, `e2e list`
   does.

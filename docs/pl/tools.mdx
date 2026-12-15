@@ -74,7 +74,7 @@ Zobacz
 ## Przekaż narzędzie do jednego wywołania
 
 Żeby udostępnić narzędzie tylko w jednym kroku, przekaż je w `tools` tego
-wywołania `agent.act`. Ta opcja jest dostępna od `e2e` 0.27.0:
+wywołania `agent.act`:
 
 ```ts
 await agent.act('seed the cart with SKU {sku}, then check out', {
@@ -108,8 +108,6 @@ skonfigurowane narzędzia w [przebiegach z cache'u](#cached-runs).
 
 Krok, który wywołuje narzędzie tylko do odczytu (`mutates: false`), może
 zostać odtworzony z [cache'u](/cache#limits-and-gaps) bez wywoływania modelu.
-Ta możliwość jest dostępna od `e2e` 0.27.0. Wcześniejsze wersje pomijają
-narzędzia tylko do odczytu podczas odtwarzania.
 
 Podczas odtwarzania e2e wykonuje narzędzie ponownie z nagranymi danymi
 wejściowymi i porównuje nowy wynik z nagranym. Jeśli wynik się zgadza,
@@ -210,7 +208,7 @@ przebiegu.
 ## Użyj usługi w narzędziu
 
 Żeby wywołać [usługę](/services) z narzędzia, zdefiniuj wpis w `tools` jako
-funkcję. Ta opcja jest dostępna od `e2e` 0.27.0. Funkcja dostaje `services`
+funkcję. Funkcja dostaje `services`
 z twojej konfiguracji i zwraca narzędzie:
 
 ```ts title="e2e.config.ts"

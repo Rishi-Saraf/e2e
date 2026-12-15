@@ -451,7 +451,7 @@ e `swipe_at` recebem o ponto final como `to_x` e `to_y`.
 | `tap_at` | `x`, `y` | Toca o ponto diretamente pelo `performAt` da engine. Sem `performAt`, o ponto precisa cair em um controle listado, que é tocado pelo id. | `tap` ou `performAt` |
 | `hover_at` | `x`, `y` | Passa o mouse da mesma forma: no ponto diretamente pelo `performAt`, com o tipo `hover`; caso contrário, sobre um controle listado sob o ponto, pelo id. | a ação ou o tipo de ponteiro `hover` |
 | `drag_at` | `x`, `y`, `to_x`, `to_y` | Arrasta do primeiro ponto ao segundo pelo `performAt`, com o tipo `dragTo`. Sem esse tipo, os pontos precisam cair em dois controles listados diferentes, que são arrastados pelo id, ou a chamada falha com `UNSUPPORTED_CAPABILITY`. | a ação ou o tipo de ponteiro `dragTo` |
-| `swipe_at` | `x`, `y`, `to_x`, `to_y` | Desliza do primeiro ponto ao segundo pelo `performAt`, com o tipo `swipeTo`. Disponível a partir do `e2e` 0.27.0. | o tipo de ponteiro `swipeTo` e nenhum `dragTo` |
+| `swipe_at` | `x`, `y`, `to_x`, `to_y` | Desliza do primeiro ponto ao segundo pelo `performAt`, com o tipo `swipeTo`. | o tipo de ponteiro `swipeTo` e nenhum `dragTo` |
 | `type_at` | `x`, `y`, `value`; `replace` em uma engine com teclado | Preenche pelo id um input listado sob o ponto. Com teclado, qualquer outra coisa é tocada para receber o foco e recebe o texto digitado, na posição do cursor, a menos que `replace` esteja definido. Sem teclado, um ponto sobre nada listado falha. | `type` ou um teclado |
 | `press_at` | `x`, `y`, `key` | Envia a tecla pelo id a um controle listado sob o ponto. Com teclado, qualquer outra coisa é tocada para receber o foco, e a tecla passa pelo teclado. | `press` ou um teclado |
 | `select_at` | `x`, `y`, `value` (o rótulo visível da opção) | Escolhe a opção no controle do tipo select listado sob o ponto. Um ponto sem nada listado falha. | `select` |
@@ -618,7 +618,7 @@ open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, 
 open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
 
-A partir do `e2e` 0.27.0, as instruções do servidor dizem ao agente que ele
+As instruções do servidor dizem ao agente que ele
 pode abrir um app desktop dessa forma, então um pedido como “abra a
 calculadora” chega ao `e2e mcp` mesmo sem a
 [skill `desktop-computer-use`](/coding-agents#use-a-desktop-app).

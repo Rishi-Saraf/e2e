@@ -528,7 +528,7 @@ const conditions = browser.locator(
 - セレクターは、ロール、ラベル、テスト ID クエリで要素を見つけられない場合にだけ使ってください。非表示の重複要素によって一致があいまいになる場合は、まず `{ visible: true }` を試してください。
 - `locator` は閉じたシャドウルートで止まります（`screen` クエリはその内部まで到達します）。[シャドウ DOM](#shadow-dom)を参照してください。
 
-Playwright の `within.locator(selector)` と同様に、別のロケーターの中でセレクターを実行するには `within` を渡します。`e2e` 0.27.0 および `@e2e-dev/web` 0.18.0 から利用できます。
+Playwright の `within.locator(selector)` と同様に、別のロケーターの中でセレクターを実行するには `within` を渡します。
 
 ```ts
 const row = screen.getByRole('row', { name: /Ada Lovelace/ });
@@ -957,8 +957,6 @@ export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | P
 
 #### タブ
 
-`e2e` 0.27.0 と組み合わせた `@e2e-dev/web` 0.18.0 から利用できます。それ以前のリリースでは `screen` がアクティブなタブに追従します。
-
 各タブはテストの [`context`](/reference/context) の screen です。`screen` はテスト全体を通して最初のタブを指し、[`context.waitForScreen()`](/reference/context#waitforscreen) は `target="_blank"` のリンクや `window.open` からアプリが開いたタブを直接操作できる screen として返します。
 
 ```ts
@@ -974,7 +972,7 @@ screen は [`screen` API](/reference/screen) 全体に加え、`title()`、`url(
 
 一方、`browser` のページメソッド、`expect(browser)`、エージェントはアクティブなタブを対象に動作します。アプリが開くタブはバックグラウンドにとどまり、アクティブなタブは変わりません。アクティブなタブが閉じると、それを開いたタブが再びアクティブになり、そのタブもなければ開いているタブのうち最後にアクティブだったものがアクティブになります。
 
-`browser` のタブメソッドと `BrowserTab` は `@e2e-dev/web` 0.18.0 から非推奨です。代わりに [`context.screens()`](/reference/context#screens)、[`context.waitForScreen()`](/reference/context#waitforscreen)、[`context.newScreen()`](/reference/context#newscreen) を使い、タブをアクティブにするには screen の `activate()` を呼び出してください。これらは 2027 年 6 月 7 日より前に削除されることはありません。これらはアクティブなタブを変更します。
+`browser` のタブメソッドと `BrowserTab` は非推奨です。代わりに [`context.screens()`](/reference/context#screens)、[`context.waitForScreen()`](/reference/context#waitforscreen)、[`context.newScreen()`](/reference/context#newscreen) を使い、タブをアクティブにするには screen の `activate()` を呼び出してください。これらは 2027 年 6 月 7 日より前に削除されることはありません。これらはアクティブなタブを変更します。
 
 ```ts
 const popup = await browser.waitForPopup(() =>

@@ -175,7 +175,7 @@ on purpose.
 | `.setDatePickerDate()`, `.setColumnToValue()`, `.adjustSliderToPosition()` | An `agent.act` goal, or `screen.swipe({ from, to })` on a slider |
 | `permissions` for `health`, `homekit`, `speech`, `faceid`, `userTracking`; values `always`, `inuse`, `limited` | Tap the prompt's button, or `context.alert('accept')` |
 | `device.sendUserNotification()`, `.pinch()` | `client.apps.push()`, `client.interactions.pinch()` on [`unstable_raw`](/reference/mobile#unstable_raw) |
-| `launchApp({ languageAndLocale })` | `context.setLocale('fr-FR')` before the app launches (from `@e2e-dev/mobile` 0.14.0), see [Run the app in another language](/mobile#run-the-app-in-another-language) |
+| `launchApp({ languageAndLocale })` | `context.setLocale('fr-FR')` before the app launches, see [Run the app in another language](/mobile#run-the-app-in-another-language) |
 | `device.reverseTcpPort()` | Run `adb reverse` in a CI step |
 | `.getAttributes()` | `.textContent()`, `.inputValue()`, `.getAttribute()`, `.isEnabled()`, `.isVisible()`, `.isChecked()`, `.boundingBox()` |
 | `device.setStatusBar()` | `xcrun simctl status_bar`. `toHaveScreenshot` holds the status bar fixed |

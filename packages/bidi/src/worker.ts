@@ -19,7 +19,8 @@ import {
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import type { Budget } from './budget.ts';
-import { consoleLevel, consoleText, exceptionText } from './console-text.ts';
+import { appLogEvent, consoleEvent, type AppLogBody } from './app-log.ts';
+import { consoleLevel, consoleText, exceptionError } from './console-text.ts';
 import { invalidState, unsupported } from './errors.ts';
 import type { BidiExtension } from './fixtures.ts';
 import { sessionHandle } from './handle.ts';
@@ -323,6 +324,28 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     return undefined;
   }
 
+  /** Hands a frame to the handle whose tab holds `parent`, or to every handle when none does, since `parent` may be a popup one of them holds back while it creates a tab. */
+  private handFrame(parent: string, context: string): void {
+    const owner = this.owner(parent);
+    if (owner !== undefined) {
+      owner.frameCreated(parent, context);
+      return;
+    }
+
+    for (const handle of this.handles) handle.frameCreated(parent, context);
+  }
+
+  /** Hands a log entry to the handle whose tab holds `context`, or to every handle when none does, for the same reason. */
+  private handLog(context: string, entry: AppLogBody | undefined): void {
+    const owner = this.owner(context);
+    if (owner !== undefined) {
+      owner.logged(context, entry);
+      return;
+    }
+
+    for (const handle of this.handles) handle.logged(context, entry);
+  }
+
   /** Subscribes to the events the worker follows and routes each to the handle it concerns. */
   private async follow(browser: LaunchedBrowser): Promise<void> {
     const { connection } = browser;
@@ -337,7 +360,7 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     this.stopListening.push(
       connection.on('browsingContext.contextCreated', (info) => {
         if (info.parent !== null && info.parent !== undefined) {
-          this.owner(info.parent)?.frameCreated(info.parent, info.context);
+          this.handFrame(info.parent, info.context);
           return;
         }
         for (const handle of this.handles) handle.tabCreated({ context: info.context, url: info.url, userContext: info.userContext });
@@ -365,7 +388,8 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
         ? this.followCdpLogs(connection)
         : [
             connection.on('log.entryAdded', (entry) => {
-              this.owner(entry.source.context)?.logged({ type: entry.type, level: entry.level, text: entry.text ?? '' });
+              const { context } = entry.source;
+              if (context !== undefined) this.handLog(context, appLogEvent(entry));
             }),
           ]),
       connection.on('network.fetchError', (event) => {
@@ -455,11 +479,21 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
         for (const frame of gone) parents.delete(frame);
       }),
       connection.on('goog:cdp.Runtime.consoleAPICalled', ({ session, params }) => {
-        this.owner(frameOf(session, params.executionContextId))?.logged({ type: 'console', level: consoleLevel(params.type), text: consoleText(params) });
+        const frame = frameOf(session, params.executionContextId);
+        if (frame === undefined) return;
+        const entry = consoleEvent(consoleLevel(params.type), consoleText(params), params.stackTrace?.callFrames ?? []);
+        // A service worker serves every tab of its origin and is none of them: only `app.logs` holds its lines, as web() reports them.
+        if (session !== undefined && workers.get(session)?.type === 'service_worker') {
+          if (entry !== undefined) this.owner(frame)?.emit(entry);
+          return;
+        }
+
+        this.handLog(frame, entry);
       }),
       connection.on('goog:cdp.Runtime.exceptionThrown', ({ session, params }) => {
         if (session !== undefined && workers.get(session)?.type === 'service_worker') return;
-        this.owner(frameOf(session, params.exceptionDetails.executionContextId))?.logged({ type: 'javascript', level: 'error', text: exceptionText(params.exceptionDetails) });
+        const frame = frameOf(session, params.exceptionDetails.executionContextId);
+        if (frame !== undefined) this.handLog(frame, { type: 'pageError', error: exceptionError(params.exceptionDetails) });
       }),
     ];
   }

@@ -195,7 +195,7 @@ post, one row under the summary gives the reason:
 | Situation | What happens |
 | --- | --- |
 | Not on GitHub Actions | Nothing is written. The row says so. |
-| An interrupted run (Ctrl-C or CI cancellation) | The job summary is written. The pull request comment is left alone, so a cancelled run does not overwrite it. A merged report is skipped only when every shard was interrupted. Available from `@e2e-dev/github` 0.4.8; earlier releases posted interrupted runs too. |
+| An interrupted run (Ctrl-C or CI cancellation) | The job summary is written. The pull request comment is left alone, so a cancelled run does not overwrite it. A merged report is skipped only when every shard was interrupted. |
 | A `push`, `schedule`, or `workflow_dispatch` run | The job summary is written. There is no pull request to comment on. |
 | No `GITHUB_TOKEN` in the step's `env` | The job summary is written. The row shows the line to add. The reporter also reads `GH_TOKEN`. |
 | A `pull_request` event from a fork | The token is read-only, so posting fails. The row says why. |

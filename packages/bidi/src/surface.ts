@@ -41,6 +41,7 @@ import {
 } from '@e2e-dev/core/engine';
 import type { AppOpenOptions } from '@e2e-dev/core';
 import { prefersBase64Transfer } from '@e2e-dev/dom';
+import type { AppLogBody } from './app-log.ts';
 import { performAtPoint, performOnNode, pressKey, scrollTabTo, swipeTab, typeText, type ActionContext } from './actions.ts';
 import { Budget, answerOr, answerWithin, withBudget } from './budget.ts';
 import { screenshotPng, withPixels } from './capture.ts';
@@ -60,6 +61,18 @@ import type { BidiWorker } from './worker.ts';
 const TRACE_READ_MS = 1_000;
 /** How long a tab gets to say its document's title, as a window of `@e2e-dev/electron` does. */
 const TITLE_MS = 1_000;
+/**
+ * How many log entries of each kind of contexts not yet judged the handle
+ * holds while it creates a tab: past it the oldest of that kind go, so
+ * chatter never pushes an error out.
+ */
+const HELD_LOG_LIMIT = 500;
+
+/**
+ * What a page logs, in the groups `app.logs` and `app.errors` keep apart: an
+ * error nothing caught, a console error or warning, and any other console line.
+ */
+type PageLogKind = 'pageError' | 'errorOrWarning' | 'infoOrDebug';
 
 /** A top-level browsing context the browser reported created. */
 interface CreatedTab {
@@ -82,6 +95,14 @@ export class BidiSurface implements EngineDisposable {
    */
   private creating = 0;
   private heldCreations: CreatedTab[] = [];
+  /**
+   * The frames and log entries of contexts no tab holds yet, while a tab is
+   * being created: a popup's created event waits in `heldCreations`, so its
+   * frames and what it logged meanwhile wait here, and go to it once it is
+   * adopted. What no adopted tab holds then is another handle's, or no one's.
+   */
+  private heldFrames: { readonly parent: string; readonly context: string; closed: boolean }[] = [];
+  private heldLogs: { readonly context: string; readonly kind: PageLogKind; readonly entry: AppLogBody }[] = [];
   /** Tabs the engine opened for itself (a restore's storage seeding): never the handle's. */
   private readonly ownContexts = new Set<string>();
   private readonly dialogs: DialogRouter;
@@ -170,8 +191,11 @@ export class BidiSurface implements EngineDisposable {
     return this.tabs.open.find((tab) => tab.holds(context));
   }
 
+  /** A frame created in `parent`: added to the tab that holds it, or held while a tab is being created, since `parent` may be a popup still waiting there. */
   frameCreated(parent: string, context: string): void {
-    this.topLevelOf(parent)?.addFrame(context);
+    const tab = this.topLevelOf(parent);
+    if (tab !== undefined) tab.addFrame(context);
+    else if (this.creating > 0) this.heldFrames.push({ parent, context, closed: false });
   }
 
   /** A top-level context created in some user context: one of this handle's is held while the engine creates its own, else adopted. */
@@ -183,6 +207,10 @@ export class BidiSurface implements EngineDisposable {
 
   contextDestroyed(context: string): void {
     this.heldCreations = this.heldCreations.filter((held) => held.context !== context);
+    // A held frame that closed still names the tab of what it logged meanwhile, though it joins no tab.
+    for (const held of this.heldFrames) {
+      if (held.context === context) held.closed = true;
+    }
     this.ownContexts.delete(context);
     const tab = this.tabs.open.find((each) => each.context === context);
     if (tab === undefined) {
@@ -211,13 +239,32 @@ export class BidiSurface implements EngineDisposable {
     this.emit({ type: 'navigation', line: tab === this.tabs.shown ? `navigated to ${url}` : `a background tab navigated to ${url}` });
   }
 
-  /** A log entry of one of the handle's documents: the console's, or an error nothing in the page caught. */
-  logged(entry: { readonly type: string; readonly level: string; readonly text: string }): void {
-    if (entry.type === 'javascript') {
-      this.emit({ type: 'pageError', text: entry.text });
+  /**
+   * A log entry of the document `context` names: the console's, or an error
+   * nothing in the page caught, with the tab it came from. One of a popup of
+   * this handle's user context that no tab holds yet, or of a frame in one,
+   * is held while a tab is being created, and dropped otherwise.
+   */
+  logged(context: string, entry: AppLogBody | undefined): void {
+    if (entry === undefined) return;
+    const tab = this.topLevelOf(context);
+    if (tab === undefined) {
+      // The worker hands an entry no handle's tab holds to every handle, so one of another handle's popup must not
+      // take the place of this handle's own.
+      let top = context;
+      for (let frame = this.heldFrames.find((held) => held.context === top); frame !== undefined; frame = this.heldFrames.find((held) => held.context === top)) top = frame.parent;
+      if (this.creating > 0 && this.heldCreations.some((held) => held.context === top)) {
+        const kind = entry.type === 'pageError' ? 'pageError' : entry.level === 'error' || entry.level === 'warning' ? 'errorOrWarning' : 'infoOrDebug';
+        this.heldLogs.push({ context, kind, entry });
+        if (this.heldLogs.filter((each) => each.kind === kind).length > HELD_LOG_LIMIT) {
+          this.heldLogs.splice(this.heldLogs.findIndex((each) => each.kind === kind), 1);
+        }
+      }
+
       return;
     }
-    this.emit({ type: 'console', level: entry.level === 'error' ? 'error' : entry.level === 'warn' ? 'warning' : 'info', text: entry.text });
+
+    this.emit({ ...entry, screenId: this.tabs.idOf(tab), ...(this.tabs.isFirst(tab) ? { firstScreen: true } : {}) });
   }
 
   /** The browser's connection closed: every call of the handle fails from now on. */
@@ -249,8 +296,23 @@ export class BidiSurface implements EngineDisposable {
       this.creating -= 1;
       if (this.creating === 0) {
         const held = this.heldCreations;
+        const frames = this.heldFrames;
+        const logs = this.heldLogs;
         this.heldCreations = [];
+        this.heldFrames = [];
+        this.heldLogs = [];
         for (const info of held) this.adoptPopup(info);
+        // A frame is created after its parent, so each one's tab is known by its turn.
+        for (const { parent, context, closed } of frames) {
+          if (!closed) this.frameCreated(parent, context);
+        }
+
+        const parents = new Map(frames.map(({ parent, context }) => [context, parent]));
+        for (const { context, entry } of logs) {
+          let owner = context;
+          for (let parent = parents.get(owner); this.topLevelOf(owner) === undefined && parent !== undefined; parent = parents.get(owner)) owner = parent;
+          this.logged(owner, entry);
+        }
       }
     }
   }

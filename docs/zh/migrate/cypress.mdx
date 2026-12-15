@@ -91,10 +91,10 @@ describe('todos', () => {
 | Cypress | e2e |
 | --- | --- |
 | `cy.visit(path)`、`cy.reload()`、`cy.viewport(w, h)`、`cy.setCookie()` | `app.open(path)`、`browser.reload()`、`browser.setViewport({ width, height })`、`browser.setCookies()` |
-| `cy.screenshot()`、`cy.get(selector).screenshot()` | `app.screenshot('label', { fullPage: true })`、`locator.screenshot('label')`。`fullPage` 自 `e2e` 0.27.0 起可用，且需要 `@e2e-dev/web` 0.18.0 |
+| `cy.screenshot()`、`cy.get(selector).screenshot()` | `app.screenshot('label', { fullPage: true })`、`locator.screenshot('label')` |
 | `cy.get('[data-cy=x]')`、`.find('[data-cy=x]')` | `screen.getByTestId('x')`、`row.getByTestId('x')` |
 | `cy.get('css')` | `browser.locator('css')`，仅限网页端；优先使用角色或标签 |
-| `.find('css')` | `browser.locator('css', { within: subject })`，其中 `subject` 是一个定位器，自 `e2e` 0.27.0 和 `@e2e-dev/web` 0.18.0 起可用。更早版本接受单个选择器：`browser.locator('li.active >> .title')` |
+| `.find('css')` | `browser.locator('css', { within: subject })`，其中 `subject` 是一个定位器 |
 | `cy.contains('text')`、`cy.contains('li', 'text')` | `screen.getByText('text', { exact: false })`、`screen.getByRole('listitem').filter({ hasText: 'text' })` |
 | `.click()`、`.dblclick()`、`.clear()`、`.check()`、`.uncheck()`、`.focus()`、`.blur()`、`.first()`、`.last()`、`.scrollIntoView()` | 相同 |
 | `.rightclick()`、`.eq(n)`、`.selectFile(path)` | `.secondaryTap()`、`.nth(n)`、`.setInputFiles(path)` |
@@ -153,7 +153,7 @@ describe('todos', () => {
 | --- | --- |
 | `cy.wait(ms)` | 对测试所等待的状态使用定位器断言 |
 | `it`、`context`、`specify`、`xit` | `test`、`describe`、`test.skip` |
-| chai 的 `expect(x).to...`、`assert.*` | `expect(value)` 上的 `toEqual`、`toStrictEqual`、`toContain`、`toMatchObject`、`toBeInstanceOf`、`toThrow`，或自行导入 `chai`。`toStrictEqual`、`toBeInstanceOf` 和 `toThrow` 自 `e2e` 0.27.0 起可用 |
+| chai 的 `expect(x).to...`、`assert.*` | `expect(value)` 上的 `toEqual`、`toStrictEqual`、`toContain`、`toMatchObject`、`toBeInstanceOf`、`toThrow`，或自行导入 `chai` |
 | `cy.window()`、`cy.document()`、`onBeforeLoad(win)` | 使用 JSON 值的 `browser.evaluate` 和 `browser.addInitScript`。测试在 Node 中运行，而非页面中 |
 | Mocha 报告器、`reporterOptions` | `list`、`dot`、`line`、`json`、`junit`、`markdown`、`ctrf`、`htmlReporter()`、`github()`，或你自己的[报告器](/reference/reporters) |
 | Cucumber `.feature` 文件、`file:preprocessor` | 将功能描述改写为测试。TypeScript 不需要预处理器 |

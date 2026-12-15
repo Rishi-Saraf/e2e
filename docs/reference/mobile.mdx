@@ -146,8 +146,6 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
   within 30 seconds. The error names each lease it could not release and
   each session whose close did not finish; a session whose close was
   refused is named only when `DeviceProvider.release()` failed too.
-  (Available from `@e2e-dev/mobile` 0.14.0; earlier releases
-  only logged them.)
 - `app.close()` ends the agent-device session, so another session can
   take the device.
 - Two workers never drive the same device, as long as each `device` entry
@@ -184,7 +182,7 @@ mobile({ platform: 'ios', session: 'checkout' }); // default: e2e
   killed and leaves an open session behind, the next run on the same
   machine closes sessions of exactly that shape whose owner pid is gone. A
   session another machine named on a shared daemon is left alone.
-- From `@e2e-dev/mobile` 0.14.0, with the default `session` prefix, both
+- With the default `session` prefix, both
   `e2e run` cleanup and `host.close()` fail with `ENGINE_FAILURE` if the local
   daemon refuses to close a prepared session or the close times out. The error
   names each session whose close the daemon did not confirm.
@@ -244,9 +242,7 @@ moved. Raise it for slower transitions.
 - A screen swipe in a test waits out the remaining budget. Within one
   `screen.scrollUntilVisible()` call, the first swipe uses that budget and
   repeat swipes cap it at 500 ms. Checking for the target counts toward
-  the wait. Later taps still use `transition`. Available from
-  `@e2e-dev/mobile` 0.14.0 and `e2e` 0.27.0. Earlier versions used the full
-  budget for every swipe.
+  the wait. Later taps still use `transition`.
 
 If the control changes during the wait, the action finds it again within its timeout before acting.
 
@@ -277,8 +273,7 @@ indicator where a test tapped. `true` adds a pass that draws the indicator
 while the recording stops. It runs for every attempt recorded this way,
 including one whose video [`retain-on-failure`](/reference/config#video)
 then discards, and counts against the attempt's `cleanupTimeout`. A device
-provider's own recording ignores this option. The `false` default is from
-`@e2e-dev/mobile` 0.14.0: earlier releases default to `true`.
+provider's own recording ignores this option.
 
 #### The app under test
 
@@ -312,7 +307,7 @@ export default {
 | --- | --- |
 | `INVALID_CONFIG` | At config load: no `app.bundleId` and no `app.appPath`; an `app.url` (not supported yet); a link in `bundleId` (a test opens one with `screen.navigate`); an unknown permission name; an Apple launch argument such as `AppleLocale`, or a list item `am start` cannot carry, in an object on an Android target. |
 | `UNSUPPORTED_CAPABILITY` | `app.open()` (including `restart: true`) or `context.storage.clear()` before installing a build on a target with no `app.bundleId`. On a physical iPhone, `context.storage.clear()` and launches that set permissions fail before checking whether the app is installed. |
-| `TEST_SETUP_FAILED` | `app.open()` (including `restart: true`) or `context.storage.clear()` when the device reports the pinned app as missing. This includes a missing dotted bundle id on a physical iPhone relaunch without permissions, and on an iOS simulator when clearing state or setting permissions. Available from `@e2e-dev/mobile` 0.14.0. Earlier releases report `ENGINE_FAILURE`. |
+| `TEST_SETUP_FAILED` | `app.open()` (including `restart: true`) or `context.storage.clear()` when the device reports the pinned app as missing. This includes a missing dotted bundle id on a physical iPhone relaunch without permissions, and on an iOS simulator when clearing state or setting permissions. |
 | `ENGINE_FAILURE` | On an iOS simulator, `app.open()` can launch a dotted bundle id without an install check when there are no permissions to set. The launch fails if the app is missing. |
 
 #### Launch arguments and permissions
@@ -393,9 +388,8 @@ Devices boot in `prepare`, once per run and before the run's clock starts,
 so a cold boot on CI is never charged against `launchTimeout`.
 
 - On iOS, `prepare` starts the automation runner on every device.
-- From `@e2e-dev/mobile` 0.14.0, `prepare` doesn't open the app and the
-  test's `app.open()` launches it; earlier releases open the pinned app once
-  per device. Before it, a screen read fails with `APP_NOT_OPEN`.
+- `prepare` doesn't open the app; the test's `app.open()` launches it. Before
+  it, a screen read fails with `APP_NOT_OPEN`.
 - On a reused device, automatic video can show the previous foreground app
   until the app opens.
 - A device that cannot boot, or a runner that is busy, wedged, or past its
@@ -438,10 +432,9 @@ timeout; the next attempt waits for them to finish.
 
 A device target's `app` is the pinned app on the context's device:
 `app.open()` launches it, `app.close()` terminates it, and `install`,
-`uninstall`, and `isInstalled` manage builds on the device. Available from
-`@e2e-dev/mobile` 0.14.0: earlier releases have them on the `device`
-fixture as `installApp`, `uninstallApp`, `isAppInstalled`, and `closeApp`,
-which it keeps, deprecated.
+`uninstall`, and `isInstalled` manage builds on the device. The deprecated
+`device` fixture keeps `installApp`, `uninstallApp`, `isAppInstalled`, and
+`closeApp`.
 
 | Member | Returns |
 | --- | --- |
@@ -593,9 +586,7 @@ expect(await app.isInstalled('com.example.companion')).toBe(true);
 ### Screen
 
 A device target's `screen` adds agent-device selectors and the soft
-keyboard. Available from `@e2e-dev/mobile` 0.14.0: earlier releases have
-them on the `device` fixture as `device.locator()`,
-`device.dismissKeyboard()`, and `device.isKeyboardShown()`.
+keyboard.
 
 | Member | Returns |
 | --- | --- |
@@ -790,9 +781,8 @@ await expect.poll(() => screen.keyboard.isShown()).toBe(false);
 ### Device
 
 A device target's `context` holds deterministic device management. A test
-calls it directly to arrange or assert device state. Available from
-`@e2e-dev/mobile` 0.14.0: earlier releases have these methods on the
-`device` fixture, which still works, deprecated, with the same members.
+calls it directly to arrange or assert device state (the deprecated `device`
+fixture keeps the same members).
 `context.metadata` names the device: `{ deviceId, deviceName, session }`,
 a simulator UDID or Android serial, its name, and its agent-device session.
 The platform is `context.platform`.
@@ -965,8 +955,6 @@ await context.setAppearance('dark');
 ```
 
 #### `setLocale`
-
-Available from `@e2e-dev/mobile` 0.14.0.
 
 ```ts
 setLocale(locale: string): Promise<void>;
@@ -1433,7 +1421,7 @@ agent:
   `dismiss_keyboard`.
 - The pixel tools `screenshot`, `tap_at`, `hover_at` (on a listed control
   only), `drag_at` (between two different listed controls only), `swipe_at`
-  (between two bare points, recorded and replayed, available from `e2e` 0.27.0), `type_at`, and
+  (between two bare points, recorded and replayed), `type_at`, and
   `press_at`. Point actions can tap controls absent from the accessibility
   tree.
 - `type_secret`, which fills only a secret the step declares.

@@ -528,7 +528,7 @@ const conditions = browser.locator(
 - 只有在角色、标签和测试 ID 查询无法找到元素时才使用选择器。如果因为隐藏的重复元素导致匹配不唯一，先尝试 `{ visible: true }`。
 - `locator` 会在封闭 Shadow Root 处停止，而 `screen` 查询可以进入其中。参阅 [Shadow DOM](#shadow-dom)。
 
-传入 `within` 可以在另一个定位器内部运行选择器，与 Playwright 的 `within.locator(selector)` 相同。该功能自 `e2e` 0.27.0 和 `@e2e-dev/web` 0.18.0 起可用：
+传入 `within` 可以在另一个定位器内部运行选择器，与 Playwright 的 `within.locator(selector)` 相同：
 
 ```ts
 const row = screen.getByRole('row', { name: /Ada Lovelace/ });
@@ -957,8 +957,6 @@ export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | P
 
 #### 标签页
 
-自 `@e2e-dev/web` 0.18.0 搭配 `e2e` 0.27.0 起可用：早期版本中 `screen` 会跟随活动标签页。
-
 每个标签页都是测试 [`context`](/reference/context) 的一个屏幕。`screen` 在整个测试期间始终指向第一个标签页，而 [`context.waitForScreen()`](/reference/context#waitforscreen) 会将应用通过 `target="_blank"` 链接或 `window.open` 打开的标签页作为可直接驱动的屏幕返回：
 
 ```ts
@@ -974,7 +972,7 @@ await screen.getByRole('textbox', 'Verification code').fill(code ?? '');
 
 `browser` 页面方法、`expect(browser)` 和智能体则作用于活动标签页。应用打开的标签页留在后台，活动标签页保持不变。活动标签页关闭时，打开它的标签页会重新成为活动标签页；如果打开它的标签页也已关闭，则使用最近处于活动状态的仍打开标签页。
 
-自 `@e2e-dev/web` 0.18.0 起，`browser` 的标签页方法和 `BrowserTab` 已弃用：请改用 [`context.screens()`](/reference/context#screens)、[`context.waitForScreen()`](/reference/context#waitforscreen) 和 [`context.newScreen()`](/reference/context#newscreen)，并在屏幕上调用 `activate()` 将其设为活动标签页。它们最早将于 2027 年 6 月 7 日移除。这些旧方法会改变活动标签页：
+`browser` 的标签页方法和 `BrowserTab` 已弃用：请改用 [`context.screens()`](/reference/context#screens)、[`context.waitForScreen()`](/reference/context#waitforscreen) 和 [`context.newScreen()`](/reference/context#newscreen)，并在屏幕上调用 `activate()` 将其设为活动标签页。它们最早将于 2027 年 6 月 7 日移除。这些旧方法会改变活动标签页：
 
 ```ts
 const popup = await browser.waitForPopup(() =>

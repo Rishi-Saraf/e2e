@@ -98,8 +98,8 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 | `-y`, `--yes` | 質問を省略します。フラグで指定していない回答にはデフォルトを使います。Web エンジン、Vercel AI Gateway、両方の場所へのスキルと MCP 設定、CI パイプラインなし、インストールなしです。 |
 | `--example [name]` | サンプルアプリから始めます。`with-vite`、`with-next`、`with-astro`、`with-angular`、`with-expo`、`with-swiftui`、`with-compose`、`with-kotlin-multiplatform`、`with-flutter`、`with-maui`、`with-electron` を指定できます。`with-` は省略可能です。名前を省くと、一覧から選べます。[サンプルから始める](#starting-from-an-example)を参照してください。 |
 | `--engine <ids>` | 新しい設定のエンジンです。`web`、`mobile`、`electron`、`desktop` を、カンマ区切りまたは繰り返し指定します。`web,mobile` はそれぞれのターゲットを書き込みます。デフォルトでは対話形式で尋ねます。 |
-| `--gateway <id>` | 新しい設定でエージェントステップを実行する主体です。`vercel`、`openrouter`、`openai-compatible`、`claude-code`、`codex`、`chatgpt`、`copilot`、`opencode-console`、`grok`、`none` を指定できます。`claude-code` と `codex` は[コーディングエージェント](/subscriptions#use-your-coding-agent)を `executor` として書き込み、`e2e` 0.27.0 から利用できます。デフォルトでは対話形式で尋ねます。 |
-| `--model <id>` | `anthropic/claude-sonnet-5` など、ゲートウェイ用のモデル ID です。`claude-code` と `codex` では無視されます。デフォルトでは `vercel` または `openrouter` が提供するモデルの検索可能な一覧から選択し、それ以外および `--yes` 指定時はゲートウェイのデフォルトを使います。`e2e` 0.27.0 から利用できます。 |
+| `--gateway <id>` | 新しい設定でエージェントステップを実行する主体です。`vercel`、`openrouter`、`openai-compatible`、`claude-code`、`codex`、`chatgpt`、`copilot`、`opencode-console`、`grok`、`none` を指定できます。`claude-code` と `codex` は[コーディングエージェント](/subscriptions#use-your-coding-agent)を `executor` として書き込みます。デフォルトでは対話形式で尋ねます。 |
+| `--model <id>` | `anthropic/claude-sonnet-5` など、ゲートウェイ用のモデル ID です。`claude-code` と `codex` では無視されます。デフォルトでは `vercel` または `openrouter` が提供するモデルの検索可能な一覧から選択し、それ以外および `--yes` 指定時はゲートウェイのデフォルトを使います。 |
 | `--endpoint <url>` | `--gateway openai-compatible` のベース URL で、このゲートウェイの指定も兼ねます。HTTPS、またはループバックホストの HTTP を使えます。デフォルトでは対話形式で尋ね、`--yes` では `http://127.0.0.1:11434/v1` です。 |
 | `--skills <dirs>` | エージェントスキルのインストール先です。`.agents/skills`、`.claude/skills`、`none` を指定できます。`.agents/skills` は `AGENTS.md` にもスキル行を追加し、`.claude/skills` は `CLAUDE.md` に追加します。`none` はどちらのファイルも変更しません。カンマ区切りまたは繰り返し指定します。デフォルトでは対話形式で尋ねます。 |
 | `--mcp <files>` | MCP サーバーの登録先です。`.mcp.json`、`.cursor/mcp.json`、`.codex/config.toml`、`none` を、カンマ区切りまたは繰り返し指定します。デフォルトでは対話形式で尋ねます。 |
@@ -475,7 +475,7 @@ codex plugin marketplace upgrade e2e
 ```
 </CodeGroup>
 
-これらのスキルは OpenClaw 向けに [ClawHub](https://clawhub.ai/) でも `@e2e` として公開されています（`desktop-computer-use` は `e2e` 0.27.0 から）。Hermes Agent はリポジトリを tap として読み込みます。
+これらのスキルは OpenClaw 向けに [ClawHub](https://clawhub.ai/) でも `@e2e` として公開されています。Hermes Agent はリポジトリを tap として読み込みます。
 
 <CodeGroup>
 ```bash OpenClaw
@@ -610,7 +610,7 @@ e2e run [files...]
 | `--grep <pattern>` | タイトルがいずれかの正規表現に一致するテストだけを選びます。繰り返し指定できます。タイトルは describe のタイトルとテストタイトルをスペース 1 つで結合したもの（`checkout pays`）で、ファイルやタグは含めません。通常のパターンは大文字小文字を区別し、`'/pattern/i'` でフラグを追加できます。コンパイルできないパターンは、終了コード 2 の使い方のエラーです。 |
 | `--grep-invert <pattern>` | タイトルがいずれかの正規表現に一致するテストを除外します。繰り返し指定でき、対象テキストと形式は `--grep` と同じです。両方ある場合は、`--grep` の一致から `--grep-invert` の一致を除きます。 |
 | `--changed-since <ref>` | 指定した参照以降の変更に、設定済みの[テストフィルター](/filters)を適用します。参照と `HEAD` のマージベースから異なる全ファイルが対象で、未コミット・未追跡ファイルも含みます。各ターゲットは、フィルターが関連性を高く評価したテストのファイルから開始します。未指定ならフィルターは動きません。フィルターが設定されていなければ、すべてのテストを実行する旨を警告します。 |
-| `--since-last-run` | 現在の作業ツリーに対して成功済みのテストをすべて除外し、最後のファイル変更以降に成功していないテストだけを実行します。テストフィルターは呼び出しません。仕組みは[表の後の一覧](#since-last-run)を参照してください。`--changed-since` とは併用できません。`e2e` 0.27.0 から利用できます。 |
+| `--since-last-run` | 現在の作業ツリーに対して成功済みのテストをすべて除外し、最後のファイル変更以降に成功していないテストだけを実行します。テストフィルターは呼び出しません。仕組みは[表の後の一覧](#since-last-run)を参照してください。`--changed-since` とは併用できません。 |
 | `--last-failed` | 前回成功しなかったテストだけを選びます。対象の詳細は表の後の一覧にあります。 |
 | `--shard <index/total>` | `2/3` など、選択したテストの連続した一部分を実行します。ほかのすべてのフラグの後で分割します。各部分のテスト数の差は最大 1 件です。直列グループは 1 件と数え、分割しません。各シャードは自身のテストに必要なセットアップだけを伴います。スキップするテストは 1 つのシャードだけが報告します。各シャードはインデックスだけを変えて同じコマンドを実行し、どのマシンでも同じ分割になります。テストのないシャードは、`--pass-with-no-tests` がなければ `NO_TESTS` です。レポートはシャードを `run.shard` として記録し、分割により別シャードへ割り当てられた各テストに `skip.otherShard` を付けます。`--last-failed` と併用すると、前回成功しなかったテストを分割します。[シャーディング](/ci#sharding)を参照してください。 |
 | `--pass-with-no-tests` | 選択結果が空の場合、`NO_TESTS` ではなく 0 で終了します。実行対象がなければ、エンジンの準備もアプリやサービスのコマンドの起動も行いません。 |
@@ -630,9 +630,9 @@ e2e run [files...]
 | `--max-failures <n>` | 指定数（1 以上）のテストが失敗またはタイムアウトした時点で実行を停止します。ほかのワーカーで実行中のテストは `interrupted` で終了します。上限に達したテストと同じファイルの残りも含め、未開始のテストは cause `failure-limit`、理由 `run stopped after 3 failures (--max-failures 3)` でスキップします。130 ではなく、失敗自身のコードである 1 で終了します。 |
 | `--max-duration <ms>` | 1 回の実行の [`maxDuration`](/reference/config#maxduration) を上書きします。1〜2147483647 の整数で、デフォルトは設定値です。130 ではなく 1 で終了します。 |
 | `--repeat-each <n>` | 選択した各テストを指定回数実行します。1 以上で、デフォルトは `1` です。各実行は独立した結果となり、`repeat` が 0〜`n - 1`、`id` も固有です。list レポーターは 2 回目以降のタイトルに `(repeat #1)`、`(repeat #2)` を付け、成果物を `repeat-<n>` ディレクトリに保存します。セットアップテストは 1 回だけ実行します。リプレイキャッシュが有効なら初回を記録し、以後はリプレイします。毎回モデルを呼ぶには `--no-cache` を追加してください。`list` のサマリーには `Repeats` 行（`1 of 2 tests passed all 5 runs`）と、全回成功しなかったテストごとに失敗した回を示す行を追加します。`markdown` ページにも同じ集計を表示します。 |
-| `--ignore-snapshots` | この実行で [`ignoreSnapshots`](/reference/config#ignoresnapshots) を有効にします。すべての [`toHaveScreenshot`](/reference/expect#screenshot-matchers) が比較せずに成功し、ファイルも書き込みません。`e2e` 0.27.0 から利用できます。 |
+| `--ignore-snapshots` | この実行で [`ignoreSnapshots`](/reference/config#ignoresnapshots) を有効にします。すべての [`toHaveScreenshot`](/reference/expect#screenshot-matchers) が比較せずに成功し、ファイルも書き込みません。 |
 | `--no-cache` | `config.cache` にかかわらず、この実行のリプレイキャッシュを無効にします。 |
-| `--strict-cache` | この実行で `cache.strict` を有効にします。`agent.act` はモデルを呼び出さず、リプレイできなくなった記録は `REPLAY_STALE` で失敗し、リプレイ可能な記録がないステップは `REPLAY_MISSING` で失敗します。リトライもリプレイし、キャッシュには書き込みません。`--no-cache` との併用は `INVALID_CONFIG` です。`REPLAY_MISSING` は `e2e` 0.27.0 から利用でき、それ以前のリリースではリプレイ可能な記録がないステップをライブ実行します。[古くなった記録で失敗させる](/cache#fail-on-a-stale-recording)を参照してください。 |
+| `--strict-cache` | この実行で `cache.strict` を有効にします。`agent.act` はモデルを呼び出さず、リプレイできなくなった記録は `REPLAY_STALE` で失敗し、リプレイ可能な記録がないステップは `REPLAY_MISSING` で失敗します。リトライもリプレイし、キャッシュには書き込みません。`--no-cache` との併用は `INVALID_CONFIG` です。[古くなった記録で失敗させる](/cache#fail-on-a-stale-recording)を参照してください。 |
 | `-u`, `--update-snapshots` | [`toHaveScreenshot`](/reference/expect#screenshot-matchers) が未保存または相違ありと判断したスクリーンショットを書き込み、マッチャーを成功にします。未指定では、未保存のものを書き込んで失敗にし、CI では結果への添付だけを行います。 |
 | `-w`, `--watch` | 実行後、テストファイルや設定の変更、またはキー操作で再実行します。[監視モード](#watch-mode)を参照してください。 |
 | `--step` | 最初のステップを実行し、以後の各ステップをプロンプトでのキー入力まで、またはターミナルのないシェルでは `--step next` まで一時停止します。ワーカーは 1 つで実行します。[ステップモード](#step-mode)と[ステップコマンド](#step-commands)を参照してください。 |
@@ -654,7 +654,7 @@ e2e run [files...]
 
 <a id="since-last-run" />
 
-`--since-last-run` は、チェックアウトしている参照にかかわらず、現在の作業ツリーに対して成功済みのテストをすべて除外します。ローカル開発のループ向けであり、CI のような新規チェックアウトには記録がないため、すべてのテストを実行します。`e2e` 0.27.0 から利用できます。
+`--since-last-run` は、チェックアウトしている参照にかかわらず、現在の作業ツリーに対して成功済みのテストをすべて除外します。ローカル開発のループ向けであり、CI のような新規チェックアウトには記録がないため、すべてのテストを実行します。
 
 - このフラグを付けて実行するたびに、未追跡ファイルを含む作業ツリーを git ツリーオブジェクトとして書き込み、[`output`](/reference/config#output) の下に `since-last-run.json` を書き込みます。ここにはターゲットおよびエージェントごとに、成功した各テストと成功時のツリーを記録します。ツリーは参照されず push もされないままリポジトリのオブジェクトストアに残り、`git gc` で整理されます。git が無視していない未追跡ファイルの内容もこれに含まれます。
 - 記録がない場合、記録ファイルとして不正な場合、または別の設定の記録である場合は、すべてのテストを実行します。別の設定とは、別の設定ファイル、またはレポート内の設定ダイジェスト（`run.configDigest`）が異なる設定を指します（すべてのオプションがダイジェストを変えるわけではありません）。
@@ -1343,7 +1343,7 @@ E2E_TELEMETRY_DEBUG=1 bunx e2e run
 e2e merge-reports <directories...> --output <dir>
 ```
 
-同じ実行の各シャードの出力ディレクトリを 1 つずつ渡します。相対入力ディレクトリは作業ディレクトリ基準です。同じ CI 実行から各シャードの最新出力をダウンロードしてください。e2e が認識する CI プロバイダーでは各レポートがその実行を `run.ci.runId`（`e2e` 0.27.0 から利用可能）に記録しますが、このコマンドはそれらを比較しません。一致する `report-with-reruns.json` があれば、`report.json` より優先します。コマンドはシャードのインデックスと総数、プロジェクト、ランナーバージョン、記録されたコミット、ターゲットとその環境、テストとエージェントの選択を検証します。実行可能なテストを含む新しいシャードは、同じリピート回数でなければなりません。コミットが記録されていないシャードは、コミットが一致するシャードと統合できます。設定ダイジェストやエンジンメタデータが異なる場合は警告を出します。同じ設定のシャードでは、同じループバックアドレス上で別の割り当てポートを使えます。シャードが欠けている場合、統合は失敗します。再実行後も未完了の結果が残っているシャードには、対応する統合済みレポートが必要です。
+同じ実行の各シャードの出力ディレクトリを 1 つずつ渡します。相対入力ディレクトリは作業ディレクトリ基準です。同じ CI 実行から各シャードの最新出力をダウンロードしてください。e2e が認識する CI プロバイダーでは各レポートがその実行を `run.ci.runId` に記録しますが、このコマンドはそれらを比較しません。一致する `report-with-reruns.json` があれば、`report.json` より優先します。コマンドはシャードのインデックスと総数、プロジェクト、ランナーバージョン、記録されたコミット、ターゲットとその環境、テストとエージェントの選択を検証します。実行可能なテストを含む新しいシャードは、同じリピート回数でなければなりません。コミットが記録されていないシャードは、コミットが一致するシャードと統合できます。設定ダイジェストやエンジンメタデータが異なる場合は警告を出します。同じ設定のシャードでは、同じループバックアドレス上で別の割り当てポートを使えます。シャードが欠けている場合、統合は失敗します。再実行後も未完了の結果が残っているシャードには、対応する統合済みレポートが必要です。
 
 | フラグ | 意味 |
 | --- | --- |

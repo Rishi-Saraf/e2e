@@ -54,8 +54,12 @@ export class Windows {
   onShown: ((window: AppWindow | undefined) => void) | undefined;
   /** The windows shown before the current one, oldest first: closing the shown window goes back to the latest still open, unless the window that opened it is. */
   private history: AppWindow[] = [];
-  /** The window `FIRST_SCREEN` names, open or closed: replaced only by a launch, or by a window that opens while none is open. */
-  private firstWindow: AppWindow | undefined;
+  /**
+   * The serial of the window `FIRST_SCREEN` names, open or closed: replaced
+   * only by a launch, or by a window that opens while none is open. The
+   * serial, not the window, is kept, so a closed window can be collected.
+   */
+  private firstSerial: number | undefined;
   private nextSerial = 1;
   private readonly crashed = new Set<PageTarget>();
 
@@ -73,7 +77,7 @@ export class Windows {
   add(page: PageTarget): AppWindow | undefined {
     if (this.byPage.has(page) || page.isClosed()) return undefined;
     const window: AppWindow = { page, serial: this.nextSerial++ };
-    if (this.open().length === 0) this.firstWindow = window;
+    if (this.open().length === 0) this.firstSerial = window.serial;
     this.byPage.set(page, window);
     this.shown ??= window;
     page.on('close', () => this.discard(page));
@@ -103,13 +107,12 @@ export class Windows {
     return this.crashed.has(window.page);
   }
 
-  /** Forgets every window: the app quit. */
+  /** Forgets every window: the app quit. The first one's serial is kept, so what it logs as it closes still names it, until a launch replaces it. */
   clear(): void {
     this.crashed.clear();
     this.byPage.clear();
     this.shown = undefined;
     this.history = [];
-    this.firstWindow = undefined;
   }
 
   /** Makes `window` the shown one, remembering the one before it. */
@@ -161,12 +164,17 @@ export class Windows {
 
   /** The window a launch ended on: the one `FIRST_SCREEN` names, though a splash or a blank window was registered before it. */
   startOn(window: AppWindow): void {
-    this.firstWindow = window;
+    this.firstSerial = window.serial;
+  }
+
+  /** Whether `window` is the one `FIRST_SCREEN` names, open or closed. */
+  isFirst(window: AppWindow): boolean {
+    return this.firstSerial === window.serial;
   }
 
   /** The window `FIRST_SCREEN` names, while it is open. */
   first(): AppWindow | undefined {
-    return this.firstWindow !== undefined && this.includes(this.firstWindow) ? this.firstWindow : undefined;
+    return this.open().find((window) => window.serial === this.firstSerial);
   }
 
   /** Whether `window` is one of the open windows. */

@@ -229,7 +229,7 @@ const agent = {
 | 内置智能体没有模型 | `MODEL_UNAVAILABLE` | 设置 `agents.<name>.model`。 |
 | GitHub Copilot 未向你的账户提供该模型 | `MODEL_UNAVAILABLE` | 选择你的套餐提供的 ID。参阅[选择模型](/subscriptions#pick-a-model)。 |
 | 在加载配置时读取密钥的提供方没有找到密钥 | `CONFIG_LOAD_FAILED` | 设置密钥。 |
-| 未设置模型的密钥变量 | `MODEL_UNAVAILABLE` | 设置消息中指出的变量，例如 `AI_GATEWAY_API_KEY`。只有调用模型的步骤会失败。已录制的 `agent.act` 步骤以及不调用智能体的测试仍会运行。在 `e2e` 0.27.0 之前，该错误码为 `MODEL_PROVIDER_FAILED`。 |
+| 未设置模型的密钥变量 | `MODEL_UNAVAILABLE` | 设置消息中指出的变量，例如 `AI_GATEWAY_API_KEY`。只有调用模型的步骤会失败。已录制的 `agent.act` 步骤以及不调用智能体的测试仍会运行。 |
 | 第一次模型调用时身份验证失败 | `MODEL_PROVIDER_FAILED` | 检查提供方的 API 密钥，或运行 `npx e2e login` 使用订阅登录。对于 Vercel OIDC，消息只会提到 `AI_GATEWAY_API_KEY`。检查 `vercel login` 和 `.vercel/project.json`。 |
 | 缺少 `ai` 包 | `MODEL_UNAVAILABLE` | 安装 `ai`。参阅[选择网关或提供方](#pick-a-gateway-or-a-provider)。 |
 | 步骤的第二轮因 `Item with id 'rs_…' not found` 而失败 | `MODEL_PROVIDER_FAILED` | 保持 `providerOptions` 中的 `store` 关闭（默认值），或直接调用 OpenAI，不经过网关。 |

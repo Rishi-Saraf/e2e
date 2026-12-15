@@ -185,6 +185,24 @@ describe('Windows', () => {
     expect(windows.first()?.serial).toBe(next.serial);
   });
 
+  it('still names the first window first after the app quits, until a window of the next launch takes its place', () => {
+    const windows = new Windows();
+    const page = new FakePage();
+    const first = windows.add(page as unknown as PageTarget);
+    if (first === undefined) throw new Error('the page was not registered');
+
+    windows.clear();
+    page.close();
+
+    expect(windows.isFirst(first)).toBe(true);
+
+    const next = windows.add(new FakePage() as unknown as PageTarget);
+    if (next === undefined) throw new Error('the page was not registered');
+
+    expect(windows.isFirst(next)).toBe(true);
+    expect(windows.isFirst(first)).toBe(false);
+  });
+
   it('refuses a ref from a document the window has left, whose node numbers the next document reuses', () => {
     const windows = new Windows();
     const { page } = open(windows);

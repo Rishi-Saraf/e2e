@@ -453,7 +453,7 @@ type RunEventFact =
 - `run-started` 最先出现。`run-finished` 之后只可能出现两种事件：`output`，即报告器在处理它时打印的内容；以及 `run-interrupted`，即报告器收尾期间收到 Ctrl-C。
 - `run-started` 上的 `targets` 按配置顺序列出运行通过 `--target` 选择的测试目标；未指定该选项时列出全部配置的测试目标。`--target` 指定未知测试目标时也列出全部，并以 `UNKNOWN_TARGET` 导致运行失败。报告中的 `run.targets` 始终列出全部配置的测试目标。
 - `run-started` 上的 `judge` 是运行所用智能体的判定模型，仅在判定使用不同于 `model` 的模型时存在。运行为 `--step` 暂停每个步骤时，`stepping` 为 `true`。
-- `run-started` 上的 `runner`、`environment`（`os`、`arch`、`runtime`）、`git`、`ci` 和 `shard` 保存报告在 `run` 中以相同名称记录的内容，使报告器可以在第一个测试开始前描述本次运行。它们自 `e2e` 0.27.0 起可用：更早版本会在 `run-started` 上发送布尔值 `ci`，并将检出信息记录为 `run.vcs`。`runner.version` 是 e2e 版本，表明可以预期哪些事件。
+- `run-started` 上的 `runner`、`environment`（`os`、`arch`、`runtime`）、`git`、`ci` 和 `shard` 保存报告在 `run` 中以相同名称记录的内容，使报告器可以在第一个测试开始前描述本次运行。`runner.version` 是 e2e 版本，表明可以预期哪些事件。
 - `git` 包含检出目录的 `commit`，以及 git 提供的 `branch` 和 `dirty`。在 git 仓库之外不存在，但在 GitHub Actions 上除外，GitHub Actions 会自行提供提交和分支信息。
 - 当 [`CI`](/reference/environment#ci) 开启 CI 模式，或以下任一提供方能标识其运行时，`ci` 字段会存在。在这些提供方下，它包含 `provider`（`github-actions`、`gitlab`、`circleci` 或 `buildkite`）和运行的 `runId`，并在提供方设置时包含 `attempt`、`job`、`url`（运行页面地址）和 `pullRequest`。处于 CI 模式但没有来自这些提供方的运行 ID 时，它为 `{}`。`provider` 是普通字符串，后续版本可能会增加新名称，不要将其视为封闭列表。
 - 在 `git.branch`、`ci.job` 或 `ci.url` 中出现的提供方密钥或配置中固定值的机密值，会被替换为对应的脱敏标记。
@@ -501,7 +501,7 @@ interface CollectedTestInfo {
 
 - 绑定了多个智能体的测试会为每个智能体各开始和结束一次，因此应将测试 ID、测试目标和智能体组合起来作为运行状态的键。
 - 普通测试对该组合只发送一次 `test-started`。串行成员在每次实际执行的分组尝试中都会发送。
-- 自 `e2e` 0.27.0 起，普通测试或准备测试的每次尝试在下一次重试和 `test-finished` 之前，都会先发送 `attempt-started`，再发送带结果的 `attempt-finished`。`index` 从 0 开始计数。当工作进程崩溃、`beforeAll` 或 `beforeEach` 钩子失败，或重新导入时测试已不存在，该尝试不会发送 `attempt-finished`，原因记录在 `test-finished` 中。串行成员通过 `serial-group` 报告。
+- 普通测试或准备测试的每次尝试在下一次重试和 `test-finished` 之前，都会先发送 `attempt-started`，再发送带结果的 `attempt-finished`。`index` 从 0 开始计数。当工作进程崩溃、`beforeAll` 或 `beforeEach` 钩子失败，或重新导入时测试已不存在，该尝试不会发送 `attempt-finished`，原因记录在 `test-finished` 中。串行成员通过 `serial-group` 报告。
 - 使用步骤进度的[标识](#step-progress)区分重试。
 - 在任何步骤开始前就失败的尝试不会发送步骤进度，但会出现在最终结果中。
 

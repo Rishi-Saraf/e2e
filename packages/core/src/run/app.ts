@@ -158,7 +158,7 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
     return { capture: captureState, restore: restoreState };
   };
 
-  const { logs, errors } = steps.appLogs.streams(steps, environment.session);
+  const { logs, errors } = steps.appLogs.streams({ owner: 'app', steps, session: environment.session });
 
   return {
     async openInitial() {

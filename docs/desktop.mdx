@@ -183,9 +183,6 @@ every member with its parameters, defaults, and errors.
 
 ## Work with several windows
 
-Available from `e2e` 0.27.0 with `@e2e-dev/desktop` 0.2.0: earlier releases
-read the active window through `screen`.
-
 Each window is a screen of the test's [`context`](/reference/context).
 `screen` is the app's first window for the whole test, with its sheets and
 open menus. `context.waitForScreen()` runs the step that opens another
@@ -213,8 +210,6 @@ The agent acts on one active window: the one a test made active with
 [Windows and the active window](/reference/desktop#windows-and-the-active-window).
 
 ## Test a menu bar app
-
-Available from `@e2e-dev/desktop` 0.2.0.
 
 On macOS, `screen` reads the app's status items, the ones it puts at the
 right of the menu bar, along with the active window. Each one is a `menuitem` under a

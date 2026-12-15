@@ -8,11 +8,6 @@ web, um processo do app no Electron e no desktop, o app em um dispositivo.
 Ela guarda o `app`, a `screen` e o `agent` que um teste recebe e, em uma engine
 com abas ou janelas, todas as outras telas que o app abriu.
 
-Disponível a partir do `e2e` 0.27.0, com o `@e2e-dev/web` 0.18.0,
-o `@e2e-dev/electron` 0.2.0, o `@e2e-dev/desktop` 0.2.0 ou o `@e2e-dev/mobile`
-0.14.0. As releases anteriores não têm `context`, e `screen` segue a aba ou a
-janela ativa.
-
 ```ts title="tests/checkout.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
@@ -314,8 +309,8 @@ const theme = await popup.evaluate(() => localStorage.getItem('theme'));
   primeira tela enquanto outra está ativa. Partes de duas telas diferentes
   são `INVALID_LOCATOR`.
 
-Os handles de aba e de janela das fixtures das engines estão obsoletos a
-partir do `e2e` 0.27.0 e não serão removidos antes de 7 de junho de 2027:
+Os handles de aba e de janela das fixtures das engines estão obsoletos e não
+serão removidos antes de 7 de junho de 2027:
 
 | Obsoleto | Use |
 | --- | --- |

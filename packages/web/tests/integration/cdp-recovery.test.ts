@@ -264,7 +264,7 @@ describe('CDP session recovery', () => {
     }
   }, 60_000);
 
-  it('reports each console message and error once across a reconnect', async () => {
+  it('reports each console message and error once across a reconnect, from the same screen', async () => {
     const remote = await host();
     const { handle, events } = await start({ cdpEndpoint: () => remote.endpoint, reconnectEndpoint: () => remote.endpoint });
     // Chrome's own notices about `/login`'s form are `verbose` console messages, which the engine reports as `debug`.
@@ -288,6 +288,9 @@ describe('CDP session recovery', () => {
 
       // Chrome replays the document's earlier entries to the new CDP client, before the one logged after it.
       await expect.poll(texts).toEqual(['after', 'before', 'rejected', 'thrown']);
+      const [first] = reported();
+      expect(first?.screenId).toMatch(/^tab-\d+$/);
+      expect(reported().map((event) => [event.screenId, event.firstScreen])).toEqual(reported().map(() => [first?.screenId, true]));
     } finally {
       await handle.worker.dispose(cleanup());
       await closeRemoteChrome(remote);

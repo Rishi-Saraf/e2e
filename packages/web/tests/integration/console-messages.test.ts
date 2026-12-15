@@ -1,27 +1,33 @@
 /**
  * Tests the console messages and uncaught errors the web engine reports to
  * core as `console` and `pageError` events in a real browser, which
- * `app.logs` and `app.errors` read.
+ * `app.logs`, `app.errors`, and each screen's `logs` and `errors` read.
  *
  * Each event has its level, its text, where it was logged from (1-based),
- * and the parts of an error. On a persistent browser, nothing from before
- * the handle opened, and nothing from another tab it had open, is
- * reported. Firefox and WebKit run where Playwright's builds are installed.
+ * the parts of an error, and the tab it came from, frames and dedicated
+ * workers included. On a persistent browser's first tab, events from
+ * before the handle opened are not reported. Firefox and WebKit run where
+ * Playwright's builds are installed.
  */
 
 import { existsSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, firefox, webkit, type Page } from 'playwright-core';
-import type { EngineEvent } from '@e2e-dev/core/engine';
+import type { EngineCall, EngineEvent } from '@e2e-dev/core/engine';
 import { web, type Browser, type BrowserName, type WebOptions } from '../../src/index.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { appAt, browserOf, openHandle, startWorker } from '../helpers/harness.ts';
+import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
 
 type LogEvent = Extract<EngineEvent, { type: 'console' | 'pageError' }>;
 
 const TIMEOUTS = { action: 30_000, assertion: 5_000, test: 30_000 };
+
+/** A call on the tab shown. */
+function operation(): EngineCall {
+  return call({ timeoutMs: 30_000 });
+}
 
 const extraBrowsers: readonly { name: BrowserName; installed: boolean }[] = [
   { name: 'firefox', installed: existsSync(firefox.executablePath()) },
@@ -80,6 +86,11 @@ describe('console messages and uncaught errors', () => {
     return opened.handle;
   }
 
+  /** Opens `url` on the screen `id` names, as `screen.navigate()` there does. */
+  function navigateOn(opened: PlaywrightSurface, id: string, url: string): Promise<void> {
+    return opened.navigate({ url }, { ...operation(), screenId: id });
+  }
+
   /** Opens a handle on a remote Chrome whose own tab first ran `prepare`. */
   async function startPersistent(prepare: (tab: Page) => Promise<void>, options: WebOptions = {}): Promise<PlaywrightSurface> {
     const chrome = await launchRemoteChrome();
@@ -110,30 +121,32 @@ describe('console messages and uncaught errors', () => {
   });
 
   it('reports each console message with its level, its text, and where it was logged from', async () => {
-    await start();
+    const started = await start();
     await browser.goto('/console');
+    const [first] = await started.screens.list(operation());
     const at = (line: number) => ({ url: `${app.url}/console`, line, column: 9 });
 
     await expect.poll(() => consoleOf(entries())).toHaveLength(7);
     expect(consoleOf(entries())).toEqual([
-      { type: 'console', level: 'info', text: 'ready', location: at(5) },
-      { type: 'console', level: 'info', text: 'note', location: at(6) },
-      { type: 'console', level: 'warning', text: 'slow', location: at(7) },
-      { type: 'console', level: 'error', text: 'broken 42', location: at(8) },
-      { type: 'console', level: 'debug', text: 'details', location: at(9) },
-      { type: 'console', level: 'error', text: 'checked', location: at(10) },
-      { type: 'console', level: 'info', text: '[row]', location: at(11) },
+      { type: 'console', level: 'info', text: 'ready', screenId: first!.id, firstScreen: true, location: at(5) },
+      { type: 'console', level: 'info', text: 'note', screenId: first!.id, firstScreen: true, location: at(6) },
+      { type: 'console', level: 'warning', text: 'slow', screenId: first!.id, firstScreen: true, location: at(7) },
+      { type: 'console', level: 'error', text: 'broken 42', screenId: first!.id, firstScreen: true, location: at(8) },
+      { type: 'console', level: 'debug', text: 'details', screenId: first!.id, firstScreen: true, location: at(9) },
+      { type: 'console', level: 'error', text: 'checked', screenId: first!.id, firstScreen: true, location: at(10) },
+      { type: 'console', level: 'info', text: '[row]', screenId: first!.id, firstScreen: true, location: at(11) },
     ]);
   });
 
   it('reports thrown errors and unhandled rejections with their name, message, and stack', async () => {
-    await start();
+    const started = await start();
     await browser.goto('/page-errors');
+    const [first] = await started.screens.list(operation());
 
     await expect.poll(() => messages(entries())).toEqual(['rejected', 'thrown']);
     for (const entry of errorsOf(entries())) {
       const name = entry.error?.message === 'thrown' ? 'TypeError' : 'Error';
-      expect(entry).toEqual({ type: 'pageError', error: expect.anything() });
+      expect(entry).toEqual({ type: 'pageError', screenId: first!.id, firstScreen: true, error: expect.anything() });
       expect(entry.error).toEqual({ name, message: entry.error?.message, stack: expect.stringContaining(`${name}: ${entry.error?.message}`) });
     }
   });
@@ -206,6 +219,54 @@ describe('console messages and uncaught errors', () => {
     await expect.poll(() => errorsOf(entries())).toHaveLength(1);
     expect(errorsOf(entries())[0]).toMatchObject({ error: { name: '', message: '', stack: '' } });
     expect(texts(entries())).toEqual(['Failed to load resource: invoice']);
+  });
+
+  it('names the screen of the entries a page logs before it joins the tabs', async () => {
+    const started = await start({ initScripts: ['console.log(`init ${location.protocol}`)'] });
+    await browser.goto('/');
+    const [first] = await started.screens.list(operation());
+    await browser.evaluate(() => {
+      window.open('/console', '_blank');
+      return null;
+    });
+
+    await expect.poll(async () => (await started.screens.list(operation())).length).toBe(2);
+    const second = (await started.screens.list(operation()))[1]!;
+    const from = (id: string) => entries().filter((entry) => entry.screenId === id);
+    await expect.poll(() => texts(from(second.id))).toEqual(expect.arrayContaining(['[row]', 'broken 42', 'checked', 'details', 'note', 'ready', 'slow']));
+    expect(texts(from(first!.id))).toEqual(['init about:', 'init http:']);
+    expect(from(first!.id).every((entry) => entry.firstScreen === true)).toBe(true);
+    expect(entries().filter((entry) => entry.screenId === undefined)).toEqual([]);
+  });
+
+  it('reports the messages and errors of the tab\'s frames and dedicated workers as the tab\'s', async () => {
+    const started = await start();
+    await browser.goto('/nested-console');
+    const [first] = await started.screens.list(operation());
+
+    await expect.poll(() => texts(entries())).toEqual(['from frame', 'from worker']);
+    await expect.poll(() => messages(entries())).toEqual(['frame error', 'worker error']);
+    expect(entries().map((entry) => [entry.screenId, entry.firstScreen])).toEqual(entries().map(() => [first!.id, true]));
+  });
+
+  it('names a background tab as the screen of its entries, never as the first', async () => {
+    const started = await start();
+    await browser.goto('/');
+    const [first] = await started.screens.list(operation());
+    const second = await started.screens.open!(operation());
+
+    await navigateOn(started, second.id, '/console');
+    await navigateOn(started, second.id, '/page-errors');
+    await browser.goto('/nested-console');
+
+    await expect.poll(() => entries()).toHaveLength(13);
+    const from = (id: string) => entries().filter((entry) => entry.screenId === id);
+    expect(texts(from(second.id))).toEqual(['[row]', 'broken 42', 'checked', 'details', 'note', 'ready', 'slow']);
+    expect(messages(from(second.id))).toEqual(['rejected', 'thrown']);
+    expect(from(second.id).some((entry) => entry.firstScreen !== undefined)).toBe(false);
+    expect(texts(from(first!.id))).toEqual(['from frame', 'from worker']);
+    expect(from(first!.id).every((entry) => entry.firstScreen === true)).toBe(true);
+    expect((await started.screens.list(operation())).map((listed) => listed.focused)).toEqual([true, false]);
   });
 
   it('reports nothing from before the attempt on a persistent browser while reporting init script entries', async () => {
@@ -356,6 +417,20 @@ describe('console messages and uncaught errors', () => {
     await expect.poll(() => texts(entries())).toEqual(['after']);
     expect(messages(entries())).toEqual([]);
   });
+
+  it('names the tab\'s screen on every entry it logs while the engine reconnects', async () => {
+    await startPersistent(async () => undefined);
+    await browser.goto('/console-ticks');
+    const [first] = await handle!.screens.list(operation());
+    await expect.poll(() => entries().length).toBeGreaterThan(0);
+
+    await handle!.requireContext().browser()!.close();
+    const reconnected = entries().length;
+    await browser.evaluate(() => null);
+
+    await expect.poll(() => entries().length).toBeGreaterThan(reconnected + 10);
+    expect(entries().filter((entry) => entry.screenId !== first!.id || entry.firstScreen !== true)).toEqual([]);
+  });
 });
 
 describe.each(extraBrowsers)('console messages and uncaught errors in $name', ({ name, installed }) => {
@@ -384,6 +459,7 @@ describe.each(extraBrowsers)('console messages and uncaught errors in $name', ({
   it.skipIf(!installed)('reports each console message with its level and location, and each thrown error and rejection', async () => {
     await browser.goto('/console');
     await browser.goto('/page-errors');
+    const [first] = await handle.screens.list(operation());
     const entries = (): LogEvent[] => logsOf(events);
 
     await expect.poll(() => errorsOf(entries())).toHaveLength(2);
@@ -397,6 +473,7 @@ describe.each(extraBrowsers)('console messages and uncaught errors in $name', ({
     expect(errorsOf(entries()).map((entry) => [entry.error?.name, entry.error?.message]).toSorted()).toEqual(name === 'webkit'
       ? [['TypeError', 'thrown'], ['Unhandled Promise Rejection', 'Error: rejected']]
       : [['Error', 'rejected'], ['TypeError', 'thrown']]);
+    expect(entries().every((entry) => entry.screenId === first!.id && entry.firstScreen === true)).toBe(true);
   });
 
   it.skipIf(!installed)('reports a thrown string with a colon as its whole text', async () => {

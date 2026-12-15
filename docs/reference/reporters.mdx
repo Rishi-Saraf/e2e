@@ -639,8 +639,6 @@ type RunEventFact =
 - `runner`, `environment` (`os`, `arch`, `runtime`), `git`, `ci`, and
   `shard` on `run-started` hold what the report records under the same
   names in `run`, so a reporter can describe the run before its first test.
-  They're available from `e2e` 0.27.0: earlier releases send a `ci` boolean
-  on `run-started` and record the checkout as `run.vcs`.
   `runner.version` is the e2e version, which says which events to expect.
 - `git` is the checkout's `commit`, and its `branch` and `dirty` when git
   says. It's absent outside git, except on GitHub Actions, which names the
@@ -734,7 +732,7 @@ interface CollectedTestInfo {
   running state by test id, target, and agent together.
 - Ordinary tests emit `test-started` once for that combination. Serial
   members emit it on each group attempt they execute.
-- From `e2e` 0.27.0, each attempt of an ordinary or setup test emits
+- Each attempt of an ordinary or setup test emits
   `attempt-started`, then `attempt-finished` with its outcome, before the
   next retry and before `test-finished`. `index` counts from 0. An attempt has no
   `attempt-finished` when its worker died, a `beforeAll` or `beforeEach`
@@ -936,6 +934,9 @@ For console output, `web()` captures `log`, `info`, `warn`, `error`, and failed
 `assert` calls. It skips other methods such as `debug` and any console
 message that starts with `Failed to load resource:`.
 
+On `electron()`, a string over 100 characters inside a logged object or array
+is written as `…` instead of its first 50 and last 49 characters.
+
 A serial group's tests have no `attempts` of their own. Their results are in
 `run.serialGroups`, one member for each test in each attempt. A retry the run
 interrupted or that never reached its members has `cutRetry: true` and does
@@ -952,8 +953,6 @@ jq '.run.serialGroups[] | (.attempts | map(select(.cutRetry != true)) | last).me
   files `artifacts` names.
 
 ### System load
-
-Available from `e2e` 0.27.0.
 
 While tests run, e2e samples how loaded the machine is. `run.systemLoad`
 holds the result, absent when no sample was taken. When the load was high

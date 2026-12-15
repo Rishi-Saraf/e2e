@@ -116,7 +116,10 @@ function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, k
     const listed = await windows.list(readTitle ? { ...operation, screenId: id } : operation);
     return listed.find((each) => (id === FIRST_SCREEN ? each.first : each.id === id));
   };
+  const { logs, errors } = steps.appLogs.streams({ owner: 'screen', screen: id, steps, session: engine.session });
   return {
+    logs,
+    errors,
     async title(): Promise<string> {
       try {
         const found = await find(true);

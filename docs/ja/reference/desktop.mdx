@@ -121,8 +121,6 @@ desktop({ maxDepth: 40 }); // default: 24
 
 #### `attach`
 
-`@e2e-dev/desktop` 0.2.0 および `e2e` 0.27.0 から利用できます。
-
 ```ts
 readonly attach?: boolean | undefined;
 ```
@@ -276,7 +274,7 @@ expect(desktop.platform).toBe('macos'); // 'windows' on Windows
 windows(): Promise<readonly DesktopWindow[]>;
 ```
 
-`@e2e-dev/desktop` 0.2.0 で非推奨になりました。代わりに [`context.screens()`](/reference/context#screens) を使用してください。2027 年 6 月 7 日より前に削除されることはありません。
+非推奨です。代わりに [`context.screens()`](/reference/context#screens) を使用してください。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const windows = await desktop.windows();
@@ -293,7 +291,7 @@ const windows = await desktop.windows();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
 ```
 
-`@e2e-dev/desktop` 0.2.0 で非推奨になりました。代わりに [`context.waitForScreen()`](/reference/context#waitforscreen) を使用し、`desktop.keyboard` やエージェントにそのウィンドウを操作させる必要がある場合は返されたスクリーンで `activate()` を呼び出してください。2027 年 6 月 7 日より前に削除されることはありません。
+非推奨です。代わりに [`context.waitForScreen()`](/reference/context#waitforscreen) を使用し、`desktop.keyboard` やエージェントにそのウィンドウを操作させる必要がある場合は返されたスクリーンで `activate()` を呼び出してください。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const settings = await desktop.waitForWindow(() =>
@@ -316,7 +314,7 @@ const settings = await desktop.waitForWindow(() =>
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
 ```
 
-`@e2e-dev/desktop` 0.2.0 で非推奨になりました。代わりに [`context.waitForScreen({ title })`](/reference/context#waitforscreen) を使用してください。2027 年 6 月 7 日より前に削除されることはありません。
+非推奨です。代わりに [`context.waitForScreen({ title })`](/reference/context#waitforscreen) を使用してください。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const main = await desktop.window({ title: 'My App' });
@@ -354,7 +352,7 @@ await desktop.keyboard.type('hello');
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | `press`: キーが press 文法にない、この OS に該当キーがない（macOS での `Insert`、`+`、`!` や `é` などの文字）、Windows でアプリがバックグラウンドにある状態で実際のキーボードを必要とする、またはエンジンが拒否するショートカットである。 |
 | `APP_NOT_OPEN` | `press` または `type`: アプリが起動していない。`app.open()` で起動してください。 |
-| `ACTION_FAILED` | `press`: アプリは起動しているがウィンドウがない、または `physicalInput` 無効時にアクティブウィンドウがアプリのキーウィンドウではない、あるいは（macOS の `@e2e-dev/desktop` 0.2.0 以降）アプリがバックグラウンドにある間にそのショートカットのメニュー項目が無効化されている。何も送信されていません。 |
+| `ACTION_FAILED` | `press`: アプリは起動しているがウィンドウがない、または `physicalInput` 無効時にアクティブウィンドウがアプリのキーウィンドウではない、あるいは（macOS では）アプリがバックグラウンドにある間にそのショートカットのメニュー項目が無効化されている。何も送信されていません。 |
 | `INVALID_ARGUMENT` | `type`: `text` が文字列ではない。 |
 | `ACTION_FAILED` | `type`: キーボードフォーカスを持つフィールドがない、フォーカス中のコントロールがテキストを受け付けない、またはテキストに NUL 文字が含まれている。何も送信されていません。 |
 
@@ -373,8 +371,6 @@ await app.open(); // launches it again
 
 #### ウィンドウとアクティブウィンドウ
 
-`@e2e-dev/desktop` 0.2.0 および `e2e` 0.27.0 から利用できます。それ以前のリリースでは `screen` がアクティブウィンドウを読み取ります。
-
 `screen` はテスト全体を通じてアプリの最初のウィンドウ（起動時に表示されたウィンドウ）を読み取ります。他のウィンドウはすべてテストの [`context`](/reference/context) のスクリーンとなり、`context.screens()` は最初のウィンドウを先頭に一覧を返します。
 
 `desktop` フィクスチャとエージェントは以下の優先順で決まる 1 つのアクティブウィンドウを対象に動作します。
@@ -384,7 +380,7 @@ await app.open(); // launches it again
 3. それ以外の場合はアプリのメインウィンドウ。
 4. それ以外の場合は最初に表示されているウィンドウ。
 
-以下のウィンドウハンドル `DesktopWindow` は `@e2e-dev/desktop` 0.2.0 で非推奨になりました。ウィンドウの [スクリーン](/reference/context#which-screen-a-call-goes-to) が同じメソッドをすべて備えています。2027 年 6 月 7 日より前に削除されることはありません。
+以下のウィンドウハンドル `DesktopWindow` は非推奨です。ウィンドウの [スクリーン](/reference/context#which-screen-a-call-goes-to) が同じメソッドをすべて備えています。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const main = await desktop.window({ title: 'My App' });
@@ -445,7 +441,7 @@ expect(await main.isActive()).toBe(true);
   | Windows | `Meta`（Windows キー）を含むすべてのショートカット、`Alt+F4`, `Alt+Tab`, `Alt+Escape`, `Control+Alt+Delete`, `Control+Shift+Escape` |
 - 大文字を単独で指定すると `Shift+a` と同様に大文字が入力されます。`ControlOrMeta`、`Meta`、`Control`、`Alt` の下では Web と同様に大文字・小文字は区別されず、`ControlOrMeta+A` は `ControlOrMeta+a` と同じです。Shift が必要なショートカットでは明示的に `Shift` を付けてください。
 - macOS では、ショートカットの英字は Mac のキーボード配列に従うため、AZERTY でも `ControlOrMeta+a` は「すべて選択」になります。数字や記号を含むショートカットでは Shift なしで入力できる配列が必要です。AZERTY では `ControlOrMeta+2` は未対応として失敗します。
-- macOS で `physicalInput` が無効な場合、`ControlOrMeta` ショートカットはアプリのメニューバーにのみ届きます。メニュー項目のショートカットはその項目が有効な間だけ動作します。バックグラウンドにあるアプリは Bold、Close、Save などウィンドウ内容に作用するメニュー項目を無効化するため、`press` は項目名を挙げて `ACTION_FAILED` で失敗し、何も送信しません。先に最大 1 秒間メニューバーを読み取り、その時間内に全体を読み取れない場合やチェック対象より多くのメニュー・項目がある場合はキーを送信します。この挙動は `@e2e-dev/desktop` 0.2.0 から利用できます（それ以前のリリースではキーを送信し、効果がないまま `press` が成功します）。ポインターを自由に保ったままアプリを前面に出す `--headed` で実行するか、`physicalInput: true` を使用してください。フォーカス中のコントロールやキーウィンドウが処理するショートカット（コピー、ペースト、すべて選択、SwiftUI ボタンの `.keyboardShortcut` など）は何も起きず、`press` は成功を返します。これらには `physicalInput: true` を使用してください。
+- macOS で `physicalInput` が無効な場合、`ControlOrMeta` ショートカットはアプリのメニューバーにのみ届きます。メニュー項目のショートカットはその項目が有効な間だけ動作します。バックグラウンドにあるアプリは Bold、Close、Save などウィンドウ内容に作用するメニュー項目を無効化するため、`press` は項目名を挙げて `ACTION_FAILED` で失敗し、何も送信しません。先に最大 1 秒間メニューバーを読み取り、その時間内に全体を読み取れない場合やチェック対象より多くのメニュー・項目がある場合はキーを送信します。ポインターを自由に保ったままアプリを前面に出す `--headed` で実行するか、`physicalInput: true` を使用してください。フォーカス中のコントロールやキーウィンドウが処理するショートカット（コピー、ペースト、すべて選択、SwiftUI ボタンの `.keyboardShortcut` など）は何も起きず、`press` は成功を返します。これらには `physicalInput: true` を使用してください。
 - Windows で `physicalInput` が無効な場合、キーと文字入力はフォーカス中コントロールのメッセージキューに送られるため、アプリはバックグラウンドのままになります。修飾キー付きショートカットには実際のキーボードが必要なため、アプリが前面にあっても何も送信せず `UNSUPPORTED_CAPABILITY` で失敗します。唯一の例外は `Shift` と英字の組み合わせで、大文字として送信されます。`physicalInput: true` を指定するとアプリが前面に出て、ショートカット送信直前にウィンドウが確認されるため、その瞬間に前面へ出たウィンドウでもショートカット全体を受け取れます。
 
 ### 選択

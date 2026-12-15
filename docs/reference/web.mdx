@@ -265,8 +265,10 @@ What survives:
   before acting.
 - Code that uses [`surfaceOf(engine)`](#surfaceof) must read its accessors
   again after recovery.
-- [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors)
-  keep entries collected before the reconnect without duplicating messages.
+- [`app.logs`](/reference/app#logs), [`app.errors`](/reference/app#errors),
+  and each screen's `logs` and `errors` keep entries recorded before the
+  reconnect without duplicating them. New entries from a tab continue to
+  appear on that same screen.
 
 A `browser` provider with `scope: 'attempt'` rides the same persistent
 context, with the same limits. The lease's `cdpEndpoint` provisions the
@@ -315,9 +317,6 @@ web({ headers: { 'x-preview-token': process.env.PREVIEW_TOKEN ?? '' } });
 </Note>
 
 #### `basicAuth`
-
-Available from `@e2e-dev/web` 0.18.0 on the target's `app`. Earlier releases
-take `web({ basicAuth })`, which is now `INVALID_CONFIG`.
 
 HTTP basic authentication, declared as the target's
 [`app.basicAuth`](/reference/config#basicauth). The browser answers a `401`
@@ -495,8 +494,6 @@ await screen.navigate('/orders'); // the same screen, open again
 
 #### `baseUrl`
 
-Available from `@e2e-dev/web` 0.18.0.
-
 `app.baseUrl` returns the target's required `app.url` with the run's port
 and no trailing slash. To access it on `WebApp`, import `test` from
 `@e2e-dev/web` or use `createTest(config)`.
@@ -506,9 +503,6 @@ const response = await request.get(`${app.baseUrl}/api/users`);
 ```
 
 ### Screen members
-
-Available from `@e2e-dev/web` 0.18.0. Earlier releases have `locator` and
-`frameLocator` on the `browser` fixture, acting on the active tab.
 
 A web target adds these to `screen` and to every tab's screen. `locator`
 and `frameLocator` build a locator on that screen without touching the page:
@@ -551,7 +545,7 @@ const conditions = screen.locator(
   See [Shadow DOM](#shadow-dom).
 
 Pass `within` to run the selector inside another locator, as Playwright's
-`within.locator(selector)` does. It's available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0:
+`within.locator(selector)` does:
 
 ```ts
 const row = screen.getByRole('row', { name: /Ada Lovelace/ });
@@ -634,7 +628,6 @@ The errors are the same at the page and inside a frame:
 this tab. Both `screen.navigate()` and the first navigation in `app.open()`
 wait for `DOMContentLoaded` (`'domcontentloaded'`). Images can still be
 loading. Use a locator or assertion to wait for the content you need.
-Available from `@e2e-dev/web` 0.18.0.
 
 ```ts
 await screen.navigate('/dashboard', { timeout: 10_000 });
@@ -721,9 +714,6 @@ const title = await screen.evaluate<string>('document.title');
 
 #### `reload`, `forward`
 
-Available from `@e2e-dev/web` 0.18.0: earlier releases have them on
-the `browser` fixture, on the active tab.
-
 `reload` reloads the tab's document, and `forward` navigates its history
 forward once. Both wait for the document load, as
 [`screen.back()`](/reference/screen) does. A back/forward-cache restore can
@@ -736,8 +726,7 @@ await screen.forward({ timeout: 10_000 }); // default: the config's timeout
 ```
 
 When the tab has no page in that direction, `screen.back()`, `forward`, and
-the agent's `back` fail and stay on the current URL. Available from
-`@e2e-dev/web` 0.18.0. Earlier releases resolve without moving.
+the agent's `back` fail and stay on the current URL.
 
 In Chromium and WebKit, a new tab keeps `about:blank` in its history, so
 `back` from the first loaded page goes there instead of failing. Firefox
@@ -749,9 +738,6 @@ doesn't, and neither does a tab opened to a URL with `target="_blank"` or
 | `ACTION_FAILED` | The navigation failed, or `forward` has no page to go to. |
 
 #### `keyboard`
-
-Available from `@e2e-dev/web` 0.18.0: earlier releases have it on
-the `browser` fixture, on the active tab.
 
 Keys sent to the tab, for whatever has focus there, by Playwright's key
 names: `Enter`, `Digit5`, `NumpadEnter`, `Shift+Numpad1`, `ControlOrMeta+KeyA`.
@@ -765,11 +751,11 @@ await screen.keyboard.insertText('héllo');
 ```
 
 - `press` and `type` replace the [core keyboard's](/reference/screen#keyboard)
-  with Playwright's, from `e2e` 0.27.0. `type` takes a `delay` between keys.
+  with Playwright's. `type` takes a `delay` between keys.
 - `down(key)` holds a key until `up(key)` releases it, and a repeated `down`
   sends a repeat event.
 - `insertText(text)` inserts text as an input method would: an `input`
-  event and no key events. Available from `e2e` 0.27.0.
+  event and no key events.
 - Prefer `locator.press` and `locator.fill` when a target exists.
 
 | Throws | When |
@@ -778,9 +764,6 @@ await screen.keyboard.insertText('héllo');
 | `INVALID_ARGUMENT` | A key Playwright has no name for, a key or text that is not a string, a `delay` that is not a number of milliseconds, or an option other than `timeout` (and `delay` on `type`). |
 
 #### `mouse`
-
-Available from `@e2e-dev/web` 0.18.0: earlier releases have it on
-the `browser` fixture, on the active tab.
 
 Pointer input on the tab from test code, independent of agent observations.
 
@@ -799,9 +782,8 @@ and `up` press and release the primary button.
 A web target's `context` is the whole browser, showing one active tab. Its
 members hold the browser-only work: routes, dialogs, downloads, cookies,
 and init scripts. For navigation, the page's URL and code, keys, the mouse,
-and checks, use [`screen`](#screen-members) and `expect(screen)`. Available from `@e2e-dev/web`
-0.18.0: earlier releases have these members on the `browser` fixture, which
-still works, deprecated, with the same members and `name` and `version`.
+and checks, use [`screen`](#screen-members) and `expect(screen)`. The
+deprecated `browser` fixture keeps the same members plus `name` and `version`.
 
 - The deprecated `expect(browser)` matchers act on the active tab. Use
   `expect(screen)`.
@@ -1315,9 +1297,6 @@ export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | P
 
 #### Tabs
 
-Available from `@e2e-dev/web` 0.18.0 with `e2e` 0.27.0: in earlier releases
-`screen` follows the active tab.
-
 Each tab is a screen of the test's [`context`](/reference/context). `screen`
 is the first tab for the whole test, and
 [`context.waitForScreen()`](/reference/context#waitforscreen) returns a tab
@@ -1335,7 +1314,10 @@ await screen.getByRole('textbox', 'Verification code').fill(code ?? '');
 
 A screen has the whole [`screen` API](/reference/screen), the
 [screen members](#screen-members), and `title()`, `url()`, `evaluate()`,
-`isClosed()`, `activate()`, and `close()`. Every call but `activate()` runs in the background and leaves
+`isClosed()`, `activate()`, `close()`,
+[`logs`](/reference/context#screen-logs-and-screen-errors), and
+[`errors`](/reference/context#screen-logs-and-screen-errors).
+Every call except `activate()` runs in the background and leaves
 the active tab as it is, unless it closes that tab.
 [`context.screens()`](/reference/context#screens) lists the open tabs, and
 [`context.newScreen(url?)`](/reference/context#newscreen) opens one, blank
@@ -1348,7 +1330,7 @@ opened it is active again, or the open tab that was active most recently
 when the opener is gone too.
 
 `tabs()`, `waitForPopup()`, `newTab()`, and `BrowserTab` are on the
-deprecated `browser` fixture only, not on `context`, and deprecated from `@e2e-dev/web` 0.18.0:
+deprecated `browser` fixture only, not on `context`:
 use [`context.screens()`](/reference/context#screens),
 [`context.waitForScreen()`](/reference/context#waitforscreen), and
 [`context.newScreen()`](/reference/context#newscreen), and `activate()` on a
@@ -1805,8 +1787,7 @@ until the service ends them.
 - All worker slots lease their browsers in parallel at startup; if any slot
   fails, the run aborts before tests begin and releases the rest. That
   release gets 30 seconds, and the error names each lease it could not
-  release. (Available from `@e2e-dev/web` 0.18.0; earlier releases left
-  release failures out of the error.)
+  release.
 - Leases are released after the last worker exits (within `cleanupTimeout`),
   even on failures or Ctrl-C.
 - If a worker's browser drops mid-run, the worker leases a replacement on
@@ -1875,8 +1856,7 @@ export type ProviderRecordingResult =
   | { readonly url: string; readonly mediaType: string };
 ```
 
-Import these types from `@e2e-dev/web`. Available from `@e2e-dev/web` 0.18.0;
-earlier releases exported them from `e2e/engine`.
+Import these types from `@e2e-dev/web`.
 
 <Accordion title="Example record method">
 
@@ -1916,12 +1896,13 @@ the screencast. [Kernel](/integrations/kernel#recordings) records this way.
 
 ## Console logs and errors
 
-Available from `@e2e-dev/web` 0.18.0.
-
 `@e2e-dev/web` collects console messages and uncaught errors from every tab,
 frame, and worker in the context, and exposes them through
-[`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors).
-A service worker's uncaught errors aren't collected.
+[`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors),
+as well as that tab's
+[`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors).
+A service worker runs outside any single tab, so its console messages appear
+only in `app.logs`. Its uncaught errors aren't collected.
 
 - Console methods map to log levels: `console.error()` and
   `console.assert()` produce `error`, `console.warn()` produces `warning`,

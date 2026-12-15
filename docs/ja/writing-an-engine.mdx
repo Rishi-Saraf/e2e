@@ -203,8 +203,6 @@ export const test = base.extend<{ device: Device }>();
 
 ## タブ、ウィンドウ、2 人目のユーザー
 
-`e2e` 0.27.0 から利用できます。
-
 タブやウィンドウを持つエンジンは、`list`、`activate`、`close`、および任意の `open` を備えた `screens` を宣言します。これにより、テストは [`context.screens()`](/reference/context) を通じて各画面へアクセスでき、`screen` は最初の画面のままになります。各呼び出しは `OperationContext.screen` に、`list` が返した ID または `FIRST_SCREEN` を指定します。画面に `FIRST_SCREEN` の値である `first` という ID を付けてはいけません。その画面をアクティブにせずに読み取りや操作を行ってください。`screen` が指定されていない場合、エージェントの呼び出しと同様にアクティブな画面へ送られます。
 
 さらに 2 つの任意メンバーがこれを拡張します。

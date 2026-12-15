@@ -193,10 +193,6 @@ actionTimeout: 10_000, // default: 30000
 
 #### `expect`
 
-Available from `e2e` 0.27.0. Earlier releases take
-[`assertionTimeout`](#assertiontimeout) and [`toPass`](#topass) at the top
-level.
-
 The defaults of the matchers.
 
 ```ts
@@ -217,8 +213,6 @@ Invalid values or unknown keys are reported as `INVALID_CONFIG` at config load.
 
 #### `expect.timeout`
 
-Available from `e2e` 0.27.0, as `assertionTimeout` before.
-
 The default `expect` deadline, in milliseconds.
 
 - A matcher's own `timeout` option wins over it. `timeout: 0` sets no deadline
@@ -227,8 +221,6 @@ The default `expect` deadline, in milliseconds.
 - `--assertion-timeout <ms>` overrides it for one run.
 
 #### `expect.toPass`
-
-Available from `e2e` 0.27.0, as a top-level `toPass` before.
 
 The default timeout and pauses for [retrying a block](/reference/expect#retrying-a-block).
 Each call option takes precedence over the corresponding config field.
@@ -248,8 +240,6 @@ defaults apply to `expect.poll` and `toPass`. Retries are capped by the
 hook deadline.
 
 #### `expect.toHaveScreenshot`
-
-Available from `e2e` 0.27.0.
 
 The default tolerance of every [`toHaveScreenshot`](/reference/expect#screenshot-matchers)
 call.
@@ -297,9 +287,7 @@ retries: 2, // default: 1 in CI, else 0
 - 0 through 10.
 - A failed or timed-out attempt is retried whether the test, the engine, the
   device, the app, or the model provider failed. A test that then passes is
-  `flaky`. Retrying engine, device, app, and model provider failures is
-  available from `e2e` 0.27.0: earlier releases retry only test failures and
-  timeouts.
+  `flaky`.
 - Not retried: a configuration failure (exit code 2), which fails the same
   way again; an engine that could not start on its worker; a
   [`HOOK_FAILED`](/reference/test#hooks) suite hook failure; an
@@ -357,11 +345,10 @@ workers: 4, // default: 1 in CI, else half the cores
 - With more than one worker, each target's files start longest first by the
   [timings history](/ci#cache-the-timings-history). With `--changed-since`,
   the [likeliest files start first](/filters#start-the-likeliest-first).
-- From `e2e` 0.27.0, e2e warns when the machine is too loaded for the
+- e2e warns when the machine is too loaded for the
   workers it runs. See [System load](/reference/reporters#system-load).
-- From `e2e` 0.27.0, Node.js worker processes use `--max-semi-space-size=8`
-  when both host memory and any container limit exceed 1 GiB. Earlier
-  versions used Node's default. To override the limit, set
+- Node.js worker processes use `--max-semi-space-size=8`
+  when both host memory and any container limit exceed 1 GiB. To override the limit, set
   `--max-semi-space-size` in `NODE_OPTIONS` before starting e2e.
   For example, `NODE_OPTIONS=--max-semi-space-size=16` sets the limit to
   16 MiB per semi-space. On Node.js versions that accept
@@ -411,8 +398,6 @@ An id is its factory called with no options. An unknown id is
 
 #### `snapshotPathTemplate`
 
-Available from `e2e` 0.27.0.
-
 Where [`toHaveScreenshot`](/reference/expect#screenshot-matchers) keeps each
 stored screenshot, as a path from the project root.
 
@@ -445,8 +430,6 @@ snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
 
 #### `telemetry`
 
-Available from `e2e` 0.27.0.
-
 Turns anonymous usage [telemetry](/telemetry) off for the project, on every
 machine and in CI.
 
@@ -466,8 +449,6 @@ telemetry: false, // default: true
 - It doesn't change the replay cache.
 
 #### `ignoreSnapshots`
-
-Available from `e2e` 0.27.0.
 
 Passes every [`toHaveScreenshot`](/reference/expect#screenshot-matchers)
 without comparing, for a machine with no stored screenshots of its own.
@@ -515,8 +496,6 @@ targets: [
   [`targets`](/reference/test#targets) leaves out its name, is skipped for
   it. A `test.setup` that a selected test depends on must be runnable there,
   or selection fails with `COLLECTION_ERROR`.
-- A target's `tests`, `grep`, and `grepInvert` are available from `e2e`
-  0.27.0.
 - A target's `tests` takes the same globs as the top-level
   [`tests`](#tests) and replaces them for that target, like a Playwright
   project's `testMatch` and `testIgnore`. A test in a file they don't match
@@ -668,9 +647,6 @@ url: 'http://localhost:3000',
 | `INVALID_CONFIG` | A `file:` URL on a `web()` target with a browser provider, `connect`, `headers`, or `basicAuth`, or on an engine that [refuses a file](/reference/engine#validate). |
 
 #### `basicAuth`
-
-Available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0. Earlier releases set
-it on the engine: `web({ basicAuth })`, which is now `INVALID_CONFIG`.
 
 HTTP Basic credentials for the origin of `url`. The browser answers a `401`
 challenge from that origin with them.
@@ -983,10 +959,9 @@ app: { url: pathToFileURL('dist/index.html').href },
   and neither `agent.assert` nor a failure keeps a screenshot.
 - A `command` beside it needs a `readyUrl`, since a file answers no poll.
 - A `web()` target with a browser provider or `connect` refuses it, and so
-  does every other built-in engine. From `e2e` 0.27.0 core accepts a file
+  does every other built-in engine. Core accepts a file
   for any engine and the engine [refuses one](/reference/engine#validate) it
-  can't open: earlier releases refused it unless the engine declared
-  `fileApps`.
+  can't open.
 - An `agent.act` recording is keyed by the file's absolute path, so it
   replays only where the file sits at that path.
 
@@ -1094,8 +1069,7 @@ artifacts: {
 - A failed `put` or `putLink` never fails the run.
 - The attempt waits for each call at most 5 minutes. Then it aborts the
   call's `signal`, records no `ref`, and moves on, so a store that hangs
-  delays its test by 5 minutes at most. Retry inside that time. The limit
-  and `signal` are available from `e2e` 0.27.0.
+  delays its test by 5 minutes at most. Retry inside that time.
 
 The removed forms (a kinds list, `artifacts.kinds`, `artifacts.trace`, and
 `artifacts.video`) fail with `INVALID_CONFIG` naming the `trace` mode or
@@ -1116,8 +1090,7 @@ async put(artifact, { signal }) {
 
 - Required on every store.
 - `artifact.file` is the file's absolute path. Stream it from there, so a
-  long video never sits in memory. It's available from `e2e` 0.27.0: earlier
-  releases pass the contents as `artifact.bytes`.
+  long video never sits in memory.
 - `artifact.bytes` is deprecated: it reads the whole file synchronously the
   first time you access it. It's removed no earlier than April 1, 2027.
 - `artifact.redaction` is the report's label. A store that exports only what
@@ -1436,7 +1409,6 @@ With `executor` it is `INVALID_CONFIG`: the executor brings its own prompt.
 Custom tools the agent can call alongside the built-in actions. Each entry is
 a `defineTool` value (`e2e/agent`), or a synchronous function
 `({ services }) => defineTool(...)` to read configured [services](#services).
-Function entries are available from `e2e` 0.27.0.
 
 ```ts
 tools: {
@@ -1533,8 +1505,7 @@ maxInputTokens: 128_000, // default: 64000
 - A dense screen is cut to fit under it.
 - The step's instruction and `params` count against it and leave the screen
   less room. An `agent.act` step, and an `agent.assert` that explores or runs
-  on a custom executor, count their `params` from `e2e` 0.27.0: earlier
-  releases count only their instruction.
+  on a custom executor, count both their instruction and their `params`.
 
 #### `maxContextBytes`
 
@@ -1883,8 +1854,6 @@ cache: { strict: true }, // default: false
 
 - `--strict-cache` turns it on for one run.
 - The run then never writes the cache.
-- `REPLAY_MISSING` is available from `e2e` 0.27.0: earlier releases run a
-  step with no replayable recording live.
 - With `mode: 'off'` it is `INVALID_CONFIG`. `--no-cache` still overrides a
   config that sets it.
 - `agent.assert`, `agent.waitFor`, and `agent.extract` still call their model.
@@ -2246,8 +2215,6 @@ export interface StoredArtifactLink {
 
 ### `AgentConfig`
 
-`AgentToolFactory` and `AgentToolEntry` are available from `e2e` 0.27.0.
-
 ```ts
 export interface AgentTool {
   readonly tool: object;
@@ -2348,7 +2315,7 @@ interface TestFilterResult {
 | `TestFilterCandidate.titlePath` | The describe titles, then the test title. |
 | `TestFilterCandidate.tags` | The describe chain's tags, then the test's own. |
 | `TestFilterCandidate.setupFile` | Project-relative path of the setup test file that saves the test's session. Absent without one. |
-| `TestFilterCandidate.setupFiles` | Project-relative paths of the setup test files that save the test's `session` and each of its [`sessions`](/reference/test#sessions). Absent without any. Available from `e2e` 0.27.0. |
+| `TestFilterCandidate.setupFiles` | Project-relative paths of the setup test files that save the test's `session` and each of its [`sessions`](/reference/test#sessions). Absent without any. |
 | `TestFilterContext.projectRoot` | Absolute project root, spelled as on disk like `changes.root`. |
 | `TestFilterContext.configFile` | The config file the run loaded, relative to `changes.root` like `changes.files`. `undefined` for a config object or a file outside the repository. |
 | `TestFilterContext.signal` | Aborts when the run is interrupted, or with a `TimeoutError` after 5 minutes. |

@@ -49,14 +49,14 @@ A Playwright key such as `testDir`, `baseURL`, `use`, `webServer`, or
 | `globalSetup`, `globalTeardown`, a `webServer` array | [Services](/services) for the dependencies, or a script around the run |
 | `projects` | `targets`, one engine instance each |
 | `testDir`, `testMatch`, `testIgnore` | `tests`, globs from the project root; each `testIgnore` entry becomes an entry with a leading `!`. `tests` takes glob strings only, so rewrite a RegExp `testMatch` or `testIgnore` as globs |
-| `projects[].testMatch`, `testDir`, `testIgnore` | [`tests`](/reference/config#targets) on the target, written the same way. Available from `e2e` 0.27.0 |
-| `projects[].grep`, `grepInvert` | [`grep`](/reference/config#targets) and `grepInvert` on the target, matched against the test's title path; a `grep: /@smoke/` that picked tags becomes `--target <name> --tag smoke`. Available from `e2e` 0.27.0 |
+| `projects[].testMatch`, `testDir`, `testIgnore` | [`tests`](/reference/config#targets) on the target, written the same way |
+| `projects[].grep`, `grepInvert` | [`grep`](/reference/config#targets) and `grepInvert` on the target, matched against the test's title path; a `grep: /@smoke/` that picked tags becomes `--target <name> --tag smoke` |
 | `retries`, `workers`, `timeout` | the same names, with [other defaults](#defaults-that-differ); `workers` is an integer |
-| `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `expect.timeout`, `actionTimeout`, `maxDuration`; the `maxDuration` clock starts with the tests, not app startup. `expect` is available from `e2e` 0.27.0; earlier releases take `assertionTimeout` |
-| `expect.toPass` | [`expect.toPass`](/reference/config#expect-topass), available from `e2e` 0.27.0; earlier releases take a top-level `toPass` |
-| `snapshotPathTemplate`, `snapshotDir` | [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate), from the project root; `{target}` for `{projectName}`, and no `{testDir}`, `{snapshotDir}`, or `{testName}`. Available from `e2e` 0.27.0 |
+| `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `expect.timeout`, `actionTimeout`, `maxDuration`; the `maxDuration` clock starts with the tests, not app startup |
+| `expect.toPass` | [`expect.toPass`](/reference/config#expect-topass) |
+| `snapshotPathTemplate`, `snapshotDir` | [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate), from the project root; `{target}` for `{projectName}`, and no `{testDir}`, `{snapshotDir}`, or `{testName}` |
 | `maxFailures`, `use.headless: false` | `--max-failures <n>` and `--headed` on the CLI |
-| `ignoreSnapshots` | the same, see [`ignoreSnapshots`](/reference/config#ignoresnapshots), available from `e2e` 0.27.0; earlier releases skip visual tests with a tag and `--exclude-tag` |
+| `ignoreSnapshots` | the same, see [`ignoreSnapshots`](/reference/config#ignoresnapshots) |
 | `reporter`, `outputDir` | `reporters: ['list', 'junit', htmlReporter()]`, with `htmlReporter` from `@e2e-dev/html-reporter`; also `dot`, `line`, `json`, `markdown`, and `ctrf`; `output`, default `.e2e` |
 | `use.viewport`, `deviceScaleFactor`, `locale`, `timezoneId`, `colorScheme`, `reducedMotion`, `userAgent`, `testIdAttribute` | the same keys in `web({ ... })` |
 | `use.browserName`, `httpCredentials`, `extraHTTPHeaders` | `web({ browser, headers })` and `app: { url, basicAuth }`; `basicAuth` and `headers` apply to the app's origin only, [`credentialOrigins`](/reference/web#credentialorigins) adds more |
@@ -138,7 +138,7 @@ calls on `context` run only in a browser, so a test that uses them declares
 | `getByAltText(alt)` | `getByRole('image', alt)` |
 | `filter({ hasText, hasNotText, has, hasNot })`, `first()`, `last()`, `nth(i)`, `count()`, `or()`, `all()` | the same |
 | `page.locator(selector)`, `page.frameLocator(selector)` | the same on `screen`; CSS, `xpath=`, and `>>` chains work |
-| `locator.locator(selector)` | `screen.locator(selector, { within: locator })`, available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0; a `getBy*` query chains on the locator itself, and earlier releases take one selector on the `browser` fixture, such as `browser.locator('.card >> .close')` |
+| `locator.locator(selector)` | `screen.locator(selector, { within: locator })`; a `getBy*` query chains on the locator itself |
 | `page.click(selector)`, `page.fill(selector, value)`, `page.waitForSelector(selector)` | `screen.locator(selector).tap()`, `.fill(value)`, `.waitFor()` |
 
 </Accordion>
@@ -167,8 +167,8 @@ calls on `context` run only in a browser, so a test that uses them declares
 | `.not` on a locator or `expect(page)` matcher | the same on a locator or `expect(screen)` matcher: it passes on the first read that satisfies the negation |
 | `toHaveId(id)`, `toContainClass(name)` | `toHaveAttribute('id', id)`, `toHaveAttribute('class', RegExp)` |
 | `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(screen).toHaveURL()`, `toHaveTitle()` |
-| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`, which takes `{ fullPage, clip }`, and the locator form, see [Visual comparison](/visual-testing). The options are available from `e2e` 0.27.0, and `fullPage` also needs `@e2e-dev/web` 0.18.0 or `@e2e-dev/electron` 0.2.0 |
-| `expect(value)` with `toBe()`, `toEqual()`, `toStrictEqual()`, `toMatchObject()`, `toContain()`, `toContainEqual()`, `toHaveLength()`, `toHaveProperty()`, `toMatch()`, `toBeInstanceOf()`, `toThrow()`, `.resolves`, `.rejects`, `expect.closeTo()`, and the truthiness and number matchers | the same, see [value matchers](/reference/expect#value-matchers). `toContain()` on a collection compares items by deep equality, as `toContainEqual()` does. `toBeNaN()` is `toBe(NaN)`. `toStrictEqual()`, `toContainEqual()`, `toBeInstanceOf()`, `toThrow()`, `.resolves`, `.rejects`, and `expect.closeTo()` are available from `e2e` 0.27.0 |
+| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`, which takes `{ fullPage, clip }`, and the locator form, see [Visual comparison](/visual-testing) |
+| `expect(value)` with `toBe()`, `toEqual()`, `toStrictEqual()`, `toMatchObject()`, `toContain()`, `toContainEqual()`, `toHaveLength()`, `toHaveProperty()`, `toMatch()`, `toBeInstanceOf()`, `toThrow()`, `.resolves`, `.rejects`, `expect.closeTo()`, and the truthiness and number matchers | the same, see [value matchers](/reference/expect#value-matchers). `toContain()` on a collection compares items by deep equality, as `toContainEqual()` does. `toBeNaN()` is `toBe(NaN)` |
 | `expect(locator, 'message')`, `expect(page, 'message').toHaveScreenshot()`, `expect(value, 'message')` | the same, `expect(screen, 'message')` for the page; the message opens the failure, see [locator matchers](/reference/expect#locator-matchers) |
 | `expect.any()`, `anything()`, `objectContaining()`, `arrayContaining()`, `stringMatching()`, `stringContaining()`, `expect.poll()`, `expect.soft()` | the same |
 | `expect.poll(read, { intervals })` | the same. See [Polling a value](/reference/expect#polling-a-value) |
@@ -183,7 +183,7 @@ calls on `context` run only in a browser, so a test that uses them declares
 | `page.goto(path)` | `screen.navigate(path)`, or `screen.navigate(url, { timeout })` |
 | `page.goBack()`, `goForward()`, `reload()`, `url()`, `title()`, `setViewportSize()` | `screen.back()`, `forward()`, `reload()`, `url()`, `title()`; `context.setViewport()` |
 | `page.waitForURL(url)` | `screen.waitForURL(url)` with a glob, a `RegExp`, or an exact URL |
-| `page.screenshot({ fullPage, clip })` | `screen.screenshot(label, { fullPage, clip })`, attached to the report; `fullPage` on web and Electron only. The options are available from `e2e` 0.27.0, and `fullPage` also needs `@e2e-dev/web` 0.18.0 or `@e2e-dev/electron` 0.2.0 |
+| `page.screenshot({ fullPage, clip })` | `screen.screenshot(label, { fullPage, clip })`, attached to the report; `fullPage` on web and Electron only |
 | `locator.screenshot()` | `locator.screenshot(label)`, the part of the match inside the viewport, attached to the report |
 | A fresh `context` for each test | the same for each attempt; `app.open({ restart: true })` recreates it with its storage, `context.storage.clear()` then `app.open()` without |
 
@@ -201,7 +201,7 @@ calls on `context` run only in a browser, so a test that uses them declares
 | `browser.newContext()` for a second user | `await context.create({ name: 'reviewer', session: 'reviewer' })`, see [Two users in one test](/authentication#two-users-in-one-test) |
 | `page.evaluate(fn, arg)` | `screen.evaluate(fn, arg)`, JSON in and out |
 | `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | the same on `context.webmcp`, with `web({ webmcp: true })` in place of the launch argument or preferences; the main frame only, see [WebMCP](/reference/web#webmcp) |
-| `page.consoleMessages()`, `page.pageErrors()`, `page.on('console')`, `page.on('pageerror')` | [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors) cover every tab. Call `.snapshot()` to read entries collected so far, or `.watch()` to collect only entries that arrive after the call. Available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0 |
+| `page.consoleMessages()`, `page.pageErrors()`, `page.on('console')`, `page.on('pageerror')` | [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors) for every tab, or [`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors) for a single tab. `.snapshot()` reads entries captured so far, `.watch()` narrows to new entries, and `.subscribe(listener)` calls `listener` for existing entries first and then each new one, like `page.on('console')` |
 | `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `context.addInitScript()` or `web({ initScripts })`; `context.emulateMedia()` |
 | `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `context.clock`, the same methods and arguments; it covers every tab, like Playwright's `context.clock` |
 | `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `context.setCookies()`, `context.cookies(urls)`, `context.clearCookies()` |
@@ -455,7 +455,7 @@ an example test.
 | `page.waitForEvent('close')` | `await expect.poll(() => window.isClosed()).toBe(true)` |
 | `page.getByRole`, `getByLabel`, `getByTestId`, `locator(css)` | `screen.getByRole`, `getByLabel`, `getByTestId`, and `screen.locator(css)`, which takes CSS only: no `text=`, `:has-text()`, `:visible`, or `>>`. Use `.filter({ hasText })` and `.filter({ has })` |
 | A query for an element behind an open modal | `getByText`, `getByTestId`, or `screen.locator(css)`: the page behind a modal is `inert`, and `getByRole` and `getByLabel` leave an inert subtree out. It can be read, and `tap()` or `fill()` on it fails |
-| `page.on('console')`, `electronApp.on('console')` | Recorded in the test's trace under App log, main-process lines prefixed `[main]`. A test cannot read them |
+| `page.on('console')`, `page.on('pageerror')`, `electronApp.on('console')` | Use [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors) across all windows, or [`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors) for one window. Main-process console lines appear in `app.logs` prefixed with `[main] ` |
 | `electronApp.close()` | Nothing: every test ends with the app quit |
 
 ## Next

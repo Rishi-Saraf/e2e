@@ -453,7 +453,7 @@ type RunEventFact =
 - 最初が `run-started` です。`run-finished` の後に来るのは 2 種類だけです。レポーターが `run-finished` の処理中に出力した内容である `output` と、レポーターの終了処理中に Ctrl-C が届いた場合の `run-interrupted` です。
 - `run-started` の `targets` は、`--target` で選んだターゲットを設定順で列挙します。指定がない場合、または `--target` に未知のターゲットを指定した場合は、設定済みのすべてのターゲットを列挙します。未知のターゲットの場合、実行は `UNKNOWN_TARGET` で失敗します。レポートの `run.targets` は、いずれの場合も設定済みの全ターゲットを列挙します。
 - `run-started` の `judge` は、実行エージェントのジャッジモデルです。判定に `model` 以外のモデルを使う場合だけ存在します。`stepping` は、実行が `--step` のために各ステップで止まる場合に `true` です。
-- `run-started` の `runner`、`environment`（`os`、`arch`、`runtime`）、`git`、`ci`、`shard` には、レポートの `run` 配下に同じ名前で記録される値が入るため、レポーターは最初のテストの前に実行の概要を表示できます。これらは `e2e` 0.27.0 から利用できます。それより前のリリースでは、`run-started` で `ci` を真偽値として送り、チェックアウトは `run.vcs` として記録します。`runner.version` は e2e のバージョンであり、どのイベントが届くかを示します。
+- `run-started` の `runner`、`environment`（`os`、`arch`、`runtime`）、`git`、`ci`、`shard` には、レポートの `run` 配下に同じ名前で記録される値が入るため、レポーターは最初のテストの前に実行の概要を表示できます。`runner.version` は e2e のバージョンであり、どのイベントが届くかを示します。
 - `git` はチェックアウトの `commit`、および git から取得できる場合は `branch` と `dirty` を持ちます。git 管理外では省略されますが、GitHub Actions ではコミットとブランチを独自に補います。
 - `ci` は [`CI`](/reference/environment#ci) で CI モードが有効な場合、または以下のプロバイダーのいずれかが実行を識別できる場合に存在します。これらのプロバイダーでは `provider`（`github-actions`、`gitlab`、`circleci`、`buildkite`）と実行の `runId` を持ち、プロバイダーが設定する場合は `attempt`、`job`、`url`（実行ページの URL）、`pullRequest` も持ちます。これら以外の CI モードでは `{}` になります。`provider` は通常の文字列であり、今後のバージョンで名前が増える可能性があるため、閉じた列挙として扱わないでください。
 - `git.branch`、`ci.job`、`ci.url` にプロバイダーキーや設定の固定シークレット値が含まれる場合、そのマーカーに置き換えられます。
@@ -501,7 +501,7 @@ interface CollectedTestInfo {
 
 - 複数のエージェントに固定したテストは、エージェントごとに 1 回開始・終了します。実行状態のキーには、テスト ID、ターゲット、エージェントを組み合わせてください。
 - 通常のテストは、その組み合わせごとに `test-started` を 1 回発行します。直列グループのメンバーは、実際に実行されるグループの試行ごとに発行します。
-- `e2e` 0.27.0 から、通常テストまたはセットアップテストの各試行は、次のリトライや `test-finished` の前に `attempt-started` を発行し、続けて結果を持つ `attempt-finished` を発行します。`index` は 0 から数えます。ワーカーが落ちた、`beforeAll` または `beforeEach` フックが失敗した、再インポート時にテストが存在しなくなっていた場合は `attempt-finished` は発行されず、`test-finished` にその理由が入ります。直列グループのメンバーは `serial-group` で報告します。
+- 通常テストまたはセットアップテストの各試行は、次のリトライや `test-finished` の前に `attempt-started` を発行し、続けて結果を持つ `attempt-finished` を発行します。`index` は 0 から数えます。ワーカーが落ちた、`beforeAll` または `beforeEach` フックが失敗した、再インポート時にテストが存在しなくなっていた場合は `attempt-finished` は発行されず、`test-finished` にその理由が入ります。直列グループのメンバーは `serial-group` で報告します。
 - リトライの区別には、ステップ進捗の[識別情報](#step-progress)を使ってください。
 - ステップの開始前に失敗した試行は、ステップ進捗を発行せず、最終結果に現れます。
 

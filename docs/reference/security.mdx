@@ -211,7 +211,7 @@ test credentials, and treat screenshots like [videos](#where-redaction-stops).
 ### Secrets in `app.basicAuth`
 
 The password in `app.basicAuth`, a `secrets.get(name)` handle or a plain
-string, isn't a fill. Before `e2e` 0.27.0 it was a `web()` option.
+string, isn't a fill.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -249,9 +249,7 @@ The runner replaces every registered secret value with `<secret:name>` in:
 
 - model input, including project tool results, structured text fields, tool
   or engine error messages, and a tool's description with the `description`,
-  `title` and `$comment` texts of its input schema (in the
-  [ACP executor](/subscriptions#use-your-coding-agent)'s tool list before
-  `@e2e-dev/acp` 0.1.6, the tool's own description only), and the same
+  `title` and `$comment` texts of its input schema, and the same
   three texts in an
   `agent.extract` schema, as the model and a custom executor's `answer`
   read it,
@@ -293,10 +291,8 @@ earlier replies, and the config's `system` text.
 | The API key in an explicit `DEFAULT_AUTH_REQUEST` that `codex()` sends to its adapter | `codex.api-key` |
 | A key you register with [`registerProviderKey`](/executors#provider-keys) | The name you give |
 
-Redaction of `WINDSURF_API_KEY` and `GEMINI_API_KEY` is available from
-`e2e` 0.27.0. Starting with `@e2e-dev/acp` 0.1.6, configuring `acp()`
-registers both keys on older `e2e` installations in the supported peer range
-(`>=0.26.0 <1`).
+Configuring `acp()` also registers `WINDSURF_API_KEY` and `GEMINI_API_KEY` on
+older `e2e` installations in the supported peer range (`>=0.26.0 <1`).
 
 | Rule | Detail |
 | --- | --- |
@@ -439,7 +435,7 @@ engine, engine version, or app read (`SESSION_MISMATCH`) or one past its expiry
 identity, and the expiry: the blob holds none of them in its bytes, so a copy
 (`blob.slice()`, `new Blob([blob])`) or a blob written to disk and loaded
 again restores without them, unchecked. If the app shows a stored value, give
-the restoring context that secret too. Available from `@e2e-dev/core` 0.27.0.
+the restoring context that secret too.
 
 ### Cache trust
 
@@ -451,7 +447,7 @@ Cache entries replay actions without a model and aren't signed.
 | File name | A hash of the expected key. A file larger than 1 MiB is refused. |
 | Key | Holds the agent's context only as a hash of its redacted text. |
 | Contents | Actions and a redacted summary. Replay runs only the recorded actions and read-only tool calls. Non-secret typed values are stored verbatim, including values the agent types from a read-only tool's output. A read-only [project tool](/tools#cached-runs) call stores the tool's name, its input, and an unsalted SHA-256 hash of its output (not the output itself). Because the hash is unsalted, a short output such as a six-digit code can be recovered from a committed entry by trying every possible value. A step with a replayable project tool call omits the agent's summary (which could quote tool output) and reports a generic summary on replay. A read-only tool call ends the recording as a gap, keeping only the actions before it, if e2e finds a known secret in its input before the tool runs or in its output when the call ends. |
-| Project tools | Replay runs only a read-only tool the step still defines, with no `needsApproval` and no `toModelOutput`. It checks the input against the tool's schema before calling it. If a call's input or output holds a configured secret, e2e doesn't store it and hands the step off to the agent there. See [Cached runs](/tools#cached-runs) for the rest. Available from `e2e` 0.27.0. |
+| Project tools | Replay runs only a read-only tool the step still defines, with no `needsApproval` and no `toModelOutput`. It checks the input against the tool's schema before calling it. If a call's input or output holds a configured secret, e2e doesn't store it and hands the step off to the agent there. See [Cached runs](/tools#cached-runs) for the rest. |
 | Tool inputs | Before calling `execute`, e2e checks the stored input against the tool's `inputSchema` and passes that input unchanged. Anyone who edits a cache entry can choose any input the schema accepts, and on hand-off the tool's output reaches the agent. Review changes to committed cache entries like test code. |
 | Secret fills | Store a name and authorize the fill again on replay. |
 | Agent | An entry recorded by one agent never replays for another. |
@@ -490,7 +486,7 @@ after download redaction, with the `redaction` label the report records.
 | --- | --- |
 | `eu.i.posthog.com` | One telemetry request per CLI invocation or per `run()` or `explore()` from `e2e/runner` that returns a report, plus at most one per session `e2e mcp` serves, unless you opt out ([Telemetry](/telemetry)). One request per `e2e feedback` report sent: none under `--dry-run` or `E2E_TELEMETRY_DEBUG`, for a bug without `--repro`, or under `E2E_TELEMETRY_DISABLED` or `DO_NOT_TRACK`. |
 | Your model provider | Agent steps that call a model. Deterministic tests and fully replayed steps make no model call. |
-| A subscription provider's sign-in and model-list endpoints | `e2e login` and `e2e models` ([Subscriptions](/subscriptions)). From `e2e` 0.27.0, a token request answered with a redirect fails instead of following it, and `opencodeConsole()` sends its login only over `https:` to `opencode.ai` and hosts under it. |
+| A subscription provider's sign-in and model-list endpoints | `e2e login` and `e2e models` ([Subscriptions](/subscriptions)). A token request answered with a redirect fails instead of following it, and `opencodeConsole()` sends its login only over `https:` to `opencode.ai` and hosts under it. |
 | The app's `readyUrl` | Readiness probes for an app the runner starts. |
 | Playwright's browser download | One time, when the browser is missing. |
 | The DevTools endpoint in `web({ connect })` | Every run of that target. |
@@ -527,11 +523,8 @@ plugins, and app can make more connections.
 
 ### Attached desktop apps
 
-Available from `@e2e-dev/desktop` 0.2.0 with `e2e` 0.27.0.
-
 [`desktop({ attach: true })`](/reference/desktop#attach) lets a session or
-a test drive a copy of a macOS app that you started. Before `@e2e-dev/desktop`
-0.2.0, only an `e2e mcp` session that ran no test could.
+a test drive a copy of a macOS app that you started.
 
 | Rule | Detail |
 | --- | --- |

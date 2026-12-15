@@ -701,6 +701,27 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8')).not.toContain('gadget.poke');
   });
 
+  it("shares the held test's app.logs with attached run_code, both ways", async () => {
+    const dir = project(
+      "await screen.pause(); const texts = (await app.logs.snapshot()).map((entry) => entry.text); if (texts.join() !== 'App log for /checkout,App log for /from-code') throw new Error('held test read ' + JSON.stringify(texts));",
+      CONFIG.replace('video: true,', 'video: true,\n  logs: true,'),
+      'screen, app',
+    );
+    const held = await pause(dir);
+    const { client } = await mcp(dir);
+    await openSession(client, { attach: held.id });
+
+    const ran = await invoke(client, 'call', {
+      tool: 'run_code',
+      args: { code: 'await screen.navigate("/from-code"); return (await app.logs.snapshot()).map((entry) => entry.text);' },
+    });
+    expect(ran.isError, ran.text).toBe(false);
+    expect(ran.text).toContain('Returned: ["App log for /checkout","App log for /from-code"]');
+
+    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await held.exited, held.output()).toBe(0);
+  });
+
   it('keeps one set of engine context members for the whole attachment, so what a member holds carries to the next call', async () => {
     const dir = project(`await screen.pause(); ${STEP}`, CONFIG.replace('video: true,', 'video: true,\n  gadget: true,'));
     const held = await pause(dir);

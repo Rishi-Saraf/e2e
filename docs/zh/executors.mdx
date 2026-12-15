@@ -132,7 +132,7 @@ export default {
 | `ctx.attachTurns(turns)` | 在步骤上保留裁剪后的模型轮次记录（`{ index, calls, outcome }`）。报告会在失败步骤下显示最后几轮 |
 | `ctx.attachScreenshot(pixels, label)` | 将观察到的像素保留为步骤的 `screenshot` 产物，并解析为其报告 ID |
 
-`tapAt(point)` 和 `hoverAt(point)` 调用引擎的坐标操作；如果引擎没有对应操作，则对该坐标处列出的控件执行操作。`dragAt(from, to)` 通过引擎的 `dragTo` 指针类型在两点之间拖动。如果没有该类型，但引擎支持 `dragTo` 操作，且两个点落在两个不同的已列出控件上，则按 ID 拖动。其他 `dragAt` 情况都会以 `UNSUPPORTED_CAPABILITY` 失败。`swipeAt(from, to)` 通过 `swipeTo` 指针类型在两点之间滑动。它的起点像 `tapAt` 点位一样记录，回放会从该起点保留滑动路径。`swipeAt` 自 `e2e` 0.27.0 起可用。`hitTest(point)` 查找某个坐标处的控件，但不执行操作。支持键盘的引擎还提供 `typeText`、`pressKey` 和 `dismissKeyboard`，用于当前聚焦的控件。`upload(target, paths)` 接受相对项目的路径以及[上传策略](/reference/agent#action-tools)中列出的 `sample:` 文件；项目根目录之外的路径或隐藏路径会以 `POLICY_DENIED` 被拒绝，文件不存在则以 `INVALID_ARGUMENT` 失败。
+`tapAt(point)` 和 `hoverAt(point)` 调用引擎的坐标操作；如果引擎没有对应操作，则对该坐标处列出的控件执行操作。`dragAt(from, to)` 通过引擎的 `dragTo` 指针类型在两点之间拖动。如果没有该类型，但引擎支持 `dragTo` 操作，且两个点落在两个不同的已列出控件上，则按 ID 拖动。其他 `dragAt` 情况都会以 `UNSUPPORTED_CAPABILITY` 失败。`swipeAt(from, to)` 通过 `swipeTo` 指针类型在两点之间滑动。它的起点像 `tapAt` 点位一样记录，回放会从该起点保留滑动路径。`hitTest(point)` 查找某个坐标处的控件，但不执行操作。支持键盘的引擎还提供 `typeText`、`pressKey` 和 `dismissKeyboard`，用于当前聚焦的控件。`upload(target, paths)` 接受相对项目的路径以及[上传策略](/reference/agent#action-tools)中列出的 `sample:` 文件；项目根目录之外的路径或隐藏路径会以 `POLICY_DENIED` 被拒绝，文件不存在则以 `INVALID_ARGUMENT` 失败。
 
 观察结果中的 `keyboardVisible` 表示屏幕键盘是否显示；引擎无法判断时，该字段不存在。
 
@@ -142,9 +142,9 @@ export default {
 
 `act` 和 `assert` 会携带智能体的 `maxSteps`、`maxModelCalls` 和 `timeout` 到达 `runStep`。对于 `assert`，只有执行器声明了 `vision: true` 时，`vision` 才会通过 `ctx.step.vision` 传入；否则调用以 `UNSUPPORTED_CAPABILITY` 失败。`screenshot` 仍会在你返回判定结果后附加证据。
 
-`act` 调用的 `tools`（自 `e2e` 0.27.0 起可用）遵循相同规则：只有执行器声明了 `tools: true` 时，它们才会通过 `ctx.step.tools` 传入。使用 `createProjectTools(ctx, ctx.step.tools ?? {})` 向你的模型提供这些工具，以便在步骤的用量统计下运行它们。
+`act` 调用的 `tools` 遵循相同规则：只有执行器声明了 `tools: true` 时，它们才会通过 `ctx.step.tools` 传入。使用 `createProjectTools(ctx, ctx.step.tools ?? {})` 向你的模型提供这些工具，以便在步骤的用量统计下运行它们。
 
-`waitFor` 和 `extract` 使用内置判定，调用智能体的 `judge` 或 `model`。如果两者都未配置，它们会调用执行器可选的 `answer(question)`：e2e 会以文本形式发送脱敏后的屏幕和指令，在调用要求 `vision` 时通过 `images` 附带截图，并检查返回的 JSON。没有 `answer` 时，它们会以 `MODEL_UNAVAILABLE` 失败。JSON 可以直接返回，也可以放在标记为 `json` 或未标记的代码围栏中。自 `e2e` 0.27.0 起，标记也可以是 `jsonc`，且两种标记均不区分大小写，例如 `JSON`。`jsonc` 标记不允许注释：包含注释的回复无法通过检查。
+`waitFor` 和 `extract` 使用内置判定，调用智能体的 `judge` 或 `model`。如果两者都未配置，它们会调用执行器可选的 `answer(question)`：e2e 会以文本形式发送脱敏后的屏幕和指令，在调用要求 `vision` 时通过 `images` 附带截图，并检查返回的 JSON。没有 `answer` 时，它们会以 `MODEL_UNAVAILABLE` 失败。JSON 可以直接返回，也可以放在标记为 `json` 或未标记的代码围栏中。标记也可以是 `jsonc`，且两种标记均不区分大小写，例如 `JSON`。`jsonc` 标记不允许注释：包含注释的回复无法通过检查。
 
 ```ts
 const own: StepExecutor = {

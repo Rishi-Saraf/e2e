@@ -656,6 +656,18 @@ export interface WindowScreen extends Screen {
   activate(): Promise<void>;
   /** Closes the screen. Idempotent: a screen that has closed stays as it is. */
   close(): Promise<void>;
+  /**
+   * What the app wrote to its console on this screen during the attempt, as
+   * `app.logs` keeps it. A screen that has closed keeps its entries. Needs an
+   * engine that declares `logs`; any other fails with `UNSUPPORTED_CAPABILITY`.
+   */
+  readonly logs: LogStream<LogEntry>;
+  /**
+   * The errors nothing caught on this screen during the attempt, as
+   * `app.errors` keeps them. Needs an engine that declares `errors`; any
+   * other fails with `UNSUPPORTED_CAPABILITY`.
+   */
+  readonly errors: LogStream<AppError>;
 }
 
 /** How bad a console entry is. */
@@ -703,6 +715,12 @@ export interface LogStream<T> {
   snapshot(): Promise<readonly T[]>;
   /** A view of the same entries holding only those that arrive after this call. */
   watch(): LogStream<T>;
+  /**
+   * Calls `listener` with each entry this view holds, oldest first, then
+   * with each one that arrives, until the returned function is called,
+   * `signal` aborts, or the attempt ends. A listener that throws is ignored.
+   */
+  subscribe(listener: (entry: T) => void, options?: { readonly signal?: AbortSignal }): () => void;
 }
 
 /** Picks screens by what a user sees of them. */

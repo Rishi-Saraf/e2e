@@ -34,8 +34,7 @@ Return an engine from `defineEngine`. It preserves the engine's inferred types
 and checks at compile time that `prepare()`'s worker data survives JSON. The
 engine itself holds only static facts and the lifecycle; every operation is a
 member of the handle `worker.open()` returns, and what that handle declares is
-what the target can do while it is open. Contract v2 is available from `e2e`
-0.27.0.
+what the target can do while it is open.
 
 <Note>
 Import types and helpers from `@e2e-dev/core/engine` only; there is no internal
@@ -159,7 +158,7 @@ one node can't do a declared action, throw `UNSUPPORTED_CAPABILITY`.
 resolves relative paths against `app.base` (or its own link base) and
 enforces its platform's URL scheme rules.
 
-From `e2e` 0.27.0, implement `openApp(options, call)` and `closeApp(call)`
+Implement `openApp(options, call)` and `closeApp(call)`
 on the handle for `app.open()` and `app.close()`. Leave the app closed
 until the test opens it or navigates. Bring a running app to the front
 unless `options.restart` is true, then relaunch it. Keep storage on close

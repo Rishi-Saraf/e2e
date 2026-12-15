@@ -279,7 +279,7 @@ if (order.total <= 39_000) {
 | --- | --- | --- |
 | `dir` | `.e2e/cache` | 缓存目录（相对于 `launch` 的 `cwd`）。 |
 | `mode` | `read-write` | 设为 `read-only` 可只回放、不写入。 |
-| `strict` | `false` | 录制记录过期或缺失时直接失败，不调用模型。缺失记录失败自 `@e2e-dev/core` 0.27.0 起生效；更早版本会实时运行。 |
+| `strict` | `false` | 录制记录过期或缺失时直接失败，不调用模型。 |
 | `store` | - | 使用自定义 [`CacheStore`](/cache) 替代本地文件。 |
 
 ## 下一步

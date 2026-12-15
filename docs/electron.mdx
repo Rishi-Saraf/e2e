@@ -113,8 +113,7 @@ its parameters, defaults, and errors.
 `app.open(options)` adds arguments and environment variables for one launch.
 `cwd` sets the process's working directory for that launch. The next launch
 uses the target's defaults unless you pass the options again. If the app
-is running, include `restart: true`. Available from `e2e`
-0.27.0 with `@e2e-dev/electron` 0.2.0.
+is running, include `restart: true`.
 
 `app.userDataDir` exists before the app is launched, so a test can put
 data in it first:
@@ -137,9 +136,6 @@ To launch this way in every test, call `app.open(options)` from a
 [fixture](/fixtures).
 
 ## Work with several windows
-
-Available from `e2e` 0.27.0 with `@e2e-dev/electron` 0.2.0: earlier
-releases read the active window through `screen`.
 
 Each window is a screen of the test's [`context`](/reference/context).
 `screen` is the first window for the whole test.
@@ -229,8 +225,7 @@ For any other condition of the page, such as a computed style, poll
 ## Keyboard and mouse
 
 `screen.keyboard` and `screen.mouse` send input to that screen's window,
-even when another window is active. Available from `e2e` 0.27.0 with
-`@e2e-dev/electron` 0.2.0. Prefer
+even when another window is active. Prefer
 `locator.press()` and `locator.fill()` when there is an element to name.
 
 ```ts
@@ -252,7 +247,6 @@ await screen.mouse.move(0, 0);
 
 On macOS, `app.menu` reads and clicks the app's menu bar with the menus
 closed, so nothing opens on screen and the app can stay in the background.
-Available from `@e2e-dev/electron` 0.2.0.
 
 ```ts
 await app.menu.click(['File', 'Save']);
@@ -426,6 +420,7 @@ The engine adds `--no-sandbox` on Linux automatically.
 | CSS selectors | `screen.locator()` searches the window document and its shadow roots one root at a time, and never enters frames. A closed root is searched when a script attaches it; a declarative one (`shadowrootmode="closed"`) is not, and one attached while the app starts can be missed |
 | Large windows | A locator fails in a window with more than 50,000 elements |
 | Crashed renderers | A crashed window fails reads until you reload it with `screen.reload()` or restart the app |
+| Console and errors | [`app.logs`](/reference/app#logs) captures console messages from every window and from the main process, with main-process lines prefixed with `[main] `. [`app.errors`](/reference/app#errors) captures uncaught errors and renderer crashes from every window |
 
 [Behavior on Electron](/reference/electron#behavior-on-electron) has the full
 list.
@@ -459,7 +454,6 @@ details.
 - Content inside an `iframe` or `webview` (a `webview` guest is listed as a window, so `context.screens()` reaches it)
 - Routes and cookies (use `session.defaultSession` in `app.evaluate()` instead)
 - Session save and restore
-- Reading the app's console from a test
 
 ## Next
 

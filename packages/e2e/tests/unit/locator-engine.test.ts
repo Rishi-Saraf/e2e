@@ -335,6 +335,13 @@ describe('LocatorEngine resolve retry contract', () => {
     expect(Date.now() - started).toBe(350);
   });
 
+  it('sleeps only until the deadline instead of past it', async () => {
+    const { engine } = makeEngine({ resolve: Array.from({ length: 50 }, () => () => [] as readonly NodeRef[]) });
+    const started = Date.now();
+    await expect(engine.resolveExactlyOne(EXPRESSION, new Deadline(350))).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
+    expect(Date.now() - started).toBe(350);
+  });
+
   it('keeps a first resolve the deadline cut off a timeout: nothing was ever seen missing', async () => {
     const { engine } = makeEngine({
       resolve: [() => { throw new EngineError('OPERATION_TIMEOUT', 'locate timed out', { retryable: false }); }],

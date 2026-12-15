@@ -72,11 +72,24 @@ function preview(value: RemoteObject): string {
   return value.description ?? `JSHandle@${value.subtype ?? value.type}`;
 }
 
-/** The text a console call logs, and where it was logged from when its stack says, as `web()` writes it. */
-export function consoleText({ args, stackTrace }: Protocol.Runtime.ConsoleAPICalledEvent): string {
-  const text = args.map(preview).join(' ');
-  const top = stackTrace?.callFrames[0];
-  return top === undefined || top.url === '' ? text : `${text} (at ${top.url}:${String(top.lineNumber + 1)})`;
+/** The text a console call logs, as `web()` writes it. Where it was logged from is the event's `location`. */
+export function consoleText({ args }: Protocol.Runtime.ConsoleAPICalledEvent): string {
+  return args.map(preview).join(' ');
+}
+
+/** The whole first line of an error thrown with no message, such as `TypeError` of `throw new TypeError()`. */
+const BARE_ERROR_NAME = /^(?:[A-Za-z_$][\w$]*)?Error$/;
+
+/** What V8 puts before an exception's message in the text of one it reports with no exception object. */
+const UNCAUGHT = /^Uncaught (?:\(in promise\) )?/;
+
+/** A frame's `:line:column`, 1-based, or as much of it as DevTools knew: it sends -1 for a position it has not. */
+function place(lineNumber: number, columnNumber: number): string {
+  if (lineNumber < 0) {
+    return '';
+  }
+
+  return columnNumber < 0 ? `:${String(lineNumber + 1)}` : `:${String(lineNumber + 1)}:${String(columnNumber + 1)}`;
 }
 
 /** The level `log.entryAdded` gives a console call of this type. */
@@ -88,25 +101,29 @@ export function consoleLevel(type: Protocol.Runtime.ConsoleAPICalledEvent['type'
 }
 
 /**
- * The text of an uncaught error, as `web()` logs it: its name, `: `, its
- * message, and the stack's top frame, split from V8's description of the
- * value as Playwright's `exceptionToError` splits it on Chromium. Playwright
- * splits at the first `:` and skips the character after it, so it cuts a
- * thrown `'postgres://admin:pw@db/app'` and a configured secret in it no
- * longer matches whole. Here an error is split at the first `: `, which
+ * The name, message, and stack of an uncaught error, as `web()` reports
+ * them, split from V8's description of the value as Playwright's
+ * `exceptionToError` splits it on Chromium. Playwright splits at the first
+ * `:` and skips the character after it, so it cuts a thrown
+ * `'postgres://admin:pw@db/app'` and a configured secret in it no longer
+ * matches whole. Here an error is split at the first `: `, which
  * drops nothing, and any other thrown value, such as a string or an object,
  * is written whole with an empty name. An error's own `name` is written
  * whole or as `…`, as a preview value is, and its message starts after that
  * name and `: ` in the description, since the name can hold a `: ` too.
  * Where V8 shortened the name, its end is found by the 49 characters the
- * preview kept of it.
+ * preview kept of it. An error with no message is described by its name
+ * alone, which is its name with an empty message, as `electron()` and
+ * Firefox report it. With no exception object, DevTools sends only the line
+ * V8 printed, such as `Uncaught (in promise) TypeError: x`, and the frames:
+ * those are read into the same shape without the `Uncaught` V8 put first.
  */
-export function exceptionText(details: Protocol.Runtime.ExceptionDetails): string {
+export function exceptionError(details: Protocol.Runtime.ExceptionDetails): { readonly name: string; readonly message: string; readonly stack: string } {
   const { exception, stackTrace } = details;
-  if (exception !== undefined && exception.subtype !== 'error') return `: ${exception.description || String(exception.value)}`;
+  if (exception !== undefined && exception.subtype !== 'error') return { name: '', message: exception.description || String(exception.value), stack: '' };
 
-  const frames = (stackTrace?.callFrames ?? []).map(({ functionName, url, lineNumber, columnNumber }) => `\n    at ${functionName || '<anonymous>'} (${url}:${String(lineNumber + 1)}:${String(columnNumber + 1)})`);
-  const described = exception === undefined ? `${details.text}${frames.join('')}` : exception.description || String(exception.value);
+  const frames = (stackTrace?.callFrames ?? []).map(({ functionName, url, lineNumber, columnNumber }) => `\n    at ${functionName || '<anonymous>'} (${url}${place(lineNumber, columnNumber)})`);
+  const described = exception === undefined ? `${details.text.replace(UNCAUGHT, '')}${frames.join('')}` : exception.description || String(exception.value);
 
   const lines = described.split('\n');
   const first = lines.findIndex((line) => line.startsWith('    at'));
@@ -116,11 +133,13 @@ export function exceptionText(details: Protocol.Runtime.ExceptionDetails): strin
   const separator = withName.indexOf(': ');
   const ownName = exception?.preview?.properties.find(({ name }) => name === 'name');
   const shown = ownName?.value ?? 'Error';
+  if (separator === -1 && (withName === shown || withName === exception?.className || BARE_ERROR_NAME.test(withName))) {
+    return { name: ownName === undefined ? withName : whole(shown), message: '', stack };
+  }
+
   const name = ownName === undefined ? (separator === -1 ? '' : withName.slice(0, separator)) : whole(shown);
   const [after, from] = ownName === undefined ? [': ', 0] : name !== shown ? [`${shown.slice(-49)}: `, 50] : [`${shown}: `, 0];
   const at = withName.indexOf(after, from);
   const message = at === -1 ? withName : withName.slice(at + after.length);
-
-  const top = stack.split('\n').find((line) => line.trim().startsWith('at '))?.trim();
-  return `${name}: ${message}${top === undefined ? '' : ` ${top}`}`;
+  return { name, message, stack };
 }

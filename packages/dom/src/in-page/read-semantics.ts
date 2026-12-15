@@ -1677,6 +1677,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     }
   };
 
+  // A form answers `children` with its control of that name, so the walks ask the prototype's own getter.
+  const elementChildren = Object.getOwnPropertyDescriptor(Element.prototype, 'children')?.get;
+  const childrenOf = (parent: Element | ShadowRoot): Element[] =>
+    Array.from(parent instanceof Element && elementChildren !== undefined ? (elementChildren.call(parent) as HTMLCollection) : parent.children);
+
   /** Attributes that name an element rather than describe where it sits. */
   const NAMING_ATTRIBUTES = [options.testIdAttribute, 'name'];
 
@@ -1725,7 +1730,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     while (current !== null && current.tagName.toLowerCase() !== 'html') {
       const parent: Element | null = current.parentElement;
       if (parent === null) break;
-      const index = Array.prototype.indexOf.call(parent.children, current) + 1;
+      const index = childrenOf(parent).indexOf(current) + 1;
       parts.unshift(`${current.tagName.toLowerCase()}:nth-child(${index})`);
       const anchor = namedSelectorOf(parent);
       if (anchor !== null) return { selector: `${anchor} > ${parts.join(' > ')}`, anchored: true };
@@ -1754,8 +1759,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     for (let root = at.getRootNode(); root instanceof ShadowRoot; root = at.getRootNode()) {
       const steps: string[] = [];
       for (let current: Element | null = at; current !== null; current = current.parentElement) {
-        const siblings = current.parentElement?.children ?? root.children;
-        steps.unshift(`${current.tagName.toLowerCase()}:nth-child(${Array.prototype.indexOf.call(siblings, current) + 1})`);
+        const siblings = current.parentElement === null ? childrenOf(root) : childrenOf(current.parentElement);
+        steps.unshift(`${current.tagName.toLowerCase()}:nth-child(${siblings.indexOf(current) + 1})`);
       }
       segments.unshift(steps.join(' > '));
       at = root.host;
@@ -2106,11 +2111,6 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     node.frame = frames.length;
     frames.push((el as HTMLIFrameElement).contentWindow);
   };
-
-  // A form answers `children` with its control of that name, so the walks ask the prototype's own getter.
-  const elementChildren = Object.getOwnPropertyDescriptor(Element.prototype, 'children')?.get;
-  const childrenOf = (parent: Element | ShadowRoot): Element[] =>
-    Array.from(parent instanceof Element && elementChildren !== undefined ? (elementChildren.call(parent) as HTMLCollection) : parent.children);
 
   /**
    * What a slotted element takes from the shadow tree that draws it: the

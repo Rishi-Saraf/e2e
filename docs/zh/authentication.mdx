@@ -254,8 +254,6 @@ for (const persona of ['buyer', 'admin'] as const) {
 
 ## 在一个测试中使用两个用户
 
-自 `e2e` 0.27.0 与 `@e2e-dev/web` 0.18.0 起提供。
-
 `context.create()` 向测试添加第二个用户：同一浏览器中的另一个浏览器上下文，拥有独立的 Cookie、`app`、`screen` 和 `agent`。指定它起步所用的已保存会话，并在测试的 `sessions` 选项中列出该会话，使其准备测试先运行。
 
 ```ts title="tests/review.e2e.ts"

@@ -166,8 +166,7 @@ pointer kind. Without it, an engine with the `dragTo` action drags by id when
 the points land on two different listed controls. Any other `dragAt` fails
 with `UNSUPPORTED_CAPABILITY`. `swipeAt(from, to)` swipes between the points
 through the `swipeTo` pointer kind. Its start records like a `tapAt` point,
-and a replay keeps the path from there. `swipeAt` is available from `e2e`
-0.27.0. `hitTest(point)` finds the control at a point
+and a replay keeps the path from there. `hitTest(point)` finds the control at a point
 without acting. Engines with a keyboard add `typeText`, `pressKey`, and
 `dismissKeyboard` for the focused control. `upload(target, paths)` takes
 project-relative paths and the `sample:` files listed under
@@ -190,7 +189,7 @@ are invalid, and a missing tree doesn't prove a control is absent.
 the call fails with `UNSUPPORTED_CAPABILITY`. `screenshot` still attaches
 evidence after your verdict.
 
-The `tools` of an `act` call (available from `e2e` 0.27.0) follow the same
+The `tools` of an `act` call follow the same
 rule: they arrive as `ctx.step.tools` only when the executor declares
 `tools: true`. Offer them to your model with
 `createProjectTools(ctx, ctx.step.tools ?? {})`, which runs them under the
@@ -203,9 +202,8 @@ or `model`. With neither configured, they reach the executor's optional
 `answer(question)`: e2e sends the redacted screen and the instruction as
 text, plus the screenshot in `images` when the call asks for `vision`, and
 checks the JSON that comes back. Without `answer` they fail with `MODEL_UNAVAILABLE`.
-The JSON can be bare or in a code fence tagged `json` or untagged. From `e2e`
-0.27.0 the tag can also be `jsonc`, and either tag can be in any case, such as
-`JSON`. Put the tag right after the three backticks, with no space: a reply
+The JSON can be bare or in a code fence tagged `json`, `jsonc` (in any case,
+such as `JSON`), or untagged. Put the tag right after the three backticks, with no space: a reply
 that opens with ```` ``` json ```` fails the check, and so does a `jsonc` reply
 with comments.
 
@@ -258,7 +256,7 @@ includes the tool's trimmed JSON output when it holds no secret.
 The cache records actions through `ctx.actions` (including tools from
 `createGrammarTools`) and read-only tools from `ctx.step.tools` offered through
 `createProjectTools(ctx, ctx.step.tools ?? {})`, including for `@e2e-dev/acp`
-executors such as `claudeCode()` and `codex()`. From `e2e` 0.27.0, the cache
+executors such as `claudeCode()` and `codex()`. The cache
 decides by name only whether an executor's read-only tool call can replay. If a
 read-only tool wrapped with `createProjectTools` has the same name as a tool
 from the `agent.act` call or the agent's config, the cache records it as that

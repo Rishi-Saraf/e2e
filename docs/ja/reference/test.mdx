@@ -674,8 +674,6 @@ test('uses Face ID', { platforms: ['ios'] }, async ({ app }) => {});
 
 #### `targets`
 
-`e2e` 0.27.0 から利用できます。
-
 テストを実行する、設定内の[ターゲット](/reference/config#targets)の名前です。それ以外のターゲットではスキップします。最も内側の指定を優先します。2 つのブラウザや同じアプリの 2 つのビルドなど、`platforms` では区別できないターゲットを分けるときに使います。
 
 ```ts
@@ -806,8 +804,6 @@ describe('reports', { parallel: true }, () => {
 #### `sessions`
 
 同じ名前で 2 つの用途があります。`test` ではテストが追加のコンテキストを開始するセッションを列挙し、`test.setup` ではセットアップが保存するセッションを列挙します。
-
-`test` と `describe` での `sessions` は `e2e` 0.27.0 から利用できます。それ以前のリリースでは `test.setup` 専用です。
 
 `test` と `describe` では、[`context.create({ name, session })`](/reference/context#create) で追加のコンテキストを開始するための保存済みセッションを指定します。`session` と同様に、それらのセットアップテストが先に実行されます。最も内側の指定を優先します。
 

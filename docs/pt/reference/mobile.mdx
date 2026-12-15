@@ -258,8 +258,7 @@ indicador enquanto a gravação é encerrada. Ela roda em toda tentativa gravada
 dessa forma, inclusive uma cujo vídeo
 [`retain-on-failure`](/reference/config#video) depois descarta, e conta para o
 `cleanupTimeout` da tentativa. A gravação própria de um provedor de
-dispositivos ignora essa opção. O padrão `false` vale a partir do
-`@e2e-dev/mobile` 0.14.0: versões anteriores usam `true` como padrão.
+dispositivos ignora essa opção.
 
 #### O app em teste
 
@@ -643,8 +642,6 @@ await device.setAppearance('dark');
 ```
 
 #### `setLocale`
-
-Disponível a partir do `@e2e-dev/mobile` 0.14.0.
 
 ```ts
 setLocale(locale: string): Promise<void>;
@@ -1324,8 +1321,8 @@ engine declara dão ao agente:
   linha com esse texto seja desenhada), `back` e `dismiss_keyboard`.
 - As ferramentas de pixels `screenshot`, `tap_at`, `hover_at` (só sobre um
   controle listado), `drag_at` (só entre dois controles listados diferentes),
-  `swipe_at` (entre dois pontos sem nó, gravado e reproduzido, disponível a
-  partir do `e2e` 0.27.0), `type_at` e `press_at`. Ações de ponto podem tocar controles ausentes da
+  `swipe_at` (entre dois pontos sem nó, gravado e reproduzido), `type_at` e
+  `press_at`. Ações de ponto podem tocar controles ausentes da
   árvore de acessibilidade.
 - `type_secret`, que preenche apenas um segredo que o passo declara.
 

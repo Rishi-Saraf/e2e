@@ -257,8 +257,7 @@ dela, e ali o replay passa o passo para o agente ao vivo. Uma lacuna é:
 
 - uma [ferramenta do projeto](/tools) que altera o estado, uma ferramenta do
   projeto somente leitura cuja chamada não pode ser reproduzida
-  ([Execuções em cache](/tools#cached-runs), disponível a partir do `e2e`
-  0.27.0) ou, a partir do `e2e` 0.27.0, uma ferramenta que um
+  ([Execuções em cache](/tools#cached-runs)) ou uma ferramenta que um
   [executor personalizado](/executors#replay-cache) traz por conta própria,
 - digitar um valor que o agente leu da tela (como um código de uso único ou
   token recém-gerado), deduziu a partir da data atual ou leu de uma captura de
@@ -388,8 +387,6 @@ escreve nem apaga arquivos do cache. Só o armazenamento em arquivos embutido
 consegue distinguir uma chave do cache que mudou: com um `cache.store`
 personalizado, esse passo falha como ausente. `--strict-cache` com o cache
 desligado é um erro de configuração.
-`REPLAY_MISSING` está disponível a partir do `e2e` 0.27.0: versões anteriores
-rodam ao vivo um passo sem gravação que possa ser reproduzida.
 
 Para gravar um passo ausente ou atualizar um desatualizado:
 

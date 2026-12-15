@@ -121,7 +121,7 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     expect(await names()).toEqual(['elsewhere', 'encrypted', 'everywhere', 'scoped', 'shared']);
   });
 
-  test('app.logs and app.errors read the console and uncaught errors, and watch() what arrives after it, across a restart', async ({ app, screen }) => {
+  test('app.logs and app.errors read the console and uncaught errors, and watch() and subscribe() what arrives after it, across a restart', async ({ app, screen }) => {
     await screen.navigate(content(`<script>
 console.log('ready');
 console.warn('slow');
@@ -135,6 +135,8 @@ setTimeout(() => { throw new TypeError('thrown'); });
     expect((await app.logs.snapshot())[0]?.location).toEqual({ url: expect.stringContaining('/content?html='), line: 2, column: 9 });
 
     const later = app.logs.watch();
+    const delivered: string[] = [];
+    later.subscribe((entry) => delivered.push(entry.text));
     await app.open({ restart: true });
     await screen.evaluate(() => {
       console.log('after restart');
@@ -142,7 +144,25 @@ setTimeout(() => { throw new TypeError('thrown'); });
     });
 
     await expect.poll(() => texts(later)).toEqual(['after restart']);
+    expect(delivered).toEqual(['after restart']);
     expect(await texts(app.logs)).toEqual(['ready', 'slow', 'details', 'after restart']);
+  });
+
+  test('a background tab keeps its own screen.logs and screen.errors, read without showing it and after it closes', async ({ app, screen, context }) => {
+    const second = await context.newScreen();
+    await second.navigate(content("<script>console.warn('second tab'); setTimeout(() => { throw new Error('second tab'); });</script>"));
+
+    await expect.poll(async () => (await second.errors.snapshot()).map((error) => error.message)).toEqual(['second tab']);
+    expect(await texts(second.logs)).toEqual(['second tab']);
+    expect(await texts(app.logs)).toEqual(['second tab']);
+    expect(await screen.logs.snapshot()).toEqual([]);
+    expect(await screen.errors.snapshot()).toEqual([]);
+    await expect(screen).toHaveURL('/browser');
+
+    await second.close();
+
+    expect(await texts(second.logs)).toEqual(['second tab']);
+    expect((await second.errors.snapshot()).map((error) => error.message)).toEqual(['second tab']);
   });
 });
 

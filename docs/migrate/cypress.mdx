@@ -92,10 +92,10 @@ describe('todos', () => {
 | Cypress | e2e |
 | --- | --- |
 | `cy.visit(path)`, `cy.reload()`, `cy.viewport(w, h)`, `cy.setCookie()` | `screen.navigate(path)`, `screen.reload()`, `context.setViewport({ width, height })`, `context.setCookies()` |
-| `cy.screenshot()`, `cy.get(selector).screenshot()` | `screen.screenshot('label', { fullPage: true })`, `locator.screenshot('label')`. `fullPage` is available from `e2e` 0.27.0 and needs `@e2e-dev/web` 0.18.0 |
+| `cy.screenshot()`, `cy.get(selector).screenshot()` | `screen.screenshot('label', { fullPage: true })`, `locator.screenshot('label')` |
 | `cy.get('[data-cy=x]')`, `.find('[data-cy=x]')` | `screen.getByTestId('x')`, `row.getByTestId('x')` |
 | `cy.get('css')` | `screen.locator('css')`, web only; prefer a role or label |
-| `.find('css')` | `screen.locator('css', { within: subject })`, where `subject` is a locator, available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0. Earlier releases take one selector on the `browser` fixture: `browser.locator('li.active >> .title')` |
+| `.find('css')` | `screen.locator('css', { within: subject })`, where `subject` is a locator |
 | `cy.contains('text')`, `cy.contains('li', 'text')` | `screen.getByText('text', { exact: false })`, `screen.getByRole('listitem').filter({ hasText: 'text' })` |
 | `.click()`, `.dblclick()`, `.clear()`, `.check()`, `.uncheck()`, `.focus()`, `.blur()`, `.first()`, `.last()`, `.scrollIntoView()` | The same |
 | `.rightclick()`, `.eq(n)`, `.selectFile(path)` | `.secondaryTap()`, `.nth(n)`, `.setInputFiles(path)` |
@@ -131,7 +131,7 @@ Planned gaps are on the roadmap, and Not yet gaps have no date. Not planned gaps
 | `.trigger()` | `hover()`, `dragTo()`; for other synthetic events use `screen.evaluate` |
 | `cy.intercept({ headers })` and other header matchers | Check `route.request.headers` in the handler, otherwise call `route.fallback()` |
 | `cy.wait('@alias')`, `.its('request.body')`, `@alias.all` | Start `context.waitForResponse` or `context.waitForRequest` before the action with a pattern or predicate, then parse the raw `postData` string on `response.request` or the returned `WebRequest`. For `@alias.all`, record each request in a `context.route` handler |
-| `Cypress.on('uncaught:exception')` | An app error doesn't fail a test. To fail on one, assert that `await app.errors.snapshot()` is empty. See [`app.errors`](/reference/app#errors). Available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0 |
+| `Cypress.on('uncaught:exception')` | An app error doesn't fail a test. To fail on one, assert that `await app.errors.snapshot()` is empty. See [`app.errors`](/reference/app#errors) |
 | `--browser chrome`, `edge`, `electron`, `before:browser:launch` | `web({ browser: 'chromium' })`, or attach to your own Chrome with `web({ connect: { cdpEndpoint } })` |
 | `cypress open`, time-travel snapshots | `npx e2e run --headed --watch`, or `--step`; the [trace page](/debugging#traces) shows each step after the run |
 | `before()` and `after()` that drive the app | UI setup in `beforeEach`, cleanup in `afterEach`; sign-in in a top-level `test.setup` that saves a session |
@@ -154,7 +154,7 @@ Planned gaps are on the roadmap, and Not yet gaps have no date. Not planned gaps
 | --- | --- |
 | `cy.wait(ms)` | A locator assertion on the state the test waits for |
 | `it`, `context`, `specify`, `xit` | `test`, `describe`, `test.skip` |
-| chai `expect(x).to...`, `assert.*` | `toEqual`, `toStrictEqual`, `toContain`, `toMatchObject`, `toBeInstanceOf`, `toThrow` on `expect(value)`, or import `chai` yourself. `toStrictEqual`, `toBeInstanceOf`, and `toThrow` are available from `e2e` 0.27.0 |
+| chai `expect(x).to...`, `assert.*` | `toEqual`, `toStrictEqual`, `toContain`, `toMatchObject`, `toBeInstanceOf`, `toThrow` on `expect(value)`, or import `chai` yourself |
 | `cy.window()`, `cy.document()`, `onBeforeLoad(win)` | `screen.evaluate` and `context.addInitScript` with JSON values. Tests run in Node, not in the page |
 | Mocha reporters, `reporterOptions` | `list`, `dot`, `line`, `json`, `junit`, `markdown`, `ctrf`, `htmlReporter()`, `github()`, or your own [reporter](/reference/reporters) |
 | Cucumber `.feature` files, `file:preprocessor` | Rewrite features as tests. TypeScript needs no preprocessor |

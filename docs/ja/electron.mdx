@@ -116,8 +116,6 @@ test('opens on saved settings', async ({ electron, screen }) => {
 
 ## 複数ウィンドウを扱う
 
-`e2e` 0.27.0 と `@e2e-dev/electron` 0.2.0 から利用できます。それ以前のリリースでは `screen` を通じてアクティブウィンドウを読み取っていました。
-
 各ウィンドウはテストの [`context`](/reference/context) の 1 つの画面です。`screen` はテスト全体を通して最初のウィンドウを指します。`context.waitForScreen()` は別のウィンドウを開くステップを実行し、独立した画面として返します。
 
 ```ts

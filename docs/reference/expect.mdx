@@ -380,7 +380,7 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 | `--update-snapshots`, `-u` | A missing or different stored screenshot is written from a screen that holds still, and the matcher passes |
 | `.not` | Passes once the screen differs; with nothing stored it is `ASSERTION_FAILED` |
 | Tolerance | Both `maxDiffPixels` and `maxDiffPixelRatio` set: the smaller wins |
-| [`ignoreSnapshots`](/reference/config#ignoresnapshots), `--ignore-snapshots` | The matcher and its `.not` check their arguments and pass, without reading the screen or a stored screenshot. Available from `e2e` 0.27.0 |
+| [`ignoreSnapshots`](/reference/config#ignoresnapshots), `--ignore-snapshots` | The matcher and its `.not` check their arguments and pass, without reading the screen or a stored screenshot |
 
 | Throws | When |
 | --- | --- |
@@ -408,7 +408,7 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 - `maxDiffPixelRatio` is the share of the pixels that may differ, from 0 to 1.
 - [`config.expect.toHaveScreenshot`](/reference/config#expect-tohavescreenshot) sets the
   default `threshold`, and the default `maxDiffPixels` and `maxDiffPixelRatio`
-  of a call that sets neither. Available from `e2e` 0.27.0.
+  of a call that sets neither.
 - `mask` lists locators painted over before comparing, for content that
   changes from run to run.
 - `maskColor` is the color of the `mask` boxes, as `#rrggbb`.
@@ -416,8 +416,6 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 
 The type is [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions).
 
-- `fullPage` and `clip` are available from `e2e` 0.27.0. `fullPage` also needs
-  `@e2e-dev/web` 0.18.0 or `@e2e-dev/electron` 0.2.0.
 - `fullPage` compares the whole scrollable page. The web and Electron engines
   declare it; the mobile and desktop engines don't. Masks land where their locators sit
   on the page, however far it's scrolled.
@@ -544,8 +542,6 @@ expect(payload).toEqual({ ok: true, items: [{ sku: 'a' }] });
 
 #### `toStrictEqual`
 
-Available from `e2e` 0.27.0.
-
 Performs the equality of [`toEqual`](#toequal) and also compares what
 `toEqual` ignores.
 
@@ -577,11 +573,7 @@ expect(order).toMatchObject({ customer: { name: 'Ada' }, lines: [{ sku: 'a' }, {
   element, each element again as a subset.
 - A `RegExp` in `expected` matches another `RegExp` with the same source
   and flags. To test a string, use `expect.stringMatching(/^paid$/)`.
-  Available from `e2e` 0.27.0; earlier releases could accept any value
-  for a `RegExp` property.
 - A `URL` in `expected` matches another `URL` with the same `href`.
-  Available from `e2e` 0.27.0; earlier releases could accept any value
-  for a `URL` property.
 - Both sides must be objects; a primitive on either side is refused.
 
 #### `toBeTruthy` and `toBeFalsy`
@@ -648,8 +640,6 @@ expect(rows).toContain(expect.objectContaining({ status: 'paid' }));
 
 #### `toContainEqual`
 
-Available from `e2e` 0.27.0.
-
 Requires a collection with an item equal to `expected` by
 [`toEqual`](#toequal) rules.
 
@@ -700,8 +690,6 @@ when they are the same infinity. An `expected` that is not a number is
 
 #### `toBeInstanceOf`
 
-Available from `e2e` 0.27.0.
-
 Requires an instance of the class, by `instanceof`.
 
 ```ts
@@ -711,8 +699,6 @@ expect(error).toBeInstanceOf(TypeError);
 An argument that is not a class is `INVALID_ARGUMENT`.
 
 #### `toThrow`
-
-Available from `e2e` 0.27.0.
 
 Calls the function one time and requires it to throw.
 
@@ -747,8 +733,6 @@ expect(() => parsePrice('abc')).toThrow(new Error('abc is not a price'));
 - `test.skip()` called inside the function skips the test.
 
 #### `resolves` and `rejects`
-
-Available from `e2e` 0.27.0.
 
 `expect(promise).resolves` waits for the promise and runs a value matcher
 on its value. `expect(promise).rejects` runs it on the rejection. Every
@@ -859,7 +843,7 @@ matcher instead. They are Jest's matchers, with Jest's rules.
 | `expect.arrayContaining(sample)` | An array holding every element of `sample`, in any order, each compared by `toEqual` rules |
 | `expect.stringContaining(text)` | A string with `text` as a substring |
 | `expect.stringMatching(text \| RegExp)` | A string the RegExp tests true on; a text sample is compiled to a RegExp, so `'a.b'` matches `'axb'` |
-| `expect.closeTo(number, digits?)` | A number within `10 ** -digits / 2` of `number`, the rule of [`toBeCloseTo`](#tobecloseto); `digits` defaults to 2. Available from `e2e` 0.27.0 |
+| `expect.closeTo(number, digits?)` | A number within `10 ** -digits / 2` of `number`, the rule of [`toBeCloseTo`](#tobecloseto); `digits` defaults to 2 |
 
 ```ts
 expect(created).toEqual({
@@ -875,8 +859,6 @@ expect(response).toHaveProperty('body.total', expect.any(Number));
 
 - You can reuse `expect.stringMatching(/paid/g)` across fields and poll
   reads. Each comparison starts at index 0, even with `g` or `y`.
-  Available from `e2e` 0.27.0; earlier releases could start where the
-  last match ended.
 - In a failure message a matcher prints as its description: `Any<Number>`,
   `ObjectContaining {"name":"Ada"}`, `CloseTo 59.99 (2 digits)`.
 - `expect.closeTo` with a `number` that is not a number, or `digits` that is

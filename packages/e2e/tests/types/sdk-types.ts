@@ -411,7 +411,7 @@ openOptions.basicAuth?.password satisfies string | undefined;
 // An engine reports what the app did as events on the handle open made: a closed set of types and levels.
 openOptions.onEvent?.({ type: 'network', method: 'GET', url: '/api/todos', status: 500, statusText: 'Internal Server Error' });
 openOptions.onEvent?.({ type: 'console', level: 'error', text: 'boom' });
-openOptions.onEvent?.({ type: 'console', level: 'debug', text: 'boom' });
+openOptions.onEvent?.({ type: 'console', level: 'debug', text: 'boom', screenId: 'tab-1', firstScreen: true });
 // @ts-expect-error a console level is a closed union.
 openOptions.onEvent?.({ type: 'console', level: 'verbose', text: 'boom' });
 // @ts-expect-error a system line has no debug level: debug reaches app.logs only.
@@ -2679,36 +2679,44 @@ const callTranslation: CallFailureTranslation = translateCallFailure;
 void new CallBudget(primitiveCall, 'kiosk tap', (cause, label, committed) => callTranslation(cause, label, committed));
 // @ts-expect-error a translation returns an Error
 void new CallBudget(primitiveCall, 'kiosk tap', () => 'failed');
-// The app's console and its uncaught errors: on the app, never on a screen or a locator.
+// The app's console and its uncaught errors: on the app and on a window screen, never on a plain screen or a locator.
 declare const windowScreen: WindowScreen;
 void (appFixture.logs.snapshot() satisfies Promise<readonly import('../../src/index.ts').LogEntry[]>);
 void (appFixture.errors.snapshot() satisfies Promise<readonly import('../../src/index.ts').AppError[]>);
-void (appFixture.logs.watch() satisfies import('../../src/index.ts').LogStream<import('../../src/index.ts').LogEntry>);
+void (windowScreen.logs.watch() satisfies import('../../src/index.ts').LogStream<import('../../src/index.ts').LogEntry>);
+void (windowScreen.errors.subscribe((error) => error.stack satisfies string, { signal: AbortSignal.timeout(1_000) }) satisfies () => void);
+appFixture.logs.subscribe((entry) => {
+  entry.level satisfies import('../../src/index.ts').LogLevel;
+  // @ts-expect-error an entry is read-only
+  entry.text = '';
+});
 void appFixture.logs.snapshot().then(([entry]) => {
   entry?.level satisfies import('../../src/index.ts').LogLevel | undefined;
   entry?.location?.line satisfies number | undefined;
   // @ts-expect-error an entry is read-only
   if (entry !== undefined) entry.text = '';
 });
-void appFixture.errors.snapshot().then(([error]) => error?.stack satisfies string | undefined);
-// @ts-expect-error a window screen has no logs: only the app does
-void windowScreen.logs;
-// @ts-expect-error a plain screen has no errors: only the app does
+void windowScreen.errors.snapshot().then(([error]) => error?.stack satisfies string | undefined);
+// @ts-expect-error a plain screen has no logs: only a window screen does
+void screen.logs;
+// @ts-expect-error a plain screen has no errors: only a window screen does
 void screen.errors;
 // @ts-expect-error a locator has no logs
 void screen.getByRole('button').logs;
+// @ts-expect-error a locator has no errors
+void screen.getByRole('button').errors;
 // @ts-expect-error a level is one of the four the engine reports
 ({ at: '', level: 'verbose', text: '' }) satisfies import('../../src/index.ts').LogEntry;
 // @ts-expect-error snapshot takes no filter
 void appFixture.logs.snapshot({ level: 'error' });
-// @ts-expect-error a stream has no subscribe
-void appFixture.logs.subscribe;
+// @ts-expect-error subscribe takes only a signal
+appFixture.logs.subscribe(() => undefined, { once: true });
 // A handle reports structured console lines and errors as its events, and declares that it does.
-({ type: 'console', level: 'debug', text: 'tick', location: { url: 'https://shop.test/app.js', line: 3, column: 7 } }) satisfies EngineEvent;
+({ type: 'console', level: 'debug', text: 'tick', screenId: 'tab-1', firstScreen: true, location: { url: 'https://shop.test/app.js', line: 3, column: 7 } }) satisfies EngineEvent;
 ({ type: 'pageError', error: { name: 'TypeError', message: 'x', stack: 'TypeError: x\n    at f' } }) satisfies EngineEvent;
 ({ type: 'console', level: 'warning', text: 'engine notice', traceOnly: true }) satisfies EngineEvent;
 // @ts-expect-error an error's parts are all strings
 ({ type: 'pageError', error: { name: 'TypeError', message: 'x' } }) satisfies EngineEvent;
-// @ts-expect-error a console line names no screen
-({ type: 'console', level: 'info', text: 'x', screenId: 'tab-1' }) satisfies EngineEvent;
+// @ts-expect-error a system line has no screen: only console lines and errors name one
+({ type: 'system', level: 'info', text: 'x', screenId: 'tab-1' }) satisfies EngineEvent;
 ({ logs: true, errors: true, dispose: async () => undefined }) satisfies EngineSessionHandle;

@@ -35,8 +35,8 @@ export DO_NOT_TRACK=1                    # the cross-tool convention
 </CodeGroup>
 
 Para desligar a telemetria em um projeto, em todas as máquinas e na CI, defina
-[`telemetry: false`](/reference/config#telemetry) no `e2e.config.ts`
-(disponível a partir do `e2e` 0.27.0). Todo comando que carrega a
+[`telemetry: false`](/reference/config#telemetry) no `e2e.config.ts`. Todo
+comando que carrega a
 configuração lê essa chave. Para os comandos que não carregam, como `upgrade`
 e `guide`, defina `E2E_TELEMETRY_DISABLED=1`.
 
@@ -240,8 +240,7 @@ roda.
 
 Na CI, as variáveis de ambiente e a configuração desligam a telemetria. Defina
 `E2E_TELEMETRY_DISABLED: '1'` no `env` do job, ou
-[`telemetry: false`](/reference/config#telemetry) na configuração, a partir
-do `e2e` 0.27.0.
+[`telemetry: false`](/reference/config#telemetry) na configuração.
 
 ## Em uma frota
 

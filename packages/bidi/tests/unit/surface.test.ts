@@ -308,6 +308,185 @@ describe('BidiSurface handles', () => {
     expect(surface.openTabs().map((tab) => tab.context)).toEqual(['tab2', 'mine']);
   });
 
+  it('reports what a popup and its frame logged while the engine opened a tab, once the popup is adopted, on Chromium', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heard: Heard = { events: [], errors: [] };
+    const surface = await withTab(worker, listening(heard));
+    const created = deferred<Answer>();
+    fake.answers.set('browsingContext.create', () => created.promise);
+    const opening = surface.openTab(operation());
+    await vi.waitFor(() => expect(fake.calls('browsingContext.create')).toHaveLength(2));
+
+    fake.emit('browsingContext.contextCreated', topLevel('popup', 'uc1', 'http://app/help'));
+    fake.emit('browsingContext.contextCreated', { ...topLevel('frame', 'uc1'), parent: 'popup' });
+    createdIn(fake, 'session-popup', 1, 'popup');
+    createdIn(fake, 'session-frame', 1, 'frame');
+    logIn(fake, 'session-popup', 1, 'warning', 'from the popup');
+    throwIn(fake, 'session-frame', 1, 'TypeError: x is undefined\n    at http://app/frame:1:1');
+    expect(heard.events.filter((event) => event.type === 'console' || event.type === 'pageError')).toEqual([]);
+
+    created.resolve({ result: { context: 'mine' } });
+    await opening;
+    expect(surface.openTabs().map((tab) => tab.context)).toEqual(['tab2', 'popup', 'mine']);
+    expect(heard.events.filter((event) => event.type === 'console' || event.type === 'pageError')).toEqual([
+      { type: 'console', level: 'warning', text: 'from the popup', screenId: 'tab-2' },
+      { type: 'pageError', screenId: 'tab-2', error: { name: 'TypeError', message: 'x is undefined', stack: 'TypeError: x is undefined\n    at http://app/frame:1:1' } },
+    ]);
+
+    logIn(fake, 'session-frame', 1, 'log', 'after');
+    expect(heard.events).toContainEqual({ type: 'console', level: 'info', text: 'after', screenId: 'tab-2' });
+  });
+
+  it('reports what a frame of a popup logged while the engine opened a tab, though the frame closed before the popup was adopted, on Chromium', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heard: Heard = { events: [], errors: [] };
+    const surface = await withTab(worker, listening(heard));
+    const created = deferred<Answer>();
+    fake.answers.set('browsingContext.create', () => created.promise);
+    const opening = surface.openTab(operation());
+    await vi.waitFor(() => expect(fake.calls('browsingContext.create')).toHaveLength(2));
+
+    fake.emit('browsingContext.contextCreated', topLevel('popup', 'uc1', 'http://app/help'));
+    fake.emit('browsingContext.contextCreated', { ...topLevel('frame', 'uc1'), parent: 'popup' });
+    createdIn(fake, 'session-frame', 1, 'frame');
+    throwIn(fake, 'session-frame', 1, 'TypeError: x is undefined\n    at http://app/frame:1:1');
+    fake.emit('browsingContext.contextDestroyed', { ...topLevel('frame', 'uc1'), parent: 'popup' });
+
+    created.resolve({ result: { context: 'mine' } });
+    await opening;
+    expect(heard.events.filter((event) => event.type === 'pageError')).toEqual([
+      { type: 'pageError', screenId: 'tab-2', error: { name: 'TypeError', message: 'x is undefined', stack: 'TypeError: x is undefined\n    at http://app/frame:1:1' } },
+    ]);
+    expect(surface.holds('frame')).toBe(false);
+  });
+
+  it('reports what a popup logged while the engine opened a tab, once the popup is adopted, on Firefox', async () => {
+    const fake = fakeBrowser('firefox');
+    const worker = await startedWorker(fake, { browser: 'firefox' });
+    const heard: Heard = { events: [], errors: [] };
+    const surface = await withTab(worker, listening(heard));
+    const created = deferred<Answer>();
+    fake.answers.set('browsingContext.create', () => created.promise);
+    const opening = surface.openTab(operation());
+    await vi.waitFor(() => expect(fake.calls('browsingContext.create')).toHaveLength(2));
+
+    fake.emit('browsingContext.contextCreated', topLevel('popup', 'uc1', 'http://app/help'));
+    fake.emit('log.entryAdded', { type: 'console', level: 'warn', text: 'from the popup', source: { realm: 'r', context: 'popup' }, timestamp: 0, method: 'warn', args: [] });
+    created.resolve({ result: { context: 'mine' } });
+    await opening;
+    expect(heard.events).toContainEqual({ type: 'console', level: 'warning', text: 'from the popup', screenId: 'tab-2' });
+  });
+
+  it('drops what a context logged while the engine opened a tab when no tab of the handle turns out to hold it', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heard: Heard = { events: [], errors: [] };
+    const surface = await withTab(worker, listening(heard));
+    const created = deferred<Answer>();
+    fake.answers.set('browsingContext.create', () => created.promise);
+    const opening = surface.openTab(operation());
+    await vi.waitFor(() => expect(fake.calls('browsingContext.create')).toHaveLength(2));
+
+    // A popup that closes before it is judged, and a tab of another user context.
+    fake.emit('browsingContext.contextCreated', topLevel('popup', 'uc1'));
+    createdIn(fake, 'session-popup', 1, 'popup');
+    logIn(fake, 'session-popup', 1, 'log', 'closed popup');
+    fake.emit('browsingContext.contextDestroyed', topLevel('popup', 'uc1'));
+    createdIn(fake, 'session-other', 1, 'other');
+    logIn(fake, 'session-other', 1, 'log', 'elsewhere');
+
+    created.resolve({ result: { context: 'mine' } });
+    await opening;
+    expect(heard.events.filter((event) => event.type === 'console')).toEqual([]);
+
+    logIn(fake, 'session-other', 1, 'log', 'still elsewhere');
+    expect(heard.events.filter((event) => event.type === 'console')).toEqual([]);
+  });
+
+  it('keeps only the latest entries of a popup that logged more than it holds while the engine opened a tab', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heard: Heard = { events: [], errors: [] };
+    const surface = await withTab(worker, listening(heard));
+    const created = deferred<Answer>();
+    fake.answers.set('browsingContext.create', () => created.promise);
+    const opening = surface.openTab(operation());
+    await vi.waitFor(() => expect(fake.calls('browsingContext.create')).toHaveLength(2));
+
+    fake.emit('browsingContext.contextCreated', topLevel('popup', 'uc1'));
+    createdIn(fake, 'session-popup', 1, 'popup');
+    for (let line = 0; line < 600; line += 1) logIn(fake, 'session-popup', 1, 'log', `line ${String(line)}`);
+    created.resolve({ result: { context: 'mine' } });
+    await opening;
+
+    const texts = heard.events.flatMap((event) => (event.type === 'console' ? [event.text] : []));
+    expect(texts).toHaveLength(500);
+    expect(texts[0]).toBe('line 100');
+    expect(texts.at(-1)).toBe('line 599');
+  });
+
+  it('keeps the errors and warnings a popup logged while the engine opened a tab when it logged more other lines than it holds', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heard: Heard = { events: [], errors: [] };
+    const surface = await withTab(worker, listening(heard));
+    const created = deferred<Answer>();
+    fake.answers.set('browsingContext.create', () => created.promise);
+    const opening = surface.openTab(operation());
+    await vi.waitFor(() => expect(fake.calls('browsingContext.create')).toHaveLength(2));
+
+    fake.emit('browsingContext.contextCreated', topLevel('popup', 'uc1'));
+    createdIn(fake, 'session-popup', 1, 'popup');
+    throwIn(fake, 'session-popup', 1, 'TypeError: x is undefined');
+    logIn(fake, 'session-popup', 1, 'warning', 'careful');
+    logIn(fake, 'session-popup', 1, 'error', 'broke');
+    for (let line = 0; line < 600; line += 1) logIn(fake, 'session-popup', 1, 'log', `line ${String(line)}`);
+    created.resolve({ result: { context: 'mine' } });
+    await opening;
+
+    const logged = heard.events.filter((event) => event.type === 'console' || event.type === 'pageError');
+    expect(logged).toHaveLength(503);
+    expect(logged.slice(0, 3)).toEqual([
+      { type: 'pageError', screenId: 'tab-2', error: { name: 'TypeError', message: 'x is undefined', stack: '' } },
+      { type: 'console', level: 'warning', text: 'careful', screenId: 'tab-2' },
+      { type: 'console', level: 'error', text: 'broke', screenId: 'tab-2' },
+    ]);
+    expect(logged[3]).toMatchObject({ type: 'console', text: 'line 100' });
+  });
+
+  it('keeps the error its own popup threw while both handles opened a tab, though the other handle\'s popup threw more than it holds', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heardFirst: Heard = { events: [], errors: [] };
+    const first = await withTab(worker, listening(heardFirst));
+    const second = await withTab(worker, listening({ events: [], errors: [] }));
+    const firstCreated = deferred<Answer>();
+    const secondCreated = deferred<Answer>();
+    const answers = [firstCreated.promise, secondCreated.promise];
+    fake.answers.set('browsingContext.create', () => answers.shift() ?? deferred<Answer>().promise);
+    const openingFirst = first.openTab(operation());
+    const openingSecond = second.openTab(operation());
+    await vi.waitFor(() => expect(fake.calls('browsingContext.create')).toHaveLength(4));
+
+    fake.emit('browsingContext.contextCreated', topLevel('mine-popup', 'uc1'));
+    fake.emit('browsingContext.contextCreated', topLevel('their-popup', 'uc3'));
+    createdIn(fake, 'session-mine', 1, 'mine-popup');
+    createdIn(fake, 'session-theirs', 1, 'their-popup');
+    throwIn(fake, 'session-mine', 1, 'TypeError: mine');
+    for (let index = 0; index < 600; index += 1) throwIn(fake, 'session-theirs', 1, `TypeError: theirs ${String(index)}`);
+
+    firstCreated.resolve({ result: { context: 'first-tab' } });
+    await openingFirst;
+    expect(heardFirst.events.filter((event) => event.type === 'pageError')).toEqual([
+      { type: 'pageError', screenId: 'tab-2', error: { name: 'TypeError', message: 'mine', stack: '' } },
+    ]);
+
+    secondCreated.resolve({ result: { context: 'second-tab' } });
+    await openingSecond;
+  });
+
   it('runs two handles side by side on one browser, each with its own user context, tabs, and events', async () => {
     const fake = fakeBrowser();
     const worker = await startedWorker(fake);
@@ -333,15 +512,15 @@ describe('BidiSurface handles', () => {
     createdIn(fake, 'session-tab4', 1, 'tab4');
     logIn(fake, 'session-tab2', 1, 'warning', 'careful');
     throwIn(fake, 'session-popup', 1, 'TypeError: x is undefined\n    at http://app/help:1:1');
-    expect(heardFirst.events).toEqual([{ type: 'console', level: 'warning', text: 'careful' }]);
-    expect(heardSecond.events).toContainEqual({ type: 'pageError', text: 'TypeError: x is undefined at http://app/help:1:1' });
+    expect(heardFirst.events).toEqual([{ type: 'console', level: 'warning', text: 'careful', screenId: 'tab-1', firstScreen: true }]);
+    expect(heardSecond.events).toContainEqual({ type: 'pageError', screenId: 'tab-2', error: { name: 'TypeError', message: 'x is undefined', stack: 'TypeError: x is undefined\n    at http://app/help:1:1' } });
 
     // Closing one leaves the other running.
     await first.dispose(cleanup);
     expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1']);
     expect(second.openTabs().map((tab) => tab.context)).toEqual(['tab4', 'popup']);
     logIn(fake, 'session-tab4', 1, 'log', 'still here');
-    expect(heardSecond.events).toContainEqual({ type: 'console', level: 'info', text: 'still here' });
+    expect(heardSecond.events).toContainEqual({ type: 'console', level: 'info', text: 'still here', screenId: 'tab-1', firstScreen: true });
   });
 
   it('reports what a frame in another process and a worker logged to the handle whose tab holds them, on Chromium', async () => {
@@ -365,15 +544,28 @@ describe('BidiSurface handles', () => {
     logIn(fake, 'session-service-again', 1, 'log', 'from the same service worker');
     // A context the worker never saw created belongs to no frame.
     logIn(fake, 'session-tab2', 7, 'log', 'from nowhere');
+    const tab = { screenId: 'tab-1', firstScreen: true };
     expect(heard.events).toEqual([
-      { type: 'console', level: 'error', text: 'from the frame' },
-      { type: 'console', level: 'info', text: 'from the worker' },
-      { type: 'pageError', text: 'Error: worker boom at blob:1:1' },
+      { type: 'console', level: 'error', text: 'from the frame', ...tab },
+      { type: 'console', level: 'info', text: 'from the worker', ...tab },
+      { type: 'pageError', ...tab, error: { name: 'Error', message: 'worker boom', stack: 'Error: worker boom\n    at blob:1:1' } },
       { type: 'console', level: 'info', text: 'from the service worker' },
     ]);
     const subscribed = fake.calls('session.subscribe').flatMap((each) => each.params['events']);
     expect(subscribed).not.toContain('log.entryAdded');
     expect(subscribed).not.toContain('log');
+  });
+
+  it('reports where a console call was made from its top frame, counted from 1, and skips a blank one, on Chromium', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heard: Heard = { events: [], errors: [] };
+    await withTab(worker, listening(heard));
+    createdIn(fake, 'session-tab2', 1, 'tab2');
+    const stackTrace = { callFrames: [{ functionName: 'load', scriptId: '1', url: 'http://app/app.js', lineNumber: 11, columnNumber: 4 }] };
+    fake.emit('goog:cdp.Runtime.consoleAPICalled', { event: 'Runtime.consoleAPICalled', session: 'session-tab2', params: { type: 'warning', args: [{ type: 'string', value: 'slow' }], executionContextId: 1, timestamp: 0, stackTrace } });
+    logIn(fake, 'session-tab2', 1, 'log', ' ');
+    expect(heard.events).toEqual([{ type: 'console', level: 'warning', text: 'slow', location: { url: 'http://app/app.js', line: 12, column: 5 }, screenId: 'tab-1', firstScreen: true }]);
   });
 
   it('stops reporting for a context, a session, or a frame once it is gone, on Chromium', async () => {
@@ -396,7 +588,7 @@ describe('BidiSurface handles', () => {
     // A reload clears every context of the tab's session.
     fake.emit('goog:cdp.Runtime.executionContextsCleared', { event: 'Runtime.executionContextsCleared', session: 'session-tab2' });
     logIn(fake, 'session-tab2', 1, 'log', 'from before the reload');
-    expect(heard.events).toEqual([{ type: 'console', level: 'info', text: 'still here' }]);
+    expect(heard.events).toEqual([{ type: 'console', level: 'info', text: 'still here', screenId: 'tab-1', firstScreen: true }]);
   });
 
   it('stops reporting for the frames and workers of a closed tab, which go with it unannounced, on Chromium', async () => {
@@ -425,8 +617,8 @@ describe('BidiSurface handles', () => {
     fake.emit('log.entryAdded', { type: 'console', level: 'warn', text: 'careful', source: { realm: 'r', context: 'tab2' }, timestamp: 0, method: 'warn', args: [] });
     fake.emit('log.entryAdded', { type: 'javascript', level: 'error', text: 'TypeError: x is undefined', source: { realm: 'r', context: 'tab2' }, timestamp: 0 });
     expect(heard.events).toEqual([
-      { type: 'console', level: 'warning', text: 'careful' },
-      { type: 'pageError', text: 'TypeError: x is undefined' },
+      { type: 'console', level: 'warning', text: 'careful', screenId: 'tab-1', firstScreen: true },
+      { type: 'pageError', screenId: 'tab-1', firstScreen: true, error: { name: 'TypeError', message: 'x is undefined', stack: '' } },
     ]);
     expect(fake.calls('session.subscribe').flatMap((each) => each.params['events'])).toContain('log.entryAdded');
   });

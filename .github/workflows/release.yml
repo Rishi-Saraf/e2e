@@ -134,6 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
+      published: ${{ steps.changesets.outputs.published }}
       e2e-version: ${{ steps.published.outputs.e2e-version }}
     permissions:
       contents: write
@@ -233,6 +234,48 @@ jobs:
       version: ${{ needs.release.outputs.e2e-version }}
     secrets:
       CLAWHUB_TOKEN: ${{ secrets.CLAWHUB_TOKEN }}
+
+  # Resets the `docs-live` branch to this released commit on `main`, replacing
+  # any interim cherry-picked commits that are already on `main`, so e2e.com
+  # ships docs in lockstep with every npm release. If newer commits landed on
+  # `main` while this release was publishing, dispatches `docs-cherry-pick.yml`
+  # so release-independent docs fixes from that window are re-applied right away.
+  sync-docs:
+    needs: release
+    if: ${{ needs.release.outputs.published == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Force-push docs-live branch to released main
+        id: push
+        run: |
+          git push --force origin HEAD:refs/heads/docs-live
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+      - name: Reconcile newer main commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --depth=1 origin refs/heads/main:refs/remotes/origin/main
+          if [ "$(git rev-parse origin/main)" != "$(git rev-parse HEAD)" ]; then
+            gh workflow run docs-cherry-pick.yml --repo "$GITHUB_REPOSITORY" --ref main
+          fi
+
+  # Redeploys e2e.com after `sync-docs` updates the `docs-live` branch (a push
+  # with GITHUB_TOKEN does not trigger site.yml's `on: push`). Runs whenever the
+  # force-push succeeded even if the later reconciliation step fails.
+  site:
+    needs: sync-docs
+    if: ${{ !cancelled() && needs.sync-docs.outputs.pushed == 'true' }}
+    permissions: {}
+    uses: ./.github/workflows/site.yml
+    secrets:
+      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
 
   # A changesets snapshot of every public package, published to the `nightly`
   # dist-tag as `<next version>-nightly-<datetime>`. Same filename as the

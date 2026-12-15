@@ -835,7 +835,7 @@ describe('web engine lifecycle', () => {
         return first.errors.length;
       }, { timeout: 5_000 }).toBe(1);
       expect(first.errors).toEqual([expect.objectContaining({ code: 'INVALID_STATE', message: 'unhandled alert dialog: nobody handles this' })]);
-      expect(first.events).toContainEqual({ type: 'console', level: 'warning', text: 'from the first' });
+      expect(first.events).toContainEqual(expect.objectContaining({ type: 'console', level: 'warning', text: 'from the first' }));
       // Reported once: neither the next flush nor the next step sees it again.
       await first.handle.flush(operation());
       expect(first.errors).toHaveLength(1);

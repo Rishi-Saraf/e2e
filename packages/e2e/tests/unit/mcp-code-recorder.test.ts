@@ -6,11 +6,19 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { KeptFailure, Recorder, type Outcome } from '../../src/session-tools/code-recorder.ts';
 
 /** A recorder over a ledger that knows one secret, numbering names from 1. */
 function recording(count = { handles: 0 }): Recorder {
   return new Recorder((text) => text.replaceAll(SECRET, '<secret:apiKey>'), () => ++count.handles);
+}
+
+/** `logs` and `errors` as an attempt makes them for its app or a screen, with a way to report a console line. */
+function logStreams() {
+  const steps = new StepRecorder('attempt-1');
+  const { logs, errors } = steps.appLogs.streams({ owner: 'app', steps, session: { reportsLogs: true, reportsErrors: true } });
+  return { logs, errors, report: (text: string) => steps.recordAppEvent({ kind: 'log', entry: { source: 'console', level: 'info', text } }) };
 }
 
 const SECRET = `sk-it's-"quoted"-\\slash`;
@@ -84,6 +92,65 @@ describe('run_code recorder', () => {
     await screen.startRecording();
     await screen.stopRecording();
     expect(sources(recorder.outcomes)).toEqual(['await screen.startRecording();', 'await screen.stopRecording();', 'await screen.startRecording();', 'await screen.stopRecording();']);
+  });
+
+  it('tells a read of what the app logged from an action on the app', async () => {
+    const recorder = recording();
+    const { logs, errors, report } = logStreams();
+    report('ready');
+    const app = recorder.wrap({ open: () => Promise.resolve(), logs, errors }, 'app');
+    await app.open();
+    await app.logs.snapshot();
+    await app.errors.snapshot();
+    await app.logs.watch().snapshot();
+    expect(sources(recorder.outcomes)).toEqual([
+      'await app.open();',
+      'read: await app.logs.snapshot();',
+      'read: await app.errors.snapshot();',
+      'read: await app.logs.watch().snapshot();',
+    ]);
+  });
+
+  it('reads what a screen the code was given logged, and acts on a service that happens to be named app', async () => {
+    const recorder = recording();
+    const { logs, errors } = logStreams();
+    const context = recorder.wrap({ newScreen: () => Promise.resolve({ logs, errors, close: () => Promise.resolve() }) }, 'context');
+    const popup = await context.newScreen();
+    await popup.errors.snapshot();
+    await popup.logs.watch().snapshot();
+    const services = recorder.wrap({ app: { logs: { snapshot: () => Promise.resolve(['sent']) } } }, 'services');
+    await services.app.logs.snapshot();
+    expect(sources(recorder.outcomes)).toEqual([
+      'const newScreen1 = await context.newScreen();',
+      'read: await newScreen1.errors.snapshot();',
+      'read: await newScreen1.logs.watch().snapshot();',
+      'await services.app.logs.snapshot();',
+    ]);
+  });
+
+  it('ends a subscription the code made on what the app logged once the code ends', async () => {
+    const recorder = recording();
+    const { logs, report } = logStreams();
+    const app = recorder.wrap({ logs }, 'app');
+    const seen: string[] = [];
+    app.logs.subscribe((entry) => seen.push(entry.text));
+    await new Promise((resolve) => setImmediate(resolve));
+    report('during the call');
+    await recorder.end(new AbortController().signal);
+    report('after the call');
+    expect(seen).toEqual(['during the call']);
+  });
+
+  it('ends at once a subscription the code makes after it ended, as from a timer it left', async () => {
+    const recorder = recording();
+    const { logs, report } = logStreams();
+    const app = recorder.wrap({ logs }, 'app');
+    await recorder.end(new AbortController().signal);
+    const seen: string[] = [];
+    app.logs.subscribe((entry) => seen.push(entry.text));
+    await new Promise((resolve) => setImmediate(resolve));
+    report('after the call');
+    expect(seen).toEqual([]);
   });
 
   it('keeps a locator screenshot as an action, though it answers with a path', async () => {

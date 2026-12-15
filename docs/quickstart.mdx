@@ -69,7 +69,7 @@ need Xcode with an iOS simulator runtime, or the Android SDK with an emulator.
   Choose **Web** or **Mobile**, then a
   subscription, a model provider, or **Skip for now** for tests without AI. The
   wizard writes a config, a typed `tests/e2e-fixtures.ts`
-  ([`createTest`](/reference/test#createtest), available from `e2e` 0.27.0), and
+  ([`createTest`](/reference/test#createtest)), and
   an example test, adds dependencies, and offers to set up your coding agent. It
   keeps existing configs and tests.
 
@@ -207,7 +207,7 @@ test('Settings opens', async ({ app, screen }) => {
   <ModelProvider show="env" />
 
   The wizard writes the config for Vercel AI Gateway, OpenRouter,
-  OpenAI-compatible endpoints, and from `e2e` 0.27.0 for
+  OpenAI-compatible endpoints, and
   [Claude Code and Codex](/subscriptions#use-your-coding-agent). For another provider, replace the model import
   and `model` value in `e2e.config.ts`, and use `agent` as `agents.default`:
 

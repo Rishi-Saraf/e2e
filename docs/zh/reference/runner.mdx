@@ -66,7 +66,7 @@ process.exitCode = result.exitCode;
 
 - `files` 接受路径、glob 模式、文件名或 `file:line`。
 - `changedSince` 与 [`--changed-since`](/filters) 的行为相同。
-- `sinceLastRun` 与 [`--since-last-run`](/reference/cli#since-last-run) 的行为相同。自 `e2e` 0.27.0 起可用。
+- `sinceLastRun` 与 [`--since-last-run`](/reference/cli#since-last-run) 的行为相同。
 - 中止 `interruptSignal` 会中断测试并执行清理。
 - `onEvent` 接收带类型的进度事件。终端进度输出会关闭。该回调不能阻塞。抛出错误或拒绝 Promise 的回调会被禁用，但不会使运行失败。
 - 将重试次数、工作进程数等执行设置放在配置中。
@@ -210,7 +210,7 @@ for (const pair of pairs) {
 - `files` 是通过位置参数选择文件的方式：路径、glob 模式、文件名和 `file:line`。
 - `grep` 和 `grepInvert`：测试的 describe 标题和测试标题用空格连接后，必须匹配至少一个 `grep` 模式，且不匹配任何 `grepInvert` 模式。
 - `lastFailed` 仅保留上次运行未通过的测试，从 `output` 下的 `report.json` 读取。
-- `sinceLastRun` 与 `--since-last-run` 的行为相同。它会在 git 中记录工作树，但不会写入 `since-last-run.json`。自 `e2e` 0.27.0 起可用。
+- `sinceLastRun` 与 `--since-last-run` 的行为相同。它会在 git 中记录工作树，但不会写入 `since-last-run.json`。
 - `changedSince` 与 `--changed-since` 的行为相同。[测试筛选器](/filters)在调用方进程中运行；`list` 不输出它们的任何行，`e2e list` 会输出。
 - `passWithNoTests` 让没有可运行测试的调用兑现 Promise，而非抛出 `NO_TESTS`。
 - `output` 是结果目录。

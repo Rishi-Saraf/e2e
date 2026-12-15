@@ -224,7 +224,7 @@ Uruchom `npx e2e login` bez argumentów, żeby zobaczyć, które konta są
 połączone, a `npx e2e logout`, żeby usunąć jedno z nich. Wygasłe tokeny
 odświeżają się automatycznie (także gdy równolegle działa wiele workerów). Jeśli
 zapisane logowanie przestanie działać, e2e podpowie, które polecenie
-`npx e2e login <provider>` uruchomić ponownie. Od wersji `e2e` 0.27.0, gdy
+`npx e2e login <provider>` uruchomić ponownie. Gdy
 odświeżonego logowania nie da się zapisać w pliku z danymi uwierzytelniającymi
 (na przykład przy pełnym dysku), wywołanie kończy się błędem z podaniem
 przyczyny, a ten proces dalej korzysta z tego logowania. Wszystkie flagi
@@ -341,8 +341,6 @@ w logach. Żeby oba klucze nie trafiły do procesu Codexa, przekaż
 </Accordion>
   </Tab>
   <Tab title="Devin">
-Dostępne od wersji `@e2e-dev/acp` 0.1.6.
-
 Zainstaluj najnowsze Devin CLI i dodaj `devin` do `PATH`. Na macOS lub
 Linuksie uruchom `curl -fsSL https://cli.devin.ai/install.sh | bash`. Jeśli
 używasz Homebrew, uruchom `brew install --cask devin-cli`. Uruchom `devin auth login`
@@ -371,8 +369,6 @@ Plik konfiguracyjny określa uprawnienia, subagentów i importy ustawień.
 [Konfiguracja Devin CLI](https://docs.devin.ai/cli/reference/configuration/config-file.md)
   </Tab>
   <Tab title="Antigravity">
-Dostępne od wersji `@e2e-dev/acp` 0.1.6.
-
 Zainstaluj Antigravity CLI i dodaj `agy` do `PATH`.
 [Instalacja Antigravity CLI](https://antigravity.google/docs/install/?tab=cli)
 
@@ -410,7 +406,7 @@ nadpisanych zmiennych środowiskowych, przekaż je w `env`. e2e dodaje je do
 
 Agent musi przyjąć serwer MCP przekazywany przez e2e przy otwieraniu sesji.
 Jeśli agent deklaruje obsługę MCP przez HTTP, e2e używa HTTP na loopbacku.
-W przeciwnym razie, od wersji `@e2e-dev/acp` 0.1.6, e2e używa stdio. Agent musi
+W przeciwnym razie e2e używa stdio. Agent musi
 zgłaszać wywołania narzędzi z ustrukturyzowanymi identyfikatorami serwera
 i narzędzia, rozpoznawalnymi przez e2e. e2e nadaje serwerowi MCP unikalną nazwę w każdej
 sesji.
@@ -551,8 +547,7 @@ wbudowany agent.
     na te wywołania w drugiej sesji bez narzędzi (jednej na próbę testu).
     Tam `vision` wymaga agenta, który przyjmuje obrazy w prompcie.
   - Wpis agenta z `executor` nie przyjmuje `tools`, więc agent nie dostaje
-    narzędzi projektu z `defineTool`. Od wersji `@e2e-dev/acp` 0.1.6 z `e2e`
-    0.27.0 przekazuj je zamiast tego do [`agent.act`](/tools#pass-a-tool-to-one-call),
+    narzędzi projektu z `defineTool`. Przekazuj je zamiast tego do [`agent.act`](/tools#pass-a-tool-to-one-call),
     każde z `inputSchema` w postaci `z.object()`.
   </Accordion>
 </AccordionGroup>

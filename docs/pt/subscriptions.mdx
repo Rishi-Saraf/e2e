@@ -226,7 +226,7 @@ Rode `npx e2e login` sem argumentos para ver quais contas estão conectadas,
 e `npx e2e logout` para remover uma. Tokens expirados são renovados
 automaticamente (inclusive entre workers em paralelo). Se um login salvo
 deixar de funcionar, o e2e diz qual comando `npx e2e login <provider>` rodar
-de novo. A partir do `e2e` 0.27.0, quando o arquivo de credenciais não
+de novo. Quando o arquivo de credenciais não
 consegue salvar um login renovado (com o disco cheio, por exemplo), a chamada
 falha com o motivo, e esse processo continua usando o login. Veja a
 [referência da CLI](/reference/cli#e2e-login) para todas as flags.
@@ -341,8 +341,6 @@ API. Para manter as duas chaves fora do processo do Codex, passe
 </Accordion>
   </Tab>
   <Tab title="Devin">
-Disponível a partir do `@e2e-dev/acp` 0.1.6.
-
 Instale a versão mais recente da Devin CLI e coloque `devin` no seu `PATH`.
 No macOS ou no Linux, rode `curl -fsSL https://cli.devin.ai/install.sh | bash`.
 Com o Homebrew, rode `brew install --cask devin-cli`. Rode `devin auth login`
@@ -372,8 +370,6 @@ configurações.
 [Configuração da Devin CLI](https://docs.devin.ai/cli/reference/configuration/config-file.md)
   </Tab>
   <Tab title="Antigravity">
-Disponível a partir do `@e2e-dev/acp` 0.1.6.
-
 Instale a Antigravity CLI e coloque `agy` no seu `PATH`.
 [Instalação da Antigravity CLI](https://antigravity.google/docs/install/?tab=cli)
 
@@ -409,8 +405,8 @@ precisar sobrescrever variáveis de ambiente, passe-as em `env`. O e2e as
 acrescenta ao ambiente que entrega ao agente.
 
 O agente precisa aceitar o servidor MCP que o e2e fornece quando abre a
-sessão. O e2e usa HTTP em loopback se o agente anunciar MCP por HTTP. A
-partir do `@e2e-dev/acp` 0.1.6, o e2e usa stdio nos outros casos. O agente
+sessão. O e2e usa HTTP em loopback se o agente anunciar MCP por HTTP, e stdio
+nos outros casos. O agente
 precisa informar as chamadas de ferramenta com identidades estruturadas de
 servidor e de ferramenta que o e2e consiga reconhecer. O e2e dá ao servidor
 MCP um nome único em cada sessão.
@@ -549,8 +545,7 @@ embutido.
     sessão, sem ferramentas, aberta por tentativa de teste. Nessa sessão,
     `vision` precisa de um agente que aceite imagens em um prompt.
   - Uma entrada de agente com `executor` não aceita `tools`, então o agente
-    não recebe ferramentas do projeto de `defineTool`. A partir do
-    `@e2e-dev/acp` 0.1.6 com o `e2e` 0.27.0, passe-as ao
+    não recebe ferramentas do projeto de `defineTool`. Passe-as ao
     [`agent.act`](/tools#pass-a-tool-to-one-call), cada uma com um
     `z.object()` como `inputSchema`.
   </Accordion>

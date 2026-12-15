@@ -1,6 +1,6 @@
 ---
 name: authoring-docs
-description: Use when writing, editing, rewriting, or shortening any page on the docs site (docs/**/*.mdx), including reference pages, vendor integrations, unreleased APIs, and docs updates in fix or feature PRs.
+description: Use when writing, editing, rewriting, or shortening any page on the docs site (docs/**/*.mdx), including reference pages, vendor integrations, and docs updates in fix or feature PRs.
 metadata:
   internal: true
 ---
@@ -22,12 +22,10 @@ Two things ruin docs fast: robotic phrasing and implementation details nobody as
 Robot + internals:
   When the tab has no page to go back to, `back` throws `NOT_ACTIONABLE`
   (surfaced as `ACTION_FAILED`). In Chromium, CDP history is checked first.
-  Available from `@e2e-dev/web` 0.18.0. Earlier releases resolve without moving.
 
 Human + user-focused:
   `context.back()` fails with `ACTION_FAILED` when there's no previous page
-  in the tab's history, leaving the URL unchanged. (Available from
-  `@e2e-dev/web` 0.18.0; earlier releases resolved without navigating.)
+  in the tab's history, leaving the URL unchanged.
 ```
 
 ## Where a fact goes
@@ -60,7 +58,7 @@ Don't hide a required step inside an `Accordion` or `ShowMore`. Indent bullet li
 
 - **Navigation**: keep `docs/docs.json` flat (no nested groups; icons on groups only; redirects for moved pages; preserve linked anchors).
 - **Vendor pages** (`docs/integrations/`, `docs/ci/`, `docs/migrate/`, except `index.mdx`): require the vendor's real SVG logo on every linking card plus an overview card.
-- **Unreleased APIs**: mark any pending API or behavior change with `Available from <pkg> <x.y.z>.` from `pnpm changeset status --verbose` ([references/unreleased-apis.md](references/unreleased-apis.md)).
+- **Live docs (`docs-live`)**: always target `main`, never `docs-live`. `e2e.com` deploys from `docs-live` (force-synced on npm release; release-independent docs fixes cherry-pick automatically from `main`). Keep docs-only fixes out of unreleased feature PRs, and don't add `Available from <pkg> <x.y.z>` markers for pending APIs.
 - **Copy agent prompt**: add when an agent can complete the task end to end ([references/copy-agent-prompt.md](references/copy-agent-prompt.md)).
 - **Translations**: English is source of truth; normal English edits don't require updating `docs/<lang>/` unless you move/delete a page or rename a linked anchor ([references/translations.md](references/translations.md)).
 - **Code examples**: full examples live in `docs/examples/`, registered in `scripts/check-docs-examples.ts`, and must pass `pnpm --filter @e2e-dev/docs typecheck` and `pnpm docs:check`.

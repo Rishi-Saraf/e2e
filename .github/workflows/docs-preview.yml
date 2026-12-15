@@ -1,7 +1,7 @@
 name: docs preview
 
 # Builds a Vercel preview of e2e.com from a pull request's docs/ and examples
-# registry, the same files site.yml deploys from `main`, and posts its link as
+# registry, the same files site.yml deploys from `docs-live`, and posts its link as
 # one comment that every run edits (scripts/docs-preview/post.ts). The site's
 # build reads the docs at the commit `E2E_DOCS_REF` names. Each pull request
 # keeps one address, `e2e-inc-docs-pr-<number>.vercel.app`, which moves to its

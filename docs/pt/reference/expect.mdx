@@ -386,7 +386,7 @@ caixa da correspondência dele.
 | `--update-snapshots`, `-u` | Uma captura de tela armazenada ausente ou diferente é escrita a partir de uma tela que fica parada, e o matcher passa |
 | `.not` | Passa assim que a tela difere; sem nada armazenado, é `ASSERTION_FAILED` |
 | Tolerância | Com `maxDiffPixels` e `maxDiffPixelRatio` definidos, o menor prevalece |
-| [`ignoreSnapshots`](/reference/config#ignoresnapshots), `--ignore-snapshots` | O matcher e o `.not` dele verificam os argumentos e passam, sem ler a tela nem uma captura de tela armazenada. Disponível a partir do `e2e` 0.27.0 |
+| [`ignoreSnapshots`](/reference/config#ignoresnapshots), `--ignore-snapshots` | O matcher e o `.not` dele verificam os argumentos e passam, sem ler a tela nem uma captura de tela armazenada |
 
 | Lança | Quando |
 | --- | --- |
@@ -415,7 +415,6 @@ caixa da correspondência dele.
 - [`config.expect.toHaveScreenshot`](/reference/config#expect-tohavescreenshot) define o
   `threshold` padrão, e os valores padrão de `maxDiffPixels` e de
   `maxDiffPixelRatio` de uma chamada que não define nenhum dos dois.
-  Disponível a partir do `e2e` 0.27.0.
 - `mask` lista localizadores pintados por cima antes da comparação, para
   conteúdo que muda de uma execução para outra.
 - `maskColor` é a cor das caixas de `mask`, como `#rrggbb`.
@@ -423,8 +422,6 @@ caixa da correspondência dele.
 
 O tipo é [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions).
 
-- `fullPage` e `clip` estão disponíveis a partir do `e2e` 0.27.0. `fullPage`
-  também precisa do `@e2e-dev/web` 0.18.0 ou do `@e2e-dev/electron` 0.2.0.
 - `fullPage` compara a página rolável inteira. As engines web e Electron
   declaram essa capability; as engines mobile e desktop não. As máscaras
   ficam onde os localizadores delas estão na página, seja qual for a rolagem.
@@ -551,8 +548,6 @@ expect(payload).toEqual({ ok: true, items: [{ sku: 'a' }] });
 
 #### `toStrictEqual`
 
-Disponível a partir do `e2e` 0.27.0.
-
 Faz a comparação de igualdade de [`toEqual`](#toequal) e também compara o que
 `toEqual` ignora.
 
@@ -649,8 +644,6 @@ expect(rows).toContain(expect.objectContaining({ status: 'paid' }));
 
 #### `toContainEqual`
 
-Disponível a partir do `e2e` 0.27.0.
-
 Exige uma coleção com um item igual a `expected` pelas regras de
 [`toEqual`](#toequal).
 
@@ -702,8 +695,6 @@ quando são o mesmo infinito. Um `expected` que não é número é
 
 #### `toBeInstanceOf`
 
-Disponível a partir do `e2e` 0.27.0.
-
 Exige uma instância da classe, por `instanceof`.
 
 ```ts
@@ -713,8 +704,6 @@ expect(error).toBeInstanceOf(TypeError);
 Um argumento que não é uma classe é `INVALID_ARGUMENT`.
 
 #### `toThrow`
-
-Disponível a partir do `e2e` 0.27.0.
 
 Chama a função uma vez e exige que ela lance um erro.
 
@@ -750,8 +739,6 @@ expect(() => parsePrice('abc')).toThrow(new Error('abc is not a price'));
 - `test.skip()` chamado dentro da função pula o teste.
 
 #### `resolves` e `rejects`
-
-Disponível a partir do `e2e` 0.27.0.
 
 `expect(promise).resolves` espera a promise e roda um matcher de valor sobre o
 valor dela. `expect(promise).rejects` roda o matcher sobre a rejeição. Todos
@@ -866,7 +853,7 @@ São os matchers do Jest, com as regras do Jest.
 | `expect.arrayContaining(sample)` | Um array que contém todos os elementos de `sample`, em qualquer ordem, cada um comparado pelas regras de `toEqual` |
 | `expect.stringContaining(text)` | Uma string que contém `text` como substring |
 | `expect.stringMatching(text \| RegExp)` | Uma string que passa no teste da RegExp; uma amostra de texto é compilada em uma RegExp, então `'a.b'` corresponde a `'axb'` |
-| `expect.closeTo(number, digits?)` | Um número dentro de `10 ** -digits / 2` de `number`, a regra de [`toBeCloseTo`](#tobecloseto); `digits` tem padrão 2. Disponível a partir do `e2e` 0.27.0 |
+| `expect.closeTo(number, digits?)` | Um número dentro de `10 ** -digits / 2` de `number`, a regra de [`toBeCloseTo`](#tobecloseto); `digits` tem padrão 2 |
 
 ```ts
 expect(created).toEqual({

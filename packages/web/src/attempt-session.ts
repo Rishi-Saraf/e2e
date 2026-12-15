@@ -1,7 +1,7 @@
 /** Owns one attempt's live binding, its tabs, recovery, references, and recordings. */
 import type { Browser, BrowserContext, BrowserContextOptions, Page, Request } from 'playwright-core';
 import { callAborted, EngineError, FIRST_SCREEN, raceAbort, TestError, withinCleanupBudget, type EngineCall, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
-import { setContextOffline } from './app-log.ts';
+import { PageLogTracker, setContextOffline } from './app-log.ts';
 import { attachPersistent, recoveryFailed, targetIdentity, type CdpEndpointResolver, type SessionBinding, type TargetIdentity } from './cdp-recovery.ts';
 import { withConnectionBudget, withOperationDeadline, type ConnectionBudget, type OperationBound } from './operation-budget.ts';
 import { RefIds, RefRegistry } from './refs.ts';
@@ -116,16 +116,8 @@ export class AttemptSession {
   private readonly ownPages = new WeakSet<Page>();
   /** Pages the app opened that are already joining the tabs, from their opener's `popup` or as an orphan. */
   private readonly claimed = new WeakSet<Page>();
-  /** Tabs a persistent browser had open beside its own, whose console messages and errors are left out. */
-  private readonly foreignPages = new WeakSet<Page>();
-  /** The targets of those tabs, which a reconnect finds them by. */
-  private readonly foreignTargets = new Set<string>();
-  /** Pages a persistent browser opened during the attempt, which are left out until the attempt takes them as its own or the app's. */
-  private readonly unsortedPages = new WeakSet<Page>();
-  /** A persistent browser's own tab while it still shows its document from before the attempt, whose console messages and errors are left out. */
-  private readonly earlierPages = new WeakSet<Page>();
-  /** That tab's target, which a reconnect tells from a tab another client opened. */
-  private earlierTarget: string | undefined;
+  /** Which screen each page's console messages and errors name. */
+  private readonly pageLogs = new PageLogTracker((page) => this.options.persistent !== undefined && !this.ownPages.has(page) && !this.claimed.has(page));
 
   constructor(private readonly options: SessionOptions) {
     this.media = options.media;
@@ -242,50 +234,23 @@ export class AttemptSession {
       budget.signal.addEventListener('abort', close, { once: true });
       try {
         if (budget.signal.aborted) throw callAborted(budget.signal, 'connection');
-        // A page that opens while the attempt reads which tabs are already open and configures the context, as another
-        // client's tab may, waits until then to be sorted, and is left out meanwhile.
+        // What a page logs before it joins the tabs waits for its screen. A page that opens while the attempt reads
+        // which tabs are already open and configures the context, as another client's tab may, waits until then to
+        // be sorted.
         let opening: Page[] | undefined = [];
         candidate.context.on('page', (page) => {
+          this.pageLogs.hold(page);
           if (opening === undefined) {
             this.watchPage(page);
             return;
           }
           opening.push(page);
-          if (this.options.persistent !== undefined) this.unsortedPages.add(page);
         });
         if (storageState !== undefined) await restoreStorage(candidate.context, storageState);
         if (!recover && this.options.persistent !== undefined) await this.leaveOutEarlierTabs(candidate.context);
-        // A reconnect hands every tab a new page: the foreign ones are found again before `configure` reports what they log,
-        // and so is each tab another client opened while the connection was down, which no tab of the attempt's opened.
+        // So does what the pages a reconnect finds log, until `remapTabs` maps them.
         if (recover) {
-          const tabTargets = new Set(this.tabs.open.map((tab) => tab.target?.targetId));
-          const found = new Map<Page, TargetIdentity>();
-          for (const page of candidate.context.pages()) {
-            const identity = await openTargetIdentity(page);
-            if (identity !== undefined) found.set(page, identity);
-          }
-
-          // Chromium may list a popup before its opener, so each page's openers are followed up to one already known.
-          const openers = new Map(Array.from(found.values(), ({ targetId, openerId }) => [targetId, openerId]));
-          const isForeign = (targetId: string): boolean => {
-            if (this.foreignTargets.has(targetId)) return true;
-            if (tabTargets.has(targetId) || targetId === this.earlierTarget || !openers.has(targetId)) return false;
-            const openerId = openers.get(targetId);
-            return openerId === undefined || isForeign(openerId);
-          };
-
-          for (const [page, { targetId }] of found) {
-            if (tabTargets.has(targetId)) continue;
-            // So is the browser's own tab, which the browser replays its earlier document's entries to.
-            if (targetId === this.earlierTarget) {
-              if (this.firstPage) this.earlierPages.add(page);
-              continue;
-            }
-            if (isForeign(targetId)) {
-              this.foreignPages.add(page);
-              this.foreignTargets.add(targetId);
-            }
-          }
+          for (const page of candidate.context.pages()) this.pageLogs.hold(page);
         }
         await this.options.configure(candidate.context);
         // Offline belongs to the context and to the CDP session that set it, so a replaced context and a new transport take it again.
@@ -293,7 +258,7 @@ export class AttemptSession {
         const opened = opening;
         opening = undefined;
         for (const page of opened) {
-          if (!this.foreignPages.has(page)) this.watchPage(page);
+          if (!this.pageLogs.isLeftOut(page)) this.watchPage(page);
         }
         if (recover) await this.remapTabs(candidate);
         if (recover && candidate.page !== null) {
@@ -385,13 +350,16 @@ export class AttemptSession {
   private async leaveOutEarlierTabs(context: BrowserContext): Promise<void> {
     const [initial, ...others] = context.pages().filter((page) => !page.isClosed());
     for (const page of others) {
-      this.foreignPages.add(page);
       const identity = await openTargetIdentity(page);
-      if (identity !== undefined) this.foreignTargets.add(identity.targetId);
+      if (identity !== undefined) this.pageLogs.ignore(page, identity.targetId);
     }
-    if (initial === undefined) return;
-    this.earlierPages.add(initial);
-    this.earlierTarget = (await openTargetIdentity(initial))?.targetId;
+
+    if (initial === undefined) {
+      return;
+    }
+
+    const identity = await openTargetIdentity(initial);
+    if (identity !== undefined) this.pageLogs.leaveOutUntilTaken(initial, identity.targetId);
   }
 
   /**
@@ -408,10 +376,10 @@ export class AttemptSession {
     const first = this.firstPage;
     this.firstPage = false;
     if (first && this.options.persistent !== undefined) {
-      const initial = context.pages().find((page) => !page.isClosed() && this.earlierPages.has(page));
+      const initial = context.pages().find((page) => !page.isClosed() && this.pageLogs.isLeftOutUntilTaken(page));
       if (initial !== undefined) {
         await initial.goto('about:blank');
-        this.earlierPages.delete(initial);
+        this.pageLogs.take(initial);
         return initial;
       }
     }
@@ -457,13 +425,14 @@ export class AttemptSession {
     return this.tabs.idOf(tab);
   }
 
-  /**
-   * Whether what `page` logs is left out: a tab a persistent browser had
-   * open beside its own or another client opened later, or its own tab
-   * until the attempt's first page moves it.
-   */
+  /** See `PageLogTracker.isLeftOut`. */
   isLeftOut(page: Page): boolean {
-    return this.foreignPages.has(page) || this.earlierPages.has(page) || (this.unsortedPages.has(page) && !this.ownPages.has(page) && !this.claimed.has(page));
+    return this.pageLogs.isLeftOut(page);
+  }
+
+  /** See `PageLogTracker.withScreen`. */
+  withScreen(...args: Parameters<PageLogTracker['withScreen']>): void {
+    this.pageLogs.withScreen(...args);
   }
 
   /**
@@ -645,6 +614,7 @@ export class AttemptSession {
       refs: new RefRegistry(this.ids), observed: true, observing: Promise.resolve(),
     };
     this.tabs.add(tab, origin);
+    this.pageLogs.assign(page, { id: this.tabs.idOf(tab), first: this.tabs.isFirst(tab) });
     this.watchTab(tab);
     return tab;
   }
@@ -669,27 +639,38 @@ export class AttemptSession {
    * such as a window that opens the next one and closes itself. When the
    * browser says a page opened it, it joins the tabs like any tab the app
    * opens; a page something else opened in the context does not, and on a
-   * persistent browser what it logs is left out. Read once
+   * persistent browser what it logs is dropped. Read once
    * the attempt's own pages being opened are known, and a turn after the
    * `popup` event, which Playwright emits right after the context's `page`.
    */
   private orphaned(page: Page): void {
     const unclaimed = (): boolean => !this.ownPages.has(page) && !this.claimed.has(page);
-    // Left out from the start, as another client's tab logs while its target is still read.
-    if (this.options.persistent !== undefined) this.unsortedPages.add(page);
     void Promise.allSettled(this.creating).then(() => {
       setImmediate(() => {
         if (!unclaimed()) return;
-        targetIdentity(page).then((target) => {
+        const decide = (target: TargetIdentity): void => {
           if (!unclaimed()) return;
-          if (target.openerId === undefined || this.foreignTargets.has(target.openerId)) {
+          if (this.state.kind === 'pending') {
+            // A reconnect tells which pages another client opened while the connection was down, and this page's
+            // opener may be one: it is told once the reconnect is done.
+            const after = (): void => { decide(target); };
+            this.state.work.then(after, after);
+            return;
+          }
+
+          if (target.openerId === undefined || this.pageLogs.isForeignTarget(target.openerId)) {
             // A tab another client of a persistent browser opened, or one such a tab opened, which a reconnect finds again by its target.
-            if (this.options.persistent !== undefined) this.foreignTargets.add(target.targetId);
+            if (this.options.persistent !== undefined) {
+              this.pageLogs.ignore(page, target.targetId);
+            } else {
+              this.pageLogs.release(page);
+            }
             return;
           }
           this.claimed.add(page);
           this.join(page, undefined, target);
-        }, () => {
+        };
+        targetIdentity(page).then(decide, () => {
           // No CDP to ask (Firefox, WebKit): a page the attempt did not open is taken as the app's.
           if (!unclaimed()) return;
           this.claimed.add(page);
@@ -710,7 +691,11 @@ export class AttemptSession {
       this.state.work.then(() => { this.join(popup, opener, target); }, () => undefined);
       return;
     }
-    if (this.state.kind !== 'ready' || popup.isClosed() || this.tabs.open.some((tab) => tab.page === popup)) return;
+    if (this.state.kind !== 'ready' || popup.isClosed() || this.tabs.open.some((tab) => tab.page === popup)) {
+      // A page that joins no tab hands on what it held, with no screen, rather than holding it until it closes.
+      this.pageLogs.release(popup);
+      return;
+    }
     if (popup.url() === '') {
       // No document committed yet: a link whose response was a download
       // leaves its tab so, where a person's browser closes it. It joins the
@@ -725,7 +710,7 @@ export class AttemptSession {
     }
     if (this.state.binding.identity !== undefined && target === undefined) {
       // A reconnect finds each tab by its target, a tab in the background too, so a tab joins with it.
-      targetIdentity(popup).then((read) => { this.join(popup, opener, read); }, () => undefined);
+      targetIdentity(popup).then((read) => { this.join(popup, opener, read); }, () => { this.pageLogs.release(popup); });
       return;
     }
     const tab = this.adopt(popup, opener, target, 'app');
@@ -820,21 +805,43 @@ export class AttemptSession {
 
   /**
    * After a reconnect, finds each tab's page on the new connection by its
-   * target and listens there; a tab whose target is gone is closed.
+   * target and listens there; a tab whose target is gone is closed. What the
+   * pages logged since the reconnect then names each one's screen, except a
+   * tab the browser had open before the attempt, whose logs are dropped.
    */
   private async remapTabs(candidate: SessionBinding): Promise<void> {
-    const byTarget = new Map<string, Page>();
-    for (const page of candidate.context.pages()) byTarget.set((await targetIdentity(page)).targetId, page);
+    const byTarget = new Map<string, { readonly page: Page; readonly openerId: string | undefined }>();
+    for (const page of candidate.context.pages()) {
+      const { targetId, openerId } = await targetIdentity(page);
+      byTarget.set(targetId, { page, openerId });
+    }
+
+    const tabTargets = new Set<string>();
     // `drop` removes from the live list, so walk a copy.
     const tabs = Array.from(this.tabs.open);
     for (const tab of tabs) {
-      const page = tab.target === undefined ? undefined : byTarget.get(tab.target.targetId);
-      if (page === undefined) {
+      const page = tab.target === undefined ? undefined : byTarget.get(tab.target.targetId)?.page;
+      if (tab.target === undefined || page === undefined) {
         this.tabs.drop(tab);
         continue;
       }
+      tabTargets.add(tab.target.targetId);
+      this.pageLogs.remap(tab.page, page);
       tab.page = page;
       this.watchTab(tab);
+    }
+
+    // A page that is no tab, and that no tab of the attempt opened, is a tab another client of a persistent browser
+    // opened while the connection was down, or one such a tab opened. Chromium may list a popup before its opener,
+    // so each page's openers are followed up to one already known.
+    const isUnowned = (targetId: string): boolean => {
+      if (this.pageLogs.isForeignTarget(targetId)) return true;
+      const found = byTarget.get(targetId);
+      if (tabTargets.has(targetId) || this.pageLogs.isEarlierTarget(targetId) || found === undefined) return false;
+      return found.openerId === undefined || isUnowned(found.openerId);
+    };
+    for (const [targetId, { page }] of byTarget) {
+      this.pageLogs.reconnected(page, targetId, this.options.persistent !== undefined && isUnowned(targetId));
     }
   }
 

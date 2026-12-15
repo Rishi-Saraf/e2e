@@ -66,7 +66,7 @@ process.exitCode = result.exitCode;
 
 - `files` はパス、glob、ファイル名だけの指定、`file:line` を受け取ります。
 - `changedSince` は [`--changed-since`](/filters) と同じように動きます。
-- `sinceLastRun` は [`--since-last-run`](/reference/cli#since-last-run) と同じように動きます。`e2e` 0.27.0 から利用できます。
+- `sinceLastRun` は [`--since-last-run`](/reference/cli#since-last-run) と同じように動きます。
 - `interruptSignal` を中止すると、テストを中断して後処理を実行します。
 - `onEvent` は型付きの進捗イベントを受け取ります。ターミナルへの進捗表示は無効です。コールバックで処理をブロックしないでください。例外を投げるか reject するコールバックは無効化しますが、実行は失敗にしません。
 - リトライやワーカー数など、実行に関する設定は config に指定してください。
@@ -210,7 +210,7 @@ for (const pair of pairs) {
 - `files` は位置引数に相当するファイル選択です。パス、glob、ファイル名だけの指定、`file:line` を使えます。
 - `grep` と `grepInvert` では、テストの describe タイトルとタイトルをスペースで結合した文字列が、少なくとも 1 つの `grep` パターンに一致し、どの `grepInvert` パターンにも一致しないことが必要です。
 - `lastFailed` は、`output` 内の `report.json` を読み、前回の実行で成功しなかったテストだけを残します。
-- `sinceLastRun` は `--since-last-run` と同じように動きます。作業ツリーを git に記録しますが、`since-last-run.json` は書き込みません。`e2e` 0.27.0 から利用できます。
+- `sinceLastRun` は `--since-last-run` と同じように動きます。作業ツリーを git に記録しますが、`since-last-run.json` は書き込みません。
 - `changedSince` は `--changed-since` と同じように動きます。[テストフィルター](/filters)は呼び出し元のプロセスで実行します。`list` はフィルターの出力を表示せず、`e2e list` は表示します。
 - `passWithNoTests` は、実行可能なテストがなくても `NO_TESTS` を投げずに resolve します。
 - `output` は結果のディレクトリです。

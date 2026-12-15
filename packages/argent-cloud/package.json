@@ -61,6 +61,6 @@
   },
   "dependencies": {
     "agent-device": "0.22.0",
-    "argent-cloud": "1.5.2"
+    "argent-cloud": "1.8.0"
   }
 }

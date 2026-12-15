@@ -394,14 +394,14 @@ export class LocatorEngine {
         nodes = await this.resolveOnce(expression, reads);
       } catch (cause) {
         // A resolve the deadline cut off, after one that matched nothing, is the wait running out.
-if (sampled && reads.cutOff(cause)) throw await notFound(cause);
+        if (sampled && reads.cutOff(cause)) throw await notFound(cause);
         throw cause;
       }
       sampled = true;
       const node = await this.singleOf(nodes, expression);
       if (node !== null) return { node, waitedMs: rounds > 1 ? Date.now() - startedMs : 0 };
       if (deadline.expired()) throw await notFound();
-      await sleep(pollDelay(Date.now() - startedMs), this.signal);
+      await sleep(Math.min(pollDelay(Date.now() - startedMs), deadline.remaining()), this.signal);
     }
   }
 

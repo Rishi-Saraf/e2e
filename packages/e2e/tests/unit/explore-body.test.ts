@@ -8,7 +8,7 @@ import type { Agent, App, LogStream, TestFixtures } from '@e2e-dev/core/lib/type
 import type { ZodType } from 'zod';
 
 /** A log stream that never holds an entry, for an app whose logs the explore body never reads. */
-const noLogs = <T>(): LogStream<T> => ({ snapshot: async () => [], watch: () => noLogs<T>() });
+const noLogs = <T>(): LogStream<T> => ({ snapshot: async () => [], watch: () => noLogs<T>(), subscribe: () => () => undefined });
 
 type PlanAnswer = { decision: 'step'; title: string; instruction: string } | { decision: 'finish' | 'skip'; summary: string };
 type ActOutcome = { summary: string } | { throws: AgentError };

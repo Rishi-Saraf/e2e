@@ -8,11 +8,6 @@ di web, proses aplikasi di Electron dan desktop, aplikasi di perangkat. Fixture
 ini memegang `app`, `screen`, dan `agent` yang diterima tes, dan pada engine
 dengan tab atau jendela, setiap screen lain yang dibuka aplikasi.
 
-Tersedia mulai `e2e` 0.27.0, dengan `@e2e-dev/web` 0.18.0,
-`@e2e-dev/electron` 0.2.0, `@e2e-dev/desktop` 0.2.0, atau `@e2e-dev/mobile`
-0.14.0. Rilis sebelumnya tidak memiliki `context`, dan `screen` mengikuti tab
-atau jendela yang aktif.
-
 ```ts title="tests/checkout.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
@@ -310,7 +305,7 @@ const theme = await popup.evaluate(() => localStorage.getItem('theme'));
   adalah `INVALID_LOCATOR`. Locator dari fixture engine, seperti
   `browser.locator()`, berlaku untuk screen mana pun.
 
-Handle tab dan jendela pada fixture engine sudah usang sejak `e2e` 0.27.0, dan
+Handle tab dan jendela pada fixture engine sudah usang, dan
 akan dihapus paling cepat pada 7 Juni 2027:
 
 | Usang | Gunakan |

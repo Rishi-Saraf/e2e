@@ -41,6 +41,10 @@ export function createPageLibrary(deps: PageLibraryDeps) {
     return found;
   };
   const shadowOf = (el: Element): ShadowRoot | null => el.shadowRoot ?? closedRoots?.get(el) ?? null;
+  // A form answers `children` with its control of that name, so walks ask the prototype's own getter.
+  const elementChildren = typeof Element === 'function' ? Object.getOwnPropertyDescriptor(Element.prototype, 'children')?.get : undefined;
+  const childrenOf = (parent: Element | ShadowRoot): HTMLCollection =>
+    elementChildren !== undefined && parent instanceof Element ? (elementChildren.call(parent) as HTMLCollection) : parent.children;
   const collectRoots = (): (Document | ShadowRoot)[] => {
     const roots: (Document | ShadowRoot)[] = [document];
     const visit = (root: Document | ShadowRoot): void => {
@@ -85,7 +89,7 @@ export function createPageLibrary(deps: PageLibraryDeps) {
       let at: Element | ShadowRoot | null = found === null ? null : shadowOf(found);
       for (const step of segment.split(' > ')) {
         const match = /^(.+):nth-child\((\d+)\)$/.exec(step);
-        const child: Element | undefined = at === null || match === null ? undefined : at.children[Number(match[2]) - 1];
+        const child: Element | undefined = at === null || match === null ? undefined : childrenOf(at)[Number(match[2]) - 1];
         at = child !== undefined && match !== null && child.tagName.toLowerCase() === match[1] ? child : null;
       }
       found = at instanceof Element ? at : null;

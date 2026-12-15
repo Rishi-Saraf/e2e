@@ -15,7 +15,7 @@ imports it from there and peers on `@e2e-dev/core`, so it runs under the
 runner and under [@e2e-dev/core](/core) alike.
 
 <Note>
-This page describes engine contract 2, available from `e2e` 0.27.0. Earlier
+This page describes engine contract 2. Earlier
 releases take only engines built for contract 1, whose hooks and members
 differ.
 </Note>
@@ -278,8 +278,8 @@ which member. Two gaps are found as the handle opens:
 | `navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset` | - | `screen.navigate()`, `screen.back()`, `app.open()`, `app.close()`, `context.storage.clear()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs. See [Navigation](#navigation). |
 | `flush` | - | Waiting for background handlers before the verdict. See [`flush`](#flush). |
 | `info` | - | Facts about the handle on the trace page. |
-| `logs: true` | - | [`app.logs`](/reference/app#logs), read from the handle's `console` [events](#events). Available from `e2e` 0.27.0. |
-| `errors: true` | - | [`app.errors`](/reference/app#errors), read from the handle's `pageError` [events](#events). Available from `e2e` 0.27.0. |
+| `logs: true` | - | [`app.logs`](/reference/app#logs) and [`screen.logs`](/reference/context#screen-logs-and-screen-errors), read from the handle's `console` [events](#events). |
+| `errors: true` | - | [`app.errors`](/reference/app#errors) and [`screen.errors`](/reference/context#screen-logs-and-screen-errors), read from the handle's `pageError` [events](#events). |
 | `extend` | - | Members on `context` and each screen, and agent tools. See [Extensions](#extensions). |
 
 #### Viewport intersection
@@ -336,7 +336,7 @@ An undeclared verb is absent from the toolset.
 | `switch_tab`, `close_tab` | `screens` |
 | `tap_at`, `hover_at` | the `tap` or `hover` kind, in `actions.kinds` or in `pointerActions.kinds` |
 | `drag_at` | the `dragTo` kind, in `actions.kinds` or in `pointerActions.kinds` |
-| `swipe_at` | the `swipeTo` kind in `pointerActions.kinds`, with no `dragTo` there. Available from `e2e` 0.27.0 |
+| `swipe_at` | the `swipeTo` kind in `pointerActions.kinds`, with no `dragTo` there |
 | `type_at` | `fill` or `keyboard` |
 | `press_at` | `press` or `keyboard` |
 | `select_at` | `selectOption` |
@@ -378,14 +378,14 @@ reaches the engine.
 | `test.setup` sessions, the `session:` option, `context.storage.get()` and `set()` | `storage` |
 | `screen.screenshot()`, assertion evidence, the failure screenshot | `artifacts` |
 | `locator.screenshot()` | `artifacts`, with `observe` and `locate`; the `scrollIntoView` action when declared |
-| `screen.screenshot({ clip })` | `artifacts`, with `observe`. Available from `e2e` 0.27.0 |
-| `screen.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `artifacts` that can capture the whole page; an engine that cannot throws `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0 |
+| `screen.screenshot({ clip })` | `artifacts`, with `observe` |
+| `screen.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `artifacts` that can capture the whole page; an engine that cannot throws `UNSUPPORTED_CAPABILITY` |
 | every [`video` mode](/reference/config#recording) but `off`, from the config, a target, a test, or `--video` | `artifacts` |
 | `screen.navigate(url)`, `screen.back()` | the `navigate` and `back` hooks, or specialized [`screen` members](#context-and-screen-members) |
 | `app.open(options)` | `openApp(options, call)` |
 | `app.close()` | `closeApp` |
-| `app.logs` | `logs: true`. Available from `e2e` 0.27.0 |
-| `app.errors` | `errors: true`. Available from `e2e` 0.27.0 |
+| `app.logs`, `screen.logs` | `logs: true` |
+| `app.errors`, `screen.errors` | `errors: true` |
 | `context.storage.clear()` | `reset` |
 
 For a target with `app.url`, `e2e explore` calls `openApp` or falls back to
@@ -698,19 +698,12 @@ running.
 ```ts
 export type EngineEvent =
   | EngineNoticeEvent
-  | {
-      readonly type: 'console';
-      readonly level: LogLevel;
-      readonly text: string;
-      readonly location?: LogLocation;
-      readonly traceOnly?: boolean;
-    }
-  | {
+  | ({ readonly type: 'console'; readonly level: LogLevel; readonly text: string; readonly location?: LogLocation } & EngineLogOrigin)
+  | ({
       readonly type: 'pageError';
       readonly text?: string;
       readonly error?: { readonly name: string; readonly message: string; readonly stack: string };
-      readonly traceOnly?: boolean;
-    }
+    } & EngineLogOrigin)
   | {
       readonly type: 'network';
       readonly method: string;
@@ -725,6 +718,12 @@ export type EngineEvent =
   | { readonly type: 'snapshot'; readonly snapshot: EngineSnapshot }
   | { readonly type: 'error'; readonly error: unknown };
 
+export interface EngineLogOrigin {
+  readonly screenId?: string;
+  readonly firstScreen?: boolean;
+  readonly traceOnly?: boolean;
+}
+
 export type LogLevel = 'error' | 'warning' | 'info' | 'debug';
 
 export interface LogLocation {
@@ -737,8 +736,8 @@ export interface LogLocation {
 | Event | Reports |
 | --- | --- |
 | `notice` | One line of progress, such as a device lease. It goes where `start`'s notices go, with the same worker prefix in `e2e run`, and is redacted with the session's secrets first. |
-| `console` | A line from the app's console. Feeds `app.logs` when the handle sets `logs: true`. |
-| `pageError` | An uncaught error in the app. Feeds `app.errors` when the handle sets `errors: true`. |
+| `console` | A console message from the app. Feeds `app.logs` and `screen.logs` when the handle declares `logs`. |
+| `pageError` | An uncaught error from the app. Feeds `app.errors` and `screen.errors` when the handle declares `errors`. |
 | `network` | A request that failed (`error`) or received an error status. The app log shows the method, URL, and error or status, including the HTTP reason phrase (`statusText`) when present. Statuses from 400 are warnings. Statuses from 500 and failed requests are errors. |
 | `system` | The system the app runs on, such as a crash or an OS log. |
 | `navigation` | Where the app went on its own, as one line such as `navigated to /login`: a navigation the engine did not start, a tab, a frame. Shown under the step that was running. |
@@ -754,17 +753,20 @@ export interface LogLocation {
 - A program that opened the context with `launch({ onEvent })` hears every
   event except `download` and `snapshot`.
 
-Fields of `console` and `pageError` events (available from `e2e` 0.27.0):
+Fields of `console` and `pageError` events:
 
 | Field | Description |
 | --- | --- |
-| `level` | The trace page skips `'debug'` entries, while `app.logs` keeps them. |
+| `level` | `'debug'` entries go to `app.logs` and `screen.logs` only. The trace page skips them. |
 | `text` | The full message line. The trace clips long lines, while `app.logs` keeps up to 65,536 characters. A `pageError` that sets `error` can omit `text`, and e2e builds it from `name: message` plus the top stack frame for the trace and `launch({ onEvent })`. |
 | `location` | Source location for a `console` line, with `url` and optional 1-based `line` and `column` numbers. |
 | `error` | Structured `{ name, message, stack }` returned by `app.errors`. When omitted, `message` falls back to `text`, and `name` and `stack` default to `''`. |
+| `screenId` | The `EngineScreen.id` of the screen that produced the event, used to populate `screen.logs` and `screen.errors`. When omitted, the entry appears only in `app.logs` and `app.errors`. |
+| `firstScreen` | Provisional, and may change in a later release. Set to `true` alongside `screenId` on every event from the initial screen (`FIRST_SCREEN`), from handle open through screen close. Core uses this flag alone to match the test's own `screen`, so an engine that sends `screenId` without it gets empty results from `screen.logs` and `screen.errors` on that screen, with no error. |
 | `traceOnly` | When `true`, the event appears only on the trace page (such as an engine notice) and stays out of `app.logs` and `app.errors`. |
 
-e2e drops any `console` or `pageError` event that has a malformed field, and
+e2e drops any `console` or `pageError` event that has a malformed field, sets
+`firstScreen` without `screenId`, or uses `'first'` as its `screenId`. It
 passes only these fields to `launch({ onEvent })`.
 
 #### `flush`
@@ -882,7 +884,6 @@ with one screen open; a single-screen engine, such as mobile, never sets it.
 The harness never lists screens to fill it in, so an engine that declares
 the `screens` group and leaves this out still gives the model `switch_tab`
 and `close_tab`, but no `tab N of M` line and no note that a tab opened.
-Available from `e2e` 0.27.0.
 
 `maskedRegionCount` is the number of regions masked in the screenshot; the
 harness checks that it covers every secure node. An engine asked for pixels
@@ -929,12 +930,12 @@ export interface EngineObserveOptions {
 | `keyboardVisible` | Whether an on-screen keyboard is showing, as the engine measured it apart from `root`. Set `false` when it measured none; omit it only when the engine did not measure it. |
 | `pixels` | Masked pixels, when requested and producible; omitted otherwise. |
 | `pixels.data` | The PNG bytes. e2e reads the image's size from the PNG header; bytes without a readable PNG header fail the observation with `ENGINE_FAILURE`. |
-| `pixels.logicalWidth` | How many logical units (CSS pixels on web, points on native) wide the image is. e2e divides the image's pixel width by it for the scale. Defaults to `viewport.width`. Available from `e2e` 0.27.0. |
-| `pixels.scale` | Image pixels per logical unit, for an engine that knows the ratio, such as a display's scale factor. When set to a finite positive number, e2e doesn't read `logicalWidth`. Optional from `e2e` 0.27.0; earlier releases require `width`, `height`, and `scale`. |
+| `pixels.logicalWidth` | How many logical units (CSS pixels on web, points on native) wide the image is. e2e divides the image's pixel width by it for the scale. Defaults to `viewport.width`. |
+| `pixels.scale` | Image pixels per logical unit, for an engine that knows the ratio, such as a display's scale factor. When set to a finite positive number, e2e doesn't read `logicalWidth`. |
 | `options.pixels` | Requests masked pixels of the viewport, or of the whole page with `fullPage`, for the same revision as the tree. |
 | `options.pixelFallback` | Permits the [pixel fallback](#pixel-fallback). |
 | `options.comparable` | The pixels are compared against a stored screenshot: hold system chrome, such as a status bar's clock and battery, in a fixed state where the platform can. |
-| `options.fullPage` | With `pixels`, the whole scrollable page rather than the viewport. Mask every secure field on the page and count them all in `maskedRegionCount`: the harness checks the count against the tree's secure nodes, so a tree read only to the viewport proves nothing below it. Throw `UNSUPPORTED_CAPABILITY` when the surface cannot capture beyond the viewport. Available from `e2e` 0.27.0. |
+| `options.fullPage` | With `pixels`, the whole scrollable page rather than the viewport. Mask every secure field on the page and count them all in `maskedRegionCount`: the harness checks the count against the tree's secure nodes, so a tree read only to the viewport proves nothing below it. Throw `UNSUPPORTED_CAPABILITY` when the surface cannot capture beyond the viewport. |
 
 Full-page pixels set `ObservationPixels.scroll` to how far the page is
 scrolled, in logical units, and `logicalWidth` to the page's width, or `scale`
@@ -1040,8 +1041,7 @@ an agent tool an engine adds through [`extend`](#agent-tools).
 On a viewport swipe, `continuation: true` means the same
 `screen.scrollUntilVisible()` call has already swiped and checked the target
 again. Engines can use it to shorten the wait between swipes. The first
-swipe, standalone swipes and agent replay omit it. Available from `e2e`
-0.27.0. Earlier versions sent no hint.
+swipe, standalone swipes and agent replay omit it.
 
 ```ts
 async perform(ref, action, call) {
@@ -1420,9 +1420,9 @@ export interface EngineNavigateOptions {
 | `navigate` | Opens `url` as the test or the agent wrote it: a path, an absolute URL, or a link into the app under test. Core strips `timeout` from `screen.navigate(url, options)` and forwards any remaining engine-specific keys in `options`; validate them there (reject unknown options when the engine takes none). The engine resolves `url` and enforces its own scheme policy: a browser engine with [`resolveNavigationUrl`](#resolvenavigationurl), a device engine against its link base. Throw `APP_URL_REQUIRED` for a path with nothing to resolve against, `POLICY_DENIED` for a refused scheme, and `EngineError('APP_UNREACHABLE', reason, { retryable: false })` when nothing answers at the target so core attaches its recovery hint. Leave it out on a surface without addressable locations. |
 | `back` | Navigates back once in the surface's history. |
 | `resize` | Sets the viewport to `size` in CSS pixels, for this screen and every one opened after it. |
-| `openApp` | Launches the app or brings it to the foreground. With `{ restart: true }`, relaunch it with the same storage. A browser replaces its tabs and opens the configured URL. Available from `e2e` 0.27.0. |
+| `openApp` | Launches the app or brings it to the foreground. With `{ restart: true }`, relaunch it with the same storage. A browser replaces its tabs and opens the configured URL. |
 | `reset` | Clears persisted storage and leaves the app closed. Reject an unsupported reset before closing the app. |
-| `closeApp` | Closes the app and keeps the handle: every tab on a browser, the app process elsewhere. Storage stays for the next `app.open()`. Without it, `app.close()` throws `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0. |
+| `closeApp` | Closes the app and keeps the handle: every tab on a browser, the app process elsewhere. Storage stays for the next `app.open()`. Without it, `app.close()` throws `UNSUPPORTED_CAPABILITY`. |
 
 - Leave the app closed until `app.open()` or `screen.navigate()` so the test
   can set permissions or a location before launch.
@@ -1437,8 +1437,6 @@ export interface EngineNavigateOptions {
   `UNSUPPORTED_CAPABILITY`.
 
 ### Screens
-
-Available from `e2e` 0.27.0.
 
 A handle with tabs or windows declares `screens`, so a test can address
 each one through its [`context`](/reference/context).
@@ -1629,8 +1627,6 @@ carrying a copy.
 | `timeoutOption(options)` | The validated `timeout` in milliseconds, or `undefined` when omitted. |
 | `navigationLabel(input, base?)` | A step label without URL credentials, query, or fragment. |
 
-`OperationQueue`, `guardKeyboard`, `timeoutOption`, and `navigationLabel` are available from `e2e` 0.27.0.
-
 #### Text patterns
 
 `TextPattern` matching for `locate` and text matchers.
@@ -1694,14 +1690,12 @@ async locate(expression) {
 - With `offTree`, a `role` query leaves out each node the option answers
   `true` for: one out of the accessibility tree that still renders, as under
   `aria-hidden` on the web. Other query kinds and `visible` still keep it.
-  Available from `e2e` 0.27.0.
 - With `labels`, a `label` query matches the strings the callback returns for
   a node instead of its `name`. On the web, that includes `aria-label`, each
   `aria-labelledby` target, and each associated `<label>`, so a button named
   by its own text doesn't match. It also keeps every match instead of only the
   innermost one. Without `labels`, a `label` query matches `name`, which on a
   device or desktop app is the accessibility label.
-  Available from `e2e` 0.27.0.
 - An engine whose tree is the whole truth (a device, a desktop app) calls
   it. A browser engine answers with its own query engine, where `text` reads
   text content and never an accessible name.
@@ -2056,7 +2050,7 @@ keeps.
 
 `screenshot` is required and returns a PNG as a `Blob` of type `image/png`;
 the harness names and writes the file. The screenshot is redacted: mask secure fields at the source.
-With `options.fullPage`, from `e2e` 0.27.0, capture the whole page at the
+With `options.fullPage`, capture the whole page at the
 density a viewport screenshot has, and cut it to `options.clip`, in the
 page's CSS pixels, when one is given. Mask every secure field on the page,
 not only those in the viewport. A `clip` of the viewport arrives without
@@ -2188,8 +2182,7 @@ attempts a reused handle serves, so keep state on the handle, not in
 `screen` is a `ScreenScope` over the context's focused screen, whichever it
 is when a call runs: the screen's queries and input, without `navigate`,
 `back`, and `screenshot`. A `context` member builds a locator over
-it with [`customLocator`](#context-and-screen-members). `ScreenScope` is
-available from `e2e` 0.27.0: earlier releases pass a `Screen`.
+it with [`customLocator`](#context-and-screen-members).
 
 ```ts
 type AppExtension<Members extends object> = {} extends Members
@@ -2221,9 +2214,9 @@ export type AnyEngineExtension = EngineExtension<object, object, EngineContextAl
 | Member | Description |
 | --- | --- |
 | `context` | Members copied flat onto the test's `context` and a context `launch()` returns, such as `context.cookies()` or `context.setLocale()`. An expectation surface attached with [`expectable`](#expectations) comes along, so `expect(context)` reaches it. |
-| `app` | Members copied flat onto `app` beside `open` and `close`, such as `app.baseUrl` or `app.install()`. Supply every required member that `AppType` adds to `App`. Available from `e2e` 0.27.0. |
+| `app` | Members copied flat onto `app` beside `open` and `close`, such as `app.baseUrl` or `app.install()`. Supply every required member that `AppType` adds to `App`. |
 | [`screen`](#context-and-screen-members) | Members copied onto each screen of the handle. Only `navigate` and `back` can replace a core member. Build the replacement with `step`. |
-| `keyboard` | Builds each screen's `screen.keyboard` from core's (`core`): core's with keys of the engine's own beside it, such as a device's `isShown`, or a keyboard of the engine's own, such as a browser's that takes every key name. Without it, a screen has core's. Available from `e2e` 0.27.0. |
+| `keyboard` | Builds each screen's `screen.keyboard` from core's (`core`): core's with keys of the engine's own beside it, such as a device's `isShown`, or a keyboard of the engine's own, such as a browser's that takes every key name. Without it, a screen has core's. |
 | [`agentTools`](#agent-tools) | Platform-specific tools offered to the agent beside the built-in grammar. |
 | `aliases` | The deprecated top-level fixtures the engine keeps for tests written before its members moved onto `context`: `{ browser }` makes the test fixture `({ browser })` read that object. Only `browser` and `device` are supported. New engines declare none. One the engine does not keep reads `undefined`. |
 
@@ -2242,7 +2235,7 @@ The last four parameters are types only, with no member behind them:
 | `ScreenMembers` | What each screen has beyond `Screen`, such as the members `screen` adds. |
 | `Windowed` | `true` when the handle holds the windows the app opens, so `context` has `screens()` and `waitForScreen()` and each screen is a `WindowScreen`; `'opens'` when `context.newScreen()` opens one too; `false`, or left unset, for one screen. |
 | `AppType` | The `app` tests read, such as one with `baseUrl` always set or `open()` options of its own. |
-| `MultiContext` | Whether the engine supports `context.create()` (`boolean` by default). Set it to `false` on a single-context engine so `createTest` and `test.extend` omit `context.create()` from the context type instead of letting calls compile and fail at run time with `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0. |
+| `MultiContext` | Whether the engine supports `context.create()` (`boolean` by default). Set it to `false` on a single-context engine so `createTest` and `test.extend` omit `context.create()` from the context type instead of letting calls compile and fail at run time with `UNSUPPORTED_CAPABILITY`. |
 
 #### Steps
 
@@ -2332,7 +2325,7 @@ extend(step) {
   handle with one, each tab or window on one that declares `screens`.
 - Only `navigate` and `back` can replace a core member. Other name collisions fail with `INVALID_CONFIG`.
 - `screen.keyboard` comes from the `keyboard` hook beside `screen`, built
-  once per screen with that screen's `step`. Available from `e2e` 0.27.0.
+  once per screen with that screen's `step`.
 
 ```ts title="src/index.ts"
 extend(step) {
@@ -2499,7 +2492,7 @@ export interface SemanticNode {
 | `origin` | The point an offset into the node is measured from, in `rect`'s space, when it is not `rect`'s top-left corner: a document element's padding box, inside its border, or the corner of a box a frame clipped `rect` from. `tap({ position })` adds the offset to it. |
 | `selector` | A platform selector that addresses the node within its own document, when the platform has one. It is structural, not semantic: it survives the content changes that rename a node, and a runner may store it to re-find the node on a later run. It is never part of the node's identity, so what it resolves to is still checked before use. Anchor it on an attribute naming the node or one of its ancestors. Leave it out rather than make it positional all the way to the document root, since anything inserted above the node shifts such a path. |
 | `framePath` | The enclosing nested-document chain, as the selector of each boundary node, outermost first. Absent for nodes in the main document. |
-| `childrenOutOfView` | How many children the engine left out of `children` because they lie wholly out of view, such as the rows of a long list scrolled away; a scroll brings them into a later observation. Absent when every child read is listed. The harness shows it on the node's line, `(1125 more out of view)`, so the model does not take the rows listed for the whole list. Available from `e2e` 0.27.0. |
+| `childrenOutOfView` | How many children the engine left out of `children` because they lie wholly out of view, such as the rows of a long list scrolled away; a scroll brings them into a later observation. Absent when every child read is listed. The harness shows it on the node's line, `(1125 more out of view)`, so the model does not take the rows listed for the whole list. |
 
 ### Observed field limits
 

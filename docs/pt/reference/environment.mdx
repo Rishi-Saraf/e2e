@@ -51,10 +51,8 @@ máquina em que ninguém consegue fazer login.
 - Os modelos de `e2e/oauth/*` e `e2e models` a leem no lugar de
   `$XDG_CONFIG_HOME/e2e/oauth.json`.
 - `e2e login` e `e2e logout` se recusam a alterá-la.
-- Tokens renovados não são escritos de volta. A partir do `e2e` 0.27.0,
-  todos os modelos de um processo compartilham esses tokens; as releases
-  anteriores renovavam o token por modelo, então um segundo modelo podia
-  enviar um token que o primeiro já tinha rotacionado.
+- Tokens renovados não são escritos de volta. Todos os modelos de um processo
+  compartilham esses tokens.
 
 #### `OPENCODE_API_KEY`
 
@@ -123,8 +121,8 @@ Substitui [`cache.dir`](/reference/config#cache) em `e2e run` e
 | `NO_COLOR` | `NO_COLOR=1` | set | Saída da CLI sem cores. Sem ela, as cores ficam ligadas em um TTY ou na CI, e desligadas quando a saída é redirecionada por pipe |
 | `FORCE_COLOR` | `FORCE_COLOR=1` | set | Saída da CLI colorida mesmo quando redirecionada por pipe |
 | `TERM` | `TERM=dumb` | value | `dumb` desenha o logo do `e2e init` parado, sem animação, como na CI |
-| `GITHUB_SHA`, `GITHUB_HEAD_REF`, `GITHUB_REF_NAME` | `GITHUB_REF_NAME=main` | value | O commit e a branch que o relatório registra em `run.git` (`run.vcs` antes do `e2e` 0.27.0) quando o `git` não consegue ler a raiz do projeto. `GITHUB_HEAD_REF` prevalece sobre `GITHUB_REF_NAME` |
-| `GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `BUILDKITE` | `GITLAB_CI=true` | `true` | O provedor de CI que o relatório registra em `run.ci`, com o id da execução, o job, a página da execução e o pull request, lidos das variáveis do próprio provedor, e no GitHub Actions a tentativa da execução. `run-started` também traz esse provedor. Disponível a partir do `e2e` 0.27.0 |
+| `GITHUB_SHA`, `GITHUB_HEAD_REF`, `GITHUB_REF_NAME` | `GITHUB_REF_NAME=main` | value | O commit e a branch que o relatório registra em `run.git` quando o `git` não consegue ler a raiz do projeto. `GITHUB_HEAD_REF` prevalece sobre `GITHUB_REF_NAME` |
+| `GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `BUILDKITE` | `GITLAB_CI=true` | `true` | O provedor de CI que o relatório registra em `run.ci`, com o id da execução, o job, a página da execução e o pull request, lidos das variáveis do próprio provedor, e no GitHub Actions a tentativa da execução. `run-started` também traz esse provedor |
 | `NODE_DEBUG` | `NODE_DEBUG=child_process` | value | A saída de depuração do próprio Node. Com `child_process` ligado, o Node imprime o ambiente de todo processo que a execução inicia, e com `net`, os cabeçalhos das requisições de `node:http`, incluindo chaves de API. Na saída que o e2e escreve, só os segredos do e2e e as [chaves de provedor](/reference/security#provider-keys) são ocultados. `e2e run` e `e2e mcp` avisam uma vez no stderr e continuam. Os agentes que `acp()` inicia nunca recebem a variável |
 
 `--debug` e `--ai-trace` são flags, não variáveis; veja

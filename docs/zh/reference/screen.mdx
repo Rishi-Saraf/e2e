@@ -577,8 +577,6 @@ Next: e2e run --step next to resume the test, or e2e run --step stop to end the 
 | [`screen.keyboard.press`](#screen-keyboard-press) | `Promise<void>` |
 | [`screen.keyboard.dismiss`](#screen-keyboard-dismiss) | `Promise<void>` |
 
-自 `e2e` 0.27.0 起可用。
-
 `screen.keyboard` 将按键发送到该屏幕中当前持有焦点的元素。`type` 和 `press` 在所有带键盘的引擎上均可用，每次调用都会作为步骤记录。当有具体元素可定位时，请优先使用 [`locator.fill`](#fill) 和 [`locator.press`](#press)。定位器没有 `keyboard`。
 
 在后台标签页或 Electron 窗口上，按键会在不将其设为活动屏幕的情况下送达。在桌面端，窗口会先置前，因为操作系统只向最前方的窗口发送按键。

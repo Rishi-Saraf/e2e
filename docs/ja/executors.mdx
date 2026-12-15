@@ -132,7 +132,7 @@ export default {
 | `ctx.attachTurns(turns)` | モデルのターン（`{ index, calls, outcome }`）を短縮した記録としてステップに保持。失敗したステップの下に直近のものを表示します |
 | `ctx.attachScreenshot(pixels, label)` | 観測した画像をステップの `screenshot` アーティファクトとして保持し、レポート内の ID を返します |
 
-`tapAt(point)` と `hoverAt(point)` は、エンジンの座標操作を呼び出します。座標操作がない場合は、その地点にある、観測で列挙されたコントロールを操作します。`dragAt(from, to)` は、エンジンの `dragTo` ポインター操作で 2 点間をドラッグします。それがなくても `dragTo` 操作に対応するエンジンなら、2 点がそれぞれ別の列挙済みコントロール上にあるときに ID でドラッグします。それ以外の `dragAt` は `UNSUPPORTED_CAPABILITY` で失敗します。`swipeAt(from, to)` は、`swipeTo` ポインター操作で 2 点間をスワイプします。始点は `tapAt` の座標と同様に記録され、リプレイではそこからの軌跡を保持します。`swipeAt` は `e2e` 0.27.0 から利用できます。`hitTest(point)` は操作せずに、その座標のコントロールを探します。キーボードに対応するエンジンには、フォーカス中のコントロール向けの `typeText`、`pressKey`、`dismissKeyboard` が加わります。`upload(target, paths)` はプロジェクト相対パスと、[アップロードポリシー](/reference/agent#action-tools)にある `sample:` ファイルを受け取ります。プロジェクトルート外や隠しパスは `POLICY_DENIED`、存在しないファイルは `INVALID_ARGUMENT` で拒否します。
+`tapAt(point)` と `hoverAt(point)` は、エンジンの座標操作を呼び出します。座標操作がない場合は、その地点にある、観測で列挙されたコントロールを操作します。`dragAt(from, to)` は、エンジンの `dragTo` ポインター操作で 2 点間をドラッグします。それがなくても `dragTo` 操作に対応するエンジンなら、2 点がそれぞれ別の列挙済みコントロール上にあるときに ID でドラッグします。それ以外の `dragAt` は `UNSUPPORTED_CAPABILITY` で失敗します。`swipeAt(from, to)` は、`swipeTo` ポインター操作で 2 点間をスワイプします。始点は `tapAt` の座標と同様に記録され、リプレイではそこからの軌跡を保持します。`hitTest(point)` は操作せずに、その座標のコントロールを探します。キーボードに対応するエンジンには、フォーカス中のコントロール向けの `typeText`、`pressKey`、`dismissKeyboard` が加わります。`upload(target, paths)` はプロジェクト相対パスと、[アップロードポリシー](/reference/agent#action-tools)にある `sample:` ファイルを受け取ります。プロジェクトルート外や隠しパスは `POLICY_DENIED`、存在しないファイルは `INVALID_ARGUMENT` で拒否します。
 
 観測の `keyboardVisible` は画面キーボードの表示状態を示します。エンジンが判断できない場合は省略されます。
 
@@ -142,9 +142,9 @@ export default {
 
 `act` と `assert` は、エージェントの `maxSteps`、`maxModelCalls`、`timeout` とともに `runStep` に届きます。`assert` の `vision` は、エグゼキューターが `vision: true` を宣言している場合だけ `ctx.step.vision` に届きます。宣言していなければ、呼び出しは `UNSUPPORTED_CAPABILITY` で失敗します。`screenshot` は、エグゼキューターが返した判定の後にも証拠を添付します。
 
-`act` 呼び出しの `tools`（`e2e` 0.27.0 から利用できます）も同じルールに従います。エグゼキューターが `tools: true` を宣言している場合だけ `ctx.step.tools` として届きます。モデルへ提供するには `createProjectTools(ctx, ctx.step.tools ?? {})` を使います。これにより、ステップの使用量管理のもとでツールが実行されます。
+`act` 呼び出しの `tools` も同じルールに従います。エグゼキューターが `tools: true` を宣言している場合だけ `ctx.step.tools` として届きます。モデルへ提供するには `createProjectTools(ctx, ctx.step.tools ?? {})` を使います。これにより、ステップの使用量管理のもとでツールが実行されます。
 
-`waitFor` と `extract` は、エージェントの `judge` または `model` で組み込みの判定を使います。どちらも設定されていない場合は、エグゼキューターの任意の `answer(question)` が呼ばれます。e2e は機密情報を秘匿した画面と指示をテキストとして送り、`vision` が指定されている場合はスクリーンショットを `images` に入れて渡したうえで、返ってきた JSON を検証します。`answer` がない場合は `MODEL_UNAVAILABLE` で失敗します。JSON はそのまま返すことも、`json` タグ付きまたはタグなしのコードフェンスに入れることもできます。`e2e` 0.27.0 からは `jsonc` タグも使え、どちらのタグも `JSON` のように大文字・小文字を問いません。ただし `jsonc` タグでもコメントは許可されず、コメントを含む応答は検証に失敗します。
+`waitFor` と `extract` は、エージェントの `judge` または `model` で組み込みの判定を使います。どちらも設定されていない場合は、エグゼキューターの任意の `answer(question)` が呼ばれます。e2e は機密情報を秘匿した画面と指示をテキストとして送り、`vision` が指定されている場合はスクリーンショットを `images` に入れて渡したうえで、返ってきた JSON を検証します。`answer` がない場合は `MODEL_UNAVAILABLE` で失敗します。JSON はそのまま返すことも、`json` タグまたは `jsonc` タグ付き、あるいはタグなしのコードフェンスに入れることもできます。どちらのタグも `JSON` のように大文字・小文字を問いません。ただし `jsonc` タグでもコメントは許可されず、コメントを含む応答は検証に失敗します。
 
 ```ts
 const own: StepExecutor = {

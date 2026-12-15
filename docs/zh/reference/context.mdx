@@ -5,8 +5,6 @@ description: "e2e 中 context 测试夹具的 API 参考：测试专属的应用
 
 `context` 测试夹具代表应用的一个隔离客户端：网页端是浏览器上下文，Electron 和桌面端是应用进程，移动端则是设备上的应用。它持有测试获取到的 `app`、`screen` 和 `agent`，在支持标签页或窗口的引擎上，也包含应用打开的所有其他屏幕。
 
-自 `e2e` 0.27.0 起可用，需配合 `@e2e-dev/web` 0.18.0、`@e2e-dev/electron` 0.2.0、`@e2e-dev/desktop` 0.2.0 或 `@e2e-dev/mobile` 0.14.0。早期版本没有 `context`，且 `screen` 始终跟随活动标签页或窗口。
-
 ```ts title="tests/checkout.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
@@ -230,7 +228,7 @@ const theme = await popup.evaluate(() => localStorage.getItem('theme'));
 - 如果首个屏幕在仍有其他屏幕打开时关闭，`screen` 和 `app` 上的调用会以 `ACTION_FAILED` 失败，绝不会转而读取其他屏幕。调用 `app.restart()` 会开启新的首个屏幕；关闭其余所有屏幕后，下一个打开的屏幕也会成为新的首个屏幕。
 - 定位器归属于创建它的屏幕。将其传给另一个屏幕的方法会抛出 `INVALID_LOCATOR`。来自引擎测试夹具的定位器（例如 `browser.locator()`）可用于任意屏幕。
 
-自 `e2e` 0.27.0 起，引擎测试夹具上的标签页与窗口句柄已弃用，最早将于 2027 年 6 月 7 日移除：
+引擎测试夹具上的标签页与窗口句柄已弃用，最早将于 2027 年 6 月 7 日移除：
 
 | 已弃用 | 替代用法 |
 | --- | --- |

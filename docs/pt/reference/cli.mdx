@@ -110,8 +110,8 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 | `-y`, `--yes` | Pula as perguntas. Cada resposta não dada como flag assume o padrão: engine Web, Vercel AI Gateway, skill e configuração do MCP nos dois locais, sem pipeline de CI, sem instalação. |
 | `--example [name]` | Começa a partir de um app de exemplo: `with-vite`, `with-next`, `with-astro`, `with-angular`, `with-expo`, `with-swiftui`, `with-compose`, `with-kotlin-multiplatform`, `with-flutter`, `with-maui` ou `with-electron`. O prefixo `with-` é opcional. Sem um nome, lista os exemplos para você escolher. Veja [Começar a partir de um exemplo](#starting-from-an-example). |
 | `--engine <ids>` | As engines de uma configuração nova: `web`, `mobile`, `electron` ou `desktop`. Separadas por vírgula ou repetidas; `web,mobile` escreve um alvo para cada uma. Padrão: o assistente pergunta. |
-| `--gateway <id>` | Quem roda os passos do agente em uma configuração nova: `vercel`, `openrouter`, `openai-compatible`, `claude-code`, `codex`, `chatgpt`, `copilot`, `opencode-console`, `grok` ou `none`. `claude-code` e `codex` escrevem um [agente de código](/subscriptions#use-your-coding-agent) como `executor` e estão disponíveis a partir do `e2e` 0.27.0. Padrão: o assistente pergunta. |
-| `--model <id>` | O id do modelo para o gateway, como `anthropic/claude-sonnet-5`. Ignorada para `claude-code` e `codex`. Padrão: escolhido em uma lista pesquisável dos modelos que o `vercel` ou o `openrouter` disponibiliza; nos outros casos, o modelo padrão do gateway, também com `--yes`. Disponível a partir do `e2e` 0.27.0. |
+| `--gateway <id>` | Quem roda os passos do agente em uma configuração nova: `vercel`, `openrouter`, `openai-compatible`, `claude-code`, `codex`, `chatgpt`, `copilot`, `opencode-console`, `grok` ou `none`. `claude-code` e `codex` escrevem um [agente de código](/subscriptions#use-your-coding-agent) como `executor`. Padrão: o assistente pergunta. |
+| `--model <id>` | O id do modelo para o gateway, como `anthropic/claude-sonnet-5`. Ignorada para `claude-code` e `codex`. Padrão: escolhido em uma lista pesquisável dos modelos que o `vercel` ou o `openrouter` disponibiliza; nos outros casos, o modelo padrão do gateway, também com `--yes`. |
 | `--endpoint <url>` | URL base para `--gateway openai-compatible`, e implica esse gateway. HTTPS, ou HTTP em um host de loopback. Padrão: o assistente pergunta; `http://127.0.0.1:11434/v1` com `--yes`. |
 | `--skills <dirs>` | Onde instalar a skill do agente: `.agents/skills`, `.claude/skills` ou `none`. `.agents/skills` também adiciona a linha da skill ao `AGENTS.md`, e `.claude/skills`, ao `CLAUDE.md`; `none` não mexe em nenhum dos dois arquivos. Separados por vírgula ou repetidos. Padrão: o assistente pergunta. |
 | `--mcp <files>` | Onde registrar o servidor MCP: `.mcp.json`, `.cursor/mcp.json`, `.codex/config.toml` ou `none`. Separados por vírgula ou repetidos. Padrão: o assistente pergunta. |
@@ -681,7 +681,7 @@ codex plugin marketplace upgrade e2e
 </CodeGroup>
 
 As skills também estão publicadas no [ClawHub](https://clawhub.ai/) sob
-`@e2e`, para o OpenClaw (a `desktop-computer-use` a partir do `e2e` 0.27.0).
+`@e2e`, para o OpenClaw.
 O Hermes Agent lê o repositório como um tap:
 
 <CodeGroup>
@@ -843,7 +843,7 @@ Arquivos de teste, diretórios ou globs relativos à raiz do projeto:
 | `--grep <pattern>` | Só os testes cujo título corresponde a uma das expressões regulares; repetível. O título é formado pelos títulos de describe e pelo título do teste, unidos por um espaço (`checkout pays`), sem o arquivo nem as tags. Um padrão simples diferencia maiúsculas de minúsculas; `'/pattern/i'` adiciona flags. Um padrão que não compila é um erro de uso, código de saída 2. |
 | `--grep-invert <pattern>` | Deixa de fora os testes cujo título corresponde a uma das expressões regulares; repetível, com o texto e as formas de `--grep`. Com as duas, a execução mantém o que corresponde a `--grep`, menos o que corresponde a `--grep-invert`. |
 | `--changed-since <ref>` | Roda os [filtros de testes](/filters) configurados sobre a mudança desde a ref: todo arquivo que difere da base de merge entre a ref e `HEAD`, incluindo arquivos sem commit e não rastreados. Cada alvo começa pelos arquivos dos testes que os filtros pontuam como mais prováveis. Sem ela, nenhum filtro roda. Sem filtros configurados, um aviso diz que todos os testes rodam. |
-| `--since-last-run` | Deixa de fora todo teste que já passou com a árvore de trabalho como ela está: só rodam os testes que não passaram desde a última mudança de arquivo. Nenhum filtro de testes é chamado; [a lista depois destas tabelas](#since-last-run) diz como. Não combina com `--changed-since`. Disponível a partir do `e2e` 0.27.0. |
+| `--since-last-run` | Deixa de fora todo teste que já passou com a árvore de trabalho como ela está: só rodam os testes que não passaram desde a última mudança de arquivo. Nenhum filtro de testes é chamado; [a lista depois destas tabelas](#since-last-run) diz como. Não combina com `--changed-since`. |
 | `--last-failed` | Só os testes que não passaram na execução anterior; a lista depois destas tabelas diz quais. |
 | `--shard <index/total>` | Roda uma fatia contínua dos testes selecionados, como `2/3`, cortada depois de aplicadas todas as outras flags. As fatias diferem em no máximo um teste. Um grupo serial conta como um e nunca é dividido. Cada shard traz só os testes de preparação de que os próprios testes precisam. Cada teste pulado é informado por um único shard. Todo shard roda o mesmo comando com um índice diferente, e uma suíte é dividida em shards do mesmo jeito em toda máquina. Um shard sem nenhum teste é `NO_TESTS`, a menos que haja `--pass-with-no-tests`. O relatório registra o shard como `run.shard` e marca cada teste que o corte dá a outro shard com `skip.otherShard`. Com `--last-failed`, o corte fatia os testes que não passaram na última execução. Veja [Sharding](/ci#sharding). |
 | `--pass-with-no-tests` | Sai com código 0 em vez de `NO_TESTS` quando nada é selecionado. Uma execução sem nada para rodar não prepara nenhuma engine e não inicia nenhum comando de app ou de serviço. |
@@ -863,9 +863,9 @@ Arquivos de teste, diretórios ou globs relativos à raiz do projeto:
 | `--max-failures <n>` | Interrompe a execução quando esse número de testes (pelo menos 1) falhou ou excedeu o tempo limite. Os testes que estão rodando em outros workers terminam `interrupted`. Os testes não iniciados, incluindo o resto do arquivo cujo teste atingiu o limite, são pulados com a causa `failure-limit` e o motivo `run stopped after 3 failures (--max-failures 3)`. Sai com código 1, o código das próprias falhas, não com 130. |
 | `--max-duration <ms>` | Substitui [`maxDuration`](/reference/config#maxduration) em uma execução; um inteiro de 1 a 2147483647. Padrão: a configuração. Sai com código 1, não com 130. |
 | `--repeat-each <n>` | Roda cada teste selecionado esse número de vezes, pelo menos 1. Padrão: `1`. Cada rodada é um resultado próprio, com `repeat` de 0 a `n - 1` e um `id` próprio. O reporter list dá às rodadas seguintes os títulos `(repeat #1)`, `(repeat #2)` e coloca os artefatos delas em um diretório `repeat-<n>`. Os testes de preparação rodam uma vez. Com o cache de replay ligado, a primeira rodada grava e as demais reproduzem; adicione `--no-cache` para chamar o modelo a cada vez. O resumo do `list` ganha uma linha `Repeats` (`1 of 2 tests passed all 5 runs`) e uma linha por teste que não passou em todas as rodadas, nomeando as rodadas que falharam. A página `markdown` traz a mesma contagem. |
-| `--ignore-snapshots` | Liga [`ignoreSnapshots`](/reference/config#ignoresnapshots) nesta execução: todo [`toHaveScreenshot`](/reference/expect#screenshot-matchers) passa sem comparar, e nenhum é escrito. Disponível a partir do `e2e` 0.27.0. |
+| `--ignore-snapshots` | Liga [`ignoreSnapshots`](/reference/config#ignoresnapshots) nesta execução: todo [`toHaveScreenshot`](/reference/expect#screenshot-matchers) passa sem comparar, e nenhum é escrito. |
 | `--no-cache` | Desliga o cache de replay nesta execução, seja o que for que `config.cache` diga. |
-| `--strict-cache` | Liga `cache.strict` nesta execução. `agent.act` nunca chama um modelo: uma gravação que não é mais reproduzida falha com `REPLAY_STALE`, e um passo sem gravação reproduzível falha com `REPLAY_MISSING`. As novas tentativas também reproduzem, e a execução nunca escreve no cache. Com `--no-cache`, é `INVALID_CONFIG`. `REPLAY_MISSING` está disponível a partir do `e2e` 0.27.0: releases anteriores rodam ao vivo um passo sem gravação reproduzível. Veja [Falhe quando uma gravação estiver desatualizada](/cache#fail-on-a-stale-recording). |
+| `--strict-cache` | Liga `cache.strict` nesta execução. `agent.act` nunca chama um modelo: uma gravação que não é mais reproduzida falha com `REPLAY_STALE`, e um passo sem gravação reproduzível falha com `REPLAY_MISSING`. As novas tentativas também reproduzem, e a execução nunca escreve no cache. Com `--no-cache`, é `INVALID_CONFIG`. Veja [Falhe quando uma gravação estiver desatualizada](/cache#fail-on-a-stale-recording). |
 | `-u`, `--update-snapshots` | Escreve cada captura de tela armazenada que [`toHaveScreenshot`](/reference/expect#screenshot-matchers) encontra ausente ou diferente, e faz o matcher passar. Sem a flag, uma captura ausente é escrita e falha; na CI, ela só é anexada aos resultados. |
 | `-w`, `--watch` | Roda e depois roda de novo quando um arquivo de teste ou a configuração muda, ou quando você aperta uma tecla. Veja [Modo watch](#watch-mode). |
 | `--step` | Roda o primeiro passo e depois pausa cada passo seguinte até você apertar uma tecla no prompt dele, ou até `--step next` em um shell sem terminal. Roda um worker. Veja [Modo passo a passo](#step-mode) e [Comandos do modo passo a passo](#step-commands). |
@@ -895,7 +895,7 @@ flag.
 `--since-last-run` deixa de fora todo teste que já passou com a árvore de
 trabalho como ela está, seja qual for a ref do checkout. Ela serve para o
 ciclo local: em um checkout novo, como na CI, não há registro e todos os
-testes rodam. Disponível a partir do `e2e` 0.27.0.
+testes rodam.
 
 - Cada execução com a flag escreve a árvore de trabalho como um objeto tree
   do git, incluindo arquivos não rastreados, e `since-last-run.json` no
@@ -1895,8 +1895,8 @@ e2e merge-reports <directories...> --output <dir>
 Passe um diretório de saída de cada shard da mesma execução. Diretórios de
 entrada relativos são resolvidos a partir do diretório de trabalho. Baixe a
 saída mais recente de cada shard da mesma execução de CI. Com um provedor de
-CI que o e2e conhece, cada relatório nomeia essa execução em `run.ci.runId`
-(disponível a partir do `e2e` 0.27.0), mas o comando não compara esses ids. Um
+CI que o e2e conhece, cada relatório nomeia essa execução em `run.ci.runId`,
+mas o comando não compara esses ids. Um
 `report-with-reruns.json` correspondente prevalece sobre o `report.json`. O comando verifica os índices e os totais dos
 shards, o projeto, a versão do runner, os commits registrados, os alvos e os
 ambientes deles, e a seleção de testes e de agentes. Shards sem reexecução que

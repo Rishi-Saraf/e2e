@@ -2,7 +2,8 @@
  * The app log: what a page does on its own while a handle is open reaches
  * core as one event each, from a real browser: console output, exceptions
  * nothing caught, requests that failed, responses with an error status, and
- * where the page went. A console echo of a failed load, a request the page
+ * where the page went. A console line and an exception name the tab they
+ * came from. A console echo of a failed load, a request the page
  * abandoned, and a navigation the engine made itself are left out, so each
  * event is one line. A traced handle reports the screen each action and
  * navigation left, and `info` says which browser it runs on.
@@ -89,13 +90,14 @@ describe('app log', () => {
         await browser.goto('/');
         await expect.poll(() => logOf(opened.events).length, { timeout: 5_000 }).toBeGreaterThanOrEqual(7);
         const entries = logOf(opened.events);
+        const page = { screenId: 'tab-1', firstScreen: true };
         expect(entries).toEqual(expect.arrayContaining([
-          { type: 'console', level: 'info', text: 'ready', location: { url: `${url}/`, line: 2, column: 11 } },
-          { type: 'console', level: 'warning', text: 'deprecated prop', location: { url: `${url}/`, line: 3, column: 11 } },
-          { type: 'console', level: 'error', text: 'failed to load todos', location: { url: `${url}/`, line: 4, column: 11 } },
+          { type: 'console', level: 'info', text: 'ready', ...page, location: { url: `${url}/`, line: 2, column: 11 } },
+          { type: 'console', level: 'warning', text: 'deprecated prop', ...page, location: { url: `${url}/`, line: 3, column: 11 } },
+          { type: 'console', level: 'error', text: 'failed to load todos', ...page, location: { url: `${url}/`, line: 4, column: 11 } },
           { type: 'network', method: 'GET', url: `${url}/api/todos`, status: 500, statusText: 'Internal Server Error' },
           { type: 'network', method: 'GET', url: `${url}/api/missing`, status: 404, statusText: 'Not Found' },
-          { type: 'pageError', error: { name: 'RangeError', message: 'render loop exceeded', stack: expect.stringContaining('RangeError: render loop exceeded') } },
+          { type: 'pageError', error: { name: 'RangeError', message: 'render loop exceeded', stack: expect.stringContaining('RangeError: render loop exceeded') }, ...page },
           { type: 'network', method: 'GET', url: `${url}/api/reset`, error: expect.stringMatching(/^net::ERR_/) },
         ]));
         expect(entries).toHaveLength(7);

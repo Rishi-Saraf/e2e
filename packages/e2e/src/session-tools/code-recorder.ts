@@ -9,6 +9,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { classifyError, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
+import { isLogStream } from '@e2e-dev/core/lib/run/log-stream';
 
 /** What became of one line: the value it resolved with, or the error it failed with. */
 export type Outcome = { readonly source: string; readonly read: boolean; readonly value: unknown } | { readonly source: string; readonly error: E2EError };
@@ -83,6 +84,10 @@ export class Recorder {
   private readonly sentAsText = new WeakSet<object>();
   private readonly sent: Sent[] = [];
   private readonly pending = new Set<Sent>();
+  /** How to end each `subscribe` the code made on what the app logged: the call's console, which a listener writes to, ends with the call. */
+  private readonly subscriptions: (() => void)[] = [];
+  /** Whether `end` stopped the subscriptions: one made later, as from a timer the code left, stops at once. */
+  private unsubscribed = false;
   private turn: Turn = 'running';
 
   constructor(
@@ -141,7 +146,8 @@ export class Recorder {
    * code never runs another call, and an operation that does not end with the
    * abort is left behind after a moment, so the session is not held for it.
    * Code that settled may have left a handler behind, such as a route's, and
-   * what that calls later runs as it does in a test, unrecorded. Answers the
+   * what that calls later runs as it does in a test, unrecorded. A
+   * subscription it made to what the app logged ends here. Answers the
    * first failure nothing in the code was there to catch.
    */
   async end(cut: AbortSignal): Promise<{ readonly unawaited: number; readonly lost: { readonly cause: unknown } | undefined }> {
@@ -161,6 +167,8 @@ export class Recorder {
       await Promise.race([settled, new Promise((resolve) => void (timer = setTimeout(resolve, CUT_GRACE_MS)))]);
       clearTimeout(timer);
     }
+    this.unsubscribed = true;
+    for (const unsubscribe of this.subscriptions.splice(0)) unsubscribe();
     // A line the code waited on gave its failure to the code, which may have chosen to go on, as the loser of a race does.
     const lost = this.sent.find((sent) => sent.failed !== undefined && !sent.line.seen);
     return { unawaited, lost: lost?.failed };
@@ -199,6 +207,8 @@ export class Recorder {
     const recording = this.turn === 'running' && insideFunction.getStore() === undefined;
     // Asked before the call runs: a line the call itself makes, as a poll's read is, does not run alongside it.
     const alongside = this.pending.size > 0;
+    // What the app logged is read on a root that also acts, such as `app` or a screen the code was given: told by the stream itself, not by how the line reads.
+    const logRead = receiver !== undefined && isLogStream(receiver);
     let returned: unknown;
     try {
       returned = Reflect.apply(method as (...values: unknown[]) => unknown, receiver, args.map((arg) => this.real(arg, 0)));
@@ -206,12 +216,21 @@ export class Recorder {
       if (recording) this.slots.push({ source: `${called};`, error: classifyError(cause) });
       throw cause;
     }
+    if (logRead && typeof returned === 'function') {
+      const unsubscribe = (): unknown => Reflect.apply(returned, undefined, []);
+      if (this.unsubscribed) {
+        unsubscribe();
+      } else {
+        this.subscriptions.push(unsubscribe);
+      }
+    }
+
     if (!isThenable(returned)) return this.given(returned, called);
     // A line's own strings are written by name where a test has one; a step of a chain, such as the query that finds a field, keeps what it was given.
-    return recording ? this.line(spelled(true), returned, text, args, alongside ? ALONGSIDE : '') : Promise.resolve(returned).then((value) => this.given(value, called));
+    return recording ? this.line(spelled(true), returned, text, args, alongside ? ALONGSIDE : '', logRead) : Promise.resolve(returned).then((value) => this.given(value, called));
   }
 
-  private line(called: string, returned: PromiseLike<unknown>, text: string, args: readonly unknown[], note: string): Promise<unknown> {
+  private line(called: string, returned: PromiseLike<unknown>, text: string, args: readonly unknown[], note: string, logRead: boolean): Promise<unknown> {
     const source = `await ${called};`;
     const slot = this.slots.push(undefined) - 1;
     const line = new Line<unknown>((resolve, reject) => {
@@ -219,7 +238,7 @@ export class Recorder {
         if (value instanceof KeptFailure) {
           this.slots[slot] = { source, error: classifyError(value.cause) };
           resolve(undefined);
-        } else resolve(this.resolved(value, slot, source, note, text, args));
+        } else resolve(this.resolved(value, slot, source, note, text, args, logRead));
       }, reject);
     });
     const sent: Sent = { line, failed: undefined, settled: Promise.resolve() };
@@ -243,13 +262,17 @@ export class Recorder {
    * chain on a promise: the line that made it declares the name and later
    * lines call it by that.
    */
-  private resolved(value: unknown, slot: number, source: string, alongside: string, text: string, args: readonly unknown[]): unknown {
+  private resolved(value: unknown, slot: number, source: string, alongside: string, text: string, args: readonly unknown[], logRead: boolean): unknown {
     let note = alongside;
     // A function the server calls is written as its text, which leaves behind the variables of the code it used. A page script is sent as text and never had them.
     if (this.functions.some((code) => !this.sentAsText.has(code) && source.includes(Function.prototype.toString.call(code)))) note = `${CALLBACK}${note}`;
     if (isData(value, 0)) {
       // A call that gives a value back only read, unless it ran a function of the code's, which may have changed the app.
-      const read = value !== undefined && this.reading.has(rootOf(text)) && !ANSWERING_ACTIONS.has(text.slice(text.lastIndexOf('.') + 1)) && !args.some((arg) => holdsFunction(arg, 0));
+      const read =
+        value !== undefined &&
+        (this.reading.has(rootOf(text)) || logRead) &&
+        !ANSWERING_ACTIONS.has(text.slice(text.lastIndexOf('.') + 1)) &&
+        !args.some((arg) => holdsFunction(arg, 0));
       this.slots[slot] = { source: read ? source : `${source}${note}`, read, value };
       return value;
     }

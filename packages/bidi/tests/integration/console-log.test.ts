@@ -78,7 +78,7 @@ describe('console output on Chromium', () => {
         `console info from the service worker (at ${origin}/sw.js:1)`,
         // A message line that reads like a frame is taken for the top frame, as web() takes it.
         'error error Error: request failed at checkout line 5',
-        'error error : <secret:database>',
+        'error error <secret:database>',
       ].toSorted(),
     );
   });

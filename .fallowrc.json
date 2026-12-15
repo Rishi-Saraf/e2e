@@ -62,6 +62,7 @@
     "packages/e2e/tests/live/*.ts",
     "packages/e2e/src/config/register.ts",
     "plugins/e2e/scripts/claude-mcp.mjs",
+    "scripts/docs-sync/cli.ts",
     "scripts/microbench/child.mjs"
   ],
   "ignorePatterns": [

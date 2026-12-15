@@ -516,6 +516,18 @@ const WORKER_THROWS = `<!doctype html>
 </script></body>
 </html>`;
 
+/** A page whose iframe and dedicated worker each log and throw. */
+const NESTED_CONSOLE = `<!doctype html>
+<html>
+<head><title>Fixture Nested Console</title></head>
+<body>
+<iframe srcdoc="<script>console.log('from frame'); setTimeout(() => { throw new Error('frame error'); });</script>"></iframe>
+<script>
+  new Worker(URL.createObjectURL(new Blob(["console.log('from worker'); setTimeout(() => { throw new Error('worker error'); });"], { type: 'text/javascript' })));
+</script>
+</body>
+</html>`;
+
 /** A page that logs and throws on a timer for as long as it is open. */
 const CONSOLE_TICKS = `<!doctype html>
 <html>
@@ -535,6 +547,7 @@ const PAGES: Readonly<Record<string, string>> = {
   '/thrown-values': THROWN_VALUES,
   '/thrown-burst': THROWN_BURST,
   '/worker-throws': WORKER_THROWS,
+  '/nested-console': NESTED_CONSOLE,
   '/console-ticks': CONSOLE_TICKS,
   '/pointer': POINTER,
   '/closed-shadow': CLOSED_SHADOW,

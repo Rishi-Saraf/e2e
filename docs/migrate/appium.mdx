@@ -310,7 +310,7 @@ is not a step, so it skips the report and secret redaction.
 | `bstack:options.local`, `lt:options.tunnel` | Point the app at a backend the hosted device can reach |
 | `appium:appActivity`, `appWaitActivity`, `startActivity()` | `screen.navigate(url)`, or `client.apps.open` through [`unstable_raw`](/reference/mobile#unstable_raw) |
 | `appium:processArguments.env` | Pass a launch argument and read it in the app |
-| `appium:language`, `appium:locale`, `mobile: configureLocalization` on a local device | On an iOS simulator or Android device, `context.setLocale('fr-FR')` before the app launches (from `@e2e-dev/mobile` 0.14.0). On a physical iPhone, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`. See [Run the app in another language](/mobile#run-the-app-in-another-language) |
+| `appium:language`, `appium:locale`, `mobile: configureLocalization` on a local device | On an iOS simulator or Android device, `context.setLocale('fr-FR')` before the app launches. On a physical iPhone, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`. See [Run the app in another language](/mobile#run-the-app-in-another-language) |
 | `appium:disableWindowAnimation`, `reduceMotion` | On Android, `client.settings.update` through [`unstable_raw`](/reference/mobile#unstable_raw) |
 
 </Accordion>

@@ -167,8 +167,6 @@ await session.screen.getByLabel('Password').fill(shop.secret('SHOP_PASSWORD'));
 
 #### `context`
 
-自 `@e2e-dev/core` 0.27.0 起提供。
-
 以 [`context`](/reference/context) 形式表示的会话：包含其 `name`、`target`、`app` 和 `screen`，以及在支持标签页或窗口的引擎上的 `screens()` 和 `waitForScreen()`。`session.screen` 始终停留在第一个标签页或窗口上。
 
 ```ts

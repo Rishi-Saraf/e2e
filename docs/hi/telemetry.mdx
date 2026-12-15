@@ -34,8 +34,7 @@ export DO_NOT_TRACK=1                    # the cross-tool convention
 </CodeGroup>
 
 किसी प्रोजेक्ट के लिए हर मशीन और CI पर इसे बंद करने के लिए `e2e.config.ts` में
-[`telemetry: false`](/reference/config#telemetry) सेट करें (`e2e` 0.27.0 से
-उपलब्ध)। कॉन्फ़िग लोड करने वाली हर कमांड इसे पढ़ती है। जो कमांड कॉन्फ़िग नहीं
+[`telemetry: false`](/reference/config#telemetry) सेट करें। कॉन्फ़िग लोड करने वाली हर कमांड इसे पढ़ती है। जो कमांड कॉन्फ़िग नहीं
 पढ़तीं, जैसे `upgrade` और `guide`, उनके लिए `E2E_TELEMETRY_DISABLED=1` सेट करें।
 
 एनवायरनमेंट वेरिएबल और कॉन्फ़िग सेव की गई सेटिंग से ऊपर रहते हैं।
@@ -230,7 +229,7 @@ CI रन किसी मशीन के बजाय CI वेंडर क�
 वह चल रहा है।
 
 CI में एनवायरनमेंट वेरिएबल और कॉन्फ़िग टेलीमेट्री बंद करते हैं। जॉब के `env` में
-`E2E_TELEMETRY_DISABLED: '1'` सेट करें, या `e2e` 0.27.0 से कॉन्फ़िग में
+`E2E_TELEMETRY_DISABLED: '1'` सेट करें, या कॉन्फ़िग में
 [`telemetry: false`](/reference/config#telemetry) सेट करें।
 
 ## फ़्लीट में

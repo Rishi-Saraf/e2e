@@ -342,7 +342,7 @@ await electron.evaluate(({ dialog }, filePath) => {
 windows(): readonly ElectronWindow[];
 ```
 
-自 `@e2e-dev/electron` 0.2.0 起已弃用：请改用 [`context.screens()`](/reference/context#screens)。最早将于 2027 年 6 月 7 日移除。
+已弃用：请改用 [`context.screens()`](/reference/context#screens)。最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const [main] = electron.windows();
@@ -360,7 +360,7 @@ await main.activate();
 activeWindow(): ElectronWindow;
 ```
 
-自 `@e2e-dev/electron` 0.2.0 起已弃用：请在屏幕上改用 [`isActive()`](/reference/context#screen-isactive)。最早将于 2027 年 6 月 7 日移除。
+已弃用：请在屏幕上改用 [`isActive()`](/reference/context#screen-isactive)。最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const window = electron.activeWindow();
@@ -376,7 +376,7 @@ const window = electron.activeWindow();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
-自 `@e2e-dev/electron` 0.2.0 起已弃用：请改用 [`context.waitForScreen()`](/reference/context#waitforscreen)，如果 `electron` 或智能体需要操作该屏幕，再在其上调用 `activate()`。最早将于 2027 年 6 月 7 日移除。
+已弃用：请改用 [`context.waitForScreen()`](/reference/context#waitforscreen)，如果 `electron` 或智能体需要操作该屏幕，再在其上调用 `activate()`。最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const settings = await electron.waitForWindow(() =>
@@ -399,7 +399,7 @@ const settings = await electron.waitForWindow(() =>
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
-自 `@e2e-dev/electron` 0.2.0 起已弃用：请改用 [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen)。最早将于 2027 年 6 月 7 日移除。
+已弃用：请改用 [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen)。最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const main = await electron.window({ title: 'My App' });
@@ -607,9 +607,9 @@ await expect(electron).not.toHaveTitle('Sign in');
 
 窗口的行为类似于[浏览器测试中的标签页](/reference/web#tabs)。`electron` 测试夹具、`expect(electron)` 和智能体作用于同一个活动窗口，默认从应用启动时加载的窗口开始。应用自行打开的窗口不会自动成为活动窗口，需在其屏幕上调用 `activate()` 切换。
 
-自 `@e2e-dev/electron` 0.2.0 搭配 `e2e` 0.27.0 起，`screen` 不再跟随活动窗口；早期版本中会跟随。`screen` 始终停留在第一个窗口，其他每个窗口都是测试 [`context`](/reference/context) 的一个屏幕，可通过 `context.waitForScreen()` 或 `context.screens()` 获取。
+`screen` 始终停留在第一个窗口，其他每个窗口都是测试 [`context`](/reference/context) 的一个屏幕，可通过 `context.waitForScreen()` 或 `context.screens()` 获取。
 
-下方的窗口句柄 `ElectronWindow` 自 `@e2e-dev/electron` 0.2.0 起已弃用：窗口对应的[屏幕](/reference/context#which-screen-a-call-goes-to)拥有它的所有方法，且其中的 `isActive()` 和 `isClosed()` 为异步方法。它最早将于 2027 年 6 月 7 日移除。
+下方的窗口句柄 `ElectronWindow` 已弃用：窗口对应的[屏幕](/reference/context#which-screen-a-call-goes-to)拥有它的所有方法，且其中的 `isActive()` 和 `isClosed()` 为异步方法。它最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const window = electron.activeWindow();

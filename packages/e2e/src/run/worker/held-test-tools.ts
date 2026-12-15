@@ -417,7 +417,7 @@ export class HeldTestTools {
     // code's calls are the session's, not the held test's steps: they record here, and a step hold never stops them.
     const statementBudget = new AttemptBudget(signal, new Deadline(Number.POSITIVE_INFINITY));
     const buildCodeAttempt = () => {
-      const steps = new StepRecorder(this.attemptId, { redact });
+      const steps = new StepRecorder(this.attemptId, { redact, appLogs: this.options.runtime.steps.appLogs });
       const target = this.options.target;
       const runId = this.options.runId;
       const attemptId = this.attemptId;

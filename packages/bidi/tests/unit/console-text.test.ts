@@ -1,6 +1,6 @@
 import type { Protocol } from 'devtools-protocol';
 import { describe, expect, it } from 'vitest';
-import { consoleLevel, consoleText, exceptionText } from '../../src/console-text.ts';
+import { consoleLevel, consoleText, exceptionError } from '../../src/console-text.ts';
 
 // The arguments below have the shape Chromium sent for each call through the mapper's `goog:cdp.Runtime.consoleAPICalled`, captured from a real run.
 // Each expected string is the text a web() target logged for the same call.
@@ -172,9 +172,8 @@ describe('the text a console call logs on Chromium', () => {
     expect(consoleText(call([{ type: 'object', subtype: 'node', className: 'HTMLDivElement', description: 'div#n.c', objectId: '1' }]))).toBe('JSHandle@node');
   });
 
-  it('adds where the call was logged from when its stack names a url', () => {
-    expect(consoleText(call([text('hi')], 'http://localhost:56251/app.js'))).toBe('hi (at http://localhost:56251/app.js:13)');
-    expect(consoleText(call([text('hi')], ''))).toBe('hi');
+  it('leaves where the call was logged from out of its text', () => {
+    expect(consoleText(call([text('hi')], 'http://localhost:56251/app.js'))).toBe('hi');
   });
 
   it('gives each console method the level log.entryAdded gave it', () => {
@@ -183,69 +182,105 @@ describe('the text a console call logs on Chromium', () => {
   });
 });
 
-describe('the text of an uncaught error on Chromium', () => {
-  it('writes an error as its name, its message, and its top frame', () => {
-    expect(exceptionText(uncaught(error))).toBe('Error: page boom at http://localhost:56251/:13:26');
+describe('the parts of an uncaught error on Chromium', () => {
+  it('splits an error into its name and message, and keeps the stack V8 described', () => {
+    expect(exceptionError(uncaught(error))).toEqual({ name: 'Error', message: 'page boom', stack: 'Error: page boom\n    at http://localhost:56251/:13:26' });
   });
 
-  it('keeps every line of a message that spans lines, and takes the first line that reads like a frame as the top one', () => {
-    expect(exceptionText(uncaught(thrown('request failed\nretry later')))).toBe('Error: request failed\nretry later at http://localhost:63939/:1:20');
-    expect(exceptionText(uncaught(thrown('request failed\n  at checkout line 5')))).toBe('Error: request failed\n  at checkout line 5 at checkout line 5');
+  it('keeps every line of a message that spans lines, up to the first line that reads like a frame', () => {
+    expect(exceptionError(uncaught(thrown('request failed\nretry later')))).toMatchObject({ name: 'Error', message: 'request failed\nretry later' });
+    expect(exceptionError(uncaught(thrown('request failed\n  at checkout line 5')))).toMatchObject({ name: 'Error', message: 'request failed\n  at checkout line 5' });
   });
 
-  it('writes the name an error holds as its own property', () => {
+  it('takes the name an error holds as its own property', () => {
     const value = { ...thrown('nope'), description: 'AuthError: nope\n    at http://localhost:63939/:1:20' };
-    expect(exceptionText(uncaught({ ...value, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: 'AuthError' }] } }))).toBe('AuthError: nope at http://localhost:63939/:1:20');
+    expect(exceptionError(uncaught({ ...value, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: 'AuthError' }] } }))).toMatchObject({ name: 'AuthError', message: 'nope' });
   });
 
-  it('writes an error with no message with an empty name, as web() does', () => {
+  it('gives an error with no message its name and an empty message, as electron() and Firefox do', () => {
     const value: RemoteObject = { type: 'object', subtype: 'error', className: 'Error', description: 'Error\n    at http://localhost:63939/:1:20', objectId: '1' };
-    expect(exceptionText(uncaught(value))).toBe(': Error at http://localhost:63939/:1:20');
+    expect(exceptionError(uncaught(value))).toEqual({ name: 'Error', message: '', stack: 'Error\n    at http://localhost:63939/:1:20' });
+
+    const typeError: RemoteObject = { ...value, className: 'TypeError', description: 'TypeError\n    at http://localhost:63939/:1:20' };
+    expect(exceptionError(uncaught(typeError))).toMatchObject({ name: 'TypeError', message: '' });
   });
 
-  it('writes a thrown value that is no error by its description with an empty name, as web() does', () => {
-    expect(exceptionText(uncaught(text('str boom')))).toBe(': str boom');
-    expect(exceptionText(uncaught(object([{ name: 'a', type: 'number', value: '1' }])))).toBe(': Object');
-    expect(exceptionText(uncaught({ type: 'bigint', unserializableValue: '123n', description: '123n' }))).toBe(': 123n');
+  it('gives an error with no message whose own name is set that name and an empty message', () => {
+    const value: RemoteObject = { type: 'object', subtype: 'error', className: 'Error', description: 'AuthFailure\n    at http://localhost:63939/:1:20', objectId: '1', preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: 'AuthFailure' }] } };
+    expect(exceptionError(uncaught(value))).toMatchObject({ name: 'AuthFailure', message: '' });
   });
 
-  it('writes a thrown string whole, so a secret with a colon in it stays whole', () => {
-    expect(exceptionText(uncaught(text('postgres://admin:pw@db/app')))).toBe(': postgres://admin:pw@db/app');
-    expect(exceptionText(uncaught(text('a:b: c\n    at d')))).toBe(': a:b: c\n    at d');
+  it('gives a thrown value that is no error as its description, with an empty name and stack, as web() does', () => {
+    expect(exceptionError(uncaught(text('str boom')))).toEqual({ name: '', message: 'str boom', stack: '' });
+    expect(exceptionError(uncaught(object([{ name: 'a', type: 'number', value: '1' }])))).toEqual({ name: '', message: 'Object', stack: '' });
+    expect(exceptionError(uncaught({ type: 'bigint', unserializableValue: '123n', description: '123n' }))).toEqual({ name: '', message: '123n', stack: '' });
+  });
+
+  it('keeps a thrown string whole, so a secret with a colon in it stays whole', () => {
+    expect(exceptionError(uncaught(text('postgres://admin:pw@db/app')))).toMatchObject({ name: '', message: 'postgres://admin:pw@db/app' });
+    expect(exceptionError(uncaught(text('a:b: c\n    at d')))).toMatchObject({ name: '', message: 'a:b: c\n    at d' });
   });
 
   it('splits an error at the first colon and space, so no character of its name or message is dropped', () => {
-    expect(exceptionText(uncaught({ ...thrown('m'), description: 'P:Q: m\n    at http://localhost:63939/:1:20' }))).toBe('P:Q: m at http://localhost:63939/:1:20');
-    expect(exceptionText(uncaught({ ...thrown('m'), description: 'postgres://admin:pw@db/app\n    at http://localhost:63939/:1:20' }))).toBe(': postgres://admin:pw@db/app at http://localhost:63939/:1:20');
-    expect(exceptionText(uncaught(thrown(':odd')))).toBe('Error: :odd at http://localhost:63939/:1:20');
+    expect(exceptionError(uncaught({ ...thrown('m'), description: 'P:Q: m\n    at http://localhost:63939/:1:20' }))).toMatchObject({ name: 'P:Q', message: 'm' });
+    expect(exceptionError(uncaught({ ...thrown('m'), description: 'postgres://admin:pw@db/app\n    at http://localhost:63939/:1:20' }))).toMatchObject({ name: '', message: 'postgres://admin:pw@db/app' });
+    expect(exceptionError(uncaught(thrown(':odd')))).toMatchObject({ name: 'Error', message: ':odd' });
   });
 
-  it('writes … for an own name V8 shortened in the preview, so no part of it is logged', () => {
+  it('names … an error whose own name V8 shortened in the preview, so no part of it is in the name', () => {
     const secret = 'k7Qp2Lx9Vm4Tz8Wc1Rb6Ny3Hd5Fj0Gs'.repeat(4);
     const value = thrown('nope');
     const shortened = `${secret.slice(0, 50)}…${secret.slice(-49)}`;
-    const logged = exceptionText(uncaught({ ...value, description: `${secret}: nope\n    at http://localhost:63939/:1:20`, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: shortened }] } }));
-    expect(logged).toBe(`…: nope at http://localhost:63939/:1:20`);
+    const parts = exceptionError(uncaught({ ...value, description: `${secret}: nope\n    at http://localhost:63939/:1:20`, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: shortened }] } }));
+    expect(parts).toMatchObject({ name: '…', message: 'nope' });
   });
 
-  it('writes an own name that is … itself whole', () => {
+  it('keeps an own name that is … itself whole', () => {
     const value = { ...thrown('nope'), description: '…: nope\n    at http://localhost:63939/:1:20' };
-    expect(exceptionText(uncaught({ ...value, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: '…' }] } }))).toBe('…: nope at http://localhost:63939/:1:20');
+    expect(exceptionError(uncaught({ ...value, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: '…' }] } }))).toMatchObject({ name: '…', message: 'nope' });
   });
 
   it('takes the message from after an own name that holds a colon and a space', () => {
     const value = { ...thrown('nope'), description: 'Auth: token: nope\n    at http://localhost:63939/:1:20' };
-    expect(exceptionText(uncaught({ ...value, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: 'Auth: token' }] } }))).toBe('Auth: token: nope at http://localhost:63939/:1:20');
+    expect(exceptionError(uncaught({ ...value, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: 'Auth: token' }] } }))).toMatchObject({ name: 'Auth: token', message: 'nope' });
   });
 
   it('takes the message from after an own name V8 shortened that holds a colon and a space', () => {
     const secret = 'S3cr3t: Name'.repeat(10);
     const value = { ...thrown('nope'), description: `${secret}: nope\n    at http://localhost:63939/:1:20` };
     const shortened = `${secret.slice(0, 50)}…${secret.slice(-49)}`;
-    expect(exceptionText(uncaught({ ...value, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: shortened }] } }))).toBe('…: nope at http://localhost:63939/:1:20');
+    expect(exceptionError(uncaught({ ...value, preview: { type: 'object', subtype: 'error', overflow: false, properties: [{ name: 'name', type: 'string', value: shortened }] } }))).toMatchObject({ name: '…', message: 'nope' });
   });
 
-  it('writes the text and frames DevTools gave when it sent no value', () => {
-    expect(exceptionText(uncaught(undefined, 'Script error.'))).toBe(': Script error.');
+  it('takes the text DevTools gave when it sent no value', () => {
+    expect(exceptionError(uncaught(undefined, 'Script error.'))).toEqual({ name: '', message: 'Script error.', stack: '' });
+  });
+
+  it('reads the line V8 printed when DevTools sent no value, without the Uncaught it put first', () => {
+    expect(exceptionError(uncaught(undefined, 'Uncaught TypeError: x is undefined'))).toEqual({ name: 'TypeError', message: 'x is undefined', stack: '' });
+    expect(exceptionError(uncaught(undefined, 'Uncaught (in promise) Error: rejected'))).toEqual({ name: 'Error', message: 'rejected', stack: '' });
+    expect(exceptionError(uncaught(undefined, 'Uncaught (in promise) RangeError'))).toEqual({ name: 'RangeError', message: '', stack: '' });
+  });
+
+  it('keeps a thrown string whole when DevTools sent no value', () => {
+    expect(exceptionError(uncaught(undefined, 'Uncaught postgres://admin:pw@db/app'))).toEqual({ name: '', message: 'postgres://admin:pw@db/app', stack: '' });
+  });
+
+  it('leaves out a frame position DevTools did not know when it sent no value', () => {
+    const details: Protocol.Runtime.ExceptionDetails = {
+      ...uncaught(undefined, 'Uncaught Error: boom'),
+      stackTrace: {
+        callFrames: [
+          { functionName: 'run', scriptId: '1', url: 'http://localhost:63939/app.js', lineNumber: 4, columnNumber: 2 },
+          { functionName: '', scriptId: '2', url: 'http://localhost:63939/vendor.js', lineNumber: -1, columnNumber: -1 },
+          { functionName: 'init', scriptId: '3', url: 'http://localhost:63939/init.js', lineNumber: 9, columnNumber: -1 },
+        ],
+      },
+    };
+    expect(exceptionError(details)).toEqual({
+      name: 'Error',
+      message: 'boom',
+      stack: 'Error: boom\n    at run (http://localhost:63939/app.js:5:3)\n    at <anonymous> (http://localhost:63939/vendor.js)\n    at init (http://localhost:63939/init.js:10)',
+    });
   });
 });

@@ -254,8 +254,6 @@ for (const persona of ['buyer', 'admin'] as const) {
 
 ## 1 つのテストで 2 人のユーザーを使う
 
-`e2e` 0.27.0 と `@e2e-dev/web` 0.18.0 から利用できます。
-
 `context.create()` はテストに 2 人目のユーザーを追加します。同じブラウザ内に、独自の Cookie、`app`、`screen`、`agent` を持つ別のブラウザコンテキストを作成します。開始元となる保存済みセッションの名前を指定し、そのセットアップテストが先に実行されるようにテストの `sessions` オプションにもそのセッションを列挙してください。
 
 ```ts title="tests/review.e2e.ts"

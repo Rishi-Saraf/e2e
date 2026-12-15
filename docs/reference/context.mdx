@@ -10,11 +10,6 @@ what the engine adds
 (`context.cookies()` on a browser, `context.setLocale()` on a device), and on
 an engine with tabs or windows, every other screen the app opened.
 
-Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0,
-`@e2e-dev/electron` 0.2.0, `@e2e-dev/desktop` 0.2.0, or `@e2e-dev/mobile`
-0.14.0. Earlier releases have no `context`, and `screen` follows the active
-tab or window.
-
 ```ts title="tests/checkout.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
@@ -95,9 +90,6 @@ depends on: use it in `beforeEach` of an ordinary group instead.
 </Warning>
 
 #### Engine members
-
-Available from `e2e` 0.27.0. Earlier releases have them on fixtures of their
-own: `async ({ browser }) => {}`.
 
 What the target's engine adds to the context, flat on it: deterministic
 control of the platform beside `screen`, such as `context.cookies()` on a
@@ -286,7 +278,7 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   contexts start signed out; mobile takes another free device from the pool
   with whatever app data that device holds (mobile and Electron save no
   sessions).
-- From `e2e` 0.27.0, `storage` restores a [storage Blob](/reference/core#storage)
+- `storage` restores a [storage Blob](/reference/core#storage)
   from the same engine and app. Passing both `storage` and `session` throws
   `INVALID_ARGUMENT`. Use `signal` to cancel opening and subsequent operations.
 - On the web engine the new context is a second browser context in the
@@ -346,6 +338,7 @@ these members too, each on the engines
 | [`isActive`](#screen-isactive) | `Promise<boolean>` |
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
+| [`logs`, `errors`](#screen-logs-and-screen-errors) | `LogStream<LogEntry>`, `LogStream<AppError>` |
 | [`url`](#screen-url) | `Promise<string>` |
 | [`waitForURL`](#screen-waitforurl) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
@@ -391,6 +384,30 @@ is. A recorded step named `screen.activate`.
 Closes the screen. Closing one that has already closed does nothing. A
 recorded step named `screen.close`.
 
+#### `screen.logs` and `screen.errors`
+
+Console messages and uncaught errors from this tab or window during the test
+attempt, oldest first. Both streams share the same `snapshot()`, `watch()`,
+and `subscribe()` methods, entry limits, and secret redaction as
+[`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors),
+which collect entries across every screen.
+
+```ts
+const popup = await context.waitForScreen(() => screen.getByRole('link', 'Receipt').tap());
+await expect(popup.getByText('Paid')).toBeVisible();
+expect(await popup.errors.snapshot()).toEqual([]);
+```
+
+- Reads in the background without switching the active screen.
+- Keeps recorded entries after the tab or window closes.
+- Includes entries from the tab's iframes and dedicated workers. A service
+  worker runs outside any single tab, so its console messages appear only in
+  `app.logs`.
+- On Electron, main-process console output appears in `app.logs` only.
+  Workers and frames from another site don't report logs or errors.
+- Throws `UNSUPPORTED_CAPABILITY` on engines that don't support logs or errors,
+  such as desktop.
+
 #### `screen.url`
 
 Web and Electron. The page's current URL.
@@ -410,9 +427,7 @@ await screen.waitForURL('**/receipt');
 
 Web and Electron. A CSS locator on this screen, for an element no
 role, label, text, or test id names. On the web it also takes XPath and
-`{ within }`: see [`locator`](/reference/web#locator). Available from
-`@e2e-dev/web` 0.18.0 on the test's own `screen`: earlier releases have
-`browser.locator()`.
+`{ within }`: see [`locator`](/reference/web#locator).
 
 #### `screen.evaluate`
 
@@ -471,7 +486,7 @@ await screen.keyboard.up('Shift');
   another screen is `INVALID_LOCATOR`. The same applies when combining
   locators from different screens with `filter({ has })` or `or()`.
 
-Web's tab methods are deprecated from `e2e` 0.27.0 and will be removed no
+Web's tab methods are deprecated and will be removed no
 earlier than June 7, 2027.
 
 | Deprecated | Use |
@@ -503,6 +518,7 @@ await agent.act('Pay with the saved card');
 | `reload`, `keyboard.down`, `keyboard.up`, `mouse` on a screen | yes | yes | - | - |
 | `keyboard.insertText` on a screen | web | yes | - | - |
 | `forward` on a screen | yes | - | - | - |
+| `logs`, `errors` on a screen | yes | yes | - | - |
 | [`keyboard.dismiss`, `keyboard.isShown`](/reference/mobile#screen) on a screen | - | - | - | yes |
 | `context.storage.get`, `context.storage.set` | yes | - | - | - |
 | `context.create` | yes | yes | - | yes |
@@ -516,6 +532,7 @@ A dash usually means a type error with the engine's `test` or
 - `context.create({ session })` fails on Electron and mobile, where setup tests cannot save sessions.
 - `context.create()` fails on a web target without a fresh browser context.
 - `close()` fails on the test's own context.
+- `logs` and `errors` on a screen throw `UNSUPPORTED_CAPABILITY` on desktop.
 
 A mobile target has one screen. Electron and the desktop engine save no
 sessions.
@@ -571,6 +588,8 @@ export interface WindowScreen extends Screen {
   isActive(): Promise<boolean>;
   activate(): Promise<void>;
   close(): Promise<void>;
+  readonly logs: LogStream<LogEntry>;
+  readonly errors: LogStream<AppError>;
 }
 
 export interface ScreenMatcher {

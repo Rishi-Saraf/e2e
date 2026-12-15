@@ -193,7 +193,7 @@ readonly videoTouches?: boolean | undefined;
 mobile({ platform: 'ios', videoTouches: true }); // default: false
 ```
 
-控制引擎通过 agent-device 录制的视频是否在测试点击位置绘制触控指示器。设为 `true` 会在停止录制时增加一次绘制指示器的处理过程。该过程对每次以这种方式录制的尝试都会执行，即使视频随后会被 [`retain-on-failure`](/reference/config#video) 丢弃，且耗时计入尝试的 `cleanupTimeout`。设备提供方自带的录制会忽略此选项。默认值为 `false` 自 `@e2e-dev/mobile` 0.14.0 起生效：更早版本默认为 `true`。
+控制引擎通过 agent-device 录制的视频是否在测试点击位置绘制触控指示器。设为 `true` 会在停止录制时增加一次绘制指示器的处理过程。该过程对每次以这种方式录制的尝试都会执行，即使视频随后会被 [`retain-on-failure`](/reference/config#video) 丢弃，且耗时计入尝试的 `cleanupTimeout`。设备提供方自带的录制会忽略此选项。
 
 #### 被测应用
 
@@ -1027,7 +1027,7 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
 语法动词无需工具包。引擎声明的操作为智能体提供：
 
 - `tap`、`double_tap`、`long_press`、`hover`、`type`、`press`、`check`、`scroll`、`drag`、按 `text` 执行的 `scroll_to`（翻动列表，直到包含该文本的行被绘制）、`back` 和 `dismiss_keyboard`。
-- 像素工具 `screenshot`、`tap_at`、`hover_at`（仅限已列出的控件）、`drag_at`（仅限两个不同的已列出控件之间）、`swipe_at`（在两个裸坐标点之间滑动，支持录制和回放，自 `e2e` 0.27.0 起提供）、`type_at` 和 `press_at`。坐标操作可以点击无障碍树中不存在的控件。
+- 像素工具 `screenshot`、`tap_at`、`hover_at`（仅限已列出的控件）、`drag_at`（仅限两个不同的已列出控件之间）、`swipe_at`（在两个裸坐标点之间滑动，支持录制和回放）、`type_at` 和 `press_at`。坐标操作可以点击无障碍树中不存在的控件。
 - `type_secret`，仅填入步骤声明的机密值。
 
 设备上不支持 `right_click`、`select`、按节点 ID 执行的 `scroll_to`、`upload` 或 `navigate`，也不提供 `select_at`。

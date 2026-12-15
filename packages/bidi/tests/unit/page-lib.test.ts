@@ -758,6 +758,33 @@ describe('htmlDrag', () => {
 });
 
 describe('shadow root selector queries', () => {
+  it('finds an iframe in a shadow root when a form control shadows children', async () => {
+    class Element {
+      constructor(readonly tagName: string, readonly childNodes: Element[] = []) {}
+
+      get children(): Element[] {
+        return this.childNodes;
+      }
+    }
+    const input = Object.assign(new Element('INPUT'), { name: 'children' });
+    const frame = Object.assign(new Element('IFRAME'), {
+      clientLeft: 0,
+      clientTop: 0,
+      getBoundingClientRect: () => ({ left: 12, top: 34 }),
+    });
+    const form = new Element('FORM', [input, frame]);
+    Object.defineProperty(form, input.name, { value: input });
+    const host = { shadowRoot: { children: [form] } };
+    const page = vm.createContext({
+      Element,
+      document: { querySelector: (selector: string) => selector === '#host' ? host : null },
+      getComputedStyle: () => ({ paddingLeft: '0px', paddingTop: '0px' }),
+    });
+    const call = vm.runInContext(`(${LIBRARY_CALL})`, page) as (name: string, json: string) => Promise<string>;
+    const box = await call('frameBox', JSON.stringify(['#host >>> form:nth-child(1) > iframe:nth-child(2)']));
+    expect(JSON.parse(box)).toEqual({ x: 12, y: 34, hit: true });
+  });
+
   it('collects nested shadow roots when ShadowRoot lacks getElementsByTagName', async () => {
     const queried: string[] = [];
     const inner = { tagName: 'SPAN', shadowRoot: null };

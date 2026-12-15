@@ -98,11 +98,28 @@ describe('vision', () => {
   });
   it('judges an assert with vision only on the pixels alone', async () => {
     const { model, requests } = scriptedDecision(() => ({ choice: 'holds' }));
-    const fixture = context({ kind: 'assert', tree: BUTTONS, observation: { pixels: PIXELS }, vision: 'only' });
+    const fixture = context({ kind: 'assert', tree: BUTTONS, observation: { pixels: PIXELS, path: '/checkout?step=2' }, vision: 'only' });
     const verdict = await decisionExecutor({ model, vision: true }).runStep(fixture.ctx);
     expect(verdict).toMatchObject({ status: 'passed' });
-    expect(requests[0]?.state).toMatchObject({ elements: [], page: { text: '' } });
+    expect(requests[0]?.state).toMatchObject({ elements: [], page: { path: '', text: '' } });
     expect(requests[0]?.files.map((file) => file.mediaType)).toEqual(['image/png']);
+    // Neither the request nor the transcript the runner keeps names the location.
+    expect(JSON.stringify(requests[0])).not.toContain('checkout');
+    expect(fixture.transcripts.join('\n')).not.toContain('checkout');
+  });
+  it('sends the location beside the tree for an assert with vision true', async () => {
+    const { model, requests } = scriptedDecision(() => ({ choice: 'holds' }));
+    const fixture = context({ kind: 'assert', tree: BUTTONS, observation: { pixels: PIXELS, path: '/checkout?step=2' }, vision: true });
+    await decisionExecutor({ model, vision: true }).runStep(fixture.ctx);
+    expect(requests[0]?.state).toMatchObject({ page: { path: '/checkout?step=2' } });
+  });
+  it('does not fall back to the tree for a vision-only assert when pixels are withheld', async () => {
+    const { model, requests } = scriptedDecision(() => ({ choice: 'holds' }));
+    const fixture = context({ kind: 'assert', tree: BUTTONS, observation: { pixelsWithheld: 'UNSUPPORTED_CAPABILITY' }, vision: 'only' });
+    await expect(decisionExecutor({ model, vision: true }).runStep(fixture.ctx)).rejects.toMatchObject({ name: 'AgentError', code: 'POLICY_DENIED', message: expect.stringContaining("vision: 'only'") });
+    expect(requests).toEqual([]);
+    // The denied step still hands the runner its (empty) evidence.
+    expect(fixture.transcripts).toEqual(['']);
   });
   it('rejects a non-boolean vision option', () => {
     const { model } = scriptedDecision(() => ({ choice: 'done' }));
@@ -159,7 +176,7 @@ describe('vision details', () => {
     expect(verdict).toMatchObject({ status: 'passed' });
     expect(requests[0]?.state).toMatchObject({ elements: [], page: { text: '' } });
     const noPixels = context({ kind: 'assert', observation: { treeUnavailable: true }, vision: 'only' });
-    expect(await decisionExecutor({ model, vision: true }).runStep(noPixels.ctx)).toMatchObject({ status: 'failed', errorCode: 'ASSERTION_INCONCLUSIVE' });
+    await expect(decisionExecutor({ model, vision: true }).runStep(noPixels.ctx)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   });
   it('tells the model where a point tap landed', async () => {
     const { model, requests } = scriptedDecision((id, keys, call) => {

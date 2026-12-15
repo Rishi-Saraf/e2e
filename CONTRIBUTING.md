@@ -213,6 +213,31 @@ skill describes that surface.
 pnpm docs:check   # check the links, anchors, examples, package manager tabs, and logos
 ```
 
+### Documentation and `docs-live`
+
+`e2e.com` deploys from the `docs-live` branch so live docs match the latest
+npm release instead of exposing unreleased APIs from `main`.
+
+- **Always open PRs against `main`**, including docs-only fixes, guides, and
+  translations. Do not open PRs directly against `docs-live`.
+- **Keep docs-only fixes separate** from unreleased feature or refactor PRs so
+  they can go live right away.
+- **How changes reach `e2e.com`**:
+  - On every push to `main`, `docs-cherry-pick.yml` inspects new commits that
+    touch `docs/`, `examples/examples.json`, or `examples/icons/`. Changes
+    that apply to already-released packages (typos, links, guides,
+    translations) are cherry-picked onto `docs-live` and deployed right away.
+    Docs for unreleased APIs stay on `main` until the next release.
+  - On every npm release, `release.yml` force-syncs `docs-live` to the
+    released `main` commit and redeploys `e2e.com`.
+  - If an automatic cherry-pick hits a conflict or fails `pnpm docs:check` on
+    `docs-live`, the workflow opens a draft PR targeting `docs-live` for a
+    maintainer to resolve (or close if the change should wait for the next
+    release). Those bot-opened PRs are the only PRs that target `docs-live`.
+- **No version markers for unreleased APIs**: because unreleased docs stay off
+  `docs-live` until publish, do not add `Available from <pkg> <version>` notes
+  for pending features.
+
 A change that claims to be faster, or that touches the runner, the agent
 loop, or an engine, gets measured against `main` on the benchmark suites:
 

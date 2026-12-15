@@ -192,7 +192,7 @@ ID 不一定与厂商应用中显示的名称相同。
 - **OpenCode Console** 会打印设备代码以在你的工作区中批准。以后要切换工作区，请运行 `npx e2e logout opencode-console` 后重新登录。
 - **SuperGrok** 会打印设备代码和验证 URL。
 
-不带参数运行 `npx e2e login` 可查看已连接的账号，`npx e2e logout` 可移除账号。过期的令牌会自动刷新（包括在并行工作进程之间）。如果已保存的登录信息停止工作，e2e 会告诉你重新运行哪个 `npx e2e login <provider>` 命令。自 `e2e` 0.27.0 起，如果刷新后的登录信息无法写入凭据文件（例如磁盘已满），该次调用会附带原因失败，而当前进程会继续使用该登录信息。所有标志见 [CLI 参考](/reference/cli#e2e-login)。
+不带参数运行 `npx e2e login` 可查看已连接的账号，`npx e2e logout` 可移除账号。过期的令牌会自动刷新（包括在并行工作进程之间）。如果已保存的登录信息停止工作，e2e 会告诉你重新运行哪个 `npx e2e login <provider>` 命令。如果刷新后的登录信息无法写入凭据文件（例如磁盘已满），该次调用会附带原因失败，而当前进程会继续使用该登录信息。所有标志见 [CLI 参考](/reference/cli#e2e-login)。
 
 ## CI
 
@@ -280,8 +280,6 @@ const executor = codex();
 </Accordion>
   </Tab>
   <Tab title="Devin">
-自 `@e2e-dev/acp` 0.1.6 起可用。
-
 安装最新的 Devin CLI 并将 `devin` 加入 `PATH`。在 macOS 或 Linux 上运行 `curl -fsSL https://cli.devin.ai/install.sh | bash`。使用 Homebrew 时运行 `brew install --cask devin-cli`。运行 `devin auth login` 或设置 `WINDSURF_API_KEY`。[Devin CLI 安装指南](https://docs.devin.ai/cli/)
 
 ```ts title="e2e.config.ts"
@@ -297,8 +295,6 @@ const executor = devin({ model: 'swe' });
 如需使用专用测试配置，请使用 `devin({ args: ['--config', '/absolute/path/to/devin-e2e.json'], model: 'swe' })`。该配置文件控制权限、子智能体和设置导入。[Devin CLI 配置](https://docs.devin.ai/cli/reference/configuration/config-file.md)
   </Tab>
   <Tab title="Antigravity">
-自 `@e2e-dev/acp` 0.1.6 起可用。
-
 安装 Antigravity CLI 并将 `agy` 加入 `PATH`。[Antigravity CLI 安装](https://antigravity.google/docs/install/?tab=cli)
 
 运行 `agy acp --login` 为执行器保存登录信息。[Antigravity ACP 配置](https://antigravity.google/docs/cli/acp/#quick-start)
@@ -322,7 +318,7 @@ const executor = acp({ command: 'my-agent', args: ['--acp'] });
 
 在 `command` 中使用位于 `PATH` 中的可执行文件或其绝对路径。将每个参数分别放入 `args` 的单独一项中。如果智能体需要覆盖环境变量，请通过 `env` 传入。e2e 会将它们添加到传给智能体的环境中。
 
-智能体在打开会话时必须接受 e2e 提供的 MCP 服务器。如果智能体声明支持基于 HTTP 的 MCP，e2e 会使用回环 HTTP。自 `@e2e-dev/acp` 0.1.6 起，否则 e2e 会使用 stdio。智能体必须以 e2e 能够识别的结构化服务器和工具标识来报告工具调用。e2e 会为每个会话分配唯一的 MCP 服务器名称。[ACP 会话设置](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
+智能体在打开会话时必须接受 e2e 提供的 MCP 服务器。如果智能体声明支持基于 HTTP 的 MCP，e2e 会使用回环 HTTP，否则使用 stdio。智能体必须以 e2e 能够识别的结构化服务器和工具标识来报告工具调用。e2e 会为每个会话分配唯一的 MCP 服务器名称。[ACP 会话设置](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
   </Tab>
 </Tabs>
 

@@ -1,16 +1,18 @@
 /**
- * `app.logs` and `app.errors`: the console entries and uncaught errors an
- * engine reports, checked once by the session for the app log and
+ * `app.logs` and `app.errors`, and a window screen's: the console entries
+ * and uncaught errors an engine reports, checked once by the session for the app log and
  * `onEvent`, kept whole for the attempt apart from the trace's app log,
- * read redacted, and refused on an engine that does not declare them.
+ * read and delivered redacted, and refused on an engine that does not declare them.
  */
 
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { defineEngine, type EngineEvent } from '@e2e-dev/core/lib/engine/index';
 import type { SessionEvent } from '@e2e-dev/core/lib/engine/session';
 import type { AppEvent, AppLogEntry } from '@e2e-dev/core/lib/engine/surface';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
-import type { AppError, LogEntry } from '@e2e-dev/core/lib/types';
+import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import type { AppError, LogEntry, TestWindowContext } from '@e2e-dev/core/lib/types';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
 import { createFakeEngine, type FakeEngineBehavior } from '../helpers/fake-engine.ts';
@@ -22,6 +24,8 @@ async function attempt(behavior: FakeEngineBehavior = {}, options: { readonly re
   const fake = createFakeEngine({ logs: true, errors: true, ...behavior });
   const { fixtures, steps } = await attemptFixtures(fake.engine, options);
   return {
+    fake,
+    fixtures,
     steps,
     app: fixtures.app,
     report: (entry: AppLogEntry, at = AT) => steps.recordAppEvent({ kind: 'log', entry }, at),
@@ -58,6 +62,9 @@ function expectCutFrom(field: string, whole: string, cap: number): void {
   expect(parts?.left).toBe(whole.length - (parts?.kept.length ?? 0));
   expect(parts?.kept).not.toMatch(/[\uD800-\uDBFF]$/);
 }
+
+/** Lets each `subscribe` made so far replay what its view held, which it does once it has returned. */
+const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 const texts = (entries: readonly LogEntry[]): string[] => entries.map((entry) => entry.text);
 const messages = (errors: readonly AppError[]): string[] => errors.map((error) => error.message);
@@ -126,6 +133,7 @@ describe('app.logs and app.errors', () => {
     expect(await app.logs.snapshot()).toEqual([]);
     expect(await app.errors.snapshot()).toEqual([]);
     expect(await app.logs.watch().snapshot()).toEqual([]);
+    expect(() => app.logs.subscribe(() => undefined)()).not.toThrow();
   });
 
   it('keeps debug entries out of the trace, and traceOnly entries out of app.logs and app.errors', async () => {
@@ -183,6 +191,24 @@ describe('app.logs and app.errors', () => {
     expect(await failure(() => stream.snapshot({ level: 'error' }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: `app.${kind}.snapshot() takes no arguments` });
     expect(await failure(() => stream.watch('extra'))).toMatchObject({ code: 'INVALID_ARGUMENT', message: `app.${kind}.watch() takes no arguments` });
   });
+
+  it('refuses a subscribe without a listener, or with options it does not know', async () => {
+    const { app } = await attempt();
+    expect(await failure(() => app.errors.subscribe('listener' as never))).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'app.errors.subscribe() takes the function to call with each entry' });
+    expect(await failure(() => app.logs.subscribe(() => undefined, { once: true } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(() => app.logs.subscribe(() => undefined, 'signal' as never))).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'app.logs.subscribe options must be a plain object' });
+  });
+
+  it('refuses a signal that is no AbortSignal before replaying anything', async () => {
+    const { app, report } = await attempt();
+    report({ source: 'console', level: 'info', text: 'held' });
+    const seen: string[] = [];
+    expect(await failure(() => app.logs.subscribe((entry) => seen.push(entry.text), { signal: 'x' as never }))).toMatchObject({
+      code: 'INVALID_ARGUMENT',
+      message: 'app.logs.subscribe() options.signal must be an AbortSignal',
+    });
+    expect(seen).toEqual([]);
+  });
 });
 
 describe('an engine that does not declare logs or errors', () => {
@@ -191,6 +217,7 @@ describe('an engine that does not declare logs or errors', () => {
     const refusal = { code: 'UNSUPPORTED_CAPABILITY', message: `app.${kind} needs an engine that declares ${kind}, and the engine of this target does not` };
     expect(await failure(() => app[kind].snapshot())).toMatchObject(refusal);
     expect(await failure(() => app[kind].watch())).toMatchObject(refusal);
+    expect(await failure(() => app[kind].subscribe(() => undefined))).toMatchObject(refusal);
     expect(steps.all().map((step) => [step.api, step.status])).toEqual([[`app.${kind}.snapshot`, 'failed']]);
   });
 
@@ -198,6 +225,69 @@ describe('an engine that does not declare logs or errors', () => {
     const { app, report } = await attempt({ errors: false });
     report({ source: 'console', level: 'info', text: 'ready' });
     expect(texts(await app.logs.snapshot())).toEqual(['ready']);
+  });
+
+  it('refuses it on a window screen too', async () => {
+    const { fixtures } = await attempt({ screens: {}, logs: false, errors: false });
+    const { screen } = fixtures.context as TestWindowContext;
+    expect(await failure(() => screen.logs.snapshot())).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: 'screen.logs needs an engine that declares logs, and the engine of this target does not' });
+    expect(await failure(() => screen.errors.watch())).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: 'screen.errors needs an engine that declares errors, and the engine of this target does not' });
+  });
+});
+
+describe('a window screen', () => {
+  async function windowed() {
+    const parts = await attempt({ screens: {} });
+    const { screens } = parts.fake;
+    if (screens === undefined) throw new Error('the fake declares screens');
+    return { ...parts, context: parts.fixtures.context as TestWindowContext, windows: screens };
+  }
+
+  it('holds the entries of its own screen: the first screen by its flag, another by its id; the app holds them all', async () => {
+    const { context, windows, report, app } = await windowed();
+    report({ source: 'console', level: 'info', text: 'first before any listing', screenId: 'screen-1', firstScreen: true });
+    report({ source: 'console', level: 'info', text: 'no screen' });
+    const popupId = windows.add('Popup');
+    report({ source: 'console', level: 'info', text: 'popup', screenId: popupId });
+    report({ source: 'error', level: 'error', text: 'popup failed', screenId: popupId });
+    report({ source: 'error', level: 'error', text: 'first failed', screenId: 'screen-1', firstScreen: true });
+
+    expect(texts(await context.screen.logs.snapshot())).toEqual(['first before any listing']);
+    expect(messages(await context.screen.errors.snapshot())).toEqual(['first failed']);
+    const [popup] = await context.screens({ title: 'Popup' });
+    expect(texts((await popup?.logs.snapshot()) ?? [])).toEqual(['popup']);
+    expect(messages((await popup?.errors.snapshot()) ?? [])).toEqual(['popup failed']);
+    expect(texts(await app.logs.snapshot())).toEqual(['first before any listing', 'no screen', 'popup']);
+  });
+
+  it('keeps a closed screen\'s entries, and watches and subscribes on its own screen only', async () => {
+    const { context, windows, report } = await windowed();
+    const popupId = windows.add('Popup');
+    const [popup] = await context.screens({ title: 'Popup' });
+    if (popup === undefined) throw new Error('the popup is listed');
+    const watched = popup.logs.watch();
+    const seen: string[] = [];
+    popup.logs.subscribe((entry) => seen.push(entry.text));
+    report({ source: 'console', level: 'warning', text: 'popup says', screenId: popupId });
+    report({ source: 'console', level: 'warning', text: 'first says', screenId: 'screen-1', firstScreen: true });
+    await popup.close();
+    expect(await popup.isClosed()).toBe(true);
+    expect(texts(await popup.logs.snapshot())).toEqual(['popup says']);
+    expect(texts(await watched.snapshot())).toEqual(['popup says']);
+    expect(seen).toEqual(['popup says']);
+    expect(texts(await context.screen.logs.snapshot())).toEqual(['first says']);
+  });
+
+  it('records its reads as screen steps of their own', async () => {
+    const { context, steps } = await windowed();
+    await context.screen.logs.snapshot();
+    await context.screen.errors.snapshot();
+    expect(steps.all().map((step) => step.api)).toEqual(['screen.logs.snapshot', 'screen.errors.snapshot']);
+  });
+
+  it('is the only screen with logs: a screen of an engine without screens has none', async () => {
+    const { fixtures } = await attempt();
+    expect('logs' in fixtures.screen || 'errors' in fixtures.screen).toBe(false);
   });
 });
 
@@ -227,6 +317,224 @@ describe('watch', () => {
   });
 });
 
+describe('subscribe', () => {
+  it('replays what the view holds, then hands over each new entry, until unsubscribed', async () => {
+    const { app, report } = await attempt();
+    report({ source: 'console', level: 'info', text: 'one' });
+    report({ source: 'console', level: 'info', text: 'two' });
+    const seen: string[] = [];
+    const unsubscribe = app.logs.subscribe((entry) => seen.push(entry.text));
+    expect(seen).toEqual([]);
+    await settle();
+    expect(seen).toEqual(['one', 'two']);
+    report({ source: 'console', level: 'info', text: 'three' });
+    report({ source: 'error', level: 'error', text: 'not a log' });
+    expect(seen).toEqual(['one', 'two', 'three']);
+    unsubscribe();
+    unsubscribe();
+    report({ source: 'console', level: 'info', text: 'four' });
+    expect(seen).toEqual(['one', 'two', 'three']);
+  });
+
+  it('replays only what a watch holds', async () => {
+    const { app, report } = await attempt();
+    report({ source: 'error', level: 'error', text: 'old' });
+    const watched = app.errors.watch();
+    report({ source: 'error', level: 'error', text: 'new' });
+    const seen: AppError[] = [];
+    watched.subscribe((error) => seen.push(error));
+    await settle();
+    report({ source: 'error', level: 'error', text: 'newer' });
+    expect(messages(seen)).toEqual(['new', 'newer']);
+  });
+
+  it('stops when its signal aborts, and never calls the listener for a signal aborted already', async () => {
+    const { app, report } = await attempt();
+    report({ source: 'console', level: 'info', text: 'held' });
+    const aborted = new AbortController();
+    aborted.abort();
+    const never: string[] = [];
+    const unsubscribe = app.logs.subscribe((entry) => never.push(entry.text), { signal: aborted.signal });
+    expect(() => unsubscribe()).not.toThrow();
+
+    const controller = new AbortController();
+    const seen: string[] = [];
+    app.logs.subscribe((entry) => seen.push(entry.text), { signal: controller.signal });
+    await settle();
+    report({ source: 'console', level: 'info', text: 'live' });
+    controller.abort();
+    report({ source: 'console', level: 'info', text: 'too late' });
+    expect(never).toEqual([]);
+    expect(seen).toEqual(['held', 'live']);
+  });
+
+  it('stops replaying when the listener aborts its own signal', async () => {
+    const { app, report } = await attempt();
+    report({ source: 'console', level: 'info', text: 'one' });
+    report({ source: 'console', level: 'info', text: 'two' });
+    const controller = new AbortController();
+    const seen: string[] = [];
+    app.logs.subscribe((entry) => {
+      seen.push(entry.text);
+      controller.abort();
+    }, { signal: controller.signal });
+    await settle();
+    report({ source: 'console', level: 'info', text: 'three' });
+    expect(seen).toEqual(['one']);
+  });
+
+  it('keeps delivering past a listener that throws, to it and to the others', async () => {
+    const { app, report } = await attempt();
+    const seen: string[] = [];
+    app.logs.subscribe((entry) => {
+      seen.push(`throwing ${entry.text}`);
+      throw new Error('listener bug');
+    });
+    app.logs.subscribe((entry) => seen.push(entry.text));
+    await settle();
+    expect(() => report({ source: 'console', level: 'info', text: 'one' })).not.toThrow();
+    report({ source: 'console', level: 'info', text: 'two' });
+    expect(seen).toEqual(['throwing one', 'one', 'throwing two', 'two']);
+  });
+
+  it('delivers an entry once to a listener that another listener subscribes while that entry is delivered', async () => {
+    const { app, report } = await attempt();
+    const seen: string[] = [];
+    let subscribed = false;
+    app.logs.subscribe(() => {
+      if (subscribed) {
+        return;
+      }
+
+      subscribed = true;
+      app.logs.subscribe((entry) => seen.push(entry.text));
+    });
+    await settle();
+    report({ source: 'console', level: 'info', text: 'one' });
+    await settle();
+    report({ source: 'console', level: 'info', text: 'two' });
+    expect(seen).toEqual(['one', 'two']);
+  });
+
+  it('lets a listener stop itself with what subscribe returned, from the first entry it replays', async () => {
+    const { app, report } = await attempt();
+    report({ source: 'console', level: 'info', text: 'one' });
+    report({ source: 'console', level: 'info', text: 'two' });
+    const seen: string[] = [];
+    const stop = app.logs.subscribe((entry) => {
+      seen.push(entry.text);
+      stop();
+    });
+    await settle();
+    report({ source: 'console', level: 'info', text: 'three' });
+    expect(seen).toEqual(['one']);
+  });
+
+  it('hands every listener the entries in the order the stream holds them, when a listener logs while it runs', async () => {
+    const { app, report } = await attempt();
+    const first: string[] = [];
+    const second: string[] = [];
+    app.logs.subscribe((entry) => {
+      first.push(entry.text);
+      if (entry.text === 'one') {
+        report({ source: 'console', level: 'info', text: 'two' });
+      }
+    });
+    app.logs.subscribe((entry) => second.push(entry.text));
+    await settle();
+    report({ source: 'console', level: 'info', text: 'one' });
+    expect(texts(await app.logs.snapshot())).toEqual(['one', 'two']);
+    expect(first).toEqual(['one', 'two']);
+    expect(second).toEqual(['one', 'two']);
+  });
+
+  it('delivers once an entry that arrives while it replays, or before it replays, after the ones before it', async () => {
+    const { app, report } = await attempt();
+    report({ source: 'console', level: 'info', text: 'held' });
+    const seen: string[] = [];
+    app.logs.subscribe((entry) => {
+      seen.push(entry.text);
+      if (entry.text === 'held') {
+        report({ source: 'console', level: 'info', text: 'during the replay' });
+      }
+    });
+    report({ source: 'console', level: 'info', text: 'before the replay' });
+    expect(seen).toEqual([]);
+    await settle();
+    report({ source: 'console', level: 'info', text: 'live' });
+    expect(seen).toEqual(['held', 'before the replay', 'during the replay', 'live']);
+  });
+
+  it('replays every entry the view held when subscribe was called, though a new entry pushes the oldest out before the replay', async () => {
+    const { app, report } = await attempt();
+    for (let index = 1; index <= 500; index += 1) report({ source: 'console', level: 'info', text: `entry ${index}` });
+    const seen: string[] = [];
+    app.logs.subscribe((entry) => seen.push(entry.text));
+    report({ source: 'console', level: 'info', text: 'entry 501' });
+    await settle();
+    expect(seen).toEqual(Array.from({ length: 501 }, (_, index) => `entry ${index + 1}`));
+  });
+
+  it('stops for a signal from another realm when it aborts', async () => {
+    const { app, report } = await attempt();
+    const foreign: { readonly signal: AbortSignal; abort(): void } = runInNewContext(`
+      const listeners = [];
+      const signal = {
+        aborted: false,
+        addEventListener: (type, listener) => listeners.push(listener),
+        removeEventListener: () => undefined,
+      };
+      ({ signal, abort: () => { signal.aborted = true; for (const listener of listeners) listener(); } });
+    `);
+    const seen: string[] = [];
+    app.logs.subscribe((entry) => seen.push(entry.text), { signal: foreign.signal });
+    await settle();
+    report({ source: 'console', level: 'info', text: 'live' });
+    foreign.abort();
+    report({ source: 'console', level: 'info', text: 'too late' });
+    expect(seen).toEqual(['live']);
+  });
+
+  it('keeps a listener\'s rejected promise from reaching the process as an unhandled rejection', async () => {
+    const { app, report } = await attempt();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const seen: string[] = [];
+      app.logs.subscribe(async (entry) => {
+        seen.push(entry.text);
+        throw new Error('async listener bug');
+      });
+      report({ source: 'console', level: 'info', text: 'one' });
+      report({ source: 'console', level: 'info', text: 'two' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(seen).toEqual(['one', 'two']);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('ends with the attempt, which keeps what it held readable', async () => {
+    const { app, report, steps } = await attempt();
+    const seen: string[] = [];
+    app.logs.subscribe((entry) => seen.push(entry.text));
+    await settle();
+    report({ source: 'console', level: 'info', text: 'during' });
+    steps.appLogs.close();
+    report({ source: 'console', level: 'info', text: 'after the end' });
+    expect(seen).toEqual(['during']);
+    expect(texts(await app.logs.snapshot())).toEqual(['during']);
+    const late: string[] = [];
+    app.logs.subscribe((entry) => late.push(entry.text));
+    await settle();
+    expect(late).toEqual(['during']);
+  });
+});
+
 describe('redaction', () => {
   it.each([
     { when: 'learned after it arrived', before: [], after: ['hunter2'] },
@@ -243,7 +551,24 @@ describe('redaction', () => {
       { at: AT, level: 'info', text: 'token [secret]', location: { url: 'https://shop.test/?t=[secret]', line: 1 } },
     ]);
     expect(await app.errors.snapshot()).toEqual([{ at: AT, name: '[secret]Error', message: 'bad [secret]', stack: 'at [secret] (app.js)' }]);
+    const replayed: string[] = [];
+    app.logs.subscribe((entry) => replayed.push(entry.text));
+    app.errors.subscribe((error) => replayed.push(`${error.name} ${error.message}`));
+    await settle();
+    expect(replayed).toEqual(['token [secret]', '[secret]Error bad [secret]']);
     expect(steps.appLog().map((record) => record.text)).toEqual(['token [secret] (at https://shop.test/?t=[secret]:1)', 'x']);
+  });
+
+  it('redacts an entry it delivers live with what the attempt knows by then', async () => {
+    const known = new Set<string>();
+    const { app, report } = await attempt({}, { redact: redactor(known) });
+    const delivered: string[] = [];
+    app.logs.subscribe((entry) => delivered.push(entry.text));
+    await settle();
+    report({ source: 'console', level: 'info', text: 'token hunter2' });
+    known.add('hunter2');
+    report({ source: 'console', level: 'info', text: 'again hunter2' });
+    expect(delivered).toEqual(['token hunter2', 'again [secret]']);
   });
 
   it('redacts a secret learned mid-attempt in the trace\'s app log, before cutting it', async () => {
@@ -279,6 +604,11 @@ describe('redaction', () => {
     try {
       const [entry] = await app.logs.snapshot();
       expect(entry?.text).not.toContain(key);
+      const replayed: string[] = [];
+      app.logs.subscribe((each) => replayed.push(each.text));
+      await settle();
+      expect(replayed).toHaveLength(1);
+      expect(replayed[0]).not.toContain(key);
     } finally {
       delete process.env.ANTHROPIC_API_KEY;
     }
@@ -298,6 +628,16 @@ describe('redaction', () => {
   });
 });
 
+describe('the attempt\'s store', () => {
+  it('is shared with a recorder given it, as e2e mcp\'s code on a held test reads the test\'s', () => {
+    const test = new StepRecorder('attempt');
+    const code = new StepRecorder('attempt', { appLogs: test.appLogs });
+    test.recordAppEvent({ kind: 'log', entry: { source: 'console', level: 'info', text: 'from the test' } }, AT);
+    expect(code.appLogs).toBe(test.appLogs);
+    expect(code.appLog()).toEqual([]);
+  });
+});
+
 describe('the session seam', () => {
   /** What the app log and a program's `onEvent` take of the events a handle reports, after the session's checks. */
   async function routed(events: readonly unknown[], redact?: (text: string) => string): Promise<{ logged: AppEvent[]; heard: SessionEvent[] }> {
@@ -312,19 +652,19 @@ describe('the session seam', () => {
 
   it('passes the contract\'s fields on to both, and nothing else an engine put on an event', async () => {
     const line = {
-      type: 'console', level: 'debug', text: 'tick',
+      type: 'console', level: 'debug', text: 'tick', screenId: 'tab-2', firstScreen: false,
       location: { url: 'https://shop.test/app.js', line: 1, column: 2, extra: true },
       traceOnly: false, extra: 'dropped',
     };
-    const error = { type: 'pageError', text: 'boom', error: { name: 'Error', message: 'boom', stack: '', cause: 'x' }, traceOnly: true, extra: 'dropped' };
+    const error = { type: 'pageError', text: 'boom', error: { name: 'Error', message: 'boom', stack: '', cause: 'x' }, screenId: 'tab-1', firstScreen: true, traceOnly: true, extra: 'dropped' };
     const { logged, heard } = await routed([line, error]);
     expect(logged).toEqual([
-      { kind: 'log', entry: { source: 'console', level: 'debug', text: 'tick', location: { url: 'https://shop.test/app.js', line: 1, column: 2 } } },
-      { kind: 'log', entry: { source: 'error', level: 'error', text: 'boom', error: { name: 'Error', message: 'boom', stack: '' }, traceOnly: true } },
+      { kind: 'log', entry: { source: 'console', level: 'debug', text: 'tick', screenId: 'tab-2', location: { url: 'https://shop.test/app.js', line: 1, column: 2 } } },
+      { kind: 'log', entry: { source: 'error', level: 'error', text: 'boom', error: { name: 'Error', message: 'boom', stack: '' }, screenId: 'tab-1', firstScreen: true, traceOnly: true } },
     ]);
     expect(heard).toEqual([
-      { type: 'console', level: 'debug', text: 'tick', location: { url: 'https://shop.test/app.js', line: 1, column: 2 } },
-      { type: 'pageError', text: 'boom', error: { name: 'Error', message: 'boom', stack: '' }, traceOnly: true },
+      { type: 'console', level: 'debug', text: 'tick', screenId: 'tab-2', location: { url: 'https://shop.test/app.js', line: 1, column: 2 } },
+      { type: 'pageError', text: 'boom', error: { name: 'Error', message: 'boom', stack: '' }, screenId: 'tab-1', firstScreen: true, traceOnly: true },
     ]);
   });
 
@@ -343,6 +683,11 @@ describe('the session seam', () => {
     { field: 'no text', event: { type: 'console', level: 'info' } },
     { field: 'blank text', event: { type: 'console', level: 'info', text: '  ' } },
     { field: 'a traceOnly that is no boolean', event: { type: 'console', level: 'info', text: 'ok', traceOnly: 1 } },
+    { field: 'an empty screenId', event: { type: 'console', level: 'info', text: 'ok', screenId: '' } },
+    { field: 'a screenId that is no string', event: { type: 'pageError', text: 'boom', screenId: 3 } },
+    { field: 'a firstScreen that is no boolean', event: { type: 'console', level: 'info', text: 'ok', firstScreen: 'yes' } },
+    { field: 'a firstScreen with no screenId', event: { type: 'console', level: 'info', text: 'ok', firstScreen: true } },
+    { field: 'the screenId core keeps for the first screen', event: { type: 'pageError', text: 'boom', screenId: 'first' } },
     { field: 'a location that is no object', event: { type: 'console', level: 'info', text: 'ok', location: 'app.js:1' } },
     { field: 'a line from 0', event: { type: 'console', level: 'info', text: 'ok', location: { url: 'app.js', line: 0 } } },
     { field: 'a fractional column', event: { type: 'console', level: 'info', text: 'ok', location: { url: 'app.js', column: 1.5 } } },

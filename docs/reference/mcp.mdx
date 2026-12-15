@@ -281,7 +281,7 @@ call {tool: "run_code", args: {code: "const rows = screen.getByRole('listitem');
 
 | Input | Does |
 | --- | --- |
-| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. From `e2e` 0.27.0, only web and mobile keep the deprecated `browser` and `device` names. |
+| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. Only web and mobile keep the deprecated `browser` and `device` names. |
 | `timeout` | Optional. How long each action, matcher, `screen.navigate()`, and `screen.back()` waits by default, in ms, 1 through 120000. |
 
 ```txt
@@ -322,8 +322,12 @@ Test lines: 2, 1 failed.
   code returns nothing and logs nothing. Otherwise `return` the value.
 - The lines that pass, except reads, join the [`test_lines`](#test_lines)
   draft in the order they ran. A read is a call on `screen` or a locator
-  that resolves with a value. A call on `app` or an engine member of `context` is
-  drafted whatever it returns. An object a call
+  that resolves with a value, or `snapshot()` on `app.logs`, `app.errors`,
+  a screen's `logs` or `errors`, or a stream from `watch()`. Every other call on `app` or an engine member
+  of `context` joins the draft regardless of what it returns. A call that
+  returns without a promise, such as `app.logs.subscribe()`, leaves no line, so
+  add it to the test yourself. A subscription the code makes ends when the
+  call returns. An object a call
   resolves with, such as a new tab, gets a `const` line that names it. A
   line that passes a function the server calls, such as a route handler, is
   drafted with the function's text and a comment: declare the variables it
@@ -444,7 +448,7 @@ their end point as `to_x` and `to_y`.
 | `tap_at` | `x`, `y` | Taps the bare point through the engine's `performAt`. Without `performAt` the point must land on a listed control, which is tapped by id. | `tap` or `performAt` |
 | `hover_at` | `x`, `y` | Hovers the same way: the bare point through `performAt`'s `hover` kind, otherwise a listed control under it by id. | the `hover` action or pointer kind |
 | `drag_at` | `x`, `y`, `to_x`, `to_y` | Drags from the first point to the second through `performAt`'s `dragTo` kind. Without that kind the points must land on two different listed controls, which are dragged by id, or the call fails with `UNSUPPORTED_CAPABILITY`. | the `dragTo` action or pointer kind |
-| `swipe_at` | `x`, `y`, `to_x`, `to_y` | Swipes from the first point to the second through `performAt`'s `swipeTo` kind. Available from `e2e` 0.27.0. | the `swipeTo` pointer kind and no `dragTo` one |
+| `swipe_at` | `x`, `y`, `to_x`, `to_y` | Swipes from the first point to the second through `performAt`'s `swipeTo` kind. | the `swipeTo` pointer kind and no `dragTo` one |
 | `type_at` | `x`, `y`, `value`; `replace` on an engine with a keyboard | Fills a listed input under the point by id. With a keyboard, anything else is tapped to focus it and typed into, at the caret unless `replace` is set. Without one, a point on nothing listed fails. | `type` or a keyboard |
 | `press_at` | `x`, `y`, `key` | Sends the key to a listed control under the point by id. With a keyboard, anything else is tapped to focus it and the key goes through the keyboard. | `press` or a keyboard |
 | `select_at` | `x`, `y`, `value` (the option's visible label) | Picks the option in the listed select-like control under the point. Nothing listed there fails. | `select` |
@@ -607,7 +611,7 @@ open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, 
 open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
 
-From `e2e` 0.27.0, the server's instructions tell the agent it can open a
+The server's instructions tell the agent it can open a
 desktop app this way, so a request such as "open the calculator" reaches `e2e mcp` directly
 (see [Use a desktop app](/coding-agents#use-a-desktop-app)).
 
@@ -642,12 +646,10 @@ To pass options, or to name an export, write `engine` as an object:
   provider reads its API key from the server's environment.
 - **Lookup.** The server looks for each package in the project, then beside
   the running `e2e`, then in `~/.e2e/engines`. If the package is missing,
-  the error gives you the command to install it for every project.
-  From `e2e` 0.27.0, the command pins `e2e` and `@e2e-dev/core` to the
-  server's version, as in
+  the error gives you the command to install it for every project, pinning
+  `e2e` and `@e2e-dev/core` to the server's version, as in
   `npm install --prefix ~/.e2e/engines @e2e-dev/web e2e@<version> @e2e-dev/core@<version>`.
-  Earlier versions let npm choose those dependencies. From the same release,
-  a failed import from `~/.e2e/engines` gives you the same command to refresh
+  A failed import from `~/.e2e/engines` gives you the same command to refresh
   the installation. Restart the server after running it.
 - **`app`** takes every key a target's
   [`app`](/reference/config#the-app-under-test) does, such as
@@ -756,7 +758,10 @@ result if it's still connected.
 
 [`run_code`](#run_code) gets the engine's members over the held test's app,
 as a normal session's code does, so a desktop window's `activate()` there
-changes the window the test reads after it resumes.
+changes the window the test reads after it resumes. It shares the held
+test's `app.logs` and `app.errors`, so your code sees entries logged before
+the hold, and the test sees entries logged during your call after it
+resumes.
 
 The report and trace record the test's own steps. App logs and screen
 updates from an attached call can appear in the trace if they arrive after

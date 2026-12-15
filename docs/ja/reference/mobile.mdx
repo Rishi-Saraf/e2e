@@ -193,7 +193,7 @@ readonly videoTouches?: boolean | undefined;
 mobile({ platform: 'ios', videoTouches: true }); // default: false
 ```
 
-エンジンが agent-device 経由で録画する動画に、テストがタップした位置のタッチインジケーターを描画するかどうかを指定します。`true` にすると、録画の停止時にインジケーターを描画する処理が加わります。この処理は、[`retain-on-failure`](/reference/config#video) によって後から破棄される動画を含め、この方法で録画するすべての試行で実行され、試行の `cleanupTimeout` に含まれます。デバイスプロバイダー自身の録画では、このオプションは無視されます。デフォルトの `false` は `@e2e-dev/mobile` 0.14.0 からで、それ以前のリリースでは `true` です。
+エンジンが agent-device 経由で録画する動画に、テストがタップした位置のタッチインジケーターを描画するかどうかを指定します。`true` にすると、録画の停止時にインジケーターを描画する処理が加わります。この処理は、[`retain-on-failure`](/reference/config#video) によって後から破棄される動画を含め、この方法で録画するすべての試行で実行され、試行の `cleanupTimeout` に含まれます。デバイスプロバイダー自身の録画では、このオプションは無視されます。
 
 #### テスト対象のアプリ
 
@@ -1028,7 +1028,7 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
 標準の操作にはツールパックは不要です。エンジンが宣言するアクションにより、エージェントは次を使えます。
 
 - `tap`、`double_tap`、`long_press`、`hover`、`type`、`press`、`check`、`scroll`、`drag`、`text` による `scroll_to`（そのテキストの行が描画されるまで一覧を送る）、`back`、`dismiss_keyboard`。
-- 画像ツールの `screenshot`、`tap_at`、`hover_at`（ツリー内のコントロールのみ）、`drag_at`（ツリー内の異なる 2 コントロール間のみ）、`swipe_at`（2 つの座標間をスワイプ、記録・リプレイ対象、`e2e` 0.27.0 から利用可能）、`type_at`、`press_at`。座標操作では、アクセシビリティツリーにないコントロールもタップできます。
+- 画像ツールの `screenshot`、`tap_at`、`hover_at`（ツリー内のコントロールのみ）、`drag_at`（ツリー内の異なる 2 コントロール間のみ）、`swipe_at`（2 つの座標間をスワイプ、記録・リプレイ対象）、`type_at`、`press_at`。座標操作では、アクセシビリティツリーにないコントロールもタップできます。
 - ステップが宣言したシークレットだけを入力する `type_secret`。
 
 デバイスには `right_click`、`select`、ノード ID による `scroll_to`、`upload`、`navigate` はなく、`select_at` も提供しません。

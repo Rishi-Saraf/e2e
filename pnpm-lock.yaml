@@ -534,8 +534,8 @@ importers:
   packages/acp:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: 2.14.0
-        version: 2.14.0(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)
+        specifier: 2.15.0
+        version: 2.15.0(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
@@ -565,8 +565,8 @@ importers:
         specifier: 0.22.0
         version: 0.22.0(ai@7.1.4(zod@4.6.7))
       argent-cloud:
-        specifier: 1.5.2
-        version: 1.5.2
+        specifier: 1.8.0
+        version: 1.8.0
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -590,8 +590,8 @@ importers:
         specifier: workspace:*
         version: link:../dom
       chromium-bidi:
-        specifier: 159.0.8154-102
-        version: 159.0.8154-102(devtools-protocol@0.0.1768055)
+        specifier: 159.0.8154-103
+        version: 159.0.8154-103(devtools-protocol@0.0.1768055)
       webdriver-bidi-protocol:
         specifier: 1.0.2
         version: 1.0.2
@@ -1271,8 +1271,8 @@ packages:
     resolution: {integrity: sha512-POFEChiuvXd7eM47Cp8kdbQn5ci/tzuSSNXHwnwPLp3NWoSPx5TugDrJN91v/jUX+uf+jIHZdPbDjvYK+se4Gg==}
     engines: {node: '>=22.12'}
 
-  '@agentclientprotocol/sdk@2.14.0':
-    resolution: {integrity: sha512-gIfxCVWL2utf8I84YBmQZN69QodUSrgAyaU2rWyd2eNQ+ZXQbue/hPGIAPye4x3zJ4RwAjJpe9qdaRg59xhjyg==}
+  '@agentclientprotocol/sdk@2.15.0':
+    resolution: {integrity: sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       zod: ^3.25.76 || ^4.0.0
@@ -3947,19 +3947,19 @@ packages:
   '@swc/helpers@0.5.24':
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
 
-  '@swmansion/argent-cloud-darwin-arm64@1.5.2':
-    resolution: {integrity: sha512-ZBV9cq2fdzRQgpzfL2t9wA6oCNEvTVcM80KSZGafdRPf8S+HdksaSeocy5c49chZ16gMWLTM0KWludfXlCYdKg==}
+  '@swmansion/argent-cloud-darwin-arm64@1.8.0':
+    resolution: {integrity: sha512-EKdnKyGFBswNGkkBs6sQqbuLrbSx8+lbuPqkxPiDJH9w2258et5OEP7XMBEKcoiIo+vbBFCBtrpEMjXQJgWTzg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@swmansion/argent-cloud-linux-arm64@1.5.2':
-    resolution: {integrity: sha512-9R+6yngOi+wOqAb4EQFcESDOdEYa3QElC9dU05t/ttxDab8ULFthXDkMdkRlwZTVApm7QD0Bb+/b9RTejbTXrQ==}
+  '@swmansion/argent-cloud-linux-arm64@1.8.0':
+    resolution: {integrity: sha512-nKbqnvQAbhq0MY9onWNPE79K652ZIFJcAxkYwTvKOaaTpJAu95c8cxgYmvS7tUccdRXm8jiZZ7W1WAPFwG5j4Q==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@swmansion/argent-cloud-linux-x64@1.5.2':
-    resolution: {integrity: sha512-kAi1xxPw8ry0kjRKHWqZcGtVbJu54+WPpl/VXfm/THuyrksn006CT9JSgzdQYs5Hv+lEWj8adNMkAwdMWeTjkA==}
+  '@swmansion/argent-cloud-linux-x64@1.8.0':
+    resolution: {integrity: sha512-AVvFECzYahr7r1AySfAH79wCladywDRi/UqWk69TxqaWDc7DonxrA7cw04MqsWMNo34r6YRDNFrW2f3Cc/oy7g==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
@@ -4444,8 +4444,8 @@ packages:
   arg@5.0.2:
     resolution: {integrity: sha512-PYjyFOLKQ9y57JvQ6QLo8dAgNqswh8M1RMJYdQduT6xbWSgK36P/Z/v+p888pM69jMMfS8Xd8F6I1kQ/I9HUGg==}
 
-  argent-cloud@1.5.2:
-    resolution: {integrity: sha512-18cr4WDRPE8AEq3CKEXBXuPSySrY9aViOzD5mMS8uiJs9c/EZ5THxqxuFyJnyjK0HjXJsd7cb9bg7c9MjuDAiA==}
+  argent-cloud@1.8.0:
+    resolution: {integrity: sha512-5C6pBCvJktEqrLcU4akcK+Ei3vtKzt0nfbX/GGfaImdLiNlPnK8mJNntogpVxkled8INt/oT7+t3IFx4GD2w9w==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -4666,8 +4666,8 @@ packages:
     engines: {node: '>=12.13.0'}
     hasBin: true
 
-  chromium-bidi@159.0.8154-102:
-    resolution: {integrity: sha512-vvGjIGYPOSD/irWcSdTUXl4a40fLOpCKUcxqIGTU7RfzHr74OTzp+WYAubS16wYWQZwlX7f2DOPArTtHl4CQcg==}
+  chromium-bidi@159.0.8154-103:
+    resolution: {integrity: sha512-p80yUdePjvsveeNxhn3Hbs5Z/LFJmeNwellJPsytdaE36IIQX+hFofVWlF/9DeHNVe2HVFbYPrnc1DF4R7gM5w==}
     engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0'}
     peerDependencies:
       devtools-protocol: '*'
@@ -7006,7 +7006,7 @@ snapshots:
 
   '@agent-device/testmu@0.22.0': {}
 
-  '@agentclientprotocol/sdk@2.14.0(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)':
+  '@agentclientprotocol/sdk@2.15.0(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
     optionalDependencies:
@@ -9502,13 +9502,13 @@ snapshots:
 
   '@swc/helpers@0.5.24': {}
 
-  '@swmansion/argent-cloud-darwin-arm64@1.5.2':
+  '@swmansion/argent-cloud-darwin-arm64@1.8.0':
     optional: true
 
-  '@swmansion/argent-cloud-linux-arm64@1.5.2':
+  '@swmansion/argent-cloud-linux-arm64@1.8.0':
     optional: true
 
-  '@swmansion/argent-cloud-linux-x64@1.5.2':
+  '@swmansion/argent-cloud-linux-x64@1.8.0':
     optional: true
 
   '@tailwindcss/node@4.3.5':
@@ -9879,11 +9879,11 @@ snapshots:
 
   arg@5.0.2: {}
 
-  argent-cloud@1.5.2:
+  argent-cloud@1.8.0:
     optionalDependencies:
-      '@swmansion/argent-cloud-darwin-arm64': 1.5.2
-      '@swmansion/argent-cloud-linux-arm64': 1.5.2
-      '@swmansion/argent-cloud-linux-x64': 1.5.2
+      '@swmansion/argent-cloud-darwin-arm64': 1.8.0
+      '@swmansion/argent-cloud-linux-arm64': 1.8.0
+      '@swmansion/argent-cloud-linux-x64': 1.8.0
 
   argparse@2.0.1: {}
 
@@ -10117,7 +10117,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  chromium-bidi@159.0.8154-102(devtools-protocol@0.0.1768055):
+  chromium-bidi@159.0.8154-103(devtools-protocol@0.0.1768055):
     dependencies:
       devtools-protocol: 0.0.1768055
       mitt: 3.0.1

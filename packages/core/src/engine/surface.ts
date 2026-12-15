@@ -59,11 +59,15 @@ export interface AppLogEntry {
   readonly level: LogLevel;
   /** One line, such as `GET /api/todos 500` or `TypeError: x is undefined`; the trace clips it. */
   readonly text: string;
+  /** See `EngineLogOrigin.screenId`. */
+  readonly screenId?: string;
+  /** See `EngineLogOrigin.firstScreen`. */
+  readonly firstScreen?: boolean;
   /** Where in the app's code a `console` entry came from. */
   readonly location?: LogLocation;
   /** The parts of an `error` entry, which `app.errors` returns. */
   readonly error?: { readonly name: string; readonly message: string; readonly stack: string };
-  /** For the trace page alone: `app.logs` and `app.errors` never hold it. */
+  /** See `EngineLogOrigin.traceOnly`. */
   readonly traceOnly?: boolean;
 }
 
@@ -323,9 +327,9 @@ export interface TargetSession {
   readonly pointerActions: ReadonlySet<PointerActionKind>;
   /** Whether the engine declared `actions.modifiers`, so the tap actions may carry `modifiers`. */
   readonly tapModifiers: boolean;
-  /** Whether the handle declared `logs`, so `app.logs` reads what it reports. */
+  /** Whether the handle declared `logs`, so `app.logs` and `screen.logs` read what it reports. */
   readonly reportsLogs: boolean;
-  /** Whether the handle declared `errors`, so `app.errors` reads what it reports. */
+  /** Whether the handle declared `errors`, so `app.errors` and `screen.errors` read what it reports. */
   readonly reportsErrors: boolean;
   /** Whether the engine implements `measureViewportIntersection`, so `toBeInViewport` can refuse before it waits for a match. */
   readonly measuresViewport: boolean;

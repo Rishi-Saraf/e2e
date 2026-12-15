@@ -63,7 +63,12 @@ export function placeMasks(selector: string): MaskState {
   // back what it did, since nothing else could.
   try {
     for (const root of adopted) root.adoptedStyleSheets = [...root.adoptedStyleSheets, caret];
-    for (const animation of document.getAnimations()) {
+    // Animations inside shadow roots do not appear in document.getAnimations().
+    const animations = new Set<Animation>();
+    for (const root of adopted) {
+      for (const animation of root.getAnimations()) animations.add(animation);
+    }
+    for (const animation of animations) {
       // A paused animation holds still already; one the capture cancelled is played again after it, which would start it.
       if (animation.effect === null || animation.playbackRate === 0 || animation.playState === 'paused') continue;
       const end = animation.effect.getComputedTiming().endTime;

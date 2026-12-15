@@ -261,8 +261,7 @@ W locatorach sprawdzaj je przez `toBeChecked()` zamiast `toBeVisible()`.
 
 `platforms` nie wybierze viewportu, bo każdy target przeglądarkowy ma
 platformę `web`. Zamiast tego wymień targety w
-[`targets`](/reference/test#targets), w teście albo w `describe`. Ta opcja
-jest dostępna od `e2e` 0.27.0:
+[`targets`](/reference/test#targets), w teście albo w `describe`:
 
 ```ts
 test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {

@@ -277,6 +277,7 @@ export async function launchAttempt(
       // What the engine reports from here belongs to no attempt: a download routed past the settle registers into a closed record.
       opened.appLog.route(undefined);
       opened.downloads.route(undefined);
+      steps.appLogs.close();
       try { await artifacts.settle(); } catch (cause) { recordFailure(cause, 'cleanup'); }
       await onClosed({ cleanup: record.cleanup });
       return attemptErrors;

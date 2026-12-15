@@ -42,9 +42,6 @@ console.log(await context.screen.getByTestId('sale-price').textContent());
 
 #### `launch`
 
-Available from `@e2e-dev/core` 0.27.0. Earlier releases returned a `Host`
-whose `newSession()` opened a session.
-
 Prepares an engine, starts a worker on it, and returns the first context.
 The first launch of `web()` downloads a browser.
 
@@ -181,14 +178,9 @@ await using context = await launch(web(), {
 });
 ```
 
-From `@e2e-dev/core` 0.27.0. Earlier releases took `onNotice(message)`
-instead, and had no app events or `error`.
-
 <a id="secret" />
 
 #### `secrets`
-
-Available from `@e2e-dev/core` 0.27.0.
 
 `secrets.get(name)` returns the handle of a secret passed to `launch`, for
 `fill`, `app.basicAuth`, or an agent's params. A step given a name `launch`
@@ -205,8 +197,6 @@ await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
 ```
 
 ### Context
-
-Available from `@e2e-dev/core` 0.27.0.
 
 `launch()` and `create()` return a `Context<Engine>`. TypeScript infers
 the engine, so `launch(web())` gives you `context.cookies()` and
@@ -257,7 +247,7 @@ await cart.screen.getByText('View cart').waitFor();
 
 <a id="createagent" />
 
-From `@e2e-dev/core` 0.27.0, move `createAgent` options into `launch({ agents })`
+Move `createAgent` options into `launch({ agents })`
 and set `cache` on `launch`. Replace `act`'s `cacheKey` with a context `name`.
 
 <a id="sessionstate" />
@@ -287,8 +277,7 @@ and with `SESSION_EXPIRED` once the storage it holds has expired. A copy
 (`blob.slice()`, `new Blob([blob])`) or bytes loaded from disk carry none of
 these, so configure the secrets on the restoring context. A blob that holds
 no storage the engine wrote is refused with `SESSION_INVALID`. On `web()`,
-that error leaves open tabs and their storage intact. Available from
-`@e2e-dev/web` 0.18.0. An engine with no storage to read, such as `mobile()`,
+that error leaves open tabs and their storage intact. An engine with no storage to read, such as `mobile()`,
 throws `UNSUPPORTED_CAPABILITY` from `get` and `set`.
 
 ```ts

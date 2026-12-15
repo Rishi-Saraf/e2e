@@ -19,6 +19,10 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     actions: { kinds: [...LOCATOR_ACTION_KINDS, 'blur', 'multiTap', 'scrollTo'], modifiers: true },
     performAt: (point, action, call) => surface.performAt(point, action, call),
     pointerActions: { kinds: POINTER_ACTION_KINDS },
+    // Console calls and uncaught errors arrive as `log.entryAdded` events on Firefox and as
+    // `goog:cdp.Runtime.consoleAPICalled` and `goog:cdp.Runtime.exceptionThrown` on Chromium, each from a tab of the handle.
+    logs: true,
+    errors: true,
     measureViewportIntersection: (ref, call) => surface.measureViewportIntersection(ref, call),
     info: async () => surface.info(),
     // Resolved here, so screen and agent navigations follow the same scheme policy.
