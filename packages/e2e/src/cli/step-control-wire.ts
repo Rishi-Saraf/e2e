@@ -7,12 +7,12 @@
 import { z } from 'zod';
 import { STEP_ACTIONS } from '../run/step-socket.ts';
 
+export { ATTACH_PROTOCOL, AttachHello, AttachRequest, NO_HELD_TEST } from '../run/step-attachment-wire.ts';
+
 /**
  * What a command sends, and what the background run answers: the text the
  * command prints and the exit code it ends with. The starting command names
  * its run's log, so it never drives a run another command started.
  */
 export const StepRequest = z.object({ action: z.enum(STEP_ACTIONS), log: z.string().optional() });
-export type StepRequest = z.infer<typeof StepRequest>;
 export const StepReply = z.object({ text: z.string(), exitCode: z.number() });
-export type StepReply = z.infer<typeof StepReply>;
