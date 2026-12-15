@@ -17,56 +17,56 @@ function readMaskRedPixels(filePath: string): number {
 }
 
 test.describe('SPA history, reload state, dialogs, sessions, and Shadow password masking', () => {
-  test('traverses SPA pushState, replaceState, and hashchange history with back and forward', async ({ app, screen, context }) => {
-    await app.open('/spa-and-session');
+  test('traverses SPA pushState, replaceState, and hashchange history with back and forward', async ({ screen }) => {
+    await screen.navigate('/spa-and-session');
     const view = screen.getByRole('status', 'SPA view');
     const popCount = screen.getByRole('status', 'Popstate count');
 
     // Forward with no next history entry fails cleanly on both Chromium and Firefox.
-    await expect(context.forward({ timeout: 1000 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(screen.forward({ timeout: 1000 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await screen.getByRole('button', 'Go view 1').tap();
-    await expect(context).toHaveURL(/\/spa-and-session\/view-1$/);
+    await expect(screen).toHaveURL(/\/spa-and-session\/view-1$/);
     await expect(view).toHaveText('view-1');
 
     await screen.getByRole('button', 'Go view 2').tap();
-    await expect(context).toHaveURL(/\/spa-and-session\/view-2$/);
+    await expect(screen).toHaveURL(/\/spa-and-session\/view-2$/);
     await expect(view).toHaveText('view-2');
 
-    await context.back();
-    await expect(context).toHaveURL(/\/spa-and-session\/view-1$/);
+    await screen.back();
+    await expect(screen).toHaveURL(/\/spa-and-session\/view-1$/);
     await expect(view).toHaveText('view-1');
     await expect(popCount).toHaveText('1');
 
-    await context.forward();
-    await expect(context).toHaveURL(/\/spa-and-session\/view-2$/);
+    await screen.forward();
+    await expect(screen).toHaveURL(/\/spa-and-session\/view-2$/);
     await expect(view).toHaveText('view-2');
     await expect(popCount).toHaveText('2');
 
     // replaceState replaces current entry; back goes to view-1.
     await screen.getByRole('button', 'Replace view').tap();
-    await expect(context).toHaveURL(/\/spa-and-session\/replaced$/);
-    await context.back();
-    await expect(context).toHaveURL(/\/spa-and-session\/view-1$/);
+    await expect(screen).toHaveURL(/\/spa-and-session\/replaced$/);
+    await screen.back();
+    await expect(screen).toHaveURL(/\/spa-and-session\/view-1$/);
 
     // Hash-only navigation back & forward.
     await screen.getByRole('link', 'Hash alpha').tap();
-    await expect(context).toHaveURL(/#section-alpha$/);
+    await expect(screen).toHaveURL(/#section-alpha$/);
     await screen.getByRole('link', 'Hash beta').tap();
-    await expect(context).toHaveURL(/#section-beta$/);
-    await context.back();
-    await expect(context).toHaveURL(/#section-alpha$/);
-    await context.forward();
-    await expect(context).toHaveURL(/#section-beta$/);
+    await expect(screen).toHaveURL(/#section-beta$/);
+    await screen.back();
+    await expect(screen).toHaveURL(/#section-alpha$/);
+    await screen.forward();
+    await expect(screen).toHaveURL(/#section-beta$/);
   });
 
-  test('allows screen.scrollTo immediately after navigation without a prior read', async ({ app, screen }) => {
-    await app.open('/spa-and-session');
+  test('allows screen.scrollTo immediately after navigation without a prior read', async ({ screen }) => {
+    await screen.navigate('/spa-and-session');
     await screen.scrollTo('bottom');
     await expect(screen.getByTestId('bottom-marker')).toBeInViewport();
   });
 
-  test('handles dialogs from same-origin iframe, cross-origin iframe, popup tab, and inline onload', async ({ app, screen, context }) => {
-    await app.open('/spa-and-session');
+  test('handles dialogs from same-origin iframe, cross-origin iframe, popup tab, and inline onload', async ({ screen, context }) => {
+    await screen.navigate('/spa-and-session');
 
     // Same-origin iframe confirm dismissed + prompt dismissed + prompt accepted empty string
     let off = await context.onDialog('dismiss');
@@ -105,15 +105,15 @@ test.describe('SPA history, reload state, dialogs, sessions, and Shadow password
     off = await context.onDialog(async (dialog) => {
       await dialog.accept('token-99');
     });
-    await context.goto('/dialogs/onload');
+    await screen.navigate('/dialogs/onload');
     await expect(screen.getByRole('status', 'Onload dialog result')).toHaveText('loaded:token-99');
     await off();
   });
 
-  test('covers full auth failure, logout, app.restart, app.clearState, and cookie attributes', async ({ app, screen, context }) => {
+  test('covers full auth failure, logout, restart, storage clearing, and cookie attributes', async ({ app, screen, context }) => {
     // Unauthenticated /dashboard redirects to /login.
-    await context.goto('/dashboard');
-    await expect(context).toHaveURL(/\/login$/);
+    await screen.navigate('/dashboard');
+    await expect(screen).toHaveURL(/\/login$/);
 
     // Invalid password returns 401 and renders alert.
     await screen.getByLabel('Username').fill('ada');
@@ -125,7 +125,7 @@ test.describe('SPA history, reload state, dialogs, sessions, and Shadow password
     await screen.getByLabel('Username').fill('ada');
     await screen.getByLabel('Password').fill('ada-password-9421');
     await screen.getByRole('button', 'Sign in').tap();
-    await expect(context).toHaveURL(/\/dashboard$/);
+    await expect(screen).toHaveURL(/\/dashboard$/);
 
     // Set scoped cookies with SameSite & expires and verify.
     const future = Math.floor(Date.now() / 1000) + 3600;
@@ -141,34 +141,35 @@ test.describe('SPA history, reload state, dialogs, sessions, and Shadow password
     expect(afterPathClear.find((c) => c.name === 'strict_ck')).toBeUndefined();
     expect(afterPathClear.find((c) => c.name === 'root_ck')).toBeDefined();
 
-    // app.restart closes extra tabs while keeping cookies.
+    // Restarting closes extra tabs while keeping cookies.
     const extra = await context.newScreen();
-    await extra.goto('/cookies');
+    await extra.navigate('/cookies');
     expect((await context.screens()).length).toBe(2);
-    await app.restart();
+    await app.open({ restart: true });
     expect((await context.screens()).length).toBe(1);
-    await context.goto('/dashboard');
-    await expect(context).toHaveURL(/\/dashboard$/);
+    await screen.navigate('/dashboard');
+    await expect(screen).toHaveURL(/\/dashboard$/);
 
     // Logout clears session cookie.
-    await context.goto('/logout');
-    await expect(context).toHaveURL(/\/login$/);
-    await context.goto('/dashboard');
-    await expect(context).toHaveURL(/\/login$/);
+    await screen.navigate('/logout');
+    await expect(screen).toHaveURL(/\/login$/);
+    await screen.navigate('/dashboard');
+    await expect(screen).toHaveURL(/\/login$/);
 
-    // app.clearState wipes cookies and preserves resized viewport.
+    // context.storage.clear wipes cookies and preserves resized viewport.
     await context.setViewport({ width: 900, height: 640 });
     await context.setCookies([{ name: 'wipe_me', value: '1', url: '/cookies' }]);
-    await app.clearState();
+    await context.storage.clear();
+    await app.open();
     expect(await context.cookies()).toHaveLength(0);
-    await app.open('/visual');
-    const size = await context.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    await screen.navigate('/visual');
+    const size = await screen.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
     expect(size).toEqual({ width: 900, height: 640 });
   });
 
-  test('masks password fields inside Open and Closed Shadow DOM in screenshots', async ({ app }) => {
-    await app.open('/spa-and-session');
-    const shotPath = await app.screenshot('shadow-password-mask', { fullPage: true });
+  test('masks password fields inside Open and Closed Shadow DOM in screenshots', async ({ screen }) => {
+    await screen.navigate('/spa-and-session');
+    const shotPath = await screen.screenshot('shadow-password-mask', { fullPage: true });
     // Both open and closed Shadow DOM password fields have red text (#ff0000); masked screenshots must not show red text pixels.
     expect(readMaskRedPixels(shotPath)).toBe(0);
   });

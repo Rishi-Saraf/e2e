@@ -30,11 +30,12 @@ retry queries or reject multiple matches.
 
 ## The shape of an engine
 
-Return an engine from `defineEngine`. It validates the engine when the config
-loads. The engine itself holds only static facts and the lifecycle; every
-operation is a member of the handle `worker.open()` returns, and what that
-handle declares is what the target can do while it is open. Contract v2 is
-available from `e2e` 0.27.0.
+Return an engine from `defineEngine`. It preserves the engine's inferred types
+and checks at compile time that `prepare()`'s worker data survives JSON. The
+engine itself holds only static facts and the lifecycle; every operation is a
+member of the handle `worker.open()` returns, and what that handle declares is
+what the target can do while it is open. Contract v2 is available from `e2e`
+0.27.0.
 
 <Note>
 Import types and helpers from `@e2e-dev/core/engine` only; there is no internal
@@ -66,7 +67,7 @@ export function hyperdrive(options: { device: string }) {
       return {
         // One isolated app instance per test, and one more per context.create().
         async open({ signal, onEvent }) {
-          const session = await device.launch(bundleId, { signal });
+          const session = await device.createSession({ signal });
           session.onLog((text) => onEvent?.({ type: 'console', level: 'info', text }));
           return {
             async observe() {
@@ -91,7 +92,8 @@ export function hyperdrive(options: { device: string }) {
               }
             },
             async back() { await session.back(); },
-            async restart() { await session.relaunch(); },
+            async openApp(options, call) { await session.open(bundleId, options, { signal: call.signal }); },
+            async closeApp(call) { await session.quit({ signal: call.signal }); },
             async dispose() { await session.close(); },
           };
         },
@@ -136,7 +138,7 @@ these:
 | `observe(options, call)` | Agent observations and the replay cache |
 | `perform(ref, action, call)` + `actions` | Node actions of the declared kinds, including viewport scrolling through `swipe` |
 | `locate(expression, call)` | `screen`, `Locator`, and `expect(locator)` |
-| `navigate`, `back`, `resize`, `restart`, `reset` | `app.open()`, `app.back()`, `app.restart()`, `app.clearState()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs |
+| `navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset` | `screen.navigate()`, `screen.back()`, `app.open()`, `app.close()`, `context.storage.clear()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs |
 | `info(call)` | Facts about the device or browser on the trace page, such as `{ device: 'iPhone 16' }` |
 
 `validate(app, options)` sits on the engine, not the handle: a config-load
@@ -155,9 +157,15 @@ one node can't do a declared action, throw `UNSUPPORTED_CAPABILITY`.
 
 `navigate` receives `{ url }` as written by the test or agent; the engine
 resolves relative paths against `app.base` (or its own link base) and
-enforces its platform's URL scheme rules. After `restart` or `reset`, the runner
-opens the configured address again through `navigate`. If your engine has
-no `navigate`, relaunch the app in those hooks.
+enforces its platform's URL scheme rules.
+
+From `e2e` 0.27.0, implement `openApp(options, call)` and `closeApp(call)`
+on the handle for `app.open()` and `app.close()`. Leave the app closed
+until the test opens it or navigates. Bring a running app to the front
+unless `options.restart` is true, then relaunch it. Keep storage on close
+and restart. Check the app on every screen read and action. If it is
+closed, throw a non-retryable `EngineError` with code `INVALID_STATE`.
+Core reports `APP_NOT_OPEN`.
 
 ## Lifecycle
 
@@ -169,11 +177,11 @@ and a `dispose`, each optional.
 | Hook | When | Use it to |
 | --- | --- | --- |
 | `prepare(options)` | Once per target, in the runner process, on a run with tests to run | Install runtimes, build a device pool, lease cloud resources. Return one `WorkerData` entry per worker, at most `maxWorkers` |
-| `start(options)` | Once per worker process, `launch()` host, and MCP session | Boot the device or the browser process. Return `{ open, dispose }` |
+| `start(options)` | Once per worker process, `launch()` call, and MCP session | Boot the device or the browser process. Return `{ open, dispose }` |
 | `worker.open(options)` | Once per attempt, and again for each `context.create()` | Create an isolated handle with its own storage, a browser context or an app instance, and the operations on it |
 | `handle.flush(call)` | Before the runner captures failure evidence and fixes the verdict | Wait for in-flight background handlers, such as a dialog callback |
 | `handle.dispose(options)` | When its context ends | Close what `open` made. Make it idempotent |
-| `worker.dispose(options)` | When the worker or host ends | Close what `start` launched. While `reuseSignal` is not aborted, keep the lease for the replacement worker |
+| `worker.dispose(options)` | When the worker, or the context `launch()` returned, ends | Close what `start` launched. While `reuseSignal` is not aborted, keep the lease for the replacement worker |
 | `dispose(options)` on the `prepare` result | After the last worker ends, on every exit path | Release what `prepare` acquired |
 
 Each worker's `start` receives only its own `WorkerData` entry as `worker`,
@@ -272,7 +280,8 @@ as a `Blob`: cookies, tokens, an app container. The runner encrypts it per run,
 binds it to the engine, its version, the platform, and the app, and deletes
 it after the run. Don't persist, cache, or log it, or put it in errors.
 `storage.set` must replace the app's whole persisted state, not merge into
-it.
+it. The same bytes back [`context.storage.get()`](/reference/context) and
+`set()`, and `launch({ storage })` in [@e2e-dev/core](/core).
 
 ## Errors
 
@@ -308,7 +317,9 @@ extend(step) {
 ```
 
 `context` members sit on the test's `context` beside the core ones, so a
-test calls `context.home()`. `metadata` is a plain value tests read as
+test calls `context.home()`. `screen` in `extend(step, screen)` is a
+`ScreenScope`: the focused screen's queries and input, without `navigate`,
+`back`, and `screenshot`. `metadata` is a plain value tests read as
 `context.metadata`, such as the device name. Tests narrow on
 `context.platform` to reach the members of one engine when a project has
 several.
@@ -329,11 +340,16 @@ export const test = base.extend<{}, {}, typeof config>();
 | --- | --- |
 | `expectable(target, matchers)` | Make `expect(member)` return matchers you build with `step({ kind: 'assertion' })` |
 | `customLocator(screen, expression)` | Return a `Locator` for your own query, a `{ kind: 'custom', type, value }` expression that reaches `locate` untouched |
-| `scopeScreen(screen, wrap)` | Return a `Screen` whose every query runs inside something, such as a WebView, by wrapping it in a custom expression |
+| `scopeScreen(screen, wrap)` | Return a `ScreenScope` whose every query runs inside something, such as a WebView, by wrapping it in a custom expression |
 
-A member may not shadow a core one, and `agentTools` is a record of
-`defineTool` values by the name the model calls. See
-[`extend` in `e2e/engine`](/reference/engine#extensions).
+Only `navigate` and `back` may replace core members. `agentTools`
+is a record of `defineTool` values by the name the model calls. An engine
+with keys of its own returns a `keyboard(core, info, step)` hook that
+builds each screen's `screen.keyboard`, such as core's with `isShown`
+beside it, or a browser's that takes every key name. Add app members such
+as a device's `install` through `app`. Type custom launch options through
+the `AppType` parameter of `EngineExtension` and validate them in `openApp`.
+See [`extend` in `e2e/engine`](/reference/engine#extensions).
 
 ## Tabs, windows, and a second user
 

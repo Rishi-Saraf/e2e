@@ -25,12 +25,13 @@ test.describe('permission prompt', () => {
 
   // Changing a permission terminates the app on iOS, so the grant made "in
   // settings" is picked up by a fresh visit rather than by Check again.
-  test('a denied prompt recovers once the permission is granted outside', ALERT_PLATFORMS, async ({ context, screen }) => {
+  test('a denied prompt recovers once the permission is granted outside', ALERT_PLATFORMS, async ({ app, context, screen }) => {
     await screen.getByTestId('request-permission').tap();
     await context.alert('dismiss');
     await expect(screen.getByTestId('denied-banner')).toBeVisible();
     await context.setPermission('microphone', 'grant');
-    await context.openApp('dev.e2e.benchmark', { relaunch: true });
+    await app.close();
+    await app.open();
     await openScenario(context, 'Permission Prompt');
     await screen.getByTestId('request-permission').tap();
     await expect(screen.getByTestId('success-message')).toHaveText('Microphone enabled');
@@ -40,9 +41,10 @@ test.describe('permission prompt', () => {
 // `permissions: 'all'` grants the microphone before the launch, so the
 // request resolves without a system dialog: a dialog left up would keep the
 // scenario on its prompt and fail the check.
-test('permissions all grants the microphone without a system dialog', async ({ context, screen }) => {
+test('permissions all grants the microphone without a system dialog', async ({ app, context, screen }) => {
   await context.setPermission('microphone', 'reset');
-  await context.openApp('dev.e2e.benchmark', { relaunch: true, permissions: 'all' });
+  await app.close();
+  await app.open({ permissions: 'all' });
   await openScenario(context, 'Permission Prompt');
   await screen.getByTestId('request-permission').tap();
   await expect(screen.getByTestId('success-message')).toHaveText('Microphone enabled');
@@ -50,24 +52,24 @@ test('permissions all grants the microphone without a system dialog', async ({ c
 
 // Every step auto-focuses its field and keeps the keyboard up on Return
 // (`submitBehavior="submit"`), so the keyboard covers Continue from the start
-// and `context.dismissKeyboard()` is the way past it: Android hides the
+// and `screen.keyboard.dismiss()` is the way past it: Android hides the
 // keyboard directly, iOS takes a short drag, which the wizard's scroll view
 // turns into a dismissal. The success screen echoes the values, so a stray key
 // press fails it.
 test('sequential onboarding echoes the exact values', async ({ context, screen }) => {
   await openScenario(context, 'Sequential Onboarding');
   await screen.getByTestId('email-input').fill('jane@example.com');
-  await context.dismissKeyboard();
+  await screen.keyboard.dismiss();
   await screen.getByTestId('continue-button').tap();
 
   await screen.getByTestId('first-name-input').fill('Jane');
-  await context.dismissKeyboard();
+  await screen.keyboard.dismiss();
   await screen.getByTestId('last-name-input').fill('Merchant');
-  await context.dismissKeyboard();
+  await screen.keyboard.dismiss();
   await screen.getByTestId('continue-button').tap();
 
   await screen.getByTestId('phone-input').fill('0612435678');
-  await context.dismissKeyboard();
+  await screen.keyboard.dismiss();
   await screen.getByTestId('continue-button').tap();
 
   await expect(screen.getByTestId('success-message')).toHaveText('Onboarding complete');
@@ -82,9 +84,9 @@ test('sequential onboarding echoes the exact values', async ({ context, screen }
 test('isKeyboardShown follows the keyboard up and through a dismissal', { platforms: ['ios'] }, async ({ context, screen }) => {
   await openScenario(context, 'Sequential Onboarding');
   await screen.getByTestId('email-input').fill('jane@example.com');
-  await expect.poll(() => context.isKeyboardShown()).toBe(true);
-  await context.dismissKeyboard();
-  await expect.poll(() => context.isKeyboardShown()).toBe(false);
+  await expect.poll(() => screen.keyboard.isShown()).toBe(true);
+  await screen.keyboard.dismiss();
+  await expect.poll(() => screen.keyboard.isShown()).toBe(false);
 });
 
 // With the keyboard up, Continue sits in the keyboard's band, so it reads as
@@ -102,7 +104,7 @@ test('a control under the keyboard reads hidden and refuses a tap until the keyb
   await expect(screen.getByTestId('email-input')).toHaveValue('jane@example.com');
   await expect(screen.getByTestId('onboarding-step-email')).toBeVisible();
 
-  await context.dismissKeyboard();
+  await screen.keyboard.dismiss();
   await expect(continueButton).toBeVisible();
   await continueButton.tap();
   await expect(screen.getByTestId('first-name-input')).toBeVisible();
@@ -141,7 +143,7 @@ test('a lock and an unlock both complete and leave the app readable', { platform
 test('onboarding rejects a malformed email before advancing', async ({ context, screen }) => {
   await openScenario(context, 'Sequential Onboarding');
   await screen.getByTestId('email-input').fill('jane');
-  await context.dismissKeyboard();
+  await screen.keyboard.dismiss();
   await screen.getByTestId('continue-button').tap();
   await expect(screen.getByTestId('step-error')).toHaveText('Enter a valid email address');
   await expect(screen.getByTestId('onboarding-step-email')).toBeVisible();
@@ -159,7 +161,7 @@ test('dismissing the keyboard over choice controls leaves them as they were', as
   await screen.getByTestId('topping-olives').tap();
   await screen.getByTestId('rush-delivery').tap();
   await screen.getByTestId('delivery-notes').fill('Ring twice');
-  await context.dismissKeyboard();
+  await screen.keyboard.dismiss();
   await expect(screen.getByTestId('keyboard-warning')).toBeHidden();
   await screen.getByTestId('place-order').tap();
   await expect(screen.getByTestId('success-message')).toHaveText('Order placed: Medium with Cheese, Olives (rush)');

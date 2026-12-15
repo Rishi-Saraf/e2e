@@ -5,7 +5,7 @@
  */
 
 import { tmpdir } from 'node:os';
-import type { EngineApp, EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import type { Engine, EngineApp } from '@e2e-dev/core/lib/engine/index';
 import { createHandleSession, type SessionEvent } from '@e2e-dev/core/lib/engine/session';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 
@@ -27,9 +27,11 @@ export interface OpenEngineSessionOptions {
 }
 
 /** Starts `engine`'s worker and opens one session's handle on it. */
-export async function openEngineSession(engine: EngineHandle, options: OpenEngineSessionOptions = {}): Promise<TargetSession> {
+export async function openEngineSession(engine: Engine, options: OpenEngineSessionOptions = {}): Promise<TargetSession> {
   const signal = options.signal ?? new AbortController().signal;
-  const worker = await engine.start({ app: options.app ?? { declared: {} }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined });
+  const worker = engine.start === undefined
+    ? { open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }
+    : await engine.start({ app: options.app ?? { declared: {} }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined });
   const { session, open } = createHandleSession({
     engine,
     targetName: options.targetName ?? 'fake',

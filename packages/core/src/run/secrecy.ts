@@ -37,9 +37,10 @@ export function redactsDownloads(ledger: SecretLedger): boolean {
  * of values (a run's config, an open host, an open session) shares them for
  * as long as it lives, and every ledger redacts what is shared beside it
  * without storing it: what a session carries into a saved state stays its
- * own. A value leaves when its last owner does, so a session's ledger, which
- * redacts every screen the session observes, is not matched against every
- * one-time code a worker has minted. `processSecrets` alone keeps them all.
+ * own. A launch owns the values its contexts learn until the last one
+ * closes. In a test run, a one-time code leaves with its last owner so a
+ * later test doesn't match every code the worker has minted.
+ * `processSecrets` alone keeps them all.
  *
  * Held on `globalThis`, not in module state: a project that installs
  * `@e2e-dev/core` beside `e2e` can load two copies of this module, and a
@@ -373,17 +374,22 @@ export function registerStaticSecrets(secrets: ResolvedConfig['allSecrets']): vo
   share(seedProcess(secrets));
 }
 
+/** Each launch resolves its own secrets map, shared by all the sessions on its worker. */
+const launchSharing = new WeakMap<ResolvedConfig['allSecrets'], Sharing>();
+
 /**
- * Shares the static values of `secrets` until the returned function is
- * called: what a `launch()` worker does while it is open, so a session beside
- * it redacts them before the host opens a session of its own, and between
- * two.
+ * Shares static values up front and values learned by any context until the
+ * last one closes. The app can still show a code a closed sibling filled.
+ * Only the values need to outlive the session that learned them.
  */
-export function shareStaticSecrets(secrets: ResolvedConfig['allSecrets']): () => void {
-  return share(seedProcess(secrets)).withdraw;
+export function shareLaunchSecrets(secrets: ResolvedConfig['allSecrets']): () => void {
+  const owner = share(seedProcess(secrets));
+  // Only the launch can withdraw. A late provider still sees the withdrawn owner after teardown.
+  launchSharing.set(secrets, { add: owner.add, withdraw: () => undefined });
+  return owner.withdraw;
 }
 
-/** What each session ledger shares with the ledgers beside it, until its session ends. */
+/** What each session ledger shares with the ledgers beside it. */
 const sharingByLedger = new WeakMap<SecretLedger, Sharing>();
 
 /**
@@ -442,8 +448,8 @@ const ledgerBySession = new WeakMap<TargetSession, SecretLedger>();
  * shared by every attempt that borrows the session (a serial group's
  * members). Seeded with the static secret values known up front;
  * provider-backed values join through the resolver the moment they exist.
- * Its values are shared with the sessions open beside it until
- * `releaseSessionLedger`, and it redacts theirs.
+ * It redacts the values of other sessions and shares its own until the
+ * session ends, or until the last context closes for a launch.
  */
 export function sessionLedger(
   session: TargetSession,
@@ -453,16 +459,13 @@ export function sessionLedger(
   if (ledger === undefined) {
     const own = seedProcess(secrets);
     ledger = new SecretLedger(own, processSecretsBeside);
-    sharingByLedger.set(ledger, share(own));
+    sharingByLedger.set(ledger, launchSharing.get(secrets) ?? share(own));
     ledgerBySession.set(session, ledger);
   }
   return ledger;
 }
 
-/**
- * Stops sharing what `session` knows, once it has ended: its values are its
- * own again, redacted by its own ledger in what is still reported of it.
- */
+/** Ends a session's own sharing. A launch keeps sharing until its worker closes. */
 export function releaseSessionLedger(session: TargetSession): void {
   const ledger = ledgerBySession.get(session);
   if (ledger !== undefined) sharingByLedger.get(ledger)?.withdraw();

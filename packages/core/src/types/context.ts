@@ -1,5 +1,5 @@
 /** Contexts shared by programs and the test runner. */
-import type { AnyEngineExtension, EngineHandle } from '../engine/index.ts';
+import type { AnyEngineExtension, Engine } from '../engine/index.ts';
 import type { ActionOptions, Agent, App, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
 import type { EngineContextOf } from './fixtures.ts';
 
@@ -16,13 +16,16 @@ export interface ContextBase<Platform extends string = string, Metadata = object
   readonly metadata: Metadata;
   /** App lifecycle of this context. */
   readonly app: App;
+  /** Persisted storage shared by the screens of this context. */
+  readonly storage: ContextStorage;
   /** Agent steps on this context. */
   readonly agent: Agent;
   /** The first screen of this context, for its lifetime. */
   readonly screen: Screen;
   /**
-   * Cancels outstanding calls and closes this context. Closing the first
-   * context also closes its siblings and the engine. Repeated calls are safe.
+   * Cancels outstanding calls on this context and closes it. Other contexts
+   * stay open. The last context of a launch releases the shared worker.
+   * Repeated calls return the same promise, including any rejection.
    * Cleanup failures are reported together in an `AggregateError`.
    */
   close(): Promise<void>;
@@ -34,9 +37,9 @@ export interface ContextBase<Platform extends string = string, Metadata = object
 export interface ContextStorage {
   /** Reads the storage: cookies and local storage on a browser. The Blob holds credentials in plaintext: keep it out of logs and version control. */
   get(): Promise<Blob>;
-  /** Replaces the whole storage with a Blob `get()` returned. Open the app again with `app.open()` to load it. */
+  /** Replaces the storage with a Blob from `get()` and leaves the app closed. Call `app.open()` to load it. */
   set(storage: Blob): Promise<void>;
-  /** Clears the storage. Open the app again with `app.open()`. */
+  /** Clears the storage and leaves the app closed. Call `app.open()` to start again. */
   clear(): Promise<void>;
 }
 
@@ -45,7 +48,8 @@ export interface ContextOptions {
   /**
    * What scopes the context's replay recordings: 1 through 64 ASCII
    * letters, numbers, "_", "-", or "."; never `default` or `video`. Left
-   * out, the context shares the first context's recordings.
+   * out, a test assigns context-1, context-2, and so on. A standalone
+   * context shares the first context's recordings.
    */
   readonly name?: string | undefined;
   /** Storage `context.storage.get()` read on a context of the same engine and app, restored into the new context. */
@@ -54,19 +58,21 @@ export interface ContextOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
-/** An engine handle with or without typed extensions. */
-export type LaunchEngine = EngineHandle<unknown, string, AnyEngineExtension>;
+/** An engine with or without typed extensions. */
+export type LaunchEngine = Engine<unknown, string, AnyEngineExtension>;
 
 /**
  * The context returned by `launch()`. Pass the engine type to keep its
  * platform, metadata, app, screens, and engine-specific methods on siblings.
  */
-export type Context<Engine extends LaunchEngine = LaunchEngine> = ContextBase & EngineContextOf<Engine> & {
-  /** The context's persisted storage: cookies and local storage on a browser, app data on a device. */
-  readonly storage: ContextStorage;
-  /** Opens another context on the same worker, with storage of its own: a second user. Any number may be open at once. */
-  create(options?: ContextOptions): Promise<Context<Engine>>;
-};
+export type Context<E extends LaunchEngine = LaunchEngine> = E extends LaunchEngine ? ContextBase & EngineContextOf<E> & {
+  /**
+   * Opens another context on the same worker with storage of its own.
+   * For parallel calls, use `Promise.allSettled` and close each context
+   * that opened, even if another call failed.
+   */
+  create(options?: ContextOptions): Promise<Context<E>>;
+} : never;
 
 /** Screen operations shared by launched and test contexts on windowed engines. */
 export interface WindowScreens<S extends WindowScreen> {

@@ -1,14 +1,14 @@
 ---
 title: Electron
-description: "API reference for @e2e-dev/electron, the experimental engine for Electron apps, with its options, launch arguments and environment, the context members, and its windows."
+description: "API reference for @e2e-dev/electron, the experimental engine for Electron apps, with its options, launch arguments and environment, the app, context, and screen members, and its windows."
 keywords: [desktop app, Chromium]
 ---
 
 `@e2e-dev/electron` is the engine for Electron apps. It starts the app, reads
 each window's page the way the web engine reads one, and drives it with trusted input. It
-adds members to `context` for the app itself, such as `context.launch()` and
-`context.evaluate()`.
-`agent`, `app`, `screen`, and `expect` work as they do everywhere; this page
+adds members to `app` for the app itself, such as `app.evaluate()` and
+`app.menu`.
+`agent`, `screen`, and `expect` work as they do everywhere; this page
 covers what is specific to an Electron target.
 
 <Warning>
@@ -28,8 +28,7 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Import `test` from the package to have `electron`, `context`, and `screen`
-typed:
+Import `test` from the package to have `context` and `screen` typed:
 
 ```ts title="tests/settings.e2e.ts"
 import { expect } from 'e2e';
@@ -186,18 +185,18 @@ export default {
 - [`app.launchArguments`](/reference/config#launcharguments) holds the
   switches every launch gets: your app's own, and Electron's or Chromium's,
   such as `--lang=en-US`.
-- `app.open()` launches the app and waits for a window to load. Any window
-  counts, so a splash screen may close first. `screen` then reads the window
-  that loaded, and stays on it for the whole test.
+- Nothing launches the app on its own: a test calls [`app.open()`](#open)
+  first. The engine waits for a window to load. Any window counts, so a
+  splash screen may close first. `screen` then reads the window that
+  loaded, and stays on it for the whole test. Set up `userDataDir` and
+  `onDialog` before the launch.
 - Every test starts on an empty user-data directory of its own and ends with
-  the app quit. `app.restart()` relaunches on the same data, and
-  `app.clearState()` relaunches on empty data.
-- `app.back()` goes to the first window's previous history entry and returns
-  once the window shows it. A navigation the app or one of its frames starts
-  meanwhile can end that wait early. It fails with `NOT_ACTIONABLE` when there
-  is no entry, and with `ACTION_MAY_HAVE_COMMITTED` when the step's timeout
-  runs out after the window was sent back, for example while the page before
-  is still loading.
+  the app quit. [`app.open({ restart: true })`](#open) relaunches on the
+  same data, and `context.storage.clear()` empties it and leaves the app
+  closed.
+- [`screen.back()`](/reference/screen#screen-back) waits for the previous
+  page in that window's history. It fails with `ACTION_FAILED` if there
+  is no previous page. `screen.navigate()` rejects with `UNSUPPORTED_CAPABILITY`.
 
 | Throws | When |
 | --- | --- |
@@ -211,7 +210,7 @@ export default {
 
 The engine starts every app with switches of its own, before the target's
 `app.launchArguments` and a test's
-[`launch({ launchArguments })`](#launch), and on macOS one after them. An app with a strict argument parser must allow
+[`app.open({ launchArguments })`](#open), and on macOS one after them. An app with a strict argument parser must allow
 them.
 
 | Switch | Why |
@@ -225,7 +224,7 @@ them.
 | `--user-data-dir=<directory>` | The test's own [user-data directory](#userdatadir). |
 | `-ApplePersistenceIgnoreState YES` | On macOS only, after your arguments: an app the engine killed is not asked, in a modal alert, whether to reopen its windows. macOS reads the setting only as two arguments, so the app's `process.argv` ends with both, `-ApplePersistenceIgnoreState` and then `YES`, which is no switch. An app that opens its leftover arguments as files or URLs must skip both. |
 
-`app.launchArguments` and `launch({ launchArguments })` must not set `--user-data-dir`,
+`app.launchArguments` and `app.open({ launchArguments })` must not set `--user-data-dir`,
 `--inspect`, `--inspect-brk`, `--inspect-brk-node`, `--inspect-port`,
 `--debug-port`, `--inspect-publish-uid`, `--remote-debugging-port`, or
 `--remote-debugging-pipe`, with `-` or `--` (or `/` on Windows) and in any letter case: the engine
@@ -236,7 +235,7 @@ owns them.
 The app does not inherit the runner's environment, so model keys and CI tokens
 stay out of it. It is started with these variables of the run's environment,
 then the engine's [`env`](#env), then a test's
-[`launch({ env })`](#launch):
+[`app.open({ env })`](#open):
 
 | Kind | Variables |
 | --- | --- |
@@ -253,112 +252,80 @@ Neither layer can set `ELECTRON_RUN_AS_NODE` or `NODE_OPTIONS`.
 | `observe` | A window's page, with the roles and names `web()` reads: the first window for `screen`, the active one for the agent. Nothing is observed in a window that shows a `file:` page outside the app's directory; see [Security](#security). |
 | `perform` | `tap`, `doubleTap`, `multiTap`, `secondaryTap`, `longPress`, `fill`, `clear`, `press`, `check`, `uncheck`, `focus`, `blur`, `hover`, `scrollIntoView`, `selectOption`, `setInputFiles` with paths or in-memory files, `dragTo`, and `swipe`, with tap `modifiers`. `scrollTo` is `UNSUPPORTED_CAPABILITY`. `press` takes the named keys and the characters of a US keyboard; any other character is `UNSUPPORTED_CAPABILITY`. |
 | `performAt` | `tap`, `doubleTap`, `secondaryTap`, `longPress`, `hover`, `dragTo`, `swipe`, and `swipeTo` at a point of the window. |
-| `keyboard` | `type` and `press` into whatever has focus in a window: [`screen.keyboard`](/reference/screen#keyboard) on that screen's window, the agent on the active one. |
+| `keyboard` | `type` and `press` into whatever has focus in a window: [`screen.keyboard`](#keyboard) on that screen's window, the agent on the active one. |
 | `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `url`, `locator`, `evaluate`, `isClosed`, `activate`, and `close`. No `newScreen`: only the app opens a window. `context.create()` starts a second app process on a user-data directory of its own. |
 | `locate` | Every `screen` query, and CSS selectors through [`screen.locator()`](/reference/context#screen-locator). |
 | `measureViewportIntersection` | [`toBeInViewport`](/reference/expect#tobeinviewport). |
 | `validate` | See [The app under test](#the-app-under-test). |
-| `back`, `restart`, `reset` | And the agent's tab verbs, which switch between and close windows. No `navigate`: `app.open()` is served with `restart`, a fresh launch. The agent cannot close the app's only window. |
+| `back`, `openApp`, `closeApp`, `reset` | `app.open()` launches the app. `app.open({ restart: true })` launches fresh. `app.close()` quits the app. The agent can switch windows and close all but the last one. |
 | `artifacts` | Screenshots of the window, or with `fullPage` of the whole page, with password fields painted black, and video as `video/video.webm`. A recording a test starts later in the same attempt is `video/video-part<n>.webm`. |
 | `storage` | Not declared. `test.setup` and `session:` are unavailable. |
 
-### Context members
+### App
 
-Available from `@e2e-dev/electron` 0.2.0. Earlier releases have these members
-on the `electron` fixture, which still works, deprecated, with the same
-members.
-
-An Electron target's `context` holds what a test asks of the app itself, not
-of a control in a window.
+Available from `@e2e-dev/electron` 0.2.0. Use `app` to launch and close the
+app, access its data directory and menu, and run code in the main process.
+When migrating from `e2e` 0.26.1, replace the removed `electron` fixture with
+`app` for the process, `context` for shared events, and `screen` for a window.
+Replace `app.back()` with `screen.back()` on the window you want.
 
 ```ts
-test('opens on saved settings', async ({ screen, context }) => {
-  await context.launch({ launchArguments: ['--skip-onboarding'] });
+test('opens on saved settings', async ({ app, screen }) => {
+  await app.open({ launchArguments: ['--skip-onboarding'] });
   await expect(screen.getByRole('heading', 'Projects')).toBeVisible();
 });
 ```
 
 | Member | Returns |
 | --- | --- |
+| [`open`](#open) | `Promise<void>` |
+| [`close`](#close) | `Promise<void>` |
 | [`userDataDir`](#userdatadir) | `string` |
-| [`launch`](#launch) | `Promise<void>` |
 | [`evaluate`](#evaluate) | `Promise<R>` |
-| [`waitForDownload`](#waitfordownload) | `Promise<{ path, absolutePath, … }>` |
-| [`onDialog`](#ondialog) | `Promise<() => Promise<void>>` |
-| [`keyboard`](#keyboard) | `ElectronKeyboard` |
-| [`mouse`](#mouse) | `ElectronMouse` |
 | [`menu`](#menu) | `ElectronMenu` |
-| [`waitForURL`](#waitforurl) | `Promise<void>` |
-| [`expect(context)`](#window-matchers) | `ElectronExpectation` |
-| `metadata` | `ElectronMetadata`: `{ version, chromium }`, the Electron and Chromium versions the app's last launch reported, else the installed binary's; `undefined` while not known |
 
-Every async member is a recorded step named `context.<method>`. The
+Every async member is a recorded step named `app.<method>`. The
 [config](/reference/config) sets each member's budget:
 
-- `launch`: the test's [`timeout`](/reference/config#timeout), or its own
+- `open`: the test's [`timeout`](/reference/config#timeout), or its own
   `timeout` option.
-- `waitForDownload` and `menu.click`:
-  [`actionTimeout`](/reference/config#actiontimeout), or their own `timeout`
-  option.
-- `keyboard.type`: `actionTimeout` plus `delay` for each character.
-- `waitForURL`: [`expect.timeout`](/reference/config#expect-timeout), or
-  its own `timeout` option.
+- `menu.click`: [`actionTimeout`](/reference/config#actiontimeout), or its
+  own `timeout` option.
 - Every other async member: `actionTimeout`.
 - `userDataDir` is not a step.
 - Every `timeout` option is in milliseconds.
 
-The deprecated `electron` fixture also has [`windows`](#windows),
-[`activeWindow`](#activewindow), [`waitForWindow`](#waitforwindow),
-[`window`](#window), and [`locator`](#locator), which are not on `context`:
-screens and [`screen.locator()`](/reference/context#screen-locator) replace
-them. `waitForWindow` and `window` are recorded as `electron.<method>` and
-take a `timeout` option that replaces `actionTimeout`; `windows`,
-`activeWindow`, and `locator` are not steps.
-
-The types the entries use are under [Types](#types).
-
 | Throws | When |
 | --- | --- |
-| `APP_NOT_OPEN` | The app is not running, has no open window, or quit on its own. Open it with `app.open()`. |
+| `APP_NOT_OPEN` | The app is not running, has no open window, or quit on its own. Launch it again with `app.open()`. |
 | `APP_NOT_OPEN` | The step follows a dialog that no handler answered. See [`onDialog`](#ondialog). |
-| `ACTION_FAILED` | The member's budget expired. `waitForURL` throws `ASSERTION_FAILED` instead. |
+| `ACTION_FAILED` | The member's budget expired. |
 
-#### `userDataDir`
+<a id="launch" />
+<a id="restart" />
+
+#### `open`
+
+Launches the app when it isn't running, with arguments and variables of the
+test's own added to the target's. The engine waits for a window to load.
+A running app is left as it is; `restart: true` quits it and launches it
+fresh on the same user-data directory.
 
 ```ts
-readonly userDataDir: string;
+open(options?: ElectronAppOpenOptions): Promise<void>;
 ```
 
 ```ts
-writeFileSync(path.join(context.userDataDir, 'settings.json'), '{"theme":"dark"}');
-```
-
-- It exists before the app is launched and is empty until the app writes to
-  it, so a test can put data in it first, or pass it on with
-  [`launch({ env })`](#launch).
-- Each attempt gets a new directory under the OS temp directory, named
-  `e2e-electron-<random>`. It is deleted when the attempt ends.
-- `app.restart()` keeps it. `app.clearState()` empties it.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_STATE` | It is read outside a test. |
-
-#### `launch`
-
-```ts
-launch(options?: ElectronLaunchOptions): Promise<void>;
-```
-
-```ts
-await context.launch({
+await app.open({
   launchArguments: ['--skip-onboarding'],
-  env: { APP_DATA_PATH: context.userDataDir },
+  env: { APP_DATA_PATH: app.userDataDir },
 });
+await app.open({ restart: true }); // fresh, with the target's defaults
 ```
 
 | Option | Type | Default |
 | --- | --- | --- |
+| `restart` | `boolean` | `false` |
 | `launchArguments` | `readonly string[]` | `[]` |
 | `env` | `Record<string, string>` | `{}` |
 | `cwd` | `string` | the engine's `cwd` |
@@ -367,22 +334,58 @@ await context.launch({
 - `launchArguments` go after the target's `app.launchArguments`.
 - `env` goes over the engine's [`env`](#env). `cwd` replaces the engine's
   [`cwd`](#cwd), absolute or relative to the project root.
-- A running app is quit first, and the app launches fresh, as `app.open()`
-  does.
-- The options stay for the rest of the test: `app.open()`, `app.restart()`,
-  and `app.clearState()` launch with them too. Another `launch()` replaces
-  them; it does not add to them.
+- Overrides apply to one launch. Both `app.open()` after a close and
+  `app.open({ restart: true })` use the target's defaults.
+- With the app running, `launchArguments`, `env`, and `cwd` need
+  `restart: true`.
 
 | Throws | When |
 | --- | --- |
 | `POLICY_DENIED` | A secret anywhere in the options. |
-| `INVALID_ARGUMENT` | The options are not an object, or name an option other than these four. |
+| `INVALID_ARGUMENT` | The options are not an object, or name an option other than these five. |
+| `INVALID_ARGUMENT` | Launch options while the app runs, without `restart: true`. |
 | `INVALID_ARGUMENT` | `launchArguments` is not a list of strings, or sets a switch the engine owns (see [Launch arguments](#launch-arguments)). |
 | `INVALID_ARGUMENT` | `env` is not an object of variable name to string value, has an empty variable name or one containing `=`, or sets `ELECTRON_RUN_AS_NODE` or `NODE_OPTIONS`, in any letter case. |
 | `INVALID_ARGUMENT` | `cwd` is not a non-empty string, or names a path that is not a directory. |
 
-A launch that fails throws what `app.open()` does; see
+A launch that fails throws what the first launch does; see
 [The app under test](#the-app-under-test).
+
+#### `close`
+
+```ts
+close(options?: ActionOptions): Promise<void>;
+```
+
+```ts
+await app.close();
+await app.open(); // fresh, on the same user-data directory
+```
+
+Quits the app and keeps `userDataDir` for the next `app.open()`. Until then, screen reads fail with `APP_NOT_OPEN`.
+
+#### `userDataDir`
+
+```ts
+readonly userDataDir: string;
+```
+
+```ts
+writeFileSync(path.join(app.userDataDir, 'settings.json'), '{"theme":"dark"}');
+await app.open();
+```
+
+- It exists before the app is launched and is empty until the app writes to
+  it, so a test can put data in it first, or pass it on with
+  [`open({ env })`](#open).
+- Each attempt gets a new directory under the OS temp directory, named
+  `e2e-electron-<random>`. It is deleted when the attempt ends.
+- `app.close()` and `app.open({ restart: true })` keep it.
+  `context.storage.clear()` empties it and leaves the app closed.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_STATE` | It is read outside a test. |
 
 #### `evaluate`
 
@@ -392,8 +395,8 @@ evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg
 ```
 
 ```ts
-const userData = await context.evaluate(({ app }) => app.getPath('userData'));
-await context.evaluate(({ dialog }, filePath) => {
+const userData = await app.evaluate(({ app: main }) => main.getPath('userData'));
+await app.evaluate(({ dialog }, filePath) => {
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
 }, '/tmp/report.csv');
 ```
@@ -421,101 +424,82 @@ await context.evaluate(({ dialog }, filePath) => {
 | `UNSUPPORTED_CAPABILITY` | The main process opened no inspector, as a packaged app built with the `EnableNodeCliInspectArguments` fuse off does. |
 | `APP_NOT_OPEN` | The app is not running, or quit while `fn` ran. |
 
-#### `windows`
+#### `menu`
+
+Available from `@e2e-dev/electron` 0.2.0.
 
 ```ts
-windows(): readonly ElectronWindow[];
+readonly menu: ElectronMenu;
 ```
 
-On the deprecated `electron` fixture only, deprecated from `@e2e-dev/electron` 0.2.0: use [`context.screens()`](/reference/context#screens). It will be removed no earlier than June 7, 2027.
+The app's menu bar, read and clicked through macOS accessibility with the
+menus closed, so nothing opens on screen and the app can stay in the
+background.
 
 ```ts
-const [main] = electron.windows();
-await main.activate();
+await app.menu.click(['File', 'Save']);
+await app.menu.click(['View', /^Zoom In/], { timeout: 2_000 });
+const items = await app.menu.items();
 ```
 
-- Windows are listed in the order the engine registered them: each once it
-  has a renderer, after it started loading its first page, not when that page
-  finished loading. This is not strictly the order they started loading: a
-  window that starts loading late can come after one opened after it, and two
-  windows that start loading at about the same time can come in either order.
-- A window is a `BrowserWindow`, a `WebContentsView`, or a `<webview>` guest.
-  A DevTools window the app opens is not listed.
-- Within one test, the same window is the same object for as long as the app runs.
-- [Windows](#windows-and-the-active-window) lists what a window can do.
+| Method | Returns |
+| --- | --- |
+| `items()` | `Promise<readonly ElectronMenuItem[]>` |
+| `click(path, { timeout }?)` | `Promise<void>` |
 
-#### `activeWindow`
-
-```ts
-activeWindow(): ElectronWindow;
-```
-
-On the deprecated `electron` fixture only, deprecated from `@e2e-dev/electron` 0.2.0: use [`isActive()`](/reference/context#screen-isactive) on a screen. It will be removed no earlier than June 7, 2027.
-
-```ts
-const window = electron.activeWindow();
-```
+- `items()` lists every item of the menu bar with its submenus, from the
+  menu named for the app on. Each has `label`, `enabled`, `checked`, its
+  accelerator as `shortcut` in the `press` grammar (`'Shift+Meta+D'`, which
+  `keyboard.press(shortcut, { native: true })` presses), and `submenu`.
+  Items macOS adds to Edit and Window are listed too, in the system's
+  language. Hidden items, the system's Apple menu (so `click()` can't reach
+  Restart or Log Out), and an item with no label are not: macOS gives a
+  separator and an icon-only item no name, so no path can name one. `shortcut` is absent for a
+  key a native press can't press: `+`, shifted punctuation such as `?`, a
+  character this Mac's keyboard layout has no unshifted key for (the digits
+  on AZERTY), a shortcut that needs the Fn key, and one that quits, logs
+  out, or force-quits, such as `Meta+Q`.
+- `checked` is `true` when the item shows any mark: in an Electron app, a
+  checked checkbox or radio item; in the Window menu macOS adds, also its
+  own marks on windows. Electron updates it up to a second after a click
+  changed it. Check it with [`expect.poll`](/reference/expect#polling-a-value).
+- `click(path)` names the item by its labels from the menu bar down: a
+  string matches a label exactly, a `RegExp` is tested against it. It waits
+  for the item to be there and enabled, then runs it as choosing it from the
+  open menu does. The item must run something, not open a submenu. It runs
+  the app's Quit item too, though a native press refuses `Meta+Q`.
+- It runs on macOS only, with Accessibility permission for the app that
+  starts e2e, through the desktop engine's native driver, as a
+  [native press](#keyboard) does.
+- [`ElectronMenu`](#types) has the declaration.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_STATE` | The app is not running or has no open window. |
+| `INVALID_ARGUMENT` | `path` is not a non-empty array of strings and `RegExp`s, or a level matches more than one item. |
+| `ACTION_FAILED` | Within the budget, the item never was there, enabled, and an item that runs something. |
+| `UNSUPPORTED_CAPABILITY` | Off macOS. |
+| `INVALID_STATE` | The app quit before or during the call. |
+| `ENGINE_FAILURE` | No Accessibility permission, or the native driver is not installed. |
 
-#### `waitForWindow`
+### Context members
 
-```ts
-waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
-```
+An Electron target's `context` holds the app's dialogs and downloads, beside
+its [screens](/reference/context#screens).
 
-On the deprecated `electron` fixture only, deprecated from `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen()`](/reference/context#waitforscreen), then `activate()` on the screen when `context` or the agent must act on it. It will be removed no earlier than June 7, 2027.
-
-```ts
-const settings = await electron.waitForWindow(() =>
-  screen.getByRole('button', 'Open settings').tap(),
-);
-```
-
-- It takes the first window that was not open before the trigger ran.
-- `screen` stays on the first window: read the new one through
-  [`context.waitForScreen()`](/reference/context#waitforscreen) or
-  `context.screens()`.
-- The wait includes the trigger's own time. A trigger that throws fails with
-  its own error.
-
-| Throws | When |
+| Member | Returns |
 | --- | --- |
-| `INVALID_ARGUMENT` | `trigger` is not a function. |
-| `ACTION_FAILED` | No window opened in time. The message is `no window opened within <n>ms; the trigger resolved after <m>ms`, or `electron.waitForWindow exceeded its timeout of <n>ms while its trigger ran`. |
+| [`waitForDownload`](#waitfordownload) | `Promise<{ path, suggestedFilename }>` |
+| [`onDialog`](#ondialog) | `Promise<() => Promise<void>>` |
+| `metadata` | `ElectronMetadata`: `{ version, chromium }`, the Electron and Chromium versions the app's last launch reported, else the installed binary's; `undefined` while not known |
 
-#### `window`
-
-```ts
-window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
-```
-
-On the deprecated `electron` fixture only, deprecated from `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen). It will be removed no earlier than June 7, 2027.
-
-```ts
-const main = await electron.window({ title: 'My App' });
-await main.activate();
-const docs = await electron.window({ url: /\/docs\// });
-```
-
-- `title` and `url` each take an exact string or a `RegExp`. With both, a
-  window must match both. The first open window that matches wins.
-- The window does not become active: call `activate()`.
-- `title` matches the document's title or the OS window's.
-- When the main process opened no inspector, `title` matches document titles
-  only.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | `which` has neither `title` nor `url`, or one of them is neither a string nor a `RegExp`. |
-| `ACTION_FAILED` | No window matched in time. The message lists the titles of the open windows at a URL `url` takes, or the URLs of the open windows when `which` has no `title` or no window is at such a URL. |
+Each is a recorded step named `context.<method>`, bounded by
+[`actionTimeout`](/reference/config#actiontimeout), or `waitForDownload`'s
+own `timeout` option.
 
 #### `waitForDownload`
 
 ```ts
-waitForDownload(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<{ readonly path: string; readonly absolutePath: string; readonly suggestedFilename: string }>;
+waitForDownload(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<{ readonly path: string; readonly suggestedFilename: string }>;
 ```
 
 ```ts
@@ -523,8 +507,8 @@ const file = await context.waitForDownload(() => screen.getByRole('link', 'Expor
 expect(file.suggestedFilename).toBe('report.csv');
 ```
 
-- It returns the file where the app saved it as `absolutePath`, the same
-  value as `path`, and `suggestedFilename`. The report keeps a copy as a
+- It returns the absolute `path` of the file where the app saved it, and
+  `suggestedFilename`. The report keeps a copy as a
   `download` artifact.
 - The engine saves a download in the `Downloads` folder of the test's
   [user-data directory](#userdatadir), not your own Downloads folder. A name
@@ -541,7 +525,7 @@ expect(file.suggestedFilename).toBe('report.csv');
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | `trigger` is not a function. |
-| `ACTION_FAILED` | No download finished in time. The message is `no download finished within <n>ms; the trigger resolved after <m>ms`, `electron.waitForDownload exceeded its timeout of <n>ms while its trigger ran`, or `no download finished within <n>ms: the app's main process did not answer` while it is too busy to. |
+| `ACTION_FAILED` | No download finished in time. The message is `no download finished within <n>ms; the trigger resolved after <m>ms`, `context.waitForDownload exceeded its timeout of <n>ms while its trigger ran`, or `no download finished within <n>ms: the app's main process did not answer` while it is too busy to. |
 | `ENGINE_FAILURE` | The download ended without completing, such as one the app cancelled. |
 | `UNSUPPORTED_CAPABILITY` | The main process opened no inspector, as a packaged app built with the `EnableNodeCliInspectArguments` fuse off does: the engine reads the app's downloads there. |
 
@@ -587,15 +571,27 @@ The other errors surface on the next step, not on `onDialog`:
 | `ASSERTION_FAILED` | The handler's `expect` failed. |
 | `ENGINE_FAILURE` | The handler threw an unclassified error. |
 
+### Screen members
+
+Each screen of an Electron target, `screen` and every window from
+[`context.screens()`](/reference/context#screens), has these beside the
+[`screen` API](/reference/screen), on its own window. Available from
+`@e2e-dev/electron` 0.2.0.
+
+| Member | Returns |
+| --- | --- |
+| [`locator`](#locator) | `Locator` |
+| [`keyboard`](#keyboard) | `ElectronKeyboard` |
+| [`mouse`](#mouse) | `ElectronMouse` |
+| [`waitForURL`](#waitforurl) | `Promise<void>` |
+| `url`, `evaluate`, `reload` | see [Windows](#windows-and-the-active-window) |
+| [`expect(screen)`](#window-matchers) | `ElectronExpectation` |
+
 #### `locator`
 
 ```ts
 locator(selector: string): Locator;
 ```
-
-On the deprecated `electron` fixture only: use
-[`screen.locator()`](/reference/context#screen-locator), on the screen of
-the window to query.
 
 ```ts
 await screen.locator('.toolbar [data-action="export"]').tap();
@@ -603,8 +599,7 @@ await screen.locator('.toolbar [data-action="export"]').tap();
 
 - The selector matches in the window: in its document and in each shadow
   root, one root at a time: an open one, or a closed one a script attached.
-  It never enters a frame. `electron.locator()` matches the same way in the
-  active window.
+  It never enters a frame.
 - Use it for an element no role, label, text, or test id names.
 
 | Throws | When |
@@ -614,30 +609,32 @@ await screen.locator('.toolbar [data-action="export"]').tap();
 
 #### `keyboard`
 
+Keys sent to one window, on that window's screen.
+
 ```ts
 readonly keyboard: ElectronKeyboard;
 ```
 
 ```ts
-await context.keyboard.press('Escape');
-await context.keyboard.press('ControlOrMeta+P');
-await context.keyboard.type('hello', { delay: 20 });
+await screen.keyboard.press('Escape');
+await screen.keyboard.press('ControlOrMeta+P');
+await screen.keyboard.type('hello');
 ```
 
 | Method | Returns |
 | --- | --- |
-| `press(key, { native }?)` | `Promise<void>` |
+| `press(key, options?)` | `Promise<void>` |
 | `down(key)` | `Promise<void>` |
 | `up(key)` | `Promise<void>` |
-| `type(text, { delay }?)` | `Promise<void>` |
+| `type(text, options?)` | `Promise<void>` |
 | `insertText(text)` | `Promise<void>` |
 
-- Input goes to whatever holds focus in the active window. Prefer
+- Input goes to whatever holds focus in the screen's window. Prefer
   `locator.press()` and `locator.fill()` when there is an element to name.
 - `press` takes one key with its modifiers. `down` holds one key until `up`
   releases it; each takes one key without modifiers, and a held modifier
   applies to the keys and mouse events after it, across windows too. `up`
-  sends its key-up event to the active window, and closing or crashing every
+  sends its key-up event to its screen's window, and closing or crashing every
   window where a key went down releases it. One keyboard serves every window:
   pressing a key that is held releases it, in whichever window. Releasing
   `ShiftLeft` keeps `Shift` held while `ShiftRight` is, and releasing the
@@ -645,45 +642,53 @@ await context.keyboard.type('hello', { delay: 20 });
   character passed to `press` or `type`: pass `'A'` or `'!'`, not `'a'` or
   `'1'`. A native press is the exception: it goes through macOS, where a
   held `Shift` shifts the key, so `press('1', { native: true })` types `!`.
-- `type` types plain text key by key, `delay` milliseconds apart (default
-  `0`). `insertText` sends input events and no key events, as an input
-  method's commit does.
+- `type` types plain text key by key, `delay` milliseconds apart
+  (default: 0). `insertText` sends input events and no key events, as an
+  input method's commit does.
+- From `e2e` 0.27.0, `press` and `type` are this keyboard's own, in place of
+  the [core keyboard's](/reference/screen#keyboard), and each call launches
+  the app first when the test has not.
 - A shortcut the page handles works. A menu accelerator does not, and
   `before-input-event` never receives the keys, unless `press` is given
   `{ native: true }`. Otherwise trigger a menu item with [`menu`](#menu) or
   [`evaluate`](#evaluate).
-- `press(key, { native: true })` sends the key through macOS to the active
-  window's OS window, as a keyboard does, so the menu takes its accelerators
+- `press(key, { native: true })` sends the key through macOS to the
+  screen's OS window, as a keyboard does, so the menu takes its accelerators
   and `before-input-event` receives the key. With the app in the background,
   only the menu takes it. It runs on macOS only, with Accessibility
   permission for the app that starts e2e, through the desktop engine's
   native driver (`@e2e-dev/desktop-darwin-arm64` or `-x64`, installed with
   this package). The window must be on screen and be the app's key window.
   Available from `@e2e-dev/electron` 0.2.0.
+- Each call is a `screen.keyboard.<method>` step bounded by
+  `actionTimeout`, or its own `timeout`. `type` with a `delay` is bounded by
+  the test's timeout.
 - [`ElectronKeyboard`](#types) has the declaration.
 
 | Throws | When |
 | --- | --- |
 | `POLICY_DENIED` | A secret. Fill one with `locator.fill()`. |
-| `INVALID_ARGUMENT` | The key or text is not a string, or `delay` is not a non-negative number. |
+| `INVALID_ARGUMENT` | The key or text is not a string, a `delay` that is not a number of milliseconds, or an option other than `timeout` (and `delay` on `type`, `native` on `press`). |
 | `UNSUPPORTED_CAPABILITY` | The keyboard has no such key: only named keys and the characters of a US keyboard have one. |
 | `INVALID_ARGUMENT` | `native` is not a boolean. |
 | `UNSUPPORTED_CAPABILITY` | A native press off macOS, of a key the native driver has no name for (`Insert`, `+`, a character with no key on a US keyboard), or of a shortcut that quits, logs out, or force-quits (`Meta+Q`, `Meta+Alt+Escape`, `Meta+Shift+Backspace`). Also a native press in an app whose main process opened no inspector. |
-| `ACTION_FAILED` | A native press to a window that is hidden, minimized, not the app's key window, or a view with no OS window of its own. Also a native press of a shortcut whose menu item is disabled while the app is in the background, as macOS disables Close or Save in an app with no key window: nothing is sent. Bring the app to the front first, as `context.evaluate(({ app }) => app.focus({ steal: true }))` does. |
+| `ACTION_FAILED` | A native press to a window that is hidden, minimized, not the app's key window, or a view with no OS window of its own. Also a native press of a shortcut whose menu item is disabled while the app is in the background, as macOS disables Close or Save in an app with no key window: nothing is sent. Bring the app to the front first, as `app.evaluate(({ app: main }) => main.focus({ steal: true }))` does. |
 | `INVALID_STATE` | The app quit before or during a native press. |
 | `ENGINE_FAILURE` | A native press without Accessibility permission, or with the native driver not installed. |
 
 #### `mouse`
+
+Pointer input to one window, on that window's screen.
 
 ```ts
 readonly mouse: ElectronMouse;
 ```
 
 ```ts
-await context.mouse.move(120, 240);
-await context.mouse.down();
-await context.mouse.move(320, 240);
-await context.mouse.up();
+await screen.mouse.move(120, 240);
+await screen.mouse.down();
+await screen.mouse.move(320, 240);
+await screen.mouse.up();
 ```
 
 | Method | Returns |
@@ -695,79 +700,26 @@ await context.mouse.up();
 
 - Points are in viewport CSS pixels. `down`, `up`, and `wheel` act where the
   pointer is. A held button applies across windows until `up` sends its
-  release event to the active window, or until every window where it went
+  release event to its screen's window, or until every window where it went
   down closes or crashes. An `up` whose window closes before its event is
   sent still releases. One mouse serves every window: a tap, a long press,
   a drag, or another action that clicks releases the button it presses when
   that button is held, in whichever window.
 - `wheel` waits for the window's next frame, so the page has received the
-  event when it resolves. On Linux, that frame can come up to a second
-  after a key edit in a window created with `show: false`. A window whose
-  page reports hidden (minimized, or hidden after it was shown) draws no
-  frame, and `wheel` resolves once the event is sent.
+  event when it resolves. If the page reports itself hidden, `wheel`
+  resolves once the event is sent.
+- On Linux, the engine keeps a hidden window drawing during mouse moves,
+  drags, and scrolling. If the main-process inspector is unavailable or
+  slow to confirm visibility, the engine keeps the window drawing for
+  that gesture too. Chromium's frame rate limit stays in effect.
+  Available from `@e2e-dev/electron` 0.2.0. In earlier releases, each
+  move or wheel event could take a second in a `show: false` window.
 - `button` is `'left'`, `'right'`, or `'middle'`. Default: `'left'`.
 - [`ElectronMouse`](#types) has the declaration.
 
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | `move` or `wheel` is given anything but two finite numbers, or `button` is not one of the three names. |
-
-#### `menu`
-
-Available from `@e2e-dev/electron` 0.2.0.
-
-```ts
-readonly menu: ElectronMenu;
-```
-
-The app's menu bar, read and clicked through macOS accessibility with the
-menus closed, so nothing opens on screen and the app can stay in the
-background.
-
-```ts
-await context.menu.click(['File', 'Save']);
-await context.menu.click(['View', /^Zoom In/], { timeout: 2_000 });
-const items = await context.menu.items();
-```
-
-| Method | Returns |
-| --- | --- |
-| `items()` | `Promise<readonly ElectronMenuItem[]>` |
-| `click(path, { timeout }?)` | `Promise<void>` |
-
-- `items()` lists every item of the menu bar with its submenus, from the
-  menu named for the app on. Each has `label`, `enabled`, `checked`, its
-  accelerator as `shortcut` in the `press` grammar (`'Shift+Meta+D'`, which
-  `keyboard.press(shortcut, { native: true })` presses), and `submenu`.
-  Items macOS adds to Edit and Window are listed too, in the system's
-  language. Hidden items, the system's Apple menu (so `click()` can't reach
-  Restart or Log Out), and an item with no label are not: macOS gives a
-  separator and an icon-only item no name, so no path can name one. `shortcut` is absent for a
-  key a native press can't press: `+`, shifted punctuation such as `?`, a
-  character this Mac's keyboard layout has no unshifted key for (the digits
-  on AZERTY), a shortcut that needs the Fn key, and one that quits, logs
-  out, or force-quits, such as `Meta+Q`.
-- `checked` is `true` when the item shows any mark: in an Electron app, a
-  checked checkbox or radio item; in the Window menu macOS adds, also its
-  own marks on windows. Electron updates it up to a second after a click
-  changed it. Check it with [`expect.poll`](/reference/expect#polling-a-value).
-- `click(path)` names the item by its labels from the menu bar down: a
-  string matches a label exactly, a `RegExp` is tested against it. It waits
-  for the item to be there and enabled, then runs it as choosing it from the
-  open menu does. The item must run something, not open a submenu. It runs
-  the app's Quit item too, though a native press refuses `Meta+Q`.
-- It runs on macOS only, with Accessibility permission for the app that
-  starts e2e, through the desktop engine's native driver, as a
-  [native press](#keyboard) does.
-- [`ElectronMenu`](#types) has the declaration.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | `path` is not a non-empty array of strings and `RegExp`s, or a level matches more than one item. |
-| `ACTION_FAILED` | Within the budget, the item never was there, enabled, and an item that runs something. |
-| `UNSUPPORTED_CAPABILITY` | Off macOS. |
-| `INVALID_STATE` | The app quit before or during the call. |
-| `ENGINE_FAILURE` | No Accessibility permission, or the native driver is not installed. |
 
 #### `waitForURL`
 
@@ -776,11 +728,10 @@ waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
 ```
 
 ```ts
-await context.waitForURL(/\/workspace\/[^/]+\/debug$/);
+await screen.waitForURL(/\/workspace\/[^/]+\/debug$/);
 ```
 
-- Waits for the active window's URL, polling until `timeout` or else the
-  [`expect.timeout`](/reference/config#expect-timeout).
+- Waits for this window's URL until `timeout` or the test deadline.
 - A string is an absolute URL, compared as one. An Electron app has no base
   URL, so a string with no scheme is refused. A string is never a glob: use a
   `RegExp` for a pattern.
@@ -794,18 +745,19 @@ await context.waitForURL(/\/workspace\/[^/]+\/debug$/);
 
 #### Window matchers
 
-`expect(context)` asserts on the active window.
+Each assertion checks the screen you pass to `expect`, even if another
+window becomes active during the wait.
 
 ```ts
-await expect(context).toHaveURL(/\/settings$/);
-await expect(context).toHaveTitle('Settings');
-await expect(context).toHaveClass(screen.getByRole('row', 'Draft'), /selected/);
-await expect(context).not.toHaveTitle('Sign in');
+await expect(screen).toHaveURL(/\/settings$/);
+await expect(screen).toHaveTitle('Settings');
+await expect(screen).toHaveClass(screen.getByRole('row', 'Draft'), /selected/);
+await expect(screen).not.toHaveTitle('Sign in');
 ```
 
 | Matcher | Asserts |
 | --- | --- |
-| `toHaveURL(expected, { ignoreCase, timeout }?)` | The active window's URL, by the rules of [`waitForURL`](#waitforurl). `ignoreCase` compares without regard to case |
+| `toHaveURL(expected, { ignoreCase, timeout }?)` | The window's URL, by the rules of [`waitForURL`](#waitforurl). `ignoreCase` compares without regard to case |
 | `toHaveTitle(expected, { timeout }?)` | The window's title: the document's, or the OS window's when the document has none |
 | `toHaveClass(target, expected, { timeout }?)` | The `class` attribute of the one node `target` matches |
 | `not` | The same matchers, negated |
@@ -825,47 +777,43 @@ await expect(context).not.toHaveTitle('Sign in');
 | `ACTION_FAILED` | A read of the window did not answer in time. |
 | `ASSERTION_FAILED` | The condition did not hold in time. The error has the last value read. |
 
+<a id="windows" />
+<a id="waitforwindow" />
+<a id="window" />
+<a id="activewindow" />
+
 #### Windows and the active window
 
-Windows work like [tabs in a browser test](/reference/web#tabs).
-The app members of `context`, `expect(context)`, and the agent act on one
-active window, starting with the window that loaded when the app launched. A window
-the app opens does not become active on its own: `activate()` on its
-screen makes it so.
-
-From `@e2e-dev/electron` 0.2.0 with `e2e` 0.27.0, `screen` does not follow
-the active window; in earlier releases it does. It stays on the first window,
-and each other window is a screen of the test's
-[`context`](/reference/context), from `context.waitForScreen()` or
-`context.screens()`.
-
-The window handle below, `ElectronWindow`, is deprecated from
-`@e2e-dev/electron` 0.2.0: a window's [screen](/reference/context#which-screen-a-call-goes-to)
-has every method of it, with `isActive()` and `isClosed()` async there. It will be removed no earlier than June 7, 2027.
+From `@e2e-dev/electron` 0.2.0 with `e2e` 0.27.0, `screen` stays on the first
+window. [`context.screens()`](/reference/context#screens) lists open
+windows. Use [`context.waitForScreen()`](/reference/context#waitforscreen)
+to wait for a new window or find one by title or URL. Call `activate()` on
+the returned screen to direct the agent to that window.
 
 ```ts
-const window = electron.activeWindow();
-const theme = await window.evaluate((key) => localStorage.getItem(key), 'theme');
-await window.reload();
+const settings = await context.waitForScreen({ title: 'Settings' });
+const theme = await settings.evaluate((key) => localStorage.getItem(key), 'theme');
+await settings.reload();
 ```
 
 | Method | Returns |
 | --- | --- |
 | `title()` | `Promise<string>` |
 | `url()` | `Promise<string>` |
-| `isActive()` | `boolean` |
-| `isClosed()` | `boolean` |
+| `isActive()` | `Promise<boolean>` |
+| `isClosed()` | `Promise<boolean>` |
 | `activate()` | `Promise<void>` |
 | `evaluate(fn, arg?)` | `Promise<R>` |
-| `reload()` | `Promise<void>` |
+| `reload(options?: ActionOptions)` | `Promise<void>` |
 | `close()` | `Promise<void>` |
 
 - `title()` returns the document's title, or the OS window's when the
   document has none or does not answer.
 - `evaluate()` runs `fn` in the window's page, where the app's own globals
-  are. It follows the rules of [`context.evaluate`](#evaluate): `fn` is sent
+  are. It follows the rules of [`app.evaluate`](#evaluate): `fn` is sent
   as text, and `arg` and the result are plain JSON.
-- `reload()` resolves once the document has loaded again. A `beforeunload`
+- `reload({ timeout })` waits for the document to load again. It defaults
+  to the test's timeout. A `beforeunload`
   guard that cancels the unload is not bypassed, and `reload()` times out
   with `ACTION_FAILED`.
 - `close()` closes the window past any `beforeunload` guard, the app's last
@@ -873,13 +821,9 @@ await window.reload();
 - When the active window closes, the window that opened it is active again,
   else the one active before it that is still open, else the newest.
 - The agent sees windows as tabs and switches between them on its own.
-- The async methods are recorded steps named `window.<method>`, bounded by
-  `actionTimeout`.
-- [`ElectronWindow`](#types) has the declaration.
-- A window's screen, from `context.screens()`, has these methods too, and
-  takes `screen` queries. Its `title`, `url`, `evaluate`, and `reload` fail
-  with `ACTION_FAILED` once the window has closed, and on `screen` while the
-  app has no open window or is not running.
+- `title()`, `url()`, `evaluate()`, and `reload()` fail with `ACTION_FAILED`
+  if the window closes while the app stays open. If the app quits,
+  `context.screens()` returns `[]` and `title()` fails with `APP_NOT_OPEN`.
 
 | Throws | When |
 | --- | --- |
@@ -901,8 +845,8 @@ These hold on an Electron target and differ from a web target.
 | Theme and locale | `prefers-color-scheme` follows `nativeTheme` and the OS. Chromium UI strings follow the OS locale; add `--lang=en-US` to `app.launchArguments` to pin English. |
 | Long press | Holds for 800 ms by default, compared to 500 ms on the web. |
 | Upload | `setInputFiles` attaches files by path, resolved from the project root, or from memory, where a file keeps the `name` and `mimeType` you give it. A file from memory has no path on disk, so `webUtils.getPathForFile()` returns an empty string for it: use a file path when the Electron app needs a disk-backed file. It works on a file `<input>` and on a button that opens a file chooser, and `[]` clears an input. An input with `webkitdirectory` takes one directory, alone, and gets the files under it. A path that names no file, a directory for any other input or beside other paths, files for an input with `webkitdirectory`, or a path that the file system cannot look up (a name too long, a link loop) is `INVALID_ARGUMENT`, and so are several files for a chooser that takes one. |
-| Crashed renderers | A crashed window fails reads with `APP_NOT_OPEN` until you reload it with `context.evaluate()` or restart the app. |
-| Video | The recording follows the active window, through `app.restart()` too, and is saved as one `.webm`. Encoding needs ffmpeg with VP9: the one `E2E_FFMPEG_PATH` names, else the one the engine downloaded before and keeps in the e2e cache, else the one on your `PATH`, else one the engine downloads on the first recording. A failed download fails the recording with `ELECTRON_INSTALL_FAILED`. On a platform with no build to download, recording fails with `UNSUPPORTED_CAPABILITY` until you set `E2E_FFMPEG_PATH`. |
+| Crashed renderers | A crashed window fails reads with `APP_NOT_OPEN` until you reload it with `screen.reload()` or restart the app. |
+| Video | The recording follows the active window, through `app.open({ restart: true })` too, and is saved as one `.webm`. Encoding needs ffmpeg with VP9: the one `E2E_FFMPEG_PATH` names, else the one the engine downloaded before and keeps in the e2e cache, else the one on your `PATH`, else one the engine downloads on the first recording. A failed download fails the recording with `ELECTRON_INSTALL_FAILED`. On a platform with no build to download, recording fails with `UNSUPPORTED_CAPABILITY` until you set `E2E_FFMPEG_PATH`. |
 | Headless mode | Electron always opens windows unless your app hides them, and `--headed` has no effect. On Linux CI, run under `xvfb-run`. |
 
 ### Not supported yet
@@ -910,7 +854,7 @@ These hold on an Electron target and differ from a web target.
 - Content inside an `iframe` or `webview`. A `webview` guest is listed as a
   window, so [`context.waitForScreen()`](/reference/context#waitforscreen) reaches it.
 - Routes and cookies. Use `session.defaultSession` in
-  [`context.evaluate()`](#evaluate) instead.
+  [`app.evaluate()`](#evaluate) instead.
 - Session save and restore.
 - Reading the app's console from a test.
 
@@ -936,21 +880,21 @@ These hold on an Electron target and differ from a web target.
   every `file:` page is outside.
 - **Inspector port:** window automation runs over a private pipe, while the
   main process listens on an unauthenticated loopback port for
-  [`context.evaluate()`](#evaluate) during each test.
+  [`app.evaluate()`](#evaluate) during each test.
 - **Accessibility:** [`menu`](#menu) and a [native press](#keyboard) drive
   the app through macOS accessibility, which needs the permission for the
   app that starts e2e. That permission lets the test process read and drive
   any app, not only yours.
-- **Secrets:** `launch`, `evaluate`, `keyboard`, and a window's `evaluate`
+- **Secrets:** `app.open`, `app.evaluate`, `keyboard`, and a screen's `evaluate`
   refuse a secret with `POLICY_DENIED`. Fill one into a field with
   `locator.fill()`.
 
 ## Types
 
-`ElectronEngine`, `ElectronOptions`, `Electron`, `ElectronFixtures`,
-`ElectronWindow`, `ElectronContext`, `ElectronContextMembers`,
+`ElectronEngine`, `ElectronOptions`, `ElectronApp`, `ElectronAppOpenOptions`,
+`ElectronFixtures`, `ElectronContext`, `ElectronContextMembers`,
 `ElectronMetadata`, `ElectronScreen`, `ElectronKeyboard`, `ElectronPressOptions`,
-`ElectronMouse`, `ElectronMenu`, `ElectronMenuItem`, `ElectronExpectation`, `ElectronLaunchOptions`, `ElectronMainModule`, `WindowMatcher`, `Dialog`, and
+`ElectronTypeOptions`, `ElectronMouse`, `ElectronMenu`, `ElectronMenuItem`, `ElectronExpectation`, `ElectronMainModule`, `Dialog`, and
 `DialogHandler` are exported from `@e2e-dev/electron`. The runtime exports
 are `electron`, also the default export, and `test`, `describe`,
 `beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed with
@@ -964,46 +908,40 @@ still loads, and `test` from the main entry throws `RUNNER_NOT_INSTALLED`
 when used.
 
 Each `ElectronOptions` member is declared in its
-[Options](#options) entry, and each `Electron` member in its
-[Context members](#context-members) entry. `ElectronContextMembers` is
-`Electron`, flat on `context`.
+[Options](#options) entry, and each member of `app`, `context`, and a
+screen in its [App](#app), [Context members](#context-members), or
+[Screen members](#screen-members) entry. `ElectronContextMembers` adds
+`onDialog` and `waitForDownload` to `context`.
 
 ```ts
-export interface ElectronWindow {
-  title(): Promise<string>;
-  url(): Promise<string>;
-  isActive(): boolean;
-  isClosed(): boolean;
-  activate(): Promise<void>;
-  evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
-  evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A): Promise<R>;
-  reload(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface WindowMatcher {
-  readonly title?: string | RegExp;
-  readonly url?: string | RegExp;
-}
-
 export type ElectronMainModule = typeof import('electron');
 
-export interface ElectronLaunchOptions {
+export interface ElectronAppOpenOptions extends AppOpenOptions {
   readonly launchArguments?: readonly string[] | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
   readonly cwd?: string | undefined;
-  readonly timeout?: number | undefined;
 }
 
-export interface ElectronPressOptions {
+export interface ElectronApp extends App<ElectronAppOpenOptions> {
+  readonly userDataDir: string;
+  readonly menu: ElectronMenu;
+  evaluate<R>(fn: (electron: ElectronMainModule) => R | Promise<R>): Promise<R>;
+  evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A): Promise<R>;
+}
+
+export interface ElectronPressOptions extends ActionOptions {
   readonly native?: boolean;
+}
+
+export interface ElectronTypeOptions extends ActionOptions {
+  readonly delay?: number;
 }
 
 export interface ElectronKeyboard {
   press(key: string, options?: ElectronPressOptions): Promise<void>;
   down(key: string): Promise<void>;
   up(key: string): Promise<void>;
-  type(text: string, options?: { readonly delay?: number }): Promise<void>;
+  type(text: string, options?: ElectronTypeOptions): Promise<void>;
   insertText(text: string): Promise<void>;
 }
 
@@ -1041,4 +979,5 @@ export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | P
 
 The [Electron](/electron) guide covers setup, recipes for each fixture member,
 packaged apps, and Linux CI. The portable lifecycle methods are on
-[`app`](/reference/app).
+[`app`](/reference/app), [`screen`](/reference/screen), and
+[`context`](/reference/context).

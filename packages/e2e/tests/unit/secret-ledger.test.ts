@@ -481,6 +481,16 @@ describe('redactFragments', () => {
     for (const prefix of ['', 'a', 'ab']) {
       expect(ledger.redactFragments(`t=${Buffer.from(`${prefix}u:pw1234`).toString('base64')}`)).toBe('t=<secret:pin>');
     }
+    // Eight characters decode to six bytes: a run just long enough to hold the value.
+    expect(ledger.redactFragments(`t=${Buffer.from('pw1234').toString('base64')}`)).toBe('t=<secret:pin>');
+    expect(ledger.redactFragments(`t=x${Buffer.from('pw1234').toString('base64')}`)).toBe('t=<secret:pin>');
+  });
+
+  it('rewrites every repeat of a base64 run, and leaves every repeat of a clean one', () => {
+    const ledger = new SecretLedger([['basic', 'S3cretPassw0rd']]);
+    const encoded = Buffer.from('ada:S3cretPassw0rd').toString('base64');
+    const clean = Buffer.from('ada:other-password').toString('base64');
+    expect(ledger.redactFragments(`${encoded} ${clean} ${encoded}\n${clean}`)).toBe(`<secret:basic> ${clean} <secret:basic>\n${clean}`);
   });
 
   it('rewrites a fragment in another case, and leaves a shorter one', () => {

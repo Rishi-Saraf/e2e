@@ -225,6 +225,17 @@ export class ConfigLoadHold {
   }
 }
 
+/** How the writes of an async context reach the terminal, past the config hold and the view: see `passThrough`, `asWritten`, and `asDocument`. */
+type Passing = 'redacted' | 'printed' | 'written' | 'document' | false;
+
+/**
+ * How each output's writes pass in the running async context. One store for
+ * all outputs: Node 22 copies each AsyncLocalStorage that has run into every
+ * new promise until the process exits, so a store per output slowed down a
+ * process with every `run()` it made.
+ */
+const passings = new AsyncLocalStorage<ReadonlyMap<RunnerOutput, Passing>>();
+
 /**
  * The runner process's user output, on its way to the terminal or, while
  * the list reporter shows it, through the reporter, which prints it above
@@ -239,8 +250,6 @@ export class RunnerOutput {
   private readonly printRedactors: Readonly<Record<OutputStream, StreamRedactor>>;
   private readonly loadHold = new ConfigLoadHold();
   private view: OutputView | undefined;
-  /** How the writes of an async context reach the terminal, past the config hold and the view: see `passThrough`, `asWritten`, and `asDocument`. */
-  private readonly passing = new AsyncLocalStorage<'redacted' | 'printed' | 'written' | 'document' | false>();
   /** The terminal stream user stdout lands on: stderr once a run left stdout to its reporters. */
   private stdoutTo: OutputStream = 'stdout';
   /** The same for an interactive reporter's stdout: stderr once a run reserved stdout for its document. */
@@ -260,7 +269,7 @@ export class RunnerOutput {
    * config loads. Answers what the terminal did.
    */
   write(stream: OutputStream, chunk: string | Uint8Array, callback?: () => void): boolean {
-    const passing = this.passing.getStore();
+    const passing = passings.getStore()?.get(this);
     if (passing === 'redacted') return this.handed(stream, this.passRedactors[stream].push(chunk), callback);
     if (passing === 'printed') return this.reporterPrint(stream, this.printRedactors[stream].push(chunk), callback);
     if (passing === 'document') return this.terminal[stream](chunk, callback);
@@ -307,7 +316,7 @@ export class RunnerOutput {
    * the terminal without a view.
    */
   passThrough<T>(hook: () => T): T {
-    return this.passing.run('redacted', hook);
+    return this.passingAs('redacted', hook);
   }
 
   /**
@@ -317,7 +326,7 @@ export class RunnerOutput {
    * stderr once the run reserved stdout.
    */
   asWritten<T>(hook: () => T): T {
-    return this.passing.run('written', hook);
+    return this.passingAs('written', hook);
   }
 
   /**
@@ -327,17 +336,17 @@ export class RunnerOutput {
    * reserved stdout.
    */
   asPrinted<T>(hook: () => T): T {
-    return this.passing.run('printed', hook);
+    return this.passingAs('printed', hook);
   }
 
   /** Runs `hook`, the reporter that prints the run's document, so that what it writes to stdout is the only thing there. */
   asDocument<T>(hook: () => T): T {
-    return this.passing.run('document', hook);
+    return this.passingAs('document', hook);
   }
 
   /** Runs `hook`, the runner's own write inside `passThrough`, captured and redacted like any other. */
   captured<T>(hook: () => T): T {
-    return this.passing.run(false, hook);
+    return this.passingAs(false, hook);
   }
 
   /** Prints what user code writes to stdout on stderr from now on: during a run stdout holds only what a reporter prints there. */
@@ -390,6 +399,11 @@ export class RunnerOutput {
   async drain(): Promise<void> {
     this.end();
     await Promise.all((['stdout', 'stderr'] as const).map((stream) => new Promise<void>((resolve) => void this.terminal[stream]('', resolve))));
+  }
+
+  /** Runs `hook` with this output's writes passing as `passing`, and every other output's as they are here. */
+  private passingAs<T>(passing: Passing, hook: () => T): T {
+    return passings.run(new Map(passings.getStore()).set(this, passing), hook);
   }
 
   private release(): void {

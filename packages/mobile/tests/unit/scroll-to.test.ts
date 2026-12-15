@@ -6,7 +6,7 @@ import { ORIGIN_WARNING } from '../../src/errors.ts';
 import { projectSnapshot, type RawNode } from '../../src/nodes.ts';
 import { above, clipTo, regionSignature } from '../../src/scroll-to.ts';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { harness, type Harness } from '../helpers/harness.ts';
+import { harness, openHandle, type Harness } from '../helpers/harness.ts';
 
 const REGION = { x: 0, y: 100, width: 400, height: 800 };
 
@@ -29,9 +29,8 @@ function screens(h: Harness, list: readonly unknown[]): void {
 }
 
 async function opened(): Promise<Harness> {
-  const h = harness();
-  await h.start();
-  await h.open();
+  const h = harness({ transition: 0 });
+  await openHandle(h);
   return h;
 }
 
@@ -91,7 +90,7 @@ describe('scrollTo on the device surface', () => {
     const phases: string[] = [];
     await h.start();
     await h.open({ onTiming: (phase) => phases.push(phase) });
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     const point = { x: 100, y: 300 };
     const action = { kind: 'swipeTo', target: { x: 100, y: 100 } } as const;
     await h.handle.performAt!(point, action, operation());

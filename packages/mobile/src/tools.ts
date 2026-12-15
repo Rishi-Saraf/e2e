@@ -11,7 +11,7 @@
 import type { Tool } from 'ai';
 import { z } from 'zod';
 import { defineTool, type DefinedTool, type ToolAnnotations } from '@e2e-dev/core/agent';
-import { EngineError, TestError, type EngineHandle } from '@e2e-dev/core/engine';
+import { EngineError, TestError, type Engine } from '@e2e-dev/core/engine';
 import { rawSession, type DeviceSession } from './device.ts';
 import { runtimeOf } from './engine.ts';
 import { isAppNotInstalled } from './errors.ts';
@@ -28,7 +28,7 @@ function deviceTool<INPUT>(definition: Tool<INPUT, string>): Tool<INPUT, string>
   return definition;
 }
 
-function requireRuntime(engine: EngineHandle): MobileRuntime {
+function requireRuntime(engine: Engine): MobileRuntime {
   const runtime = runtimeOf(engine);
   if (runtime === undefined) {
     throw new EngineError('INVALID_STATE', 'device tools need handles returned by mobile()', {
@@ -67,7 +67,7 @@ function runningSurface(runtimes: readonly MobileRuntime[]): AgentDeviceSurface 
  * `INVALID_STATE`. Client calls are not steps, and like `unstable_raw` this
  * can change in any release.
  */
-export function unstable_deviceSession(...engines: readonly [EngineHandle, ...EngineHandle[]]): DeviceSession {
+export function unstable_deviceSession(...engines: readonly [Engine, ...Engine[]]): DeviceSession {
   return rawSession(runningSurface(engines.map(requireRuntime)));
 }
 
@@ -87,7 +87,7 @@ function appUnderTest(surface: AgentDeviceSurface): string {
 const abort = (options: { abortSignal?: AbortSignal }): AbortSignal | undefined => options.abortSignal;
 
 /** What every tool of a pack shares: the surface with a handle open, and the platforms the pack is offered on. */
-function pack(engines: readonly EngineHandle[]): { active(): AgentDeviceSurface; annotate(mutates: boolean): ToolAnnotations } {
+function pack(engines: readonly Engine[]): { active(): AgentDeviceSurface; annotate(mutates: boolean): ToolAnnotations } {
   const runtimes = engines.map(requireRuntime);
   const platforms = [...new Set(runtimes.map((runtime) => runtime.options.platform))];
   return {
@@ -108,7 +108,7 @@ function pack(engines: readonly EngineHandle[]): { active(): AgentDeviceSurface;
  * `app.bundleId` over `open_app` when a test always starts in the same app.
  */
 export function mobileTools(
-  ...engines: readonly [EngineHandle, ...EngineHandle[]]
+  ...engines: readonly [Engine, ...Engine[]]
 ): Readonly<Record<string, DefinedTool>> {
   const { active, annotate } = pack(engines);
 
@@ -160,7 +160,7 @@ export function mobileTools(
  * the TV tests select.
  */
 export function tvTools(
-  ...engines: readonly [EngineHandle, ...EngineHandle[]]
+  ...engines: readonly [Engine, ...Engine[]]
 ): Readonly<Record<string, DefinedTool>> {
   const { active, annotate } = pack(engines);
   return {
@@ -202,7 +202,7 @@ const FOLDED: Readonly<Record<FoldPose, string>> = {
  * foldable tests select, since that device answers `UNSUPPORTED_CAPABILITY`.
  */
 export function foldTools(
-  ...engines: readonly [EngineHandle, ...EngineHandle[]]
+  ...engines: readonly [Engine, ...Engine[]]
 ): Readonly<Record<string, DefinedTool>> {
   const { active, annotate } = pack(engines);
   return {

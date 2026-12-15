@@ -1187,7 +1187,7 @@ The held step shows under its test, below the steps that already ran:
 ```text
  ❯ |web| tests/checkout.e2e.ts 0/1
    └── pays with a card (k3f9)
-       ✓ app.open "/checkout" 412ms
+       ✓ screen.navigate "/checkout" 412ms
        ⏸ step 2  locator.fill "getByLabel("Email")"  tests/checkout.e2e.ts:9
 
  Test Files  0 passed (1)
@@ -1261,7 +1261,7 @@ bunx e2e run --step next
 </CodeGroup>
 
 ```text
-✓ app.open "/checkout" 124ms
+✓ screen.navigate "/checkout" 124ms
 Paused (k3f9) before step 2 of pays with a card [web]:
   locator.fill "getByLabel("Email")" (tests/checkout.e2e.ts:9)
 Screen:

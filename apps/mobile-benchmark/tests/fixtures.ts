@@ -34,7 +34,7 @@ export const test = base.extend<{ build: undefined }>({
       const build = BUILDS[platform];
       const { deviceId } = context.unstable_raw;
       if (build !== undefined && !installed.has(deviceId)) {
-        await context.installApp(build);
+        await context.app.install(build);
         installed.add(deviceId);
       }
       await use(undefined);
@@ -62,7 +62,10 @@ export const test = base.extend<{ build: undefined }>({
 export async function openScenario(
   context: MobileContext,
   name: string,
-  launch: () => Promise<void> = () => context.app.open(),
+  launch: () => Promise<void> = async () => {
+    await context.app.close();
+    await context.app.open();
+  },
 ): Promise<void> {
   const { screen } = context;
   await launch();
@@ -77,7 +80,7 @@ export async function openScenario(
     await expect.poll(opened, { timeout: 10_000 }).toBe(true);
   } catch {
     if (await row.isHidden()) {
-      await context.back();
+      await screen.back();
       await expect.poll(async () => (await row.isVisible()) || (await opened()), { timeout: 5_000 }).toBe(true);
       if (await opened()) return;
     }

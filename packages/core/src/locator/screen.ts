@@ -17,7 +17,6 @@ import type {
   ActionOptions,
   ClickOptions,
   FilePayload,
-  Keyboard,
   LongPressOptions,
   Locator,
   Momentum,
@@ -26,7 +25,7 @@ import type {
   Role,
   RoleAlias,
   RoleOptions,
-  Screen,
+  ScreenScope,
   ScreenCoordinate,
   ScreenPoint,
   ScrollDirection,
@@ -40,6 +39,7 @@ import type {
 } from '../types.ts';
 import type { StepRecorder } from '../run/steps.ts';
 import { attributeOf, denySecureRead, isNodeVisible, locatorDetails, type LocatorEngine } from './engine.ts';
+import { createKeyboard } from './keyboard.ts';
 import {
   describeExpression,
   filterExpression,
@@ -112,20 +112,9 @@ export function locatorInternals(locator: unknown): LocatorInternals | undefined
   return internalsSlot.get(locator);
 }
 
-/** Creates the screen fixture for one attempt. */
-export function createScreen(context: ScreenContext): Screen {
-  return new ScreenImpl(context, undefined);
-}
-
-/**
- * Creates a screen scope whose every query is wrapped by `wrap` - a
- * contributed fixture scoping queries into a nested document, for example.
- */
-export function createScopedScreen(
-  context: ScreenContext,
-  wrap: (expression: LocatorExpression) => LocatorExpression,
-): Screen {
-  return new ScreenImpl(context, undefined, wrap);
+/** Creates the queries and input of one screen, as a plain object that core composes the whole screen from. */
+export function createScreen(context: ScreenContext): ScreenScope {
+  return createScopedScreen(context, undefined);
 }
 
 /** Creates a public locator from a raw expression (a contributed fixture's platform selector). */
@@ -133,6 +122,42 @@ export function createLocator(context: ScreenContext, expression: LocatorExpress
   return new LocatorImpl(context, expression);
 }
 
+/**
+ * Creates a screen scope whose every query is wrapped by `wrap` - a
+ * contributed fixture scoping queries into a nested document, for example.
+ * A plain object, its members and internals its own properties, so composing
+ * a screen from it keeps them all.
+ */
+export function createScopedScreen(context: ScreenContext, wrap: ((expression: LocatorExpression) => LocatorExpression) | undefined): ScreenScope {
+  const scope = new ScreenImpl(context, undefined, wrap);
+  const screen: ScreenScope = {
+    getByRole: scope.getByRole.bind(scope),
+    getByLabel: scope.getByLabel.bind(scope),
+    getByPlaceholder: scope.getByPlaceholder.bind(scope),
+    getByText: scope.getByText.bind(scope),
+    getByDisplayValue: scope.getByDisplayValue.bind(scope),
+    getByTestId: scope.getByTestId.bind(scope),
+    tapAt: scope.tapAt.bind(scope),
+    doubleTapAt: scope.doubleTapAt.bind(scope),
+    swipe: scope.swipe.bind(scope),
+    scrollUntilVisible: scope.scrollUntilVisible.bind(scope),
+    scrollTo: scope.scrollTo.bind(scope),
+    tree: scope.tree.bind(scope),
+    debug: scope.debug.bind(scope),
+    pause: scope.pause.bind(scope),
+    // Read on each access: whether it has `dismiss` is the handle's, which may open after the screen is made.
+    get keyboard() {
+      return createKeyboard(context);
+    },
+  };
+  screenSlot.set(screen, screenInternalsOf(context, undefined, wrap));
+  return screen;
+}
+
+/** What `expect(screen)` and `customLocator` read off a screen or a locator scoped by `scope` and wrapped by `wrap`. */
+function screenInternalsOf(context: ScreenContext, scope: LocatorExpression | undefined, wrap: ((expression: LocatorExpression) => LocatorExpression) | undefined): ScreenInternals {
+  return { context, scoped: wrap !== undefined, scope, build: (expression) => (wrap === undefined ? expression : wrap(expression)) };
+}
 
 /** The keys of `TextMatchOptions`, what every text-family query takes. */
 const TEXT_OPTION_KEYS = ['exact', 'visible'] as const;
@@ -171,14 +196,15 @@ function inWaitForState(node: SemanticNode | null, state: WaitForState): boolean
   }
 }
 
-class ScreenImpl implements Screen {
+/** The queries and input a screen, a frame scope, and a locator share; `plainScreen` makes a screen of it. */
+class ScreenImpl implements Omit<ScreenScope, 'keyboard'> {
   constructor(
     protected readonly context: ScreenContext,
     protected readonly scope: LocatorExpression | undefined,
     /** When set, every query expression is passed through it before use. */
     protected readonly wrap: ((expression: LocatorExpression) => LocatorExpression) | undefined = undefined,
   ) {
-    screenSlot.set(this, { context, scoped: wrap !== undefined, scope, build: (expression) => this.build(expression) });
+    screenSlot.set(this, screenInternalsOf(context, scope, wrap));
   }
 
   private build(expression: LocatorExpression): LocatorExpression {
@@ -342,32 +368,6 @@ class ScreenImpl implements Screen {
     );
   }
 
-  get keyboard(): Keyboard {
-    const { engine, steps } = this.context;
-    return {
-      type: (text, options) => {
-        if (isSecret(text)) throw new TestError('INVALID_ARGUMENT', 'keyboard.type takes a plain string; a Secret goes through locator.fill, which never types it as keystrokes');
-        if (typeof text !== 'string') throw new TestError('INVALID_ARGUMENT', 'keyboard.type requires a string');
-        rejectUnknownOptions('keyboard.type', options, ['timeout']);
-        return steps.run('screen', 'keyboard.type', `${text.length} chars`, () => engine.typeText(text, options?.timeout));
-      },
-      press: (key, options) => {
-        if (typeof key !== 'string') throw new TestError('INVALID_ARGUMENT', 'keyboard.press requires a key such as "Enter" or "Shift+Tab"');
-        rejectUnknownOptions('keyboard.press', options, ['timeout']);
-        return steps.run('screen', 'keyboard.press', key, () => engine.pressKey(key, options?.timeout));
-      },
-      // Only where the engine has an on-screen keyboard to hide; a device engine types it as part of its keyboard.
-      ...(engine.session.verbs.has('dismissKeyboard')
-        ? {
-            dismiss: (options?: ActionOptions): Promise<void> => {
-              rejectUnknownOptions('keyboard.dismiss', options, ['timeout']);
-              return steps.run('screen', 'keyboard.dismiss', '', () => engine.dismissKeyboard(options?.timeout));
-            },
-          }
-        : {}),
-    };
-  }
-
   tree(options?: ActionOptions): Promise<string> {
     return this.readTree('screen.tree', options);
   }
@@ -465,7 +465,7 @@ class LocatorImpl extends ScreenImpl implements Locator {
   }
 
   /** Keys go to whatever holds focus on a screen, so a locator's would not go to its element. */
-  override get keyboard(): never {
+  get keyboard(): never {
     throw new TestError('INVALID_ARGUMENT', 'a locator has no keyboard: screen.keyboard sends keys to whatever holds focus, and locator.press() and locator.fill() send them to this element');
   }
 

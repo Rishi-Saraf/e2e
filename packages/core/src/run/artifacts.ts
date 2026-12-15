@@ -102,11 +102,11 @@ export function createAttemptArtifacts(options: {
   ledger?: () => SecretLedger | undefined;
   /** Called when a screenshot artifact is registered on this sink, while its file is on disk. */
   onScreenshot?: (screenshot: SessionScreenshot) => void;
-  /** Called when a recording of `app.startRecording` is registered on this sink, while its file is on disk. */
+  /** Called when a recording of `screen.startRecording` is registered on this sink, while its file is on disk. */
   onRecording?: (recording: SessionRecording) => void;
   /** Called when a download the app made is registered on this sink, while its file is on disk. */
   onDownload?: (download: SessionDownload) => void;
-  /** Called when a recording of `app.startRecording` that a hosted service keeps is linked on this sink. */
+  /** Called when a recording of `screen.startRecording` that a hosted service keeps is linked on this sink. */
   onRecordingLink?: (recording: SessionRecordingLink) => void;
   /**
    * Report identity handed to the store with each artifact. `attemptId` is

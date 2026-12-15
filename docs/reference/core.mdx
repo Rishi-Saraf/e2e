@@ -13,7 +13,7 @@ import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
 await using context = await launch(web(), { app: { url: 'https://shop.example.com' } });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 console.log(await context.screen.getByTestId('sale-price').textContent());
 ```
 
@@ -50,7 +50,8 @@ The first launch of `web()` downloads a browser.
 
 `launch()` runs independently of the test runner, even inside an `e2e` test.
 The runner no longer closes the context or includes its steps, screenshots,
-or videos in the test report. Use `await using` or call `await context.close()`.
+or videos in the test report. Use `await using` or call `await context.close()`
+for each context.
 For automatic cleanup and reporting, call
 [`context.create()`](/reference/context#create) on the test's `context` fixture.
 
@@ -93,17 +94,18 @@ await using context = await launch(web(), {
   [Replay recorded steps](/core#replay-recorded-steps).
 - `headed`: shows the browser window, or brings a desktop app to the front
   when it opens. A device ignores it.
-- `signal`: cancels the launch, and every context and operation on it.
+- `signal`: cancels opening and operations on every context. You still
+  need to close each open context.
 - `artifactsDir`: where screenshots, downloads, and recordings go, from
-  `cwd`. The default directory is deleted when the first context is
-  closed.
+  `cwd`. The default directory is deleted when the last context closes.
+  A directory you specify is kept.
 - `cwd`: what upload paths, `artifactsDir`, and the cache directory resolve
   from.
 - `onEvent`: what happened outside operations, on any context of the
   launch. See [`onEvent`](#onevent).
 
-`launch` installs no signal handlers: close the context in your own
-`SIGINT` handler.
+`launch` installs no signal handlers. For Ctrl-C, abort the signal in your
+own `SIGINT` handler and close each context with `await using` or in `finally`.
 
 | Throws | When |
 | --- | --- |
@@ -111,24 +113,24 @@ await using context = await launch(web(), {
 | `SESSION_MISMATCH` | `storage` is a `Blob` this process read on another engine, engine version, or app. |
 | `SESSION_EXPIRED` | `storage` is a `Blob` this process read whose storage has expired. |
 | `SESSION_INVALID` | `storage` holds no storage the engine wrote. |
-| `INVALID_CONFIG` | The engine refuses the app: `web()` without `app.url`, `mobile()` or `desktop()` without `app.bundleId` or `app.appPath`, `desktop()` with `app.url`, `app.permissions`, or an `app.appPath` that isn't a `.app` bundle, or an `app` key the engine doesn't take. |
+| `INVALID_CONFIG` | The engine refuses the app: `web()` without `app.url`, `mobile()` or `desktop()` without `app.bundleId` or `app.appPath`, `desktop()` with `app.url`, `app.permissions`, or an `app.appPath` that isn't a macOS `.app` or Windows `.exe`, or an `app` key the engine doesn't take. |
 
 <a id="app" />
 
 ##### `app`
 
-What `app.open()` opens on a browser, or what launches on a device or
-a Mac.
+What `screen.navigate()` opens on a browser, or what launches on a device or
+a computer.
 
 | Field | For | Meaning |
 | --- | --- | --- |
-| `url` | `web()` | The app's URL. `app.open(path)` resolves against it. |
+| `url` | `web()` | The app's URL. `screen.navigate(path)` resolves against it. |
 | `basicAuth` | `web()` | HTTP Basic credentials for the origin of `url`. See [config](/reference/config#basicauth). |
 | `bundleId` | `mobile()`, `desktop()` | The installed app to launch. |
-| `appPath` | `mobile()`, `desktop()` | The app build the program runs against, a `.app` or an `.apk` (`desktop()` takes a `.app` only). See [config](/reference/config#apppath). |
-| `linkBase` | `mobile()` | What `app.open(path)` joins the path to and opens as a link. See [config](/reference/config#linkbase). |
+| `appPath` | `mobile()`, `desktop()`, `electron()` | A mobile build, a macOS `.app` or Windows `.exe` on desktop, or an Electron app directory or entry file. See [config](/reference/config#apppath). |
+| `linkBase` | `mobile()` | What `screen.navigate(path)` joins the path to and opens as a link. See [config](/reference/config#linkbase). |
 | `identity` | all | The app's name for recordings. Default: for an HTTP(S) `url`, its origin and base path; for a `file:` `url`, the file's URL; with no `url`, `bundleId`, else `appPath`. See [config](/reference/config#identity). |
-| `launchArguments` | `mobile()`, `desktop()` | Arguments the app launches with, a list or an object. See [config](/reference/config#launcharguments). |
+| `launchArguments` | `mobile()`, `desktop()`, `electron()` | Arguments the app launches with. Electron takes a list of strings. See [config](/reference/config#launcharguments). |
 | `permissions` | `web()`, `mobile()` | Permissions to grant or deny, or `'all'` to grant every one the engine can. See [config](/reference/config#permissions). |
 
 <a id="timeout" />
@@ -141,12 +143,11 @@ The default timeout of one operation, in milliseconds. Without it:
 | Operation | Default |
 | --- | --- |
 | An action, a wait, or a read | 30000 |
-| `app.open()`, `app.restart()`, `context.storage.*` | 120000 |
-| The app's launch | 60000 |
+| `app.open()`, `screen.navigate()`, `context.storage.*` | 120000 |
+| Engine start in `launch()` | 60000 |
 | An agent step | 120000, or the call's own `timeout` |
 
-`timeout` sets the first three rows. The app's launch spends none of an
-operation's or an agent step's timeout. There is no context deadline.
+`timeout` sets the first three rows. There is no context deadline.
 
 <a id="onevent" />
 
@@ -193,6 +194,10 @@ Available from `@e2e-dev/core` 0.27.0.
 `fill`, `app.basicAuth`, or an agent's params. A step given a name `launch`
 didn't get throws `SECRET_UNAVAILABLE`.
 
+Every context redacts the values a secret provider returns on that launch.
+Each distinct value stays in the shared set until the last context closes,
+so a long-running launch can accumulate values as a provider rotates them.
+
 ```ts
 import { secrets } from '@e2e-dev/core';
 
@@ -210,8 +215,7 @@ from `@e2e-dev/core` for a helper that works with every engine, or use
 `Context<WebEngine>` for one that needs browser methods.
 
 The [test fixture](/reference/context#types) uses `Context` from `e2e`.
-It has `name` and `target`, and its `create()` takes a required name and an
-optional saved session. Only launched contexts expose `storage`.
+It has `name` and `target`, and its `create()` also accepts a saved session.
 
 | Member | Returns |
 | --- | --- |
@@ -246,7 +250,7 @@ await using root = await launch(web(), {
   cache: 'read-write',
 });
 await using cart = await root.create({ name: 'add-to-cart' });
-await cart.app.open('/products/A-1001');
+await cart.screen.navigate('/products/A-1001');
 await cart.agent.act('Add the item to the cart', { agent: 'shopper' });
 await cart.screen.getByText('View cart').waitFor();
 ```
@@ -272,8 +276,9 @@ a browser.
 | `set(storage)` | `Promise<void>` |
 | `clear()` | `Promise<void>` |
 
-`set` replaces the whole storage with what `get()` returned, and `clear`
-empties it. Open the app again with `app.open()` after either. The blob holds credentials in the clear: keep it out of logs
+`set` closes the app if it runs and replaces the whole storage with what
+`get()` returned, and `clear` closes it and empties it. The app stays
+closed: open it again with `app.open()`. The blob holds credentials in the clear: keep it out of logs
 and version control. Restored in the same process, the same `Blob` object
 `get()` returned has the secret values of the context that read it redacted,
 and is refused with `SESSION_MISMATCH` by a context of another engine, engine
@@ -303,6 +308,11 @@ one.
 await using second = await context.create({ storage, signal: AbortSignal.timeout(60_000) });
 ```
 
+When opening contexts in parallel, use `Promise.allSettled` and close every
+fulfilled result's `value`, even if another call failed. With `Promise.all`,
+one rejection can leave you without a handle to a context that opened.
+That context keeps the worker and temporary files alive.
+
 | Option | Type | Default |
 | --- | --- | --- |
 | `name` | `string` | unnamed |
@@ -312,7 +322,7 @@ await using second = await context.create({ storage, signal: AbortSignal.timeout
 `ContextOptions.name` separates recordings by flow. Use 1 to 64 ASCII letters,
 digits, underscores, dots or hyphens. Names made only of dots and the names
 `default` and `video` are reserved, ignoring case.
-The root and unnamed contexts share the default replay scope.
+The context `launch()` returns and unnamed contexts share the default replay scope.
 
 | Throws | When |
 | --- | --- |
@@ -320,19 +330,29 @@ The root and unnamed contexts share the default replay scope.
 | `SESSION_MISMATCH` | `storage` is a `Blob` this process read on another engine, engine version, or app. |
 | `SESSION_EXPIRED` | `storage` is a `Blob` this process read whose storage has expired. |
 | `SESSION_INVALID` | `storage` holds no storage the engine wrote. |
-| `CANCELLED` | The context `create()` was called on, or the one `launch` returned, is closed, or a `signal` aborted. |
+| `CANCELLED` | The context you called `create()` on is closed or a `signal` aborted. |
 | `UNSUPPORTED_CAPABILITY` | The engine can't open another context beside the open ones. |
+| `WORKER_PROTOCOL` | A context failed to clean up and the worker can't open more contexts. Close the remaining contexts and call `launch()` again. |
+
+If opening and cleanup both fail, `create()` reports the opening error and
+the last `close()` reports the cleanup failures. If no other context is left,
+`create()` reports both in an `AggregateError`.
 
 <a id="dispose" />
 
 #### `close`
 
-Ends the context and cancels the calls still running on it: each fails as
-`CANCELLED`, and so does every operation after. On the context `launch`
-returned, it closes every context `create()` made, then the engine. A
-second call does nothing. A context is disposable: `await using` calls
-`close()`. A
-cleanup that fails throws an `AggregateError` of the failures.
+Closes only this context. Its running calls and later operations fail with
+`CANCELLED`. Other contexts stay open and can still call `create()`, even
+after you close the context `launch()` returned. A `create()` already in
+progress can finish too.
+
+The last context to close releases the worker and removes the temporary
+artifacts directory. `await using` calls `close()` at the end of the block.
+Repeated calls return the same promise. If cleanup fails, `close()` rejects
+with an `AggregateError`. An explicit `close()` and the disposal at the end
+of an `await using` block both report that failure. The last close also
+reports worker cleanup failures.
 
 #### `cache`
 

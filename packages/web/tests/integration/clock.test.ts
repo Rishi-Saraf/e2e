@@ -1,6 +1,6 @@
 /**
  * `context.clock` in a real browser: Playwright's page clock on the attempt's
- * context, through navigation, `app.restart()`, `app.clearState()`, and tabs
+ * context, through navigation, `app.open({ restart: true })`, `context.storage.clear()`, and tabs
  * the app opens, and the engine's own page-side waits under a paused clock.
  * Driven through the engine hooks and the `browser` fixture, as the attempt
  * executor drives them.
@@ -106,7 +106,7 @@ describe('context.clock', () => {
     });
   });
 
-  it('keeps the clock through app.restart(), app.clearState(), and in a tab the app opens', async () => {
+  it('keeps the clock through app.open({ restart: true }), context.storage.clear(), and in a tab the app opens', async () => {
     await inAttempt(async (engine, handle, clock) => {
       // No time: the clock starts at the runner's now, which the replay keeps.
       const paused = Date.now() + 24 * HOUR;
@@ -116,7 +116,7 @@ describe('context.clock', () => {
       const expected = { loaded: iso(paused + 500), now: paused + 500, timer: 'waiting' };
       await open(engine, handle);
       expect(await read(handle)).toEqual(expected);
-      await handle.restart(operation());
+      await handle.openApp({ restart: true }, operation());
       await open(engine, handle);
       expect(await read(handle)).toEqual(expected);
       await handle.reset(operation());
@@ -133,7 +133,7 @@ describe('context.clock', () => {
     });
   });
 
-  it('reaches a page already open and its frames, and keeps its place among init scripts through app.clearState()', async () => {
+  it('reaches a page already open and its frames, and keeps its place among init scripts through context.storage.clear()', async () => {
     await inAttempt(async (engine, handle, clock, browser) => {
       // Before the clock: this script reads the native Date. After it: the clock's.
       await browser.addInitScript(() => { Reflect.set(window, 'before', Date.now()); });
@@ -205,7 +205,7 @@ describe('context.clock', () => {
     });
   });
 
-  it('keeps a failed or refused call\'s effect the same in the page, the next document, and after app.clearState()', async () => {
+  it('keeps a failed or refused call\'s effect the same in the page, the next document, and after context.storage.clear()', async () => {
     await inAttempt(async (engine, handle, clock) => {
       await clock.install({ time: T0 });
       await clock.pauseAt(T0 + HOUR);

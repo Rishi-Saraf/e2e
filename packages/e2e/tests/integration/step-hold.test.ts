@@ -61,27 +61,27 @@ const HOLD_MS = 1_500;
 
 const HELD_SUITE = `import { test, expect } from 'e2e';
 
-test('waits past its timeout at holds and still passes', async ({ app }) => {
-  await app.open('/slow-1');
-  await app.open('/slow-2');
+test('waits past its timeout at holds and still passes', async ({ screen }) => {
+  await screen.navigate('/slow-1');
+  await screen.navigate('/slow-2');
 });
 
-test('times out on the budget a hold left', async ({ app }) => {
-  await app.open('/slow-3');
+test('times out on the budget a hold left', async ({ screen }) => {
+  await screen.navigate('/slow-3');
   await new Promise((resolve) => setTimeout(resolve, 5_000));
 });
 
-test('holds steps started together in call order', async ({ app }) => {
-  await Promise.all([app.open('/together-a'), app.open('/together-b')]);
+test('holds steps started together in call order', async ({ screen }) => {
+  await Promise.all([screen.navigate('/together-a'), screen.navigate('/together-b')]);
 });
 
-test('never holds a step inside a poll read', async ({ app }) => {
-  await expect.poll(async () => { await app.open('/in-poll'); return 1; }).toBe(1);
+test('never holds a step inside a poll read', async ({ screen }) => {
+  await expect.poll(async () => { await screen.navigate('/in-poll'); return 1; }).toBe(1);
 });
 
 const tries = globalThis as { retried?: number };
-test('never holds a retry', async ({ app }) => {
-  await app.open('/retry');
+test('never holds a retry', async ({ screen }) => {
+  await screen.navigate('/retry');
   tries.retried = (tries.retried ?? 0) + 1;
   if (tries.retried === 1) throw new Error('first attempt fails');
 });
@@ -89,16 +89,16 @@ test('never holds a retry', async ({ app }) => {
 
 const HOOKS_SUITE = `import { test } from 'e2e';
 
-test.setup('seeds a session', { sessions: ['seeded'] }, async ({ app, session }) => {
-  await app.open('/setup');
+test.setup('seeds a session', { sessions: ['seeded'] }, async ({ screen, session }) => {
+  await screen.navigate('/setup');
   await session.save('seeded');
 });
 
-test.beforeEach(async ({ app }) => { await app.open('/before-each'); });
-test.afterEach(async ({ app }) => { await app.open('/after-each'); });
+test.beforeEach(async ({ screen }) => { await screen.navigate('/before-each'); });
+test.afterEach(async ({ screen }) => { await screen.navigate('/after-each'); });
 
-test('holds beforeEach and body steps, never teardown', { session: 'seeded' }, async ({ app }) => {
-  await app.open('/body');
+test('holds beforeEach and body steps, never teardown', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/body');
 });
 `;
 
@@ -161,14 +161,14 @@ describe('hold.ask on the worker path', () => {
     expect(held.find((step) => step.label === '/body')).toMatchObject({
       target: 'fake',
       title: 'holds beforeEach and body steps, never teardown',
-      api: 'app.open',
+      api: 'screen.navigate',
       source: { file: 'tests/hooks.e2e.ts' },
     });
   });
 });
 
 describe('reading the held screen', () => {
-  const suite = `import { test } from 'e2e';\ntest('reads one screen', async ({ app }) => { await app.open('/first'); await app.open('/second'); });\n`;
+  const suite = `import { test } from 'e2e';\ntest('reads one screen', async ({ screen }) => { await screen.navigate('/first'); await screen.navigate('/second'); });\n`;
 
   /** Returns a hook that saves the screen at the `/second` step in `screens`. */
   function readAtSecond(screens: (string | undefined)[]): BeforeStep {
@@ -227,8 +227,8 @@ describe('reading the held screen', () => {
     let held = 0;
     const { outcome, project } = await runProjectWithConfigFile(
       Object.fromEntries(names.map((name) => [`tests/${name}.e2e.ts`, `import { test } from 'e2e';
-test('${name} is paused', async ({ app, screen }) => {
-  await app.open('/${name}');
+test('${name} is paused', async ({ screen }) => {
+  await screen.navigate('/${name}');
   await screen.pause();
 });
 `])),
@@ -290,8 +290,8 @@ test.setup('seeds a session', { sessions: ['seeded'] }, async ({ screen, session
 });
 
 const tries = globalThis as { retried?: number };
-test('pauses on each attempt', { session: 'seeded' }, async ({ app, screen }) => {
-  await app.open('/');
+test('pauses on each attempt', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/');
   await screen.pause();
   tries.retried = (tries.retried ?? 0) + 1;
   if (tries.retried === 1) throw new Error('first attempt fails');
@@ -339,7 +339,7 @@ test('pauses after it returned', async ({ screen }) => {
   })();
 });
 
-test('runs after it', async ({ app }) => { await app.open('/'); });
+test('runs after it', async ({ screen }) => { await screen.navigate('/'); });
 `,
       },
       {
@@ -368,7 +368,7 @@ test('runs after it', async ({ app }) => { await app.open('/'); });
   it('fails only the paused test, with the error the refusing hook gives', async () => {
     const { outcome, project } = await runProjectWithConfigFile(
       {
-        'tests/refused.e2e.ts': `import { test } from 'e2e';\ntest('meets a refusing hook', async ({ screen }) => {\n  await screen.pause();\n});\ntest('runs after it', async ({ app }) => { await app.open('/'); });\n`,
+        'tests/refused.e2e.ts': `import { test } from 'e2e';\ntest('meets a refusing hook', async ({ screen }) => {\n  await screen.pause();\n});\ntest('runs after it', async ({ screen }) => { await screen.navigate('/'); });\n`,
       },
       {
         configSource: workerFakeConfigSource(1),
@@ -573,9 +573,9 @@ it('runs the next test step on resume while an attached action is still in fligh
   const { engine } = fake;
   let call: ReturnType<HeldTestAttachment['call']> | undefined;
   const project = createProject({ 'tests/paused.e2e.ts': `import { test } from 'e2e';
-test('opens a page after the pause', async ({ app, screen }) => {
+test('opens a page after the pause', async ({ screen }) => {
   await screen.pause();
-  await app.open('/next');
+  await screen.navigate('/next');
 });
 ` });
   const run = runExisting(project, {
@@ -626,10 +626,10 @@ it('reports a timed-out attached recording in attempt cleanup after the test res
   const notices: string[] = [];
   const { outcome, project } = await runProject({
     'tests/recording.e2e.ts': `import { test } from 'e2e';
-test('continues after the pause', async ({ app, screen }) => {
-  await app.open('/before');
+test('continues after the pause', async ({ screen }) => {
+  await screen.navigate('/before');
   await screen.pause();
-  await app.open('/after');
+  await screen.navigate('/after');
 });
 `,
   }, {
@@ -674,7 +674,7 @@ describe('holding steps and the run limits', () => {
   it('stops the time limit while a step is held', async () => {
     const { beforeStep } = holder(3_000);
     const { outcome, project } = await runProjectWithConfigFile(
-      { 'tests/limit.e2e.ts': `import { test } from 'e2e';\ntest('outlasts the limit only at holds', async ({ app }) => { await app.open('/slow-1'); await app.open('/slow-2'); });\n` },
+      { 'tests/limit.e2e.ts': `import { test } from 'e2e';\ntest('outlasts the limit only at holds', async ({ screen }) => { await screen.navigate('/slow-1'); await screen.navigate('/slow-2'); });\n` },
       { configSource: workerFakeConfigSource(1), runOptions: { hold: { ask: beforeStep, steps: true }, maxDuration: 4_000 } },
     );
     project.cleanup();
@@ -690,7 +690,7 @@ describe('holding steps and the run limits', () => {
     const timeout = 6_000;
     const { beforeStep } = holder(hold);
     const { outcome, project } = await runProjectWithConfigFile(
-      { 'tests/block.e2e.ts': `import { test } from 'e2e';\ntest('blocks after a hold', async ({ app }) => { await app.open('/slow'); const end = Date.now() + 60_000; while (Date.now() < end) {} });\n` },
+      { 'tests/block.e2e.ts': `import { test } from 'e2e';\ntest('blocks after a hold', async ({ screen }) => { await screen.navigate('/slow'); const end = Date.now() + 60_000; while (Date.now() < end) {} });\n` },
       { configSource: workerFakeConfigSource(1, `\n  timeout: ${timeout},\n  cleanupTimeout: 500,`), runOptions: { hold: { ask: beforeStep, steps: true } } },
     );
     project.cleanup();
@@ -706,7 +706,7 @@ describe('hold.ask ending a hold', () => {
     const signals: AbortSignal[] = [];
     // The call sits in an async helper, whose own rejection must not reach the worker as a second error.
     const { outcome, project } = await runProjectWithConfigFile(
-      { 'tests/unawaited.e2e.ts': `import { test } from 'e2e';\ntest('forgets to await', async ({ app }) => { void (async () => { await app.open('/never'); })(); });\n` },
+      { 'tests/unawaited.e2e.ts': `import { test } from 'e2e';\ntest('forgets to await', async ({ screen }) => { void (async () => { await screen.navigate('/never'); })(); });\n` },
       {
         configSource: workerFakeConfigSource(1),
         runOptions: {
@@ -723,7 +723,7 @@ describe('hold.ask ending a hold', () => {
     project.cleanup();
     const attempt = resultByTitle(outcome, 'forgets to await').attempts[0];
     expect(attempt?.error?.code).toBe('STEP_NOT_AWAITED');
-    expect(attempt?.steps).toMatchObject([{ api: 'app.open', label: '/never', status: 'failed', error: { code: 'STEP_NOT_AWAITED' } }]);
+    expect(attempt?.steps).toMatchObject([{ api: 'screen.navigate', label: '/never', status: 'failed', error: { code: 'STEP_NOT_AWAITED' } }]);
     expect(attempt?.secondaryErrors).toEqual([]);
     expect(signals.map((signal) => signal.aborted)).toEqual([true]);
   }, 60_000);
@@ -733,7 +733,7 @@ describe('hold.ask ending a hold', () => {
     ['throws', () => { throw new Error('the prompt broke'); }],
   ])('stops the run with the error a hook that %s gives, not as interrupted', async (_, beforeStep: () => Promise<void>) => {
     const { outcome, project } = await runProjectWithConfigFile(
-      { 'tests/broken.e2e.ts': `import { test } from 'e2e';\ntest('meets a broken hook', async ({ app }) => { await app.open('/'); });\n` },
+      { 'tests/broken.e2e.ts': `import { test } from 'e2e';\ntest('meets a broken hook', async ({ screen }) => { await screen.navigate('/'); });\n` },
       { configSource: workerFakeConfigSource(1), runOptions: { hold: { ask: beforeStep, steps: true } } },
     );
     project.cleanup();
@@ -747,7 +747,7 @@ describe('hold.ask ending a hold', () => {
     const signals: AbortSignal[] = [];
     const { outcome, project } = await runProjectWithConfigFile(
       {
-        'tests/stop.e2e.ts': `import { test } from 'e2e';\ntest('is stopped while held', async ({ app }) => { await app.open('/held'); });\ntest('never starts', async ({ app }) => { await app.open('/'); });\n`,
+        'tests/stop.e2e.ts': `import { test } from 'e2e';\ntest('is stopped while held', async ({ screen }) => { await screen.navigate('/held'); });\ntest('never starts', async ({ screen }) => { await screen.navigate('/'); });\n`,
       },
       {
         configSource: workerFakeConfigSource(1),
@@ -778,7 +778,7 @@ describe('hold.ask ending a hold', () => {
     );
     try {
       const { outcome, project } = await runProjectWithConfigFile(
-        { 'tests/held.e2e.ts': `import { test } from 'e2e';\ntest('waits', async ({ app }) => { await app.open('/held'); });\n` },
+        { 'tests/held.e2e.ts': `import { test } from 'e2e';\ntest('waits', async ({ screen }) => { await screen.navigate('/held'); });\n` },
         {
           configSource: workerFakeConfigSource(1, `\n  reporters: ['json'],`),
           runOptions: {
@@ -799,7 +799,7 @@ describe('hold.ask ending a hold', () => {
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
-    expect(written.stderr).toMatch(/^paused \(\w+\) at step 1 of waits \[.+\]: app\.open "\/held" \(tests\/held\.e2e\.ts:2\) · press enter to run this step, q to quit$/m);
+    expect(written.stderr).toMatch(/^paused \(\w+\) at step 1 of waits \[.+\]: screen\.navigate "\/held" \(tests\/held\.e2e\.ts:2\) · press enter to run this step, q to quit$/m);
     expect(JSON.parse(written.stdout)).toMatchObject({ schemaVersion: 'report-1', run: { status: 'passed' } });
   }, 60_000);
 
@@ -821,7 +821,7 @@ describe('hold.ask ending a hold', () => {
   it('tells every reporter of a wait and its end, in a run no keyboard answers too', async () => {
     const seen: string[] = [];
     const { outcome, project } = await runProject(
-      { 'tests/held.e2e.ts': `import { test } from 'e2e';\ntest('waits', async ({ app }) => { await app.open('/held'); });\n` },
+      { 'tests/held.e2e.ts': `import { test } from 'e2e';\ntest('waits', async ({ screen }) => { await screen.navigate('/held'); });\n` },
       {
         config: {
           reporters: [
@@ -849,8 +849,8 @@ describe('hold.ask ending a hold', () => {
     project.cleanup();
     expect(outcome.exitCode).toBe(0);
     expect(seen).toEqual([
-      'paused step 1:app.open:tests/held.e2e.ts keys=',
-      'paused step 1:app.open:tests/held.e2e.ts keys=enter,q',
+      'paused step 1:screen.navigate:tests/held.e2e.ts keys=',
+      'paused step 1:screen.navigate:tests/held.e2e.ts keys=enter,q',
       'resumed true',
     ]);
   }, 60_000);
@@ -861,7 +861,7 @@ describe('hold.ask ending a hold', () => {
     let shownWhileHeld = false;
     try {
       const { outcome, project } = await runProjectWithConfigFile(
-        { 'tests/held.e2e.ts': `import { test } from 'e2e';\ntest('waits', async ({ app }) => { await app.open('/held'); });\n` },
+        { 'tests/held.e2e.ts': `import { test } from 'e2e';\ntest('waits', async ({ screen }) => { await screen.navigate('/held'); });\n` },
         {
           configSource: workerFakeConfigSource(1, `\n  reporters: [${reporter}],`),
           runOptions: {

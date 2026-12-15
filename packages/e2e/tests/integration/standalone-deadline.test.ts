@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { EngineHandle } from '@e2e-dev/core/engine';
+import type { Engine } from '@e2e-dev/core/engine';
 import { resolveProjectConfig } from '@e2e-dev/core/lib/config/resolve';
 import { openCoreHost, type StandaloneHost } from '@e2e-dev/core/lib/run/standalone';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
@@ -23,7 +23,7 @@ describe('standalone session deadline', { timeout: 30_000 }, () => {
     for (const opened of workers) await opened.close();
   });
 
-  async function openOn(engine: EngineHandle): Promise<StandaloneHost> {
+  async function openOn(engine: Engine): Promise<StandaloneHost> {
     const config = resolveProjectConfig({ targets: [{ name: 'fake', engine, app: FAKE_APP }], actionTimeout: 30_000 }, { projectRoot: dir, env: {} });
     const opened = await openCoreHost({ config, target: config.targets[0]!, headed: false, env: {}, signal: new AbortController().signal, hostId: 'deadline' });
     workers.push(opened);

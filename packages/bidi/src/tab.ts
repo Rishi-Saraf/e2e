@@ -40,6 +40,8 @@ interface FrameLink {
 }
 
 export class Tab {
+  /** A navigation created this tab but has not yet succeeded. */
+  needsNavigation = false;
   readonly keyboard: Keyboard;
   readonly mouse: Mouse;
   /** Set once the browser says the tab closed. */

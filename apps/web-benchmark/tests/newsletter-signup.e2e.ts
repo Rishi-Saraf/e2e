@@ -10,7 +10,7 @@ type ConsoleErrorStore = Window & { e2eConsoleErrors?: string[] };
  * engine has no `context.onConsole` yet, so the page keeps the list itself.
  */
 async function captureConsoleErrors(context: WebContext): Promise<() => Promise<string[]>> {
-  await context.evaluate(() => {
+  await context.screen.evaluate(() => {
     const errors: string[] = [];
     (window as ConsoleErrorStore).e2eConsoleErrors = errors;
     const original = console.error;
@@ -20,11 +20,11 @@ async function captureConsoleErrors(context: WebContext): Promise<() => Promise<
     };
     return null;
   });
-  return () => context.evaluate(() => (window as ConsoleErrorStore).e2eConsoleErrors ?? []);
+  return () => context.screen.evaluate(() => (window as ConsoleErrorStore).e2eConsoleErrors ?? []);
 }
 
-test('subscribe renders no feedback and logs a TypeError (planted bug)', async ({ app, screen, context }) => {
-  await app.open('/e/newsletter-signup');
+test('subscribe renders no feedback and logs a TypeError (planted bug)', async ({ screen, context }) => {
+  await screen.navigate('/e/newsletter-signup');
   const consoleErrors = await captureConsoleErrors(context);
   const email = screen.getByPlaceholder('you@example.com');
   await email.fill('maria.novak@example.com');

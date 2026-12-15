@@ -1,8 +1,8 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('scrolls the feed until the Golden Ticket loads, then claims it', async ({ app, screen }) => {
-  await app.open('/e/infinite-scroll');
+test('scrolls the feed until the Golden Ticket loads, then claims it', async ({ screen }) => {
+  await screen.navigate('/e/infinite-scroll');
   const feed = screen.getByTestId('feed');
   await expect(feed.getByTestId('feed-item')).toHaveCount(20);
   // The feed is its own scroll container, so the feed pages, not the viewport.

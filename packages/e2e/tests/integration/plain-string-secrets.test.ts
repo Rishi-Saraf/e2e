@@ -1,7 +1,7 @@
 /**
  * A registered secret value the test passes as a plain string, not as a
  * `secrets.get()` handle: spelled into test and describe titles, an
- * `app.open` URL, a locator, a `fill`, an `agent.act` instruction and its
+ * `screen.navigate` URL, a locator, a `fill`, an `agent.act` instruction and its
  * params, and the test's agent context, and logged by the test itself.
  * Through the worker path, so the runner's collection and the worker's agree
  * on the redacted ids: it reaches no executor input, no step label, no
@@ -60,10 +60,10 @@ const SUITE = `import { describe, expect, secrets, test } from 'e2e';
 const S = ${JSON.stringify(SECRET)};
 
 describe(\`suite \${S}\`, () => {
-  test(\`title holds \${S}\`, { agentContext: \`context \${S}\` }, async ({ app, agent, screen }) => {
+  test(\`title holds \${S}\`, { agentContext: \`context \${S}\` }, async ({ agent, screen }) => {
     console.log(\`stdout carries \${S}\`);
     console.error(\`stderr carries \${S}\`);
-    await app.open(\`/?token=\${S}\`);
+    await screen.navigate(\`/?token=\${S}\`);
     await screen.getByLabel('Focus target').fill(S);
     await agent.act(\`inspect \${S} with {note}\`, { params: { note: S, [\`key \${S}\`]: [S] } });
     await expect(screen.getByText(\`missing \${S}\`)).toBeVisible({ timeout: 500 });

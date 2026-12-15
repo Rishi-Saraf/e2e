@@ -17,8 +17,8 @@ export const migrationPrompt = `Migrate this project's Maestro flows to e2e, one
 6. Port the flows' \`appId\` and \`.maestro/config.yaml\` into the e2e config: one target per platform with \`mobile({ platform })\`, \`app: { bundleId }\` on each target, and tags as \`{ tags }\` on tests. Move passwords and tokens from \`env\` into \`credentials\` or \`secrets\`.
 7. Install dependencies, then run \`npx e2e doctor\` (e2e 0.23.0 or newer) and fix what it reports.
 8. List the flows and ask me which one to move first. Suggest one whose \`optional\` steps and \`runFlow: { when }\` branches often need updating.
-9. Rewrite that flow as a \`.e2e.ts\` test under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default), with one awaited call per command. Start it with \`app.open()\`, since nothing launches on its own. Follow the guide's "Rewrite selectors" and "What differs on purpose" sections: e2e matches the whole string, fails on several matches, and grants no permission the config does not name. Check "What e2e doesn't have yet" before you port a flow: for a command listed there, use its "Use today" workaround, or leave that flow in Maestro and tell me why.
-10. Keep the launch and the final assertions deterministic, with \`app.open()\` and locator assertions. Where a run of scripted taps breaks often, propose an \`agent.act\` goal for it instead.
+9. Rewrite that flow as a \`.e2e.ts\` test under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default), with one awaited call per command. Start each test with \`await app.open()\`. Follow the guide's "Rewrite selectors" and "What differs on purpose" sections: e2e matches the whole string, fails on several matches, and grants no permission the config does not name. Check "What e2e doesn't have yet" before you port a flow: for a command listed there, use its "Use today" workaround, or leave that flow in Maestro and tell me why.
+10. Keep the final assertions deterministic, with locator assertions. Where a run of scripted taps breaks often, propose an \`agent.act\` goal for it instead.
 11. Build and install the app, run the new file with \`npx e2e run <file>\` on each platform target, and fix it until it passes. Keep the Maestro flow until I confirm it can go.
 12. Summarize which flows moved, which stayed in Maestro, and why.`;
 
@@ -40,8 +40,8 @@ For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migra
 
 | Maestro | e2e |
 | --- | --- |
-| `appId` at the top of every flow | `app: { bundleId: 'com.example.app' }` on the target, the app `app.open()` launches |
-| a different `appId` per flow, or a second one mid-flow | `context.openApp(id)` in the test, or one config per app |
+| `appId` at the top of every flow | `app: { bundleId: 'com.example.app' }` on the target, the app each test launches |
+| a different `appId` per flow, or a second one mid-flow | `app.open({ app: id })` in the test, or one config per app |
 | `--platform`, `--device` | `mobile({ platform: 'ios', device: 'iPhone 17' })`, one target per platform; a `device` list is a pool. For one run, `e2e run --target ios --device 'iPhone 17'` |
 | `.maestro/config.yaml` `flows`, `'!helper.yaml'` | `tests: ['tests/**/*.e2e.ts', '!tests/helpers/**']` |
 | `tags`, `--include-tags`, `--exclude-tags` | `{ tags: [...] }` on a test or group; `--tag`, `--exclude-tag` on the CLI |
@@ -80,8 +80,9 @@ appId: com.example.app
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('asks for the email', async ({ app, agent, screen }) => {
-  await app.clearState();
+test('asks for the email', async ({ app, agent, screen, context }) => {
+  await context.storage.clear();
+  await app.open();
   await agent.act('get started with the email {email}', { params: { email: 'ada@example.test' } });
   await expect(screen.getByText('Check your inbox')).toBeVisible();
   await screen.scrollUntilVisible(screen.getByTestId('resend'));
@@ -101,15 +102,16 @@ The device calls on `context` run only on a device, so a test that uses them dec
 
 | Maestro | e2e |
 | --- | --- |
-| `launchApp` | `app.open()`, a fresh launch of the target's app; nothing launches on its own |
-| `clearState`, `launchApp: { clearState: true }` | `app.clearState()` |
-| `launchApp: { stopApp: false }` | `context.openApp(id)` without `relaunch` |
-| `launchApp: { arguments }` | `app.launchArguments` on the target, with the same keys, or a list of strings for an iOS app that reads `ProcessInfo.processInfo.arguments` (an object is spelled for `UserDefaults`: `NO` for `false`, quotes around `a b` or `-1`); `context.openApp(app, { relaunch: true, launchArguments })` for one launch |
-| `launchApp: { permissions }`, `setPermissions` | `app.permissions` on the target, or `context.openApp(app, { relaunch: true, permissions })` for one launch; `grant`, `deny`, `reset` for `allow`, `deny`, `unset`. `context.setPermission(name, state)` before `app.open()` |
+| `launchApp` | `app.open()` (first call in a test launches fresh; pass `{ restart: true }` to relaunch mid-test) |
+| `clearState`, `launchApp: { clearState: true }` | `await context.storage.clear()`, then `await app.open()` |
+| `launchApp: { stopApp: false }` | `app.open()` |
+| `launchApp: { arguments }` | `app.launchArguments` on the target, with the same keys, or a list of strings for an iOS app that reads `ProcessInfo.processInfo.arguments` (an object is spelled for `UserDefaults`: `NO` for `false`, quotes around `a b` or `-1`); `app.open({ restart: true, launchArguments })` for one launch |
+| `launchApp: { permissions }`, `setPermissions` | `app.permissions` on the target, or `app.open({ restart: true, permissions })` for one launch; `grant`, `deny`, `reset` for `allow`, `deny`, `unset`. `context.setPermission(name, state)` before the app launches |
 | `permissions: { all: allow }` | `app.permissions: 'all'` |
-| `stopApp`, `killApp` | `context.closeApp()`, a force stop; `app.restart()` to stop the app and launch it again |
-| `clearKeychain`, `openLink`, `setLocation`, `setAirplaneMode`, `setOrientation`, `setClipboard` | the same on `context`, such as `context.openLink(url)`. `clearKeychain` is iOS simulator only, `setAirplaneMode(true)` Android 11 or newer. For `travel`, loop `context.setLocation` |
-| `back`, `pressKey: Home`, `hideKeyboard`, `setDarkMode` | `app.back()`, `context.home()`, `context.dismissKeyboard()`, `context.setAppearance('dark')` |
+| `stopApp`, `killApp` | `app.close()`, a force stop; `app.open({ restart: true })` to stop the app and launch it again |
+| `openLink` | `screen.navigate(url)` |
+| `clearKeychain`, `setLocation`, `setAirplaneMode`, `setOrientation`, `setClipboard` | the same on `context`, such as `context.setLocation(...)`. `clearKeychain` is iOS simulator only, `setAirplaneMode(true)` Android 11 or newer. For `travel`, loop `context.setLocation` |
+| `back`, `pressKey: Home`, `hideKeyboard`, `setDarkMode` | `screen.back()`, `context.home()`, `screen.keyboard.dismiss()`, `context.setAppearance('dark')` |
 | `pressKey: lock` | [`context.lock()`](/reference/mobile#lock) on Android 11 or newer or an iOS simulator; [`context.unlock()`](/reference/mobile#unlock) to come back |
 | `pressKey: Remote Dpad Up`, `Down`, `Left`, `Right`, `Remote Dpad Center` | `context.pressRemote('up')`, `'down'`, `'left'`, `'right'`, `'select'` |
 | `pressKey: Remote Media Play Pause`, `Remote Media Stop`, `Remote Media Next`, `Remote Media Previous`, `Remote Media Rewind`, `Remote Media Fast Forward`, `Remote Menu` | `context.pressRemote('play-pause')`, `'stop'`, `'next'`, `'previous'`, `'rewind'`, `'fast-forward'`, `'menu'`; the [remote keys](/reference/engine#keys) list the rest |
@@ -122,12 +124,12 @@ The device calls on `context` run only on a device, so a test that uses them dec
 | --- | --- |
 | `tapOn: "Text"`, `tapOn: { id: x }` | `screen.getByText('Text').tap()`, `screen.getByTestId('x').tap()`, see [Rewrite selectors](#rewrite-selectors) |
 | `index: 2`, `containsDescendants`, `childOf` | `.nth(2)`, `.filter({ has: other })`, `parent.getByText('Text')` |
-| platform-specific selectors | `context.locator('role=text label="..."')`, agent-device's selector terms |
+| platform-specific selectors | `screen.locator('role=text label="..."')`, agent-device's selector terms |
 | `tapOn: { point: "x,y" }`, `point: "50%,50%"` | `screen.tapAt({ x, y })`, `screen.tapAt({ x: '50%', y: '50%' })`; inside a node, `.tap({ position: { x, y } })` |
 | `doubleTapOn`, `longPressOn` | `.doubleTap()`, `.longPress({ duration })` |
 | `inputText`, `pressKey: Enter` after a `tapOn` | `.fill('text')`, `.press('Enter')` on the field's locator |
 | `eraseText: N`, `pressKey: backspace` | `.press('Backspace')` on the field's locator, N times for `eraseText: N`. A bare `eraseText` erases up to 50 characters; `.clear()` empties the whole field. On an Android device from BrowserStack, TestMu AI, or Revyl, and on Revyl iOS, Backspace is [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard): `.fill()` the shorter text there |
-| `inputText`, `pressKey` with no field | `context.keyboard.type('text')`, `context.keyboard.press('Enter')`, `context.keyboard.press('Backspace')` |
+| `inputText`, `pressKey` with no field | `screen.keyboard.type('text')`, `screen.keyboard.press('Enter')`, `screen.keyboard.press('Backspace')` |
 | `inputRandomEmail`, `inputRandomText`, `faker` | `unique()` around a value in `act` params, so the cache still replays; any npm faker for the rest |
 | `copyTextFrom`, `pasteText` | `await locator.textContent()`, then `.fill(text)` |
 | `swipe: { direction: UP }`, `scroll` | `screen.swipe({ direction: 'down' })`; Maestro names the finger's direction, e2e the content's |
@@ -142,7 +144,7 @@ The device calls on `context` run only on a device, so a test that uses them dec
 | `assertVisible: { enabled, checked, selected, focused }` | `.toBeVisible()`, then `.toBeEnabled()`, `.toBeChecked()`, `.toBeSelected()`, or `.toBeFocused()` |
 | `assertTrue: ${...}` | `expect(value).toBe(true)`, or `expect.poll` for a value that is still changing |
 | `assertScreenshot: { path, thresholdPercentage }` | `await expect(screen).toHaveScreenshot(name, { maxDiffPixelRatio })`, see [Visual comparison](/visual-testing) |
-| `takeScreenshot`, `takeScreenshot: { cropOn }`, `startRecording`, `stopRecording` | `app.screenshot('label')`, `locator.screenshot('label')`, [`app.startRecording()`, `app.stopRecording()`](/reference/app#startrecording) |
+| `takeScreenshot`, `takeScreenshot: { cropOn }`, `startRecording`, `stopRecording` | `screen.screenshot('label')`, `locator.screenshot('label')`, [`screen.startRecording()`, `screen.stopRecording()`](/reference/screen#screen-startrecording) |
 | `assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI` | `agent.assert('...', { vision: true })`, `agent.extract('...', { schema })` |
 | `label` on a command | [`test.step('label', fn)`](/reference/test#test-step) around the call; reports show the label with the call under it |
 | `runFlow: file.yaml`, `onFlowStart`, `onFlowComplete` | a function or a `test.extend` fixture; `beforeEach`, `afterEach` |
@@ -177,11 +179,11 @@ on purpose.
 | --- | --- |
 | The grant-all default, names such as `bluetooth` and `storage` | `app.permissions: 'all'`, which on Android grants every runtime permission the app declares, or accept the prompt with `context.alert('accept')` |
 | `pressKey: tab` | Tap the next field |
-| `addMedia` | On an iOS simulator, `xcrun simctl addmedia` before `app.open()`; Android is unchecked. See "Photos for a picker test" under [Control the device](/mobile#control-the-device) |
+| `addMedia` | On an iOS simulator, `xcrun simctl addmedia` before the app launches; Android is unchecked. See "Photos for a picker test" under [Control the device](/mobile#control-the-device) |
 | `scrollUntilVisible: { centerElement, visibilityPercentage }` | No exact match. After it resolves, read `boundingBox()`, then `screen.swipe({ direction, momentum: 'slow' })` if the node is off center |
 | Device logs and crash reports beside a failure | `adb logcat` or `xcrun simctl spawn <udid> log stream`, collected in a fixture |
 | `maestro hierarchy` as a terminal command | A one-line test that calls `screen.debug()` |
-| `--device-locale` | `context.setLocale('de-DE')` before `app.open()` (from `@e2e-dev/mobile` 0.14.0), see [Run the app in another language](/mobile#run-the-app-in-another-language) |
+| `--device-locale` | `context.setLocale('de-DE')` before the app launches (from `@e2e-dev/mobile` 0.14.0), see [Run the app in another language](/mobile#run-the-app-in-another-language) |
 | Maestro Cloud | Your [CI](/ci) with a [hosted device provider](/mobile#hosted-devices) |
 | JUnit `properties`, a JUnit path with `--output` | Ids in tags or the title; copy `.e2e/junit.xml` after the run |
 
@@ -192,7 +194,7 @@ on purpose.
 | `optional: true` | `if (await locator.isVisible())` or try/catch; the report shows no warning |
 | `executionOrder` | One `describe(..., { serial: true })` that calls each flow as a function |
 | `retry: { maxRetries, commands }` | A `for` loop with try/catch; `expect.poll` for a value, `{ retries }` for the whole test |
-| Android process death with `killApp` | `context.home()`, then `adb shell am kill <package>`, then `context.openApp(id)` |
+| Android process death with `killApp` | `context.home()`, then `adb shell am kill <package>`, then `app.open()` |
 | `assertDarkMode`, `assertLightMode` | Assert on a themed control, or `toHaveScreenshot` |
 | `Remote System Navigation Up`, `Down`, `Remote Button A`, `B` | `-` |
 

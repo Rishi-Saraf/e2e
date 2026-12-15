@@ -4,6 +4,7 @@
  * before a sink takes it, within a bound.
  */
 
+import { navigationLabel } from '../internal/urls.ts';
 import { timestamp } from '../internal/ids.ts';
 import { bound } from '../internal/text.ts';
 import type { EngineEvent } from './index.ts';
@@ -118,7 +119,7 @@ export function appLogEntry(event: Extract<EngineEvent, { type: 'console' | 'pag
       const reason = typeof event.statusText === 'string' && event.statusText !== '' ? ` ${event.statusText}` : '';
       const outcome = typeof event.error === 'string' ? event.error : typeof event.status === 'number' ? `${event.status}${reason}` : '';
       const level = typeof event.error === 'string' || (event.status ?? 0) >= 500 ? 'error' : (event.status ?? 0) >= 400 ? 'warning' : 'info';
-      return { source: 'network', level, text: `${event.method} ${event.url}${outcome === '' ? '' : ` ${outcome}`}` };
+      return { source: 'network', level, text: `${event.method} ${navigationLabel(event.url)}${outcome === '' ? '' : ` ${outcome}`}` };
     }
   }
 }

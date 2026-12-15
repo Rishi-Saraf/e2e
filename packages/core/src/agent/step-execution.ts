@@ -4,7 +4,7 @@ import type { AgentContext } from './invocation.ts';
 import { tokenUpperBound } from './model/adapter.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
 import { ObservationFeed, type ObservationFeedOptions } from './observation-feed.ts';
-import { OperationQueue } from './operation-queue.ts';
+import { OperationQueue } from '../internal/operation-queue.ts';
 import { StepAccounting, type StepAccountingOptions } from './step-accounting.ts';
 
 type StepExecutionOptions = {

@@ -1,9 +1,10 @@
 // tests/todos.e2e.ts
-import { test, expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 
 test.describe('todos', { tags: ['todos'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/todos');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/todos');
   });
 
   const labels = { list: 'Todos', remaining: 'Remaining' };

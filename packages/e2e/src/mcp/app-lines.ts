@@ -8,7 +8,6 @@
 
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
-import { launchesPinnedApp } from '@e2e-dev/core/lib/config/targets';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import type { CommandConfig } from '@e2e-dev/core/lib/types';
 
@@ -20,7 +19,14 @@ import type { CommandConfig } from '@e2e-dev/core/lib/types';
  * opened the pinned app, which then says how it opened in place of
  * "launched fresh": an engine that attached to a copy the user runs says so.
  */
-export function appLines(target: ResolvedTarget, session: Pick<TargetSession, 'app' | 'verbs'>, ranTest: boolean, services: readonly string[], opened: readonly string[] = []): string[] {
+export function appLines(
+  target: ResolvedTarget,
+  session: Pick<TargetSession, 'app' | 'verbs'>,
+  ranTest: boolean,
+  services: readonly string[],
+  opened: readonly string[] = [],
+  openedApp = false,
+): string[] {
   const { app } = target;
   const lines: string[] = [];
 
@@ -28,7 +34,7 @@ export function appLines(target: ResolvedTarget, session: Pick<TargetSession, 'a
     const assigned = app.portRequest?.port;
 
     lines.push(`App: ${app.base.href}${assigned === undefined ? '' : ` (port ${assigned}, assigned for the declared port 0)`}.`);
-  } else if (launchesPinnedApp(target, session)) {
+  } else if (openedApp || (ranTest && (app.appIdentity !== undefined || (session.app.hasOpen && !session.verbs.has('navigate'))))) {
     const pinned = app.appIdentity ?? `the app engine ${target.engine.name} launches`;
 
     lines.push(ranTest ? `App: ${pinned}.` : `App: ${pinned}${howOpened(opened)}`);

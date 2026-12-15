@@ -35,36 +35,36 @@ function reported(outcome: RunOutcome, title: string) {
 
 const MISSING_LOCATOR_TEST = `import { test } from 'e2e';
 
-test('taps a button that is not there', async ({ app, screen }) => {
-  await app.open('/');
+test('taps a button that is not there', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit now' }).tap();
 });
 `;
 
 const WAIT_FOR_NEAR_MISS_TEST = `import { test } from 'e2e';
 
-test('waits for a button named a little differently', async ({ app, screen }) => {
-  await app.open('/');
+test('waits for a button named a little differently', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submits the order' }).waitFor({ timeout: 300 });
 });
 `;
 
 const TEARDOWN_TEST = `import { test } from 'e2e';
 
-test.afterEach(async ({ app }) => {
-  await app.open('/after');
+test.afterEach(async ({ screen }) => {
+  await screen.navigate('/after');
 });
 
-test('fails, then tears down', async ({ app, screen }) => {
-  await app.open('/');
+test('fails, then tears down', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit now' }).tap();
 });
 `;
 
 const WRONG_EXPECTATION_TEST = `import { test, expect } from 'e2e';
 
-test('expects the wrong count', async ({ app, screen }) => {
-  await app.open('/');
+test('expects the wrong count', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button')).toHaveCount(2, { timeout: 200 });
 });
 `;
@@ -72,13 +72,13 @@ test('expects the wrong count', async ({ app, screen }) => {
 /** Two ids that once shared an artifact directory: the space in the first title percent-encodes to `%20`, and both `%20` and `_20` sanitize to `_20`. */
 const COLLIDING_TITLES_TEST = `import { test } from 'e2e';
 
-test('artifact a', async ({ app, screen }) => {
-  await app.open('/');
+test('artifact a', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit now' }).tap();
 });
 
-test('artifact_20a', async ({ app, screen }) => {
-  await app.open('/');
+test('artifact_20a', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit now' }).tap();
 });
 `;

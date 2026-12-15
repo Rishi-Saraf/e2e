@@ -51,12 +51,15 @@ mobile:
   - '.github/scripts/prepare-android-emulator.mjs'
   - 'packages/mobile/**'
   - 'packages/limrun/**'
+  - 'packages/argent/**'
   - 'packages/github/**'
   - 'apps/mobile-benchmark/**'
   - '.github/workflows/mobile.yml'
   - '.github/actions/expo-app/**'
 
 docs:
+  - 'README.md'
+  - 'packages/*/README.md'
   - 'docs/**'
   - 'skills/e2e/**'
   # The docs check and the modules it imports: the `docs-*.ts` helpers (the

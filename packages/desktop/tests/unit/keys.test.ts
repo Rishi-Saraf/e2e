@@ -38,7 +38,7 @@ describe('toCombo on macOS', () => {
 
   it('refuses the shortcuts that quit, log out, force-quit, or lock, with every modifier added', () => {
     for (const key of ['Meta+q', 'ControlOrMeta+Q', 'Meta+Shift+q', 'Control+Meta+q', 'Meta+Alt+Escape', 'Meta+Shift+Backspace', 'Meta+Alt+Shift+Escape']) {
-      expect(() => toCombo(key, 'macos'), key).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/the desktop engine refuses to press.*context\.closeApp\(\)/) }));
+      expect(() => toCombo(key, 'macos'), key).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/the desktop engine refuses to press.*app\.close\(\)/) }));
     }
     expect(toCombo('Control+q', 'macos')).toBe('ctrl+q');
     expect(toCombo('Meta+Escape', 'macos')).toBe('cmd+escape');

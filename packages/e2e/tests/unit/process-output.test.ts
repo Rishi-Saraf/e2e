@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { describe, expect, it, vi } from 'vitest';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
 import { claimProcessOutput, openAlternateScreen, RunnerOutput, uncaptured, writtenChunk, type OutputStream } from '../../src/run/process-output.ts';
@@ -145,5 +146,40 @@ describe('RunnerOutput', () => {
     ]);
     expect(stdout()).toBe('after\n');
     expect(called).toBe(4);
+  });
+
+  it('keeps how each output passes where two outputs nest', () => {
+    const first = output();
+    const second = output();
+    const shown: string[] = [];
+    first.out.showThrough({ show: (_stream, text) => shown.push(`shown ${text}`), showHanded: (_stream, text) => shown.push(`handed ${text}`), end: () => {} });
+    second.out.asDocument(() => first.out.write('stdout', 'beside the second\n'));
+    first.out.passThrough(() =>
+      second.out.asDocument(() => {
+        first.out.write('stdout', 'to the first\n');
+        second.out.write('stdout', 'to the second\n');
+      }),
+    );
+    first.out.write('stdout', 'outside\n');
+    expect(shown).toEqual(['shown beside the second\n', 'handed to the first\n', 'shown outside\n']);
+    expect(first.stdout()).toBe('');
+    expect(second.stdout()).toBe('to the second\n');
+  });
+
+  it('enters no async-local store of its own, which Node 22 would copy into every promise from then on', () => {
+    const run = vi.spyOn(AsyncLocalStorage.prototype, 'run');
+    try {
+      const pass = (): void => {
+        const { out } = output();
+        out.passThrough(() => out.asPrinted(() => out.asWritten(() => out.asDocument(() => out.captured(() => out.write('stdout', 'x\n'))))));
+      };
+      pass();
+      const stores = new Set(run.mock.contexts).size;
+      pass();
+      pass();
+      expect(new Set(run.mock.contexts).size).toBe(stores);
+    } finally {
+      run.mockRestore();
+    }
   });
 });

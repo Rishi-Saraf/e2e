@@ -15,6 +15,9 @@ const RELEASE_MS = 1_000;
 /** Node's longest timer delay; a longer one fires at once. An operation's budget reaches it for `timeout: 0`. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
+/** The largest stride CDP accepts. Only the act of capturing matters, not the encoded frames. */
+const SKIP_FRAMES = 2 ** 31 - 1;
+
 /** The isolated world the engine's own page-side reads run in, apart from the app's globals. */
 export const WORLD_NAME = '__e2e_electron__';
 
@@ -32,6 +35,7 @@ export class PageTarget implements InputTarget {
   private address: string;
   private closed = false;
   private isolated: Promise<number> | undefined;
+  private readonly scripts = new Map<string, { contextId: number | undefined; handle: Promise<string> }>();
   private documents = 0;
   private withinDocument = 0;
   private inChildFrames = 0;
@@ -107,9 +111,8 @@ export class PageTarget implements InputTarget {
   }
 
   /**
-   * How many documents the page has left behind. A node id carries it, so a
-   * node of a document the window no longer shows is told from one that left
-   * the document it is in.
+   * A node id carries this generation to reject nodes of an old document.
+   * Both context teardown and frame navigation can advance it in one load.
    */
   get generation(): number {
     return this.documents;
@@ -158,6 +161,7 @@ export class PageTarget implements InputTarget {
   /** The page has another document: the isolated world of the last one is dropped, and its nodes are no longer this page's. */
   documentChanged(): void {
     this.isolated = undefined;
+    this.scripts.clear();
     this.documents += 1;
     this.loaded = false;
     this.emit('document');
@@ -202,24 +206,44 @@ export class PageTarget implements InputTarget {
     return run;
   }
 
-  /** Set while a recording's screencast runs on the page: a capture then leaves the screencast alone. */
-  recording = false;
+  private recording = false;
   private captures = 0;
 
+  /** Video owns the session's one screencast while it records, even if a gesture or screenshot is in progress. */
+  setRecording(active: boolean): void {
+    this.recording = active;
+    if (this.captures > 0) this.drawForCapture(!active);
+  }
+
   /**
-   * Runs a capture with the page counted as being captured. Chromium draws
-   * nothing of a window that is hidden or minimized, and a screenshot of one
-   * never returns, unless something captures it: a screencast is the
-   * protocol's way to say so. Its frames are not read.
+   * A screencast makes Chromium draw a hidden window at its normal frame rate.
+   * Skip the frames on the wire. Commands on this session go out in order,
+   * so the next input need not wait for a reply.
    */
-  async captured<T>(capture: () => Promise<T>): Promise<T> {
+  private drawForCapture(active: boolean): void {
+    const command = active
+      ? this.session.send('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16, everyNthFrame: SKIP_FRAMES })
+      : this.session.send('Page.stopScreencast');
+    void command.catch(() => undefined);
+  }
+
+  /** Keeps frames flowing until the last screenshot or gesture releases the window. */
+  keepDrawing(): () => void {
     this.captures += 1;
-    if (!this.recording && this.captures === 1) await this.session.send('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16 }).catch(() => undefined);
+    if (!this.recording && this.captures === 1) this.drawForCapture(true);
+    return () => {
+      this.captures -= 1;
+      if (!this.recording && this.captures === 0) this.drawForCapture(false);
+    };
+  }
+
+  /** A hidden window may never answer a screenshot request unless something captures it. */
+  async captured<T>(capture: () => Promise<T>): Promise<T> {
+    const release = this.keepDrawing();
     try {
       return await capture();
     } finally {
-      this.captures -= 1;
-      if (!this.recording && this.captures === 0) await this.session.send('Page.stopScreencast').catch(() => undefined);
+      release();
     }
   }
 
@@ -238,6 +262,29 @@ export class PageTarget implements InputTarget {
       });
     }
     return this.isolated;
+  }
+
+  /**
+   * Keeps a function as a private DevTools handle until Chromium destroys
+   * its context. Only constant engine sources belong here, never call data.
+   * A failed installation leaves the next read free to try again.
+   */
+  script(source: string, contextId?: number): Promise<string> {
+    const cached = this.scripts.get(source);
+    if (cached !== undefined && cached.contextId === contextId) return cached.handle;
+    const installed = this.session.send('Runtime.evaluate', {
+      expression: `(${source})`,
+      ...(contextId === undefined ? {} : { contextId }),
+    }).then(({ result, exceptionDetails }) => {
+      if (exceptionDetails !== undefined) throw new Error(thrown(exceptionDetails));
+      if (result.objectId === undefined) throw new Error('the window could not install the page function');
+      return result.objectId;
+    });
+    this.scripts.set(source, { contextId, handle: installed });
+    installed.catch(() => {
+      if (this.scripts.get(source)?.handle === installed) this.scripts.delete(source);
+    });
+    return installed;
   }
 
   /**

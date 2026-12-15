@@ -13,12 +13,12 @@ const BEHAVIOR: FakeEngineBehavior = { artifacts: true, keyboard: true, navigati
 async function driveScreenAndApp(behavior: FakeEngineBehavior): Promise<readonly RecordedOperation[]> {
   const fake = createFakeEngine({ ...BEHAVIOR, ...behavior });
   const { fixtures } = await attemptFixtures(fake.engine, { app: FAKE_APP });
-  await fixtures.app.open('/');
+  await fixtures.app.open();
   await fixtures.screen.getByRole('button').tap();
   await fixtures.screen.tree();
   await fixtures.screen.tapAt({ x: 10, y: 10 });
-  await fixtures.app.back();
-  await fixtures.app.screenshot();
+  await fixtures.screen.back();
+  await fixtures.screen.screenshot();
   return fake.operations;
 }
 
@@ -33,6 +33,12 @@ async function failure(act: () => unknown): Promise<unknown> {
 }
 
 describe('the screen an operation names', () => {
+  it('preserves a navigation policy refusal even when the malformed URL names a transport error', async () => {
+    const { fixtures } = await attemptFixtures(createFakeEngine(BEHAVIOR).engine, { app: FAKE_APP });
+    await expect(fixtures.screen.navigate('https://[ENOTFOUND')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await expect(fixtures.app.open({ restart: 'yes' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
   it('is the first screen for every screen and app call on an engine that declares screens', async () => {
     const operations = await driveScreenAndApp({ screens: {} });
     const methods = operations.map((operation) => operation.method.replace(/\(.*$/, ''));
@@ -114,16 +120,17 @@ describe('screen.keyboard', () => {
     expect(fake.operations.filter((operation) => 'screen' in operation)).toEqual([]);
   });
 
-  it('refuses a Secret, a value that is no string, and an unknown option, before any step or engine call', async () => {
+  it('refuses a Secret, a value that is no string, and an unknown option, as a rejection before any step or engine call', async () => {
     const fake = createFakeEngine({ keyboard: true });
     const { fixtures, steps, config } = await attemptFixtures(fake.engine, { config: { credentials: { ada: { username: 'ada', password: 'hunter2-long' } } } });
     const { keyboard } = fixtures.screen;
     setSecretRegistry(config);
     onTestFinished(() => setSecretRegistry(undefined));
-    expect(await failure(() => keyboard.type(credentials.user('ada').password as never))).toMatchObject({
-      code: 'INVALID_ARGUMENT',
-      message: expect.stringContaining('a Secret goes through locator.fill'),
-    });
+    // A rejection, as a refused call is everywhere else, never a synchronous throw.
+    const refused = keyboard.type(credentials.user('ada').password as never);
+    expect(refused).toBeInstanceOf(Promise);
+    await expect(refused).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringContaining('fill it into a field with locator.fill') });
+    await expect(keyboard.press(credentials.user('ada').password as never)).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringContaining('keyboard.press cannot take a secret') });
     expect(await failure(() => keyboard.type(5 as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(await failure(() => keyboard.press(5 as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(await failure(() => keyboard.type('abc', { delay: 5 } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });

@@ -11,13 +11,14 @@ import {
   defineEngine,
   EngineError,
   revocableHandle,
-  type EngineHandle,
+  rejectUnknownOptions,
+  type Engine,
   type EngineSessionHandle,
   type LocatorActionKind,
   type PointerActionKind,
 } from '@e2e-dev/core/engine';
 import { validateDesktopApp } from './app.ts';
-import { createDesktop } from './desktop.ts';
+import type { AppOpenOptions } from '@e2e-dev/core';
 import { loadNativeDriver, type DesktopDriver } from './driver.ts';
 import type { DesktopExtension } from './fixtures.ts';
 import { hostPlatform, requireSupportedOS, resolveOptions, unsupportedPlatform, type DesktopOptions, type DesktopPlatform, type ResolvedDesktopOptions } from './options.ts';
@@ -48,7 +49,7 @@ export type DesktopHandle = EngineSessionHandle<DesktopExtension>;
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface DesktopEngine<Platform extends string = string> extends EngineHandle<DesktopWorkerData, Platform, DesktopExtension> {}
+export interface DesktopEngine<Platform extends string = string> extends Engine<DesktopWorkerData, Platform, DesktopExtension> {}
 
 /**
  * Creates one desktop engine: it drives the target's app on this machine,
@@ -132,9 +133,12 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     actions: { kinds: physical ? PHYSICAL_ACTIONS : ACTIONS },
     ...(physical ? { performAt: async (point, action, call) => held.value.performAt(point, action, call), pointerActions: { kinds: PHYSICAL_POINTER_ACTIONS } } : {}),
     info: async () => held.value.info(),
-    // No `navigate`: a desktop app has no URL, so the runner serves `app.open()`
-    // with `restart`, a fresh launch of the target's app.
-    restart: async (call) => held.value.restart(call),
+    async openApp(given, call) {
+      const options = given as AppOpenOptions | undefined;
+      rejectUnknownOptions('app.open', options, ['restart']);
+      await held.value.openApp(call, options?.restart);
+    },
+    closeApp: async (call) => held.value.closeApp(call.signal, call.timeoutMs),
     // Keystrokes into whatever has focus: into the app's event queue, or with `physicalInput` through the real keyboard.
     keyboard: {
       type: async ({ text, replace }, call) => held.value.typeText(text, { replace: replace === true }, call),
@@ -149,10 +153,13 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
       focus: async ({ id }, call) => held.value.activateScreen(id, call),
       close: async ({ id }, call) => held.value.closeScreen(id, call),
     },
-    extend: (step) => {
-      const made = createDesktop(held, step);
-      return { context: made.members, metadata: made.metadata, aliases: { desktop: made.desktop } };
-    },
+    extend: () => ({
+      metadata: {
+        get driverVersion() {
+          return held.value.driverVersion;
+        },
+      },
+    }),
     dispose: (options) => held.dispose(options),
   };
 }

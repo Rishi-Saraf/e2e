@@ -24,7 +24,7 @@ import type {
   ViewportSize,
 } from './contract.ts';
 import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
-import type { Screen } from '../types.ts';
+import type { ScreenScope } from '../types.ts';
 
 export type * from './contract.ts';
 export { EngineError } from './contract.ts';
@@ -177,7 +177,7 @@ interface ObservationMetadata {
 
 export interface SessionApp {
   /** Opens the app at one resolved URL, or one checked link into it (`EngineSessionHandle.navigate`). */
-  open(url: string, operation: EngineCall): Promise<void>;
+  navigate(url: string, operation: EngineCall, options?: unknown): Promise<void>;
   /** Navigates back once. */
   back(operation: EngineCall): Promise<void>;
   /** Sets the viewport size in CSS pixels. */
@@ -186,13 +186,13 @@ export interface SessionApp {
   switchTab(index: number, operation: EngineCall): Promise<void>;
   /** Closes the open screen at a zero-based index, in the order the screens opened. */
   closeTab(index: number, operation: EngineCall): Promise<void>;
-  /**
-   * Recreates the app context without clearing persisted state; shows nothing
-   * until `open`. Present only while the open handle declares `restart`: what
-   * `app.open()` launches a pinned app with.
-   */
-  readonly restart?: ((operation: EngineCall) => Promise<void>) | undefined;
-  /** Clears persisted client state and recreates the context; shows nothing until `open`. */
+  /** Whether the handle can launch or foreground an app. */
+  readonly hasOpen: boolean;
+  /** Launches or foregrounds the app. */
+  open(operation: EngineCall, options: unknown): Promise<void>;
+  /** Closes the app and keeps the handle and storage. */
+  close(operation: EngineCall): Promise<void>;
+  /** Clears storage and leaves the app closed. */
   reset(operation: EngineCall): Promise<void>;
 }
 
@@ -356,7 +356,7 @@ export interface TargetSession {
   readonly restoreState?: ((state: EngineStorageData, operation: SessionCall) => Promise<void>) | undefined;
   /**
    * Throws the first failure the engine reported as an `error` event that no
-   * step threw yet, as a step does before it starts: `app.stopRecording()`
+   * step threw yet, as a step does before it starts: `screen.stopRecording()`
    * does once its recording is saved.
    */
   throwPending(): void;
@@ -374,5 +374,5 @@ export interface TargetSession {
    * `screen` the focused screen of the caller's. Undefined when the engine
    * adds nothing.
    */
-  extend(step: EngineStepFactory, screen: Screen): EngineExtension | undefined;
+  extend(step: EngineStepFactory, screen: ScreenScope): EngineExtension | undefined;
 }

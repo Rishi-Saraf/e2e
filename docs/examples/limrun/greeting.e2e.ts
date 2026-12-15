@@ -10,5 +10,5 @@ test('corrects an empty submission', async ({ app, screen }) => {
   await screen.getByTestId('greet').click();
   await expect(screen.getByText('Hello, Ada!', { exact: true })).toBeVisible();
   await expect(screen.getByText('Enter a name first.', { exact: true })).not.toBeVisible();
-  await app.screenshot('greeting');
+  await screen.screenshot('greeting');
 });

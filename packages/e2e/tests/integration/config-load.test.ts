@@ -25,11 +25,11 @@ describe('loadConfigModule', () => {
   it('keeps a refusal from a factory the config calls as INVALID_CONFIG in its own words', async () => {
     writeFileSync(
       path.join(dir, 'e2e.config.ts'),
-      `import { defineEngine } from '${ENGINE}';\nexport default { targets: [{ name: 'local', engine: defineEngine({ name: 'toy', version: '1.0.0', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }), platform: 'test', app: { url: 'http://localhost:3000' } } as never) }] };\n`,
+      `import { ConfigurationError } from '${ENGINE}';\nconst badFactory = () => { throw new ConfigurationError('INVALID_CONFIG', 'unknown option "foo"'); };\nexport default { targets: [{ name: 'local', engine: badFactory() }] };\n`,
     );
     await expect(loadConfigModule(path.join(dir, 'e2e.config.ts'))).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
-      message: expect.stringContaining('unknown key "app"'),
+      message: expect.stringContaining('unknown option "foo"'),
     });
   });
 

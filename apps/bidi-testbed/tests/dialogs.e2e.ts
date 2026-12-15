@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/bidi';
 import { expect } from 'e2e';
 
 test.describe('native dialogs', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/dialogs');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/dialogs');
   });
 
   test('handles alert, confirm, and prompt with custom handlers and defaultValue', async ({ screen, context }) => {
@@ -82,11 +82,11 @@ test.describe('native dialogs', () => {
       await screen.getByRole('link', 'Leave page').tap();
       await expect.poll(() => seenTypes.length).toBe(1);
       expect(seenTypes[0]).toBe('beforeunload');
-      await expect(context).toHaveURL('/dialogs');
+      await expect(screen).toHaveURL('/dialogs');
 
       shouldAccept = true;
       await screen.getByRole('link', 'Leave page').tap();
-      await expect(context).toHaveURL('/navigation');
+      await expect(screen).toHaveURL('/navigation');
       expect(seenTypes).toEqual(['beforeunload', 'beforeunload']);
     } finally {
       await stop();

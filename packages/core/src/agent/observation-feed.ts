@@ -34,7 +34,7 @@ import {
   type SemanticAgentObservation,
 } from './observation.ts';
 import { observationByteBudget } from './observation-budget.ts';
-import type { OperationQueue } from './operation-queue.ts';
+import type { OperationQueue } from '../internal/operation-queue.ts';
 import { instrumentPhase, recordPolicyEvent, retryingObserve } from './phases.ts';
 import { HELD_STILL_MS, type SettleMode } from './settle-policy.ts';
 import type { StepAccounting } from './step-accounting.ts';

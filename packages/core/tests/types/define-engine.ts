@@ -4,11 +4,18 @@
  * below must stay necessary.
  */
 
-import { launch, type Context } from '../../src/core/index.ts';
-import { defineEngine, type EngineCall, type EngineHandle } from '../../src/engine/index.ts';
+import { launch, type App, type Context } from '../../src/core/index.ts';
+import { defineEngine, type Engine, type EngineCall, type EngineExtension } from '../../src/engine/index.ts';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertType = <T extends true>(): T | undefined => undefined;
+
+type InstallExtension = EngineExtension<{}, {}, {}, {}, false, App & { install(): Promise<void> }>;
+// @ts-expect-error An engine advertising install must supply it.
+const incomplete: InstallExtension = { app: {} };
+// @ts-expect-error An engine advertising install cannot omit the app extension.
+const missing: InstallExtension = {};
+void [incomplete, missing];
 
 interface Lease {
   readonly endpoint: string;
@@ -34,7 +41,7 @@ const prepared = defineEngine({
     };
   },
 });
-assertType<Equal<typeof prepared, EngineHandle<Lease, 'web', { context: { pageName: () => string } }>>>();
+assertType<Equal<typeof prepared, Engine<Lease, 'web', { context: { pageName: () => string } }>>>();
 
 // `prepare` omitted: there is no worker entry to read.
 const bare = defineEngine({
@@ -43,13 +50,13 @@ const bare = defineEngine({
   platform: 'ios',
   async start({ worker }) {
     assertType<Equal<typeof worker, undefined>>();
-    return { open: async () => ({ restart: async () => undefined, dispose: async () => undefined }), dispose: async () => undefined };
+    return { open: async () => ({ openApp: async () => undefined, dispose: async () => undefined }), dispose: async () => undefined };
   },
 });
-assertType<Equal<typeof bare, EngineHandle<undefined, 'ios'>>>();
+assertType<Equal<typeof bare, Engine<undefined, 'ios'>>>();
 
-// Any engine is an erased `EngineHandle`, as a target's `engine` holds it.
-const erased: readonly EngineHandle[] = [prepared, bare];
+// Any engine is an erased `Engine`, as a target's `engine` holds it.
+const erased: readonly Engine[] = [prepared, bare];
 void erased;
 
 const browserEngine = defineEngine({
@@ -89,7 +96,11 @@ export async function launched(): Promise<void> {
   // @ts-expect-error: a launched context has no test-only name
   void aliased.name;
   await aliased.app.open();
+  // @ts-expect-error: restart is an option on app.open()
+  await aliased.app.restart();
+  await aliased.screen.navigate('/');
   await aliased.storage.clear();
+  await aliased.app.close();
   await aliased.close();
 }
 

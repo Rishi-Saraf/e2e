@@ -544,7 +544,7 @@ export const test = base.extend<{ workspace: string }>({
       /^tests\/a\.e2e\.ts:4: afterEach hook takes the rest property "\.\.\.rest"/,
     );
     expect(collectionError({ 'tests/a.e2e.ts': `${header}test('one', () => {});\n\ntest.afterAll(({ workspce }) => void workspce);\n` })).toMatch(
-      /^tests\/a\.e2e\.ts:5: afterAll hook names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, desktop, device, electron, platform, request, screen, services, session, workspace; did you mean "workspace"\?$/,
+      /^tests\/a\.e2e\.ts:5: afterAll hook names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, device, platform, request, screen, services, session, workspace; did you mean "workspace"\?$/,
     );
     expect(collectionError({ 'tests/a.e2e.ts': `${header}test.beforeAll(({ platform }) => void platform);\n\ntest.beforeAll(({ app }) => void app);\ntest('one', () => {});\n` })).toMatch(
       /^tests\/a\.e2e\.ts:5: beforeAll hook names "app", a test fixture on target "fake"/,

@@ -76,7 +76,7 @@ the target. For Android, `bundleId` is the app's package name.
 
 Without `app`, each device starts with no app, and the device provider uploads
 the target's `app.appPath` to it and installs it there: a zipped iOS
-simulator `.app` or an Android `.apk`. Do not also call `context.installApp()`
+simulator `.app` or an Android `.apk`. Do not also call `app.install()`
 for that build, because that uploads it a second time.
 
 ```ts title="e2e.config.ts"
@@ -104,7 +104,7 @@ test('opens the cart', async ({ app, screen }) => {
   await app.open();
   await screen.getByText('Cart').click();
   await expect(screen.getByText('Your cart is empty')).toBeVisible();
-  await app.screenshot('cart');
+  await screen.screenshot('cart');
 });
 ```
 
@@ -140,11 +140,11 @@ Unknown or invalid options fail config load with `INVALID_CONFIG`.
   available, so it cannot reach `localhost` or a server on your network.
   Point it at a server it can reach over `https`.
 - Revyl devices do not record video: an attempt that records one, such as
-  with `--video`, fails with `UNSUPPORTED_CAPABILITY`. Use `app.screenshot()`
-  for evidence instead.
+  with `--video`, fails with `UNSUPPORTED_CAPABILITY`. Use
+  `screen.screenshot()` for evidence instead.
 - Revyl enters text at a point. Use `fill`. `pressSequentially` and typing
   into the focused field fail with `UNSUPPORTED_CAPABILITY`.
-- `press('Backspace')` and `context.keyboard.press('Backspace')` fail with
+- `press('Backspace')` and `screen.keyboard.press('Backspace')` fail with
   `UNSUPPORTED_CAPABILITY` on both platforms, since the delete key is typed
   into the focused field. On Android, the error comes before anything is
   sent. On iOS, `locator.press('Backspace')` first taps an unfocused field,
@@ -233,9 +233,9 @@ Unknown or invalid options fail config load with `INVALID_CONFIG`.
 - An attempt that records video, such as with `--video`, gets Revyl's own
   recording of the session as `video/recording.mp4`. Revyl publishes it only
   once the session ends, so stopping a recording ends the session. In a test
-  with `video: 'off'` that calls `app.startRecording()`, the
-  `app.stopRecording()` call ends the session, and the rest of the test has
-  no browser.
+  with `video: 'off'` that calls `screen.startRecording()`, the
+  `screen.stopRecording()` call ends the session, and the rest of the test
+  has no browser.
 - Downloads are unavailable: Revyl's browser refuses them.
 - The site runs on Revyl's network, so point `url` and `app.url` at a
   deployed URL, not `localhost`.

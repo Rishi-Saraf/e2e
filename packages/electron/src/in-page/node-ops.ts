@@ -48,11 +48,10 @@ export interface NodeOps {
    */
   selectContents(): 'selected' | 'empty' | 'moved';
   /**
-   * The element a field action on the node works on: the node, or the
-   * control of the label it is the text of. Returned as an object, never by
-   * value: `DevTools.followLabel` reads its backend id.
+   * The label's control when a field action needs to switch elements.
+   * Null keeps the node's own backend id without another protocol call.
    */
-  followLabel(): Element;
+  followLabel(): Element | null;
   /** Not disabled, whether or not it shows: the control a label names can be hidden while the label draws it. */
   checkControlEnabled(): Readiness;
   /** A checkbox's or radio's checked state, or `aria-checked` on a role that has one; null when it has none (a toggle button's `aria-pressed` is not a checked state, as on the web). */
@@ -304,7 +303,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (!SET_VALUE_TYPES.has(type)) return null;
       // As Playwright's fill: the value trimmed, a color in the lower case the input keeps, a range clamped by the input.
       const set = type === 'color' ? value.trim().toLowerCase() : value.trim();
-      if (type !== 'range') {
+      if (type === 'range') {
+        if (!/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(set) || !Number.isFinite(Number(set))) return refused;
+      } else {
         // Tried on a detached input of the same type first: the field would sanitize a malformed value to "" and lose what it held.
         const probe = element.ownerDocument.createElement('input');
         probe.type = type;
@@ -344,7 +345,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return selection?.isCollapsed === false ? 'selected' : 'empty';
     },
     followLabel() {
-      return labelled();
+      const control = labelled();
+      return control === owner ? null : control;
     },
     checkControlEnabled() {
       return isDisabled(live()) ? { ok: false, reason: 'the control its label names is disabled' } : { ok: true };

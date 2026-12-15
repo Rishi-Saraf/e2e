@@ -282,8 +282,8 @@ call {tool: "run_code", args: {code: "const rows = screen.getByRole('listitem');
 
 | Input | Does |
 | --- | --- |
-| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. From `e2e` 0.27.0: earlier releases have `browser`, `device`, `desktop`, or `electron` in scope instead. Those names still work, deprecated, with the same members, and the test lines the code records spell `context.<method>()`. |
-| `timeout` | Optional. How long each action or matcher on `screen` waits by default, in ms, 1 through 120000. |
+| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. From `e2e` 0.27.0, only web and mobile keep the deprecated `browser` and `device` names. |
+| `timeout` | Optional. How long each action, matcher, `screen.navigate()`, and `screen.back()` waits by default, in ms, 1 through 120000. |
 
 ```txt
 Returned: [12.5,18,24]
@@ -329,11 +329,15 @@ Test lines: 2, 1 failed.
   line that passes a function the server calls, such as a route handler, is
   drafted with the function's text and a comment: declare the variables it
   uses in the test. A passing `expect(value)` leaves no line.
-- Each action or matcher on `screen` waits `timeout` by default. A `timeout`
-  in a line's own options replaces it. Without `timeout`, each waits 5000 ms,
-  or the config's [`actionTimeout`](/reference/config#actiontimeout) or
-  [`expect.timeout`](/reference/config#expect-timeout) when that is
-  shorter. `app` and the engine's members wait as they do in a test.
+- Each action or matcher on `screen`, `screen.navigate()`, and
+  `screen.back()` waits `timeout` by default. A `timeout` in a line's own
+  options replaces it. Without `timeout`, each waits 5000 ms,
+  or the config's [`actionTimeout`](/reference/config#actiontimeout),
+  [`expect.timeout`](/reference/config#expect-timeout), or (for a
+  navigation) [`timeout`](/reference/config#timeout) when that is
+  shorter. Engine members with an `action`, `assertion`, or `navigation` budget
+  follow the same rule. Members with a `lifecycle` or `test` budget keep
+  their test timeouts, as do `app.open()`, `app.close()`, and `context.storage`.
 - `await import()` takes a Node built-in or a file's absolute path. A
   relative path resolves from e2e's own install, not the project.
 - The whole call may run 5 minutes, the lines it left running included. Code that never yields, such as
@@ -358,7 +362,8 @@ name with the line it was thrown on.
 #### `test_lines`
 
 Returns, in order, the test lines from session actions and passing
-[`run_code`](#run_code) statements. Takes no arguments.
+[`run_code`](#run_code) statements. Takes no arguments. A callback's local
+variables don't hide fixtures used outside it in the draft test body.
 
 After `open_session {test}`, the lines continue that test from where it
 stopped. After `open_session {attach}`, they belong at the held test's
@@ -389,7 +394,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 
 | Action | Line |
 | --- | --- |
-| Opening the session, without [`test`](#running-a-test) | `app.open()` |
+| Opening the session, without [`test`](#running-a-test) | `screen.navigate(path)` for an explicit path or the configured web URL. A `file:` app uses a path relative to its configured file. A pinned app starts with `app.open()`. |
 | `tap`, `double_tap`, `long_press`, `right_click`, `hover` | `tap()`, `doubleTap()`, `longPress()`, `secondaryTap()`, `hover()`, with any `modifiers` |
 | `type` into a node | `fill(value)`; a credential's username as `credentials.user(name).username` |
 | `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))`, never the value |
@@ -397,7 +402,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | `select`, `check` | `selectOption(label)`, `check()` or `uncheck()` |
 | `drag`, `upload` | `dragTo(locator)`, `setInputFiles(files)` |
 | `scroll_to` a node | `scrollIntoView()` |
-| `navigate`, `back` | `app.open(url)`, with a URL on the app's origin as its path; `app.back()` |
+| `navigate`, `back` | `screen.navigate(url)`, with a URL on the app's origin as its path. The draft includes `screen.back()` when the engine supports it in tests. |
 | `tap_at` where the engine takes a bare point | `screen.tapAt({ x, y })` in the viewport's CSS pixels, with a comment that a point holds only while the layout does |
 | `tap_at`, `hover_at`, `type_at`, `press_at`, `select_at` on the listed control under the point | The control's line, as for `tap`, `hover`, `type`, `press`, and `select` by id |
 | `drag_at` between two listed controls | `dragTo(locator)` |
@@ -427,7 +432,7 @@ The masked viewport as an image.
 
 - From then on every action result carries a fresh screenshot.
 - It masks secure fields only, after a secret fill too.
-- The file is a second, full-resolution capture, masked as `app.screenshot`
+- The file is a second, full-resolution capture, masked as `screen.screenshot`
   masks it. The attached image may be scaled down.
 
 #### Point tools

@@ -41,8 +41,8 @@ passed. One check at the end confirms every `agent.act` before it.
 ```ts title="tests/cart.e2e.ts"
 import { expect, test } from 'e2e';
 
-test('adds an item', async ({ app, agent, screen }) => {
-  await app.open('/cart');
+test('adds an item', async ({ agent, screen }) => {
+  await screen.navigate('/cart');
 
   await agent.act('add one item to the cart');
 
@@ -53,8 +53,8 @@ test('adds an item', async ({ app, agent, screen }) => {
 | Counts as verification | Does not count |
 | --- | --- |
 | `expect(locator).toHaveText(...)` and other locator matchers | `expect(value).toBe(...)` on a plain value |
-| `expect(context).toHaveURL(...)` and other engine assertions | `expect.poll(...)` |
-| `locator.waitFor()`, `context.waitForURL()` | `locator.textContent()` and other reads |
+| `expect(screen).toHaveURL(...)` and other engine assertions | `expect.poll(...)` |
+| `locator.waitFor()`, `screen.waitForURL()` | `locator.textContent()` and other reads |
 | `agent.assert(...)`, `agent.waitFor(...)` | `agent.extract(...)`, another `act`, or just passing |
 
 In the JSON report, `step.cache.write` records what happened to the entry:

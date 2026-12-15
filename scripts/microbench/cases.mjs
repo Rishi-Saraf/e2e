@@ -171,6 +171,28 @@ export const CASES = [
     },
   },
   {
+    name: 'cache/shared-values',
+    description: 'Record a change between two forms with 1,000 different labels and the same value in every field',
+    warmup: 3,
+    iterations: 4,
+    async load(root) {
+      const { describeDelta } = await load(root, 'packages/core/dist/cache/anchors.js');
+      const { MAX_TRACE_ANCHORS } = await load(root, 'packages/core/dist/cache/trace.js');
+      const fields = (prefix) => Array.from({ length: 1_000 }, (_, i) => {
+        const id = String(i);
+        return [id, { ref: { id, revision: 'r' }, role: 'textbox', name: `${prefix} ${i}`, value: '0' }];
+      });
+      const start = fields('Shipping');
+      const end = fields('Billing');
+      const expected = (rows) => rows.slice(0, MAX_TRACE_ANCHORS).map(([, { role, name, value }]) => ({ role, name, value }));
+      return {
+        // Each observation owns a fresh map. Reusing it would hit the projection cache.
+        run: () => describeDelta(new Map(start), new Map(end), false),
+        check: (delta) => assert.deepEqual(delta, { appeared: expected(end), gone: expected(start) }),
+      };
+    },
+  },
+  {
     name: 'locate/catalog',
     description: 'resolveExpression: a role, a text, and a filtered query over a 400-card tree',
     warmup: 15,

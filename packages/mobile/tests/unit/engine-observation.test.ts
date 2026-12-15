@@ -142,7 +142,7 @@ describe('observation', () => {
     expect([...published.fake.methods(), ...tree.fake.methods()]).not.toContain('capture.screenshot');
   });
 
-  it('is an empty screen before any app is open when no app is pinned, and a fault when one is', async () => {
+  it('reports a closed app before launch and handles missing sessions after launch', async () => {
     const free = harness({}, false);
     free.fake.respond('capture.snapshot', () => {
       throw new AppError('SESSION_NOT_FOUND', 'No active app session');
@@ -150,8 +150,11 @@ describe('observation', () => {
     // No tree means no geometry: the viewport comes from the device's screenshot metadata, once.
     free.fake.respond('capture.screenshot', () => ({ logicalWidth: 390, logicalHeight: 844, width: 1170, height: 2532, pixelDensity: 3 }));
     await openHandle(free);
+    await expect(free.handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await free.surface.openApp('Settings', {}, operation().signal);
     const empty = await free.handle.observe!({}, operation());
     expect(empty).toEqual({
+      location: 'com.apple.Preferences',
       root: { ref: { id: 'root', revision: '' }, role: 'screen', rect: { x: 0, y: 0, width: 390, height: 844 } },
       viewport: { width: 390, height: 844 },
     });
@@ -163,6 +166,7 @@ describe('observation', () => {
     blind.fake.respond('capture.snapshot', () => ({ nodes: [] }));
     blind.fake.respond('capture.screenshot', () => ({}));
     await openHandle(blind);
+    await blind.surface.openApp('Settings', {}, operation().signal);
     await expect(blind.handle.observe!({}, operation())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining('viewport is unknown'),
@@ -685,6 +689,7 @@ describe('the trace', () => {
     const h = harness({ device: 'iPhone 16' });
     await h.start();
     await h.open({ traced: true });
+    await h.handle.openApp!(undefined, operation());
     expect(await h.handle.info!(operation())).toEqual({ platform: 'ios', device: 'iPhone 16' });
     const screens = (): EngineSnapshot[] => h.events.flatMap((event) => (event.type === 'snapshot' ? [event.snapshot] : []));
     await h.handle.observe!({}, operation());
@@ -698,8 +703,7 @@ describe('the trace', () => {
 
   it('reports no snapshot event for a handle opened untraced', async () => {
     const h = harness();
-    await h.start();
-    await h.open();
+    await openHandle(h);
     await h.handle.locate!({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } } }, operation());
     expect(h.events).toEqual([]);
   });

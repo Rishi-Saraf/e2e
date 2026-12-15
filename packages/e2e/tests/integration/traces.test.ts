@@ -17,8 +17,8 @@ import { runProject } from '../helpers/run-project.ts';
 
 const SUITE = `import { test, expect } from 'e2e';
 
-test.beforeEach(async ({ app }) => {
-  await app.open('/');
+test.beforeEach(async ({ screen }) => {
+  await screen.navigate('/');
 });
 
 test('saves, then expects two buttons', async ({ screen }) => {
@@ -53,7 +53,7 @@ describe('traces', () => {
         assertValidReport(outcome.report);
         const attempt = outcome.report.run.results[0]!.attempts[0]!;
         const [open, tap, count] = attempt.steps;
-        expect(open).toMatchObject({ api: 'app.open', phase: 'beforeEach' });
+        expect(open).toMatchObject({ api: 'screen.navigate', phase: 'beforeEach' });
         expect(open!.events).toEqual([]);
         expect(tap!.phase).toBeUndefined();
         expect(tap!.events).toEqual([expect.objectContaining({ kind: 'engine', name: 'tap', status: 'passed', detail: 'tap button "Submit"' })]);
@@ -69,7 +69,7 @@ describe('traces', () => {
         const pages = finished?.type === 'run-finished' ? Object.values(finished.traces ?? {}) : [];
         expect(pages).toEqual([expect.stringMatching(/^\.e2e\/results\/save-saves-then-expects-two-buttons-[0-9a-f]{16}\/trace\.md$/)]);
         const page = readFileSync(path.join(project.dir, pages[0]!), 'utf8');
-        expect(page).toContain('1. ✓ `app.open` `/` (');
+        expect(page).toContain('1. ✓ `screen.navigate` `/` (');
         expect(page).toContain('in beforeEach)');
         expect(page).toContain('   - ✗ network error: `POST /api/save 500`');
         expect(page).toContain('- before step 1 · ⚠ console warning: `booting`');
@@ -150,8 +150,8 @@ describe('traces', () => {
       });
       const suite = `import { test, expect } from 'e2e';
 
-test.beforeEach(async ({ app }) => {
-  await app.open('/');
+test.beforeEach(async ({ screen }) => {
+  await screen.navigate('/');
 });
 
 test('tolerates a missing banner, then expects two buttons', async ({ screen }) => {
@@ -177,7 +177,7 @@ test('tolerates a missing banner, then expects two buttons', async ({ screen }) 
         const attempt = result.attempts[0]!;
         expect(attempt.error?.code).toBe('ASSERTION_FAILED');
         expect(attempt.steps.map((step) => [step.api, step.status, step.error?.code])).toEqual([
-          ['app.open', 'passed', undefined],
+          ['screen.navigate', 'passed', undefined],
           ['locator.waitFor', 'failed', 'LOCATOR_NOT_FOUND'],
           ['locator.tap', 'passed', undefined],
           ['expect.toHaveCount', 'failed', 'ASSERTION_FAILED'],
@@ -205,8 +205,8 @@ test('tolerates a missing banner, then expects two buttons', async ({ screen }) 
       const fake = createFakeEngine({ platform: 'web' });
       const suite = `import { test, expect } from 'e2e';
 
-test('split call', async ({ app, screen }) => {
-  await app.open('/');
+test('split call', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Submit' }))
     .toHaveCount(2, { timeout: 300 });
 });
@@ -257,12 +257,12 @@ test('split call', async ({ app, screen }) => {
     async () => {
       const suite = `import { test, expect } from 'e2e';
 
-test('passes', async ({ app }) => {
-  await app.open('/');
+test('passes', async ({ screen }) => {
+  await screen.navigate('/');
 });
 
-test('fails', async ({ app }) => {
-  await app.open('/');
+test('fails', async ({ screen }) => {
+  await screen.navigate('/');
   throw new Error('nope');
 });
 `;

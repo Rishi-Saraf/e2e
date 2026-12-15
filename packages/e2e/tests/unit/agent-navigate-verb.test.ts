@@ -39,7 +39,7 @@ async function runNavigate(options: RunNavigateOptions) {
     start: startWith({
       observe: async () => snapshot([]),
       navigate: async ({ url }) => { navigated.push(options.resolve === undefined ? url : options.resolve(url)); },
-      ...(options.pinned ? { restart: async () => undefined } : {}),
+      ...(options.pinned ? { openApp: async () => undefined } : {}),
     }),
   });
   let turn = 0;

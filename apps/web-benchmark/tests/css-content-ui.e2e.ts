@@ -9,7 +9,7 @@ import { expect } from 'e2e';
  * content matcher the engine does not have.
  */
 async function pseudoText(context: WebContext, selector: string): Promise<string> {
-  return context.evaluate((css: string) => {
+  return context.screen.evaluate((css: string) => {
     const node = document.querySelector(css);
     if (node === null) throw new Error(`no node matches ${css}`);
     return getComputedStyle(node, '::before').content.replace(/^"|"$/g, '');
@@ -17,8 +17,8 @@ async function pseudoText(context: WebContext, selector: string): Promise<string
 }
 
 test.describe('css content ui', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/css-content-ui');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/css-content-ui');
   });
 
   test('the tile labelled Ship it advances and confirming ships', async ({ screen, context }) => {

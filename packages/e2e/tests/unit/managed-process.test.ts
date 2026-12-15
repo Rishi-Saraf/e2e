@@ -8,7 +8,7 @@ import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InfrastructureError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import { ManagedProcess, stopsSettled } from '@e2e-dev/core/lib/run/managed-process';
-import { shareStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
+import { shareLaunchSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { SpawnedCommand } from '@e2e-dev/core/lib/config/command';
 import { freePort } from '../helpers/free-port.ts';
 
@@ -589,7 +589,7 @@ describe('ManagedProcess stall diagnostics', () => {
   it('redacts a secret the run shares that spans lines, which the quote\'s indentation would keep a later pass from matching', async () => {
     const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
     fs.writeFileSync(path.join(dir, 'key.pem'), key);
-    const withdraw = shareStaticSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: key }]]));
+    const withdraw = shareLaunchSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: key }]]));
     try {
       const app = new ManagedProcess(
         'service "compose"',
@@ -700,7 +700,7 @@ describe('ManagedProcess stall diagnostics', () => {
   ])('matches a command.env value whole when it holds the marker text of a secret the run shares %s, and still redacts that secret', async (_, marker) => {
     const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
     fs.writeFileSync(path.join(dir, 'key.pem'), key);
-    const withdraw = shareStaticSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: key }]]));
+    const withdraw = shareLaunchSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: key }]]));
     try {
       const app = new ManagedProcess(
         'service "compose"',
@@ -723,7 +723,7 @@ describe('ManagedProcess stall diagnostics', () => {
     const header = '-----BEGIN PRIVATE KEY-----';
     const key = [header, 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
     fs.writeFileSync(path.join(dir, 'key.pem'), key);
-    const withdraw = shareStaticSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: key }]]));
+    const withdraw = shareLaunchSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: key }]]));
     try {
       const app = new ManagedProcess(
         'service "compose"',

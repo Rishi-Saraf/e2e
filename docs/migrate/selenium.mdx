@@ -18,7 +18,7 @@ export const migrationPrompt = `Migrate this project's Selenium tests to e2e, on
 7. Install dependencies.
 8. List the page objects and the flows that use them, and ask me which to move first. Suggest one page object and its flows.
 9. Rewrite those flows as \`.e2e.ts\` files under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default) with the guide's tables. Check "What e2e doesn't have yet" before you port a flow. If it lists a call the flow needs, use the "Use today" workaround, or leave the flow in Selenium and say why. Prefer role, label, and test id queries over CSS and XPath. Replace every wait and \`Thread.sleep\` with a locator assertion. Narrow queries that match several nodes. Turn the page object's setup code into a fixture.
-10. Keep navigation and the final assertions deterministic, with \`app.open()\` and locator assertions. Where a run of scripted interactions breaks often, propose an \`agent.act\` goal for it instead.
+10. Keep navigation and the final assertions deterministic, with \`screen.navigate()\` and locator assertions. Where a run of scripted interactions breaks often, propose an \`agent.act\` goal for it instead.
 11. Run the new files with \`npx e2e run <file>\` and fix them until they pass. Keep the Selenium tests until I confirm they can go.
 12. Summarize which flows moved, which stayed in Selenium, and why.`;
 
@@ -63,13 +63,13 @@ assertEquals("Welcome back, admin!",
 import { test } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 
-test('signs in', async ({ app, screen, context }) => {
+test('signs in', async ({ screen, context }) => {
   const admin = credentials.user('admin');
-  await app.open('/login');
+  await screen.navigate('/login');
   await screen.getByLabel('Username').fill(admin.username);
   await screen.getByLabel('Password').fill(admin.password);
   await screen.getByRole('button', 'Sign in').tap();
-  await expect(context).toHaveURL('/dashboard');
+  await expect(screen).toHaveURL('/dashboard');
   await expect(screen.getByRole('status')).toHaveText('Welcome back, admin!');
 });
 ```
@@ -78,9 +78,9 @@ test('signs in', async ({ app, screen, context }) => {
 
 | Selenium | e2e |
 | --- | --- |
-| `driver.get(url)`, `navigate().back()`, `.forward()`, `.refresh()` | `app.open(path)`, `app.back()`, `context.forward()`, `context.reload()` |
-| `getCurrentUrl()`, `getTitle()`, `manage().addCookie`, `getScreenshotAs` | `context.url()`, `context.title()`, `context.setCookies`, `app.screenshot('label')` |
-| `element.getScreenshotAs()`, `getFullPageScreenshotAs()` | `locator.screenshot('label')`, `app.screenshot('label', { fullPage: true })`. `fullPage` is available from `e2e` 0.27.0 and needs `@e2e-dev/web` 0.18.0 |
+| `driver.get(url)`, `navigate().back()`, `.forward()`, `.refresh()` | `screen.navigate(path)`, `screen.back()`, `screen.forward()`, `screen.reload()` |
+| `getCurrentUrl()`, `getTitle()`, `manage().addCookie`, `getScreenshotAs` | `screen.url()`, `screen.title()`, `context.setCookies`, `screen.screenshot('label')` |
+| `element.getScreenshotAs()`, `getFullPageScreenshotAs()` | `locator.screenshot('label')`, `screen.screenshot('label', { fullPage: true })`. `fullPage` is available from `e2e` 0.27.0 and needs `@e2e-dev/web` 0.18.0 |
 | `By.id('x')` | `screen.locator('#x')`, or `'[id="x"]'` when the id has `:`, `.`, `$`, or a leading digit |
 | `By.name`, `By.cssSelector`, `By.xpath` | `screen.locator('[name="x"]')`, `screen.locator('css or xpath')` |
 | `By.linkText`, `By.partialLinkText` | `screen.getByRole('link', { name })`, `name: /part/` |
@@ -92,13 +92,13 @@ test('signs in', async ({ app, screen, context }) => {
 | `.sendKeys(path)` on a file input, `new Select(el).selectByVisibleText` | `.setInputFiles(path)`, `.selectOption({ label })` |
 | `.getText()`, `.isDisplayed()`, `.getDomAttribute(name)` | `.textContent()`, `.isVisible()`, `.getAttribute(name)` |
 | `.getAttribute('value')`, `.getAttribute('checked')` | `.inputValue()`, `.isChecked()`. e2e's `.getAttribute()` reads the DOM attribute, not the property |
-| `wait.until(visibilityOf(...))`, `textToBe(...)`, `urlContains(...)` | `expect(locator).toBeVisible()`, `.toHaveText(...)`, `expect(context).toHaveURL(/.../)` |
+| `wait.until(visibilityOf(...))`, `textToBe(...)`, `urlContains(...)` | `expect(locator).toBeVisible()`, `.toHaveText(...)`, `expect(screen).toHaveURL(/.../)` |
 | `switchTo().frame()`, `switchTo().alert().accept()` | `screen.frameLocator('#frame')`, `context.onDialog('accept')` before the action |
 | `switchTo().window(handle)`, `getWindowHandles()`, `switchTo().newWindow()` | No switching: each tab is a screen you drive directly. `context.screens()`, `context.newScreen()`, and `context.waitForScreen(() => trigger)` for a tab the app opens, see [Tabs](/reference/web#tabs) |
 | Two drivers in one test, WebdriverIO `multiremote` | `await context.create({ name: 'reviewer', session: 'reviewer' })` with `sessions: ['reviewer']` on the test, see [Two users in one test](/authentication#two-users-in-one-test) |
 | `getCapabilities().getBrowserName()`, `getBrowserVersion()`, WebdriverIO `browser.capabilities` | [`context.metadata.browser`](/reference/web#metadata), which is `chromium`, `firefox`, or `webkit` and never a brand, and `context.metadata.version` |
-| `getCapabilities().getPlatformName()` | `process.platform` for a browser on the runner's machine; for a hosted one, `context.evaluate(() => navigator.platform)` |
-| `executeScript(script, args)` | `context.evaluate(fn, arg)`, JSON in and out only |
+| `getCapabilities().getPlatformName()` | `process.platform` for a browser on the runner's machine; for a hosted one, `screen.evaluate(() => navigator.platform)` |
+| `executeScript(script, args)` | `screen.evaluate(fn, arg)`, JSON in and out only |
 | Page objects | A fixture from `test.extend`, or a goal for `agent.act`, see [Page objects](/page-object-model) |
 
 ## What e2e doesn't have yet
@@ -110,7 +110,7 @@ e2e leaves it out on purpose.
 
 | Selenium | Use today |
 | --- | --- |
-| `executeScript(script, element)`, `getDomProperty`, `getCssValue` | A locator action such as `.tap()` or `.scrollIntoView()`, or `context.evaluate` with a CSS selector |
+| `executeScript(script, element)`, `getDomProperty`, `getCssValue` | A locator action such as `.tap()` or `.scrollIntoView()`, or `screen.evaluate` with a CSS selector |
 | `ChromeOptions.addArguments`, `setBinary`, `Proxy`, `acceptInsecureCerts` | Start Chrome or Edge with the flags, then attach with `web({ connect })` |
 | `@BeforeSuite`, `@AfterSuite`, pytest session-scoped fixtures, WebdriverIO `onPrepare` | Once for the run: the script `app.command` starts, or a wrapper around `e2e run`. Once for a file: `beforeAll` and `afterAll`. Sign-in: a top-level `test.setup` that saves a session |
 | BrowserStack or Sauce Labs for web | Your own [browser provider](/reference/web#write-a-provider), if the vendor has a CDP endpoint |
@@ -122,7 +122,7 @@ e2e leaves it out on purpose.
 | Selenium | Use today |
 | --- | --- |
 | `new RemoteWebDriver(gridUrl)`, Firefox or Safari on remote nodes | `web({ connect })` to a CDP endpoint. Run `firefox` and `webkit` targets locally |
-| `getPageSource()`, `getLocalStorage()`, `getSessionStorage()` | `context.evaluate`, such as `() => localStorage.getItem('k')` |
+| `getPageSource()`, `getLocalStorage()`, `getSessionStorage()` | `screen.evaluate`, such as `() => localStorage.getItem('k')` |
 | Java, Python, C#, or Ruby bindings | Tests are TypeScript or JavaScript |
 
 ### Not planned

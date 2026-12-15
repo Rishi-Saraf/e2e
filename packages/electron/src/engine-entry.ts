@@ -11,4 +11,4 @@ export type { ElectronEngine } from './engine.ts';
 export { electron as default } from './engine.ts';
 export type { ElectronOptions } from './options.ts';
 export type { Dialog, DialogHandler } from './dialogs.ts';
-export type { Electron, ElectronContext, ElectronContextMembers, ElectronExpectation, ElectronExtension, ElectronFixtures, ElectronKeyboard, ElectronLaunchOptions, ElectronMainModule, ElectronMenu, ElectronMenuItem, ElectronMetadata, ElectronMouse, ElectronPressOptions, ElectronScreen, ElectronWindow, WindowMatcher } from './fixtures.ts';
+export type { ElectronApp, ElectronAppOpenOptions, ElectronContext, ElectronContextMembers, ElectronExpectation, ElectronExtension, ElectronFixtures, ElectronKeyboard, ElectronMainModule, ElectronMenu, ElectronMenuItem, ElectronMetadata, ElectronMouse, ElectronPressOptions, ElectronScreen, ElectronTypeOptions } from './fixtures.ts';

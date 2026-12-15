@@ -90,8 +90,22 @@ export function renderComponents({ crossOrigin }) {
           <div id="pointer-link-card" data-testid="pointer-link-card" class="sortable-card">
             <a href="#card-link" id="card-inner-link">Card with link</a>
           </div>
+          <div id="pointer-img-card" data-testid="pointer-img-card" class="sortable-card">
+            <img id="card-inner-img" alt="Card thumbnail" width="48" height="24" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="display:block;background:#93c5fd;" />
+          </div>
+          <a href="#direct-link" id="direct-pointer-link" data-testid="direct-pointer-link" class="sortable-card">Direct link card</a>
+          <img id="direct-pointer-img" data-testid="direct-pointer-img" alt="Direct image card" width="72" height="32" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="display:inline-block;background:#86efac;border-radius:6px;" />
+          <a href="#plain-nav" id="plain-nav-link" data-testid="plain-nav-link" style="display:inline-flex;align-items:center;gap:12px;padding:0 2px;"><span data-testid="plain-nav-link-target">Plain link</span><span data-testid="plain-nav-link-1px" style="margin-left:1px;">1px</span><span data-testid="plain-nav-link-far" style="margin-left:20px;">far</span></a>
           <div id="pointer-link-drop" aria-label="Pointer link drop zone" class="drop-target">Drop card here</div>
           <output id="pointer-link-status" role="status" aria-label="Pointer link drag status">idle</output>
+        </div>
+        <div class="row" style="margin-top: 0.75rem;">
+          <div id="outer-draggable-card" draggable="true" style="padding: 0.4rem; border: 1px solid #94a3b8; border-radius: 6px;">
+            <div id="nested-offscreen-wrap" data-testid="nested-offscreen-wrap" style="padding: 0.25rem;">
+              <div id="inner-draggable-card" draggable="true" class="sortable-card">Inner explicit card</div>
+            </div>
+          </div>
+          <output id="nested-offscreen-status" role="status" aria-label="Nested offscreen drag status">idle</output>
         </div>
         <div style="margin-top: 0.75rem;">
           <iframe id="iframe-dnd" title="Iframe HTML5 DnD" src="/frames/dnd" style="width: 100%; height: 150px; border: 1px solid #cbd5e1; border-radius: 6px;"></iframe>
@@ -133,6 +147,8 @@ export function renderComponents({ crossOrigin }) {
 
       <section class="panel" id="below-fold-cross-section">
         <h2>Below-the-Fold Cross-Origin Iframe</h2>
+        <div id="offscreen-html-drop" data-testid="offscreen-html-drop" class="drop-target" style="margin-bottom: 0.75rem;">Offscreen HTML drop zone</div>
+        <div id="offscreen-pointer-drop" data-testid="offscreen-pointer-drop" class="drop-target" style="margin-bottom: 0.75rem;">Offscreen pointer drop zone</div>
         <iframe
           id="cross-below-fold"
           title="Below fold cross-origin frame"
@@ -203,27 +219,60 @@ export function renderComponents({ crossOrigin }) {
         const scrollShadow = scrollHost.attachShadow({ mode: 'open' });
         scrollShadow.innerHTML = '<div id="shadow-scroller" style="height: 140px; overflow-y: auto; border: 1px solid #94a3b8; padding: 0.5rem; border-radius: 6px;"><slot></slot></div>';
 
-        // 7. Pointer-driven sortable card containing an <a href> (default draggable=true!)
-        let draggingLinkCard = false;
-        const linkCard = document.getElementById('pointer-link-card');
+        // 7. Pointer-driven sortable cards containing/being default-draggable <a href> and <img>
+        let activePointerCard = null;
         const linkDrop = document.getElementById('pointer-link-drop');
         const linkStatus = document.getElementById('pointer-link-status');
         document.getElementById('card-inner-link').addEventListener('click', (e) => e.preventDefault());
-        linkCard.addEventListener('mousedown', (e) => e.preventDefault());
-        linkCard.addEventListener('pointerdown', (e) => {
-          e.preventDefault();
-          draggingLinkCard = true;
-          linkStatus.textContent = 'dragging';
+        document.getElementById('direct-pointer-link').addEventListener('click', (e) => e.preventDefault());
+        const wirePointerCard = (id, label) => {
+          const el = document.getElementById(id);
+          el.addEventListener('mousedown', (e) => e.preventDefault());
+          el.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            activePointerCard = label;
+            linkStatus.textContent = 'dragging:' + label;
+          });
+        };
+        wirePointerCard('pointer-link-card', 'pointer-link-card');
+        wirePointerCard('pointer-img-card', 'pointer-img-card');
+        wirePointerCard('direct-pointer-link', 'direct-pointer-link');
+        wirePointerCard('direct-pointer-img', 'direct-pointer-img');
+        window.addEventListener('pointercancel', () => {
+          if (activePointerCard !== null) {
+            activePointerCard = null;
+            linkStatus.textContent = 'cancelled';
+          }
         });
         window.addEventListener('pointerup', (e) => {
-          if (!draggingLinkCard) return;
-          draggingLinkCard = false;
+          if (activePointerCard === null) return;
+          const label = activePointerCard;
+          activePointerCard = null;
           const r = linkDrop.getBoundingClientRect();
+          const offR = document.getElementById('offscreen-pointer-drop').getBoundingClientRect();
           if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
-            linkStatus.textContent = 'dropped-pointer-link-card';
+            linkStatus.textContent = 'dropped-' + label;
+          } else if (e.clientX >= offR.left && e.clientX <= offR.right && e.clientY >= offR.top && e.clientY <= offR.bottom) {
+            linkStatus.textContent = 'dropped-offscreen-' + label;
           } else {
-            linkStatus.textContent = 'missed';
+            linkStatus.textContent = 'missed-' + label;
           }
+        });
+
+        // 7b. Nested explicit draggable="true" child inside wrapper inside outer draggable card, dropped offscreen
+        const nestedStatus = document.getElementById('nested-offscreen-status');
+        document.getElementById('outer-draggable-card').addEventListener('dragstart', (e) => {
+          if (e.target === e.currentTarget) e.dataTransfer.setData('text/plain', 'outer-card');
+        });
+        document.getElementById('inner-draggable-card').addEventListener('dragstart', (e) => {
+          e.stopPropagation();
+          e.dataTransfer.setData('text/plain', 'inner-card');
+        });
+        const offscreenDrop = document.getElementById('offscreen-html-drop');
+        offscreenDrop.addEventListener('dragover', (e) => e.preventDefault());
+        offscreenDrop.addEventListener('drop', (e) => {
+          e.preventDefault();
+          nestedStatus.textContent = 'dropped:' + e.dataTransfer.getData('text/plain');
         });
 
         // 8. Dynamic iframe mount & navigate

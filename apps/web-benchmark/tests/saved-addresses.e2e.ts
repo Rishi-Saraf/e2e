@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('saved addresses', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/saved-addresses');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/saved-addresses');
   });
 
   test('adds an address and clears the form', async ({ screen }) => {

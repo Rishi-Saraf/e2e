@@ -14,15 +14,15 @@ describe('functionSource', () => {
       },
       async: (value: number) => value,
     };
-    expect(functionSource(() => 1, 'context.evaluate')).toBe('() => 1');
-    expect(functionSource(methods.async, 'context.evaluate')).toBe('(value) => value');
-    expect(functionSource(methods.plain, 'context.evaluate')).toMatch(/^function plain\(\)/);
-    expect(functionSource(methods.later, 'context.evaluate')).toMatch(/^async function later\(\)/);
-    expect(functionSource(function named() {}, 'context.evaluate')).toMatch(/^function named\(\)/);
+    expect(functionSource(() => 1, 'app.evaluate')).toBe('() => 1');
+    expect(functionSource(methods.async, 'app.evaluate')).toBe('(value) => value');
+    expect(functionSource(methods.plain, 'app.evaluate')).toMatch(/^function plain\(\)/);
+    expect(functionSource(methods.later, 'app.evaluate')).toMatch(/^async function later\(\)/);
+    expect(functionSource(function named() {}, 'app.evaluate')).toMatch(/^function named\(\)/);
   });
 
   it('refuses a function with no source of its own', () => {
-    expect(() => functionSource(Math.max, 'context.evaluate')).toThrow(/cannot be sent as source text/);
+    expect(() => functionSource(Math.max, 'app.evaluate')).toThrow(/cannot be sent as source text/);
   });
 });
 

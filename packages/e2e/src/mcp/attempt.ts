@@ -9,7 +9,6 @@ import { storedRecordingsFor } from '@e2e-dev/core/lib/cache/rekeyed';
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
 import { WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
 import { targetIdentity } from '@e2e-dev/core/lib/run/sessions';
 import { openSingleAttempt, type SingleAttempt, type StandaloneHostOptions } from '@e2e-dev/core/lib/run/standalone';
@@ -68,14 +67,12 @@ export async function openStandaloneAttempt(options: StandaloneAttemptOptions): 
         cache: config.cache, projectRoot: config.projectRoot, projectId: config.projectId, testId: test.pair.test.id,
         target: targetIdentity(target), attemptIndex: 0, recordings: storedRecordingsFor(config.cache),
       });
-      const { fixtures } = createFixtures({
-        ...attempt.fixtureBase,
-        attempt: { ...attempt.fixtureBase.attempt, titlePath: test.pair.test.titlePath },
+      const fixtures = attempt.fixturesForTest({
         budget: testBudget,
         agentContext: test.pair.options.agentContext,
         ...(cache === undefined ? {} : { cache }),
         test: { file: test.pair.test.file, titlePath: test.pair.test.titlePath, writtenScreenshots: new WrittenScreenshots(attempt.artifactsDir) },
-      });
+      }, test.pair.test.titlePath);
       testRun = createStandaloneTestRun({
         config, target, executor: single.engine, runId: attempt.runId, attemptId: attempt.attemptId,
         session: attempt.session, steps: attempt.steps, budget: testBudget, fixtures,

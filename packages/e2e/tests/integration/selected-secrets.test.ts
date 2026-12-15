@@ -21,8 +21,8 @@ const PLAIN = 'plain-control-0123456789abcdefghijklmnopqrstuvwxyz';
 
 const SUITE = `import { test, credentials } from 'e2e';
 
-test('selects part of a secret in a plain field', async ({ app, agent, screen }) => {
-  await app.open('/select-part');
+test('selects part of a secret in a plain field', async ({ agent, screen }) => {
+  await screen.navigate('/select-part');
   await screen.getByLabel('Token').fill(${JSON.stringify(PLAIN)});
   await agent.assert('part of the plain token is selected');
   await screen.getByLabel('Token').fill(credentials.user('member').password);

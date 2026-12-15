@@ -10,22 +10,22 @@ import { passed, scriptedSuite, step } from '../helpers/scripted-suite.ts';
 
 const POLLING = `import { test, expect } from 'e2e';
 
-test('a late node passes toBeVisible', async ({ app, screen }) => {
-  await app.open('/');
+test('a late node passes toBeVisible', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Late arrival' })).toHaveCount(0);
   await screen.getByRole('button', { name: 'Reveal' }).tap();
   await expect(screen.getByRole('button', { name: 'Late arrival' })).toBeVisible({ timeout: 1500 });
   await screen.getByRole('button', { name: 'Late arrival' }).waitFor({ state: 'visible' });
 });
 
-test('a growing count passes toHaveCount', async ({ app, screen }) => {
-  await app.open('/');
+test('a growing count passes toHaveCount', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Load more' }).tap();
   await expect(screen.getByRole('list', { name: 'Growing' }).getByRole('listitem')).toHaveCount(3, { timeout: 1500 });
 });
 
-test('a changing value, text, and state pass their matchers', async ({ app, screen }) => {
-  await app.open('/');
+test('a changing value, text, and state pass their matchers', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('menuitem', { name: 'Save' })).toBeDisabled();
   await screen.getByRole('button', { name: 'Advance' }).tap();
   await expect(screen.getByRole('spinbutton', { name: 'Progress' })).toHaveValue('100', { timeout: 1500 });
@@ -33,15 +33,15 @@ test('a changing value, text, and state pass their matchers', async ({ app, scre
   await expect(screen.getByRole('menuitem', { name: 'Save' })).toBeEnabled({ timeout: 1500 });
 });
 
-test('a negated matcher waits for the flip', async ({ app, screen }) => {
-  await app.open('/');
+test('a negated matcher waits for the flip', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Reveal' }).tap();
   await expect(screen.getByRole('status', { name: 'Loading' })).not.toBeVisible({ timeout: 2500 });
   await screen.getByRole('status', { name: 'Loading' }).waitFor({ state: 'hidden' });
 });
 
-test('a negated matcher passes on a state that does not last', async ({ app, screen }) => {
-  await app.open('/');
+test('a negated matcher passes on a state that does not last', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Blink' }).tap();
   await expect(screen.getByRole('status', { name: 'Banner' })).not.toBeVisible({ timeout: 2500 });
 });

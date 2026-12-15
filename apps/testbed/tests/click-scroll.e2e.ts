@@ -18,8 +18,8 @@ import { expect } from 'e2e';
 import { content, CROSS, failure } from './helpers.ts';
 
 test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should not hit scroll bar', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should not hit scroll bar', async ({ screen }) => {
+    await screen.navigate(content(`
       <style>
         .categories { width: 180px; display: flex; overflow-x: scroll; }
         button { flex: none; height: 28px; }
@@ -37,8 +37,8 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
     await screen.getByText('Story', { exact: false }).tap({ timeout: 2000 });
   });
 
-  test('should scroll into view display:contents', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should scroll into view display:contents', async ({ screen }) => {
+    await screen.navigate(content(`
       <div style="background:red;height:2000px">filler</div>
       <div>
         Example text, and button here:
@@ -46,39 +46,39 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
       </div>
     `));
     await screen.getByText('click me', { exact: false }).tap({ timeout: 5000 });
-    expect(await context.evaluate('window._clicked')).toBe(true);
+    expect(await screen.evaluate('window._clicked')).toBe(true);
   });
 
-  test('should scroll into view display:contents with a child', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should scroll into view display:contents with a child', async ({ screen }) => {
+    await screen.navigate(content(`
       <div style="background:red;height:2000px">filler</div>
       Example text, and button here:
       <button style="display: contents" onclick="window._clicked=true;"><div>click me</div></button>
     `));
     await screen.getByText('click me', { exact: false }).tap({ timeout: 5000 });
-    expect(await context.evaluate('window._clicked')).toBe(true);
+    expect(await screen.evaluate('window._clicked')).toBe(true);
   });
 
-  test('should scroll into view span element', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should scroll into view span element', async ({ screen }) => {
+    await screen.navigate(content(`
       <div id=big style="height: 10000px;"></div>
       <span id=small>foo</span>
     `));
     await screen.locator('#small').scrollIntoView();
-    expect(await context.evaluate<number>('() => window.scrollY')).toBeGreaterThan(9000);
+    expect(await screen.evaluate<number>('() => window.scrollY')).toBeGreaterThan(9000);
   });
 
-  test('should scroll into view element in iframe', async ({ screen, context }) => {
-    await context.goto('/empty.html');
-    await context.goto(content(`
+  test('should scroll into view element in iframe', async ({ screen }) => {
+    await screen.navigate('/empty.html');
+    await screen.navigate(content(`
       <div id=big style="height: 10000px;"></div>
       <iframe src='${CROSS}/input/button.html'></iframe>
     `));
     await screen.frameLocator('iframe').getByRole('button').tap({ timeout: 5000 });
   });
 
-  test('should scroll instantly on retry when scroll-behavior is smooth', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should scroll instantly on retry when scroll-behavior is smooth', async ({ screen }) => {
+    await screen.navigate(content(`
       <style>
         html { scroll-behavior: smooth; }
         body { margin: 0; }
@@ -96,18 +96,18 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
       </script>
     `));
     await screen.locator('button').tap();
-    expect(await context.evaluate('window.clicked')).toBe(true);
-    const scrolls = await context.evaluate<number[]>("() => window['scrolls']");
+    expect(await screen.evaluate('window.clicked')).toBe(true);
+    const scrolls = await screen.evaluate<number[]>("() => window['scrolls']");
     expect(scrolls.length).toBeLessThanOrEqual(2);
   });
 
-  test('a tap on an offscreen disabled button fails without scrolling the page', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('a tap on an offscreen disabled button fails without scrolling the page', async ({ screen }) => {
+    await screen.navigate(content(`
       <div style="height: 3000px"></div>
       <button disabled>Off</button>
     `));
     const error = await failure(() => screen.locator('button').tap({ timeout: 500 }));
     expect(error).toMatchObject({ code: 'ACTION_FAILED' });
-    expect(await context.evaluate('scrollY')).toBe(0);
+    expect(await screen.evaluate('scrollY')).toBe(0);
   });
 });

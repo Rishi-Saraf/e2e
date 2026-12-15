@@ -152,7 +152,7 @@ export class AgentError extends Error {
 | `UNSUPPORTED_CAPABILITY` | 测试目标的引擎未声明某个测试夹具、操作或层级：没有测试或钩子在运行时工作进程测试夹具使用了内置测试夹具（配置中任何测试目标都没有的测试夹具为 `COLLECTION_ERROR`）、没有 `locate` 时使用 `screen`、没有 `state` 时恢复状态、没有 `artifacts` 时截图、在持久浏览器上下文上调用 `app.clearState()`（消息会指出模式）、执行器未声明 `vision: true` 时使用 `agent.assert` 的 `vision`、执行器未声明 `tools: true` 时使用 `agent.act` 的 `tools`、测试视频正在录制时调用 `app.startRecording()`、在没有 WebMCP 的浏览器或页面上使用 `browser.webmcp`，或在未声明 `viewportIntersection` 的引擎上、无法报告边界或屏幕位置的节点上，或在不报告元素可见比例的引擎（例如设备）上带大于 0 的 `ratio` 使用 `toBeInViewport`。也包括所选测试目标的引擎都不选择设备（`web()`），或测试目标的设备来自设备提供方时的 `e2e run --device`。也包括在非 macOS 系统上包含 `desktop()` 测试目标的运行（在任何测试开始前触发） | configuration | 2 |
 | `NO_TESTS` | 可运行的普通测试与测试目标组合数为零。消息会指出原因：没有文件匹配 `tests` glob（会列出相似文件）、位置参数没有匹配项（会指出排除位置参数所指文件的 `!` 条目）、文件未注册测试，或过滤条件排除了全部测试。使用 `--pass-with-no-tests` 可抑制此错误。如果[测试过滤器](/filters)排除了所有可运行测试，运行会通过（退出码 0）。也适用于 `e2e mcp` 的 `open_session` 中 `test` 未选中任何可运行测试的情况。 | configuration | 2 |
 | `RUNNER_BUSY` | 测试套件与另一个测试套件、正在打开或已打开的宿主，或活动尝试重叠；或测试套件运行期间打开宿主；或在没有终端时启动 `e2e run --step`，而该目录中已有另一个运行受 `e2e run --step` 控制；或在没有终端的运行中，测试到达 `screen.pause()` 时，该目录中的另一个运行已以这种方式受控制；或某次运行在取得目录控制权时被终止并遗留了锁（消息会指出要删除的文件）。重试前等待测试套件结束并关闭现有宿主；使用 `e2e run --step stop` 结束单步运行，或删除消息指定的锁文件。 | configuration | 2 |
-| `RUNNER_NOT_INSTALLED` | 在未安装 `e2e` 的位置调用了 `@e2e-dev/web`、`@e2e-dev/mobile`、`@e2e-dev/desktop`、`@e2e-dev/electron` 或 `@e2e-dev/bidi` 中的 `test`、`describe` 或钩子，例如仅基于 `@e2e-dev/core` 的程序。同一入口导出的引擎工厂仍然可用。要编写测试，请安装 `e2e` | configuration | 2 |
+| `RUNNER_NOT_INSTALLED` | 在未安装 `e2e` 的位置调用了 `@e2e-dev/web`、`@e2e-dev/mobile`、`@e2e-dev/desktop` 或 `@e2e-dev/electron` 中的 `test`、`describe` 或钩子，例如仅基于 `@e2e-dev/core` 的程序。同一入口导出的引擎工厂仍然可用。要编写测试，请安装 `e2e` | configuration | 2 |
 | `NO_LAST_RUN` | `--last-failed` 在运行写入报告的位置未找到 `report.json`，或该处文件不是 `report-1` 文档。请先不带该标志运行一次。 | configuration | 2 |
 | `INVALID_CHANGED_SINCE` | `--changed-since`（`changedSince`）不是字符串、为空或以 `-` 开头。或者，当运行调用测试过滤器或 `e2e explore` 探索变更时，该值在检出的仓库中未指向任何提交，或与 HEAD 没有共同历史记录（浅克隆时消息会提示获取更多历史，否则会说明历史不相关）；或项目不在 git 仓库中、未安装 git，或 git 未在 30 秒内响应 | configuration | 2 |
 | `SINCE_LAST_RUN_UNAVAILABLE` | `--since-last-run`（`sinceLastRun`）无法记录工作树。消息会说明原因：项目不在 git 仓库中、未安装 git、`git add` 拒绝了某个文件，或 git 在 2 分钟内未响应。自 `e2e` 0.27.0 起可用。 | configuration | 2 |
@@ -175,7 +175,7 @@ export class AgentError extends Error {
 | `SERVICE_START_FAILED` | [服务](/services)的 `start` 函数抛出异常、未 `yield` 就结束、不是异步生成器，或未在 `startupTimeout` 内 `yield`。所有已启动的服务会被停止 | infrastructure | 3 |
 | `SERVICE_STOP_FAILED` | [服务](/services)在 `yield` 之后的代码抛出异常、第二次 `yield`，或未在服务的 `shutdownTimeout` 内完成。记录为清理错误 | infrastructure | 3 |
 | `BROWSER_INSTALL_FAILED` | 浏览器准备失败 | infrastructure | 3 |
-| `BROWSER_LAUNCH_FAILED` | `@e2e-dev/bidi` 无法启动其浏览器。消息会指出失败的步骤：可执行文件未能启动（附带系统错误）；浏览器在打开调试端点前退出或未在启动超时内打开（附带其输出，如有）；chromium-bidi mapper 未启动、退出或未在启动超时内就绪（附带 mapper 写入 stderr 的内容）；或浏览器未在启动超时内接受 BiDi 连接或打开会话，或拒绝了会话（引用浏览器的错误） | infrastructure | 3 |
+| `BROWSER_LAUNCH_FAILED` | 浏览器无法启动或创建会话。请查看消息中失败的步骤、浏览器输出（如有）和原始错误 | infrastructure | 3 |
 | `ELECTRON_INSTALL_FAILED` | `@e2e-dev/electron` 无法下载项目 `electron` 包对应的 Electron 二进制文件，或工作进程在缺少该文件时启动（跳过了引擎 prepare 步骤的宿主）；或无法下载录制视频所需的 ffmpeg | infrastructure | 3 |
 | `WORKER_INIT_FAILED` | 自上一个工作进程就绪以来，某测试目标的工作进程连续两次启动失败。工作进程在就绪前退出，或报告未捕获异常或未处理的拒绝，均算作启动失败。该测试目标剩余的测试会被跳过 | infrastructure | 3 |
 | `WORKER_EXIT` | 工作进程运行文件时意外退出。正在执行的测试因 `WORKER_CRASH` 失败，该文件中的其他测试被跳过。退出前已完成的尝试保留在报告中。如果未处理的拒绝导致工作进程结束（参阅 `UNHANDLED_REJECTION`），运行错误是该拒绝，而非此错误 | infrastructure | 3 |

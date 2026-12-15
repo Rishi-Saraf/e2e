@@ -186,14 +186,16 @@ export class WorkerEngine {
         'LAUNCH_TIMEOUT',
         this.interruptSignal,
         async (signal) => {
-          const worker = await engine.start({
-            app: engineApp(this.target.app),
-            projectRoot: this.config.projectRoot,
-            ...(this.options.worker === undefined ? {} : { worker: this.options.worker }),
-            headed: this.options.headed,
-            signal,
-            onEvent: (event) => this.notice(event.message),
-          });
+          const worker = engine.start === undefined
+            ? { open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }
+            : await engine.start({
+                app: engineApp(this.target.app),
+                projectRoot: this.config.projectRoot,
+                ...(this.options.worker === undefined ? {} : { worker: this.options.worker }),
+                headed: this.options.headed,
+                signal,
+                onEvent: (event) => this.notice(event.message),
+              });
           if (typeof worker !== 'object' || worker === null || typeof worker.open !== 'function' || typeof worker.dispose !== 'function') {
             throw new EngineError('ENGINE_FAILURE', `engine ${engine.name}: start() must return { open, dispose }`, { retryable: false });
           }
@@ -432,7 +434,7 @@ export class WorkerEngine {
   }
 
   /**
-   * Stops a recording the test started with `app.startRecording` and left
+   * Stops a recording the test started with `screen.startRecording` and left
    * running, within the cleanup budget, and keeps it as the attempt's
    * artifact. One that cannot be finalized is a cleanup failure.
    */

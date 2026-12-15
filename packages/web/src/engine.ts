@@ -11,8 +11,8 @@ import {
   ConfigurationError,
   defineEngine,
   rejectUnknownKeys,
+  type Engine,
   type EngineAppDeclaration,
-  type EngineHandle,
   type EngineValidateOptions,
 } from '@e2e-dev/core/engine';
 import { createRequire } from 'node:module';
@@ -41,7 +41,8 @@ const settingsOf = new WeakMap<object, WebSettings>();
  * The live browser objects behind a `web()` context, for agent-side code
  * that replaces the toolset wholesale and drives the page with its own
  * Playwright tooling. Both accessors read the context when they are called:
- * the page exists from the first `app.open()` or `context.goto()`, and either
+ * the page exists from the first navigation (`screen.navigate()`,
+ * `browser.goto()`, or `app.open()`), and either
  * throws `INVALID_STATE` when the context has closed. The harness remains the
  * notary for what it witnesses; a caller here acts out of band.
  */
@@ -72,7 +73,7 @@ export function surfaceOf(engine: unknown): PlaywrightLiveSurface | undefined {
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface WebEngine extends EngineHandle<WebWorkerData, 'web', WebExtension> {}
+export interface WebEngine extends Engine<WebWorkerData, 'web', WebExtension> {}
 
 /** Creates one Playwright engine: one browser per worker, one browser context per open handle. */
 export function web(options: WebOptions = {}): WebEngine {

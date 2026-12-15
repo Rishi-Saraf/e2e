@@ -14,7 +14,7 @@ describe('storage Blob facts', { timeout: 60_000 }, () => {
     for (const opened of launched) await opened.close().catch(() => undefined);
     launched = [];
   });
-  async function host(engine: Parameters<typeof launch>[0], options: Parameters<typeof launch>[1] = {}): Promise<Context> {
+  async function host<Engine extends Parameters<typeof launch>[0]>(engine: Engine, options: Parameters<typeof launch>[1] = {}): Promise<Context<Engine>> {
     mkdirSync(PROJECTS, { recursive: true });
     const opened = await launch(engine, { cwd: mkdtempSync(path.join(PROJECTS, 'storage-blob-')), ...options });
     launched.push(opened);
@@ -50,15 +50,22 @@ describe('storage Blob facts', { timeout: 60_000 }, () => {
   });
 
   it('refuses a malformed storage Blob on the web engine with SESSION_INVALID in storage.set(), launch(), and create()', async () => {
-    const app = { url: 'http://127.0.0.1:9/' };
+    const app = { url: 'https://shop.example.test/' };
     const context = await host(web(), { app });
+    await context.route('**/*', (route) => route.fulfill({ body: '<title>Live tab</title>', contentType: 'text/html' }));
+    await context.app.open();
+    const second = await context.newScreen('/second');
     const invalid = { code: 'SESSION_INVALID' };
-    await expect(context.storage.set(new Blob(['not json']))).rejects.toMatchObject(invalid);
+    await expect(context.storage.set(new Blob(['not JSON']))).rejects.toMatchObject(invalid);
+    expect(await context.screens()).toHaveLength(2);
+    expect(await second.url()).toBe('https://shop.example.test/second');
     await expect(context.storage.set(new Blob([JSON.stringify({ format: 'playwright-storage-state', version: 1, state: '/etc/passwd' })]))).rejects.toMatchObject(invalid);
     await expect(context.create({ storage: new Blob(['not json']) })).rejects.toMatchObject(invalid);
     await expect(launch(web(), { cwd: mkdtempSync(path.join(PROJECTS, 'storage-blob-')), app, storage: new Blob(['not json']) })).rejects.toMatchObject(invalid);
-    // The context is still open: a malformed Blob closed nothing.
+    expect(await context.screen.title()).toBe('Live tab');
     await context.storage.set(await context.storage.get());
+    expect(await context.screens()).toHaveLength(0);
+    await expect(context.screen.tree()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
   });
 
   it('refuses storage another version of the same engine read with SESSION_MISMATCH', async () => {

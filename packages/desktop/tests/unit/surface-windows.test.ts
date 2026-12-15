@@ -40,7 +40,7 @@ describe('DesktopSurface on Windows', () => {
     const exe = path.join(directory, 'SignIn.exe');
     writeFileSync(exe, '');
     const { surface, fake } = await startedSurface({}, { platform: 'windows', env: windowsEnv, projectRoot: directory, app: { appPath: 'SignIn.exe', bundleId: 'signin' } });
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(last<{ path: string }>(fake, 'launch')?.path).toBe(realpathSync(exe));
     await expect(startedSurface({}, { platform: 'windows', env: windowsEnv, projectRoot: directory, app: { appPath: 'SignIn.exe', bundleId: 'Other.exe' } })).rejects.toThrow(/is not the executable "SignIn.exe"/);
     await expect(startedSurface({}, { platform: 'windows', env: windowsEnv, projectRoot: directory, app: { appPath: 'Missing.exe' } })).rejects.toThrow(/is not a file/);

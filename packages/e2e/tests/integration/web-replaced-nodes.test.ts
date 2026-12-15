@@ -51,18 +51,18 @@ const hiddenReads = async (locators, reads = READS) => {
   return hidden;
 };
 
-test('a field replaced every frame never reads as hidden', async ({ app, screen }) => {
-  await app.open('/replaced');
+test('a field replaced every frame never reads as hidden', async ({ screen }) => {
+  await screen.navigate('/replaced');
   expect(await hiddenReads(fields(screen))).toEqual({ testId: 0, label: 0, displayValue: 0 });
 });
 
-test('a field replaced every frame never reads as hidden on a starved runner', async ({ app, screen }) => {
-  await app.open('/replaced');
+test('a field replaced every frame never reads as hidden on a starved runner', async ({ screen }) => {
+  await screen.navigate('/replaced');
   expect(await starved(() => hiddenReads(fields(screen), 3))).toEqual({ testId: 0, label: 0, displayValue: 0 });
 });
 
-test('a stable field beside one replaced every frame reads as shown', async ({ app, screen }) => {
-  await app.open('/replaced');
+test('a stable field beside one replaced every frame reads as shown', async ({ screen }) => {
+  await screen.navigate('/replaced');
   const city = {
     label: screen.getByLabel('City', { exact: true }),
     displayValue: screen.getByDisplayValue('paris'),
@@ -71,14 +71,14 @@ test('a stable field beside one replaced every frame reads as shown', async ({ a
 });
 
 for (const kind of ['testId', 'label', 'displayValue']) {
-  test('toBeHidden fails on a field replaced every frame: ' + kind, async ({ app, screen }) => {
-    await app.open('/replaced');
+  test('toBeHidden fails on a field replaced every frame: ' + kind, async ({ screen }) => {
+    await screen.navigate('/replaced');
     await expect(fields(screen)[kind]).toBeHidden({ timeout: 500 });
   });
 }
 
-test('a stable field among fields replaced every frame resolves promptly', async ({ app, screen }) => {
-  await app.open('/replaced-crowd');
+test('a stable field among fields replaced every frame resolves promptly', async ({ screen }) => {
+  await screen.navigate('/replaced-crowd');
   const city = [screen.getByLabel('City', { exact: true }), screen.getByDisplayValue('paris')];
   for (let round = 0; round < 5; round += 1) {
     for (const field of city) {
@@ -91,8 +91,8 @@ test('a stable field among fields replaced every frame resolves promptly', async
   }
 });
 
-test('a field removed while it is being replaced reads as hidden', async ({ app, screen }) => {
-  await app.open('/replaced');
+test('a field removed while it is being replaced reads as hidden', async ({ screen }) => {
+  await screen.navigate('/replaced');
   await expect(screen.getByTestId('nickname')).toBeVisible();
   await screen.getByRole('button', { name: 'Remove' }).tap();
   for (const field of Object.values(fields(screen))) {

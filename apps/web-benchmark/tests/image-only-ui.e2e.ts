@@ -6,8 +6,8 @@ import { failure } from './support.ts';
 // web-only CSS locator is the one handle the DOM offers: bolt, star, heart in
 // document order.
 test.describe('image only ui', () => {
-  test.beforeEach(async ({ screen, app }) => {
-    await app.open('/e/image-only-ui');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/image-only-ui');
     await expect(screen.locator('svg')).toHaveCount(3);
   });
 

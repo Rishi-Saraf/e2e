@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { EngineError, type EngineCall } from '@e2e-dev/core/engine';
-import { callTimedOut } from '../../src/page-members.ts';
+import { callTimedOut } from '../../src/operation-budget.ts';
 
 const aborted = (reason: unknown): EngineCall => {
   const controller = new AbortController();

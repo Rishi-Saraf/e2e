@@ -2,10 +2,10 @@ import { test } from '@e2e-dev/bidi';
 import { expect, secrets } from 'e2e';
 
 test.describe('forms, controls, locators, and file uploads', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/controls');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/controls');
   });
-  test('fills, clears, focuses, blurs, and handles secrets and read-only inputs', async ({ screen, context }) => {
+  test('fills, clears, focuses, blurs, and handles secrets and read-only inputs', async ({ screen }) => {
     const displayName = screen.getByLabel('Display name');
     const apiKey = screen.getByLabel('API key');
     const bio = screen.getByPlaceholder('Write a short bio');
@@ -20,7 +20,7 @@ test.describe('forms, controls, locators, and file uploads', () => {
     await expect(displayName).toHaveValue('');
 
     await apiKey.fill(secrets.get('apiToken'));
-    const secretLength = await context.evaluate<number>("() => document.getElementById('api-key').value.length");
+    const secretLength = await screen.evaluate<number>("() => document.getElementById('api-key').value.length");
     expect(secretLength).toBe('bidi-secret-token-7742'.length);
     expect(await screen.tree()).not.toContain('bidi-secret-token-7742');
     await bio.focus();

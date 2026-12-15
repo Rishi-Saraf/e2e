@@ -1,5 +1,5 @@
 /**
- * `app.startRecording` / `app.stopRecording` over the engine's one recorder:
+ * `screen.startRecording` / `screen.stopRecording` over the engine's one recorder:
  * spans moved into `recordings/`, the attempt's video and a span never share
  * it, and a failed start leaves nothing held.
  */
@@ -16,7 +16,7 @@ import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 
 const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
 
-describe('app recordings', () => {
+describe('screen recordings', () => {
   let dir: string;
   let calls: string[];
   /** What the next stopVideo writes into the attempt directory and returns; an https URL is a provider's link. */
@@ -133,7 +133,7 @@ describe('app recordings', () => {
 
   it('refuses a second span and a stop with nothing running', async () => {
     const recordings = sessionRecordings(session(), 'web');
-    await expect(recordings.stopSpan(operation, sink())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('app.startRecording()') });
+    await expect(recordings.stopSpan(operation, sink())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('screen.startRecording()') });
     await recordings.startSpan('one', operation);
     await expect(recordings.startSpan('two', operation)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('already running') });
     expect(calls).toEqual(['start']);
@@ -162,12 +162,12 @@ describe('app recordings', () => {
     written = [];
     const recordings = sessionRecordings(session(), 'web');
     await recordings.startSpan(undefined, operation);
-    await expect(recordings.stopSpan(operation, sink())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(recordings.stopSpan(operation, sink())).rejects.toMatchObject({ code: 'ACTION_FAILED', message: 'nothing was shown while recording' });
     expect(recordings.spanRunning).toBe(false);
   });
 });
 
-describe('app.stopRecording with a failure the engine reported', () => {
+describe('screen.stopRecording with a failure the engine reported', () => {
   let dir: string;
 
   beforeEach(() => {
@@ -213,10 +213,10 @@ describe('app.stopRecording with a failure the engine reported', () => {
       link: () => 'link',
     };
     const { fixtures, steps } = await attemptFixtures(engine, { artifacts });
-    await fixtures.app.startRecording({ name: 'span' });
-    await expect(fixtures.app.stopRecording()).rejects.toBe(broke);
+    await fixtures.screen.startRecording({ name: 'span' });
+    await expect(fixtures.screen.stopRecording()).rejects.toBe(broke);
     expect(registered).toEqual([{ kind: 'video', path: path.join('recordings', '001-span.webm') }]);
     expect(readFileSync(path.join(dir, 'recordings', '001-span.webm'), 'utf8')).toBe('webm');
-    expect(steps.completed().at(-1)).toMatchObject({ api: 'app.stopRecording', status: 'failed', artifacts: ['artifact-1'] });
+    expect(steps.completed().at(-1)).toMatchObject({ api: 'screen.stopRecording', status: 'failed', artifacts: ['artifact-1'] });
   });
 });

@@ -80,13 +80,22 @@ export interface PageLibrary {
   /** The document's readiness. */
   readyState(): string;
   /**
+   * Resolves and captures the HTML draggable element at `(fromX, fromY)` (or
+   * `sourceId`) before target resolution can scroll it offscreen. Returns a
+   * one-shot token for `htmlDrag`, or `'none'` when no HTML draggable element
+   * owns the press.
+   */
+  prepareHtmlDrag(fromX: number, fromY: number, sourceId?: string): string | 'none';
+  /**
    * An HTML drag from one viewport point to another, as the drag events a
    * person's drag fires (`dragstart` through `dragend`, with one
-   * `DataTransfer`): `none` when nothing draggable is at `from` and
-   * `cancelled` when the app cancelled `dragstart`, so the drag is the
-   * pointer's; `refused` when the element under `to` took no drop.
+   * `DataTransfer`): `none` when nothing draggable is at `from` (or a
+   * default-draggable `<a>`/`<img>` was refused at a different point so
+   * pointer drag can run) and `cancelled` when the app cancelled `dragstart`,
+   * so the drag is the pointer's; `refused` when the element under `to` took
+   * no drop.
    */
-  htmlDrag(fromX: number, fromY: number, toX: number, toY: number): 'none' | 'cancelled' | 'dropped' | 'refused';
+  htmlDrag(fromX: number, fromY: number, toX: number, toY: number, sourceId?: string): 'none' | 'cancelled' | 'dropped' | 'refused';
 }
 
 export interface PageMetrics {
@@ -239,8 +248,8 @@ interface PackedObservedNode {
   readonly b?: number;
   readonly r?: string;
   readonly n?: string;
-  readonly la?: string[];
-  readonly t?: string;
+  readonly la?: string[] | 1;
+  readonly t?: string | 1 | 2;
   readonly v?: string;
   readonly se?: string;
   readonly ip?: RawObservedNode['inputPurpose'];
@@ -259,14 +268,20 @@ function tristate(bits: number, shift: number): boolean | null {
   return encoded === 0 ? null : encoded === 2;
 }
 
-function unpackNode(packed: PackedObservedNode): RawObservedNode {
+function unpackNode(packed: PackedObservedNode, decoded: readonly RawObservedNode[]): RawObservedNode {
   const bits = packed.b ?? 0;
+  const name = packed.n ?? null;
+  let text: string | null;
+  if (packed.t === 2) text = name;
+  else if (packed.t === 1) text = packed.p >= 0 && packed.p < decoded.length ? (decoded[packed.p]?.text ?? null) : null;
+  else text = packed.t ?? null;
+  const labels = packed.la === 1 ? (name === null ? null : [name]) : (packed.la ?? null);
   const node: RawObservedNode = {
     parent: packed.p,
     role: packed.r ?? null,
-    name: packed.n ?? null,
-    labels: packed.la ?? null,
-    text: packed.t ?? null,
+    name,
+    labels,
+    text,
     value: packed.v ?? null,
     selection: packed.se ?? null,
     inputPurpose: packed.ip ?? 'none',
@@ -297,7 +312,10 @@ function unpackNode(packed: PackedObservedNode): RawObservedNode {
 
 /** Decodes the `nodes` list of a `read` payload, unpacking compact wire nodes when present. */
 export function decodeReadNodes(meta: { readonly nodes?: RawObservedNode[]; readonly packed?: PackedObservedNode[] }): RawObservedNode[] {
-  return meta.packed !== undefined ? meta.packed.map(unpackNode) : (meta.nodes ?? []);
+  if (meta.packed === undefined) return meta.nodes ?? [];
+  const out: RawObservedNode[] = [];
+  for (let index = 0; index < meta.packed.length; index += 1) out.push(unpackNode(meta.packed[index]!, out));
+  return out;
 }
 
 /** Reads one document of a browsing context. */
@@ -307,15 +325,16 @@ export async function pageRead(connection: BidiConnection, context: string, opti
   const first = items[0];
   if (first?.type !== 'string' || typeof first.value !== 'string') throw new PageCallError('the page answered the read with no data');
   // The reader's own answer; the ids and nodes alignment is checked by the caller.
-  const meta = decodeJsonTransfer<Omit<ReadAnswer, 'frames' | 'nodes'> & { readonly nodes?: RawObservedNode[]; readonly packed?: PackedObservedNode[] }>(first.value);
+  const meta = decodeJsonTransfer<Omit<ReadAnswer, 'frames' | 'nodes' | 'ids'> & { readonly ids?: string[]; readonly idBase?: number; readonly nodes?: RawObservedNode[]; readonly packed?: PackedObservedNode[] }>(first.value);
   const nodes = decodeReadNodes(meta);
+  const ids = meta.idBase !== undefined ? Array.from({ length: nodes.length }, (_, index) => `n${meta.idBase! + index}`) : (meta.ids ?? []);
   const frames = items.slice(1).map((item) => {
     const value = item.value as { context?: unknown } | undefined;
     return item.type === 'window' && typeof value?.context === 'string' ? value.context : null;
   });
   return {
     nodes,
-    ids: meta.ids,
+    ids,
     truncated: meta.truncated,
     href: meta.href,
     title: meta.title,

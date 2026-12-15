@@ -8,7 +8,7 @@
 
 import type { createAgentDeviceClient } from 'agent-device';
 import { obj } from './objects.ts';
-import type { MobileApp } from './app.ts';
+import type { MobileAppDeclaration } from './app.ts';
 import type { MobilePlatform } from './options.ts';
 
 type AgentDeviceClientConfig = NonNullable<Parameters<typeof createAgentDeviceClient>[0]>;
@@ -77,7 +77,7 @@ export interface MobileWorkerData {
 export interface PoolPrepareInfo {
   readonly runId: string;
   readonly targetName: string;
-  readonly app: MobileApp;
+  readonly app: MobileAppDeclaration;
   readonly projectRoot: string;
   /** Devices the run wants at most: the run's workers for the target, capped by a configured pool's size. */
   readonly slots: number;
@@ -133,11 +133,11 @@ export function deviceSelection(
 
 /**
  * The app a slot's `app.open()` launches: the target's `bundleId`, else the
- * app the build `appPath` installed, once the suite's `context.installApp()`
+ * app the build `appPath` installed, once the suite's `app.install()`
  * (or a device provider) has. `undefined` with a build nobody has installed
  * and no `bundleId`.
  */
-export function pinnedApp(app: Pick<MobileApp, 'bundleId'>, installedApp: string | undefined): string | undefined {
+export function pinnedApp(app: Pick<MobileAppDeclaration, 'bundleId'>, installedApp: string | undefined): string | undefined {
   return app.bundleId ?? installedApp;
 }
 

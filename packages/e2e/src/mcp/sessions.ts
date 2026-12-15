@@ -8,7 +8,7 @@
  * and closing it, belongs to the host; this module only orders it.
  */
 
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 
@@ -37,7 +37,7 @@ interface Entry<S> {
    */
   config: string | undefined;
   /** The target's engine instance, which runs one attempt at a time. */
-  engine: EngineHandle | undefined;
+  engine: Engine | undefined;
   /** Settles when the open does, whatever its outcome. */
   opened: Promise<unknown>;
 }
@@ -94,7 +94,7 @@ export class SessionRegistry<S extends NamedSession> {
   }
 
   /** Claims the target's engine instance for an opening session, or refuses one another session is driving. */
-  claimEngine(id: string, target: string, engine: EngineHandle): void {
+  claimEngine(id: string, target: string, engine: Engine): void {
     const holder = this.others(id).find(([, entry]) => entry.engine === engine);
     if (holder !== undefined) {
       const [holderId] = holder;

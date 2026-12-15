@@ -321,7 +321,7 @@ describe('replayTrace', () => {
     const outcome = await replayTrace(host, trace([tapUpgrade]));
     expect(outcome).toMatchObject({ completed: false, executed: 0, stopReason: 'target-not-found' });
     // One look, then a retry after each backoff delay until the 15s relocation deadline.
-    expect(host.observations).toBe(9);
+    expect(host.observations).toBe(33);
   });
 
   it('keeps looking while a positioned target is ambiguous, since a form still rendering shows fewer twins', async () => {
@@ -498,7 +498,7 @@ describe('replayTrace: the recorded control is gone and a twin is left', () => {
     const alone = makeHost({ nodes: [setUp('a')] });
     expect(await replayTrace(alone, trace([{ name: 'tap', summary: 'tap button "Set up"', target: placed }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
     expect(alone.calls).toEqual([]);
-    expect(alone.observations).toBe(9);
+    expect(alone.observations).toBe(33);
     // The price of waiting: a twin that renders ahead of the recorded button takes its place, as for two of three.
     const taps: unknown[] = [];
     const ahead = makeHost({ onAction: (name, detail) => void (name === 'tap' && taps.push(detail)) });

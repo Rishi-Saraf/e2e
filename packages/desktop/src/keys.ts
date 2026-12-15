@@ -126,7 +126,7 @@ export function toCombo(key: string, platform: DesktopPlatform): string {
   const modifiers = parsed.modifiers.map((modifier) => modifierName(modifier, platform));
   const pressed = name.toLowerCase();
   if (REFUSED_SHORTCUTS[platform].some((shortcut) => shortcut.key === pressed && shortcut.modifiers.every((modifier) => modifiers.includes(modifier)))) {
-    throw new EngineError('UNSUPPORTED_CAPABILITY', `the desktop engine refuses to press "${key}", a shortcut that quits, logs out, force-quits, locks the session, or switches away from the app; end the app with context.closeApp()`, { retryable: false });
+    throw new EngineError('UNSUPPORTED_CAPABILITY', `the desktop engine refuses to press "${key}", a shortcut that quits, logs out, force-quits, locks the session, or switches away from the app; end the app with app.close()`, { retryable: false });
   }
   if (modifiers.some((modifier) => REFUSED_MODIFIERS[platform].includes(modifier))) {
     throw new EngineError('UNSUPPORTED_CAPABILITY', `the desktop engine refuses to press "${key}": a shortcut with the Windows key is Windows' own, not the app's`, { retryable: false });

@@ -11,7 +11,7 @@ import { invalidState } from './errors.ts';
 import type { Tab } from './tab.ts';
 
 /** What a call with no open tab fails with, in the words of `@e2e-dev/web`. */
-export const NO_TAB_OPEN = 'no app page is open; call app.open() or context.goto() first';
+export const NO_TAB_OPEN = 'no app page is open; call app.open() or screen.navigate() first';
 
 /** Who opened a tab: the attempt (its own page, `newTab`), the attempt behind the others (`blank`, for `newScreen`), or the app (`window.open`, a link with a target). */
 export type TabOrigin = 'attempt' | 'blank' | 'app';
@@ -63,13 +63,18 @@ export class TabSet {
     this.list.push(tab);
   }
 
+  /** Only a navigation of the pinned screen replaces a closed first tab while others remain. */
+  get firstOpen(): boolean {
+    return this.first !== undefined && this.ids.has(this.first) && !this.first.closed;
+  }
+
   /** Shows an open tab: the calls that name no screen go to it from now on. */
   show(tab: Tab): void {
     if (!this.ids.has(tab)) throw notOpen();
     this.current = tab;
   }
 
-  /** Shows a tab as the first of a fresh start: a restart's, which closes the ones before it. */
+  /** Shows a fresh first tab after a restart or a navigation that replaces a closed first tab. */
   startOver(tab: Tab): void {
     this.show(tab);
     this.first = tab;

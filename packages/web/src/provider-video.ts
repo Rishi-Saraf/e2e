@@ -18,8 +18,6 @@ import type { AttemptVideo } from './video.ts';
 const LATE_STOP_MS = 10_000;
 
 export class ProviderVideo implements AttemptVideo {
-  /** The recording covers the browser, so no page starts a segment of its own. */
-  readonly isArmed = false;
   private started: LeaseRecording | undefined;
   /** The stop in flight, shared: a close that retries while a timed-out stop is still running waits for it instead of stopping twice. */
   private stopping: Promise<readonly VideoSegment[]> | undefined;
@@ -37,7 +35,7 @@ export class ProviderVideo implements AttemptVideo {
    * once and never kept, and never replaces the handle of a recording
    * started after it.
    */
-  async arm(_page: Page, signal: AbortSignal): Promise<void> {
+  async arm(_page: Page | null, signal: AbortSignal): Promise<void> {
     const started = await this.record(signal);
     if (!signal.aborted && !this.abandoned) {
       this.started = started;

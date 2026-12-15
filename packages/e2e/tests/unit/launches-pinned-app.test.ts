@@ -1,57 +1,99 @@
 /**
- * Which targets an MCP session and explore launch before their first
- * observation: one with no URL whose handle relaunches an app it has, never
- * a browser left with no page to open.
+ * Unified initial app startup (`openInitialApp`): calls `openApp` whenever the
+ * engine implements it, treats `APP_URL_REQUIRED` without `app.url` as nothing
+ * to open yet, and falls back to `navigate` when `app.url` is set without `openApp`.
  */
 
-import { describe, expect, it } from 'vitest';
-import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import type { GrammarVerb, TargetSession } from '@e2e-dev/core/lib/engine/surface';
-import { launchesPinnedApp } from '@e2e-dev/core/lib/config/targets';
-import type { TargetApp } from '@e2e-dev/core/lib/types';
-import { resolveConfig } from '../../src/config/resolve-run.ts';
-import { idleStart } from '../helpers/fake-engine.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { launch } from '@e2e-dev/core';
+import { ConfigurationError, defineEngine, type EngineSessionHandle } from '@e2e-dev/core/engine';
+import { openInitialApp } from '@e2e-dev/core/lib/run/app';
 
-/** A target whose engine pins the app its bundle id or path names, as a device engine's `validate` does. */
-function target(app?: TargetApp) {
-  const engine = defineEngine({
-    name: 'toy',
+function engineOf(handle: Partial<EngineSessionHandle>) {
+  return defineEngine({
+    name: 'probe',
     version: '1.0.0',
-    platform: 'toy',
-    start: idleStart,
-    validate: (declared) => {
-      const pinned = declared.bundleId ?? declared.appPath;
-      return typeof pinned === 'string' ? { appIdentity: pinned } : {};
-    },
+    platform: 'kiosk',
+    start: async () => ({
+      open: async () => ({
+        observe: async () => ({ revision: '1', root: { ref: { id: 'root', revision: '1' }, role: 'root' }, viewport: { width: 800, height: 600 } }),
+        locate: async () => [],
+        perform: async () => undefined,
+        actions: { kinds: ['tap'] as const },
+        artifacts: { screenshot: async () => new Blob([new Uint8Array()], { type: 'image/png' }) },
+        dispose: async () => undefined,
+        ...handle,
+      }),
+      dispose: async () => undefined,
+    }),
   });
-  const config = resolveConfig({ targets: [{ name: 'toy', engine, ...(app === undefined ? {} : { app }) }], cache: 'off' }, { projectRoot: process.cwd(), env: {} });
-  return config.targets[0]!;
 }
 
-/** A session whose handle restarts, or not, and answers `verbs`. */
-function session(restarts: boolean, verbs: readonly GrammarVerb[]): Pick<TargetSession, 'app' | 'verbs'> {
-  const app: Partial<TargetSession['app']> = restarts ? { restart: () => Promise.resolve() } : {};
-  return { app: app as TargetSession['app'], verbs: new Set(verbs) };
-}
-
-const browser = session(true, ['navigate']);
-
-describe('launchesPinnedApp', () => {
-  it('leaves a browser with no URL alone: it restarts, but has nothing to open', () => {
-    expect(launchesPinnedApp(target(), browser)).toBe(false);
+describe('openInitialApp', () => {
+  it('calls openApp for an engine with openApp and app.url (even when navigate also exists)', async () => {
+    const openApp = vi.fn(async () => undefined);
+    const navigate = vi.fn(async () => undefined);
+    await using context = await launch(engineOf({ openApp, navigate }), { app: { url: 'https://app.example.com' } });
+    expect(await openInitialApp(context.app)).toBe(true);
+    expect(openApp).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('launches the app a device target pins, though the handle navigates to links', () => {
-    expect(launchesPinnedApp(target({ bundleId: 'com.example.app' }), browser)).toBe(true);
-    expect(launchesPinnedApp(target({ appPath: 'build/App.app' }), browser)).toBe(true);
+  it('treats APP_URL_REQUIRED without app.url as nothing to open yet', async () => {
+    const openApp = vi.fn(async () => {
+      throw new ConfigurationError('APP_URL_REQUIRED', 'no app.url configured');
+    });
+    await using context = await launch(engineOf({ openApp, navigate: async () => undefined }));
+    expect(await openInitialApp(context.app)).toBe(false);
+    expect(openApp).toHaveBeenCalledTimes(1);
   });
 
-  it('launches the app of a handle that cannot navigate, which its restart relaunches itself', () => {
-    expect(launchesPinnedApp(target(), session(true, []))).toBe(true);
+  it('launches a pinned app when openApp succeeds without app.url', async () => {
+    const openApp = vi.fn(async () => undefined);
+    await using context = await launch(engineOf({ openApp, navigate: async () => undefined }), { app: { bundleId: 'com.example.app' } });
+    expect(await openInitialApp(context.app)).toBe(true);
+    expect(openApp).toHaveBeenCalledTimes(1);
   });
 
-  it('opens the URL of a target that has one, and launches nothing on a handle with no restart', () => {
-    expect(launchesPinnedApp(target({ url: 'https://app.example.com' }), browser)).toBe(false);
-    expect(launchesPinnedApp(target({ bundleId: 'com.example.app' }), session(false, ['navigate']))).toBe(false);
+  it('treats UNSUPPORTED_CAPABILITY without app.url or pinned app identity as nothing to open yet', async () => {
+    const openApp = vi.fn(async () => {
+      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'mobile() needs app.bundleId or app.appPath');
+    });
+    await using context = await launch(engineOf({ openApp, navigate: async () => undefined }));
+    expect(await openInitialApp(context.app)).toBe(false);
+    expect(openApp).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves URL-free APP_URL_REQUIRED diagnostics for query-bearing relative paths and drops unsafe APP_UNREACHABLE detail', async () => {
+    const { EngineError } = await import('@e2e-dev/core/engine');
+    await using noBase = await launch(
+      engineOf({
+        navigate: async () => {
+          throw new ConfigurationError('APP_URL_REQUIRED', 'screen.navigate() needs app.linkBase to join a path to; the target declares none');
+        },
+      }),
+    );
+    await expect(noBase.screen.navigate('/orders?token=secret')).rejects.toMatchObject({
+      code: 'APP_URL_REQUIRED',
+      message: expect.stringContaining('app.linkBase'),
+    });
+
+    await using unreachable = await launch(
+      engineOf({
+        navigate: async () => {
+          throw new EngineError('APP_UNREACHABLE', 'failed at /login?token=secret123', { retryable: false });
+        },
+      }),
+      { app: { url: 'http://127.0.0.1:4599' } },
+    );
+    const error = await unreachable.screen.navigate('/login').then(() => undefined, (cause: unknown) => cause as Error);
+    expect(error).toMatchObject({ code: 'APP_UNREACHABLE' });
+    expect(error?.message).not.toContain('secret123');
+    expect(String(error?.cause)).not.toContain('secret123');
+  });
+
+  it('returns false when neither openApp nor app.url is present', async () => {
+    await using context = await launch(engineOf({ navigate: async () => undefined }));
+    expect(await openInitialApp(context.app)).toBe(false);
   });
 });

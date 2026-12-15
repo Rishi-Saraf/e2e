@@ -1,16 +1,16 @@
 import { test } from '@e2e-dev/bidi';
 import { credentials, expect } from 'e2e';
 
-test.setup('authenticate as ada', { sessions: ['ada'] }, async ({ app, screen, session, context }) => {
+test.setup('authenticate as ada', { sessions: ['ada'] }, async ({ screen, session }) => {
   const ada = credentials.user('ada');
 
-  await app.open('/login');
+  await screen.navigate('/login');
   await screen.getByLabel('Username').fill(ada.username);
   await screen.getByLabel('Password').fill(ada.password);
   await screen.getByLabel('Theme').selectOption({ value: 'forest' });
   await screen.getByRole('button', 'Sign in').tap();
 
-  await expect(context).toHaveURL('/dashboard');
+  await expect(screen).toHaveURL('/dashboard');
   await expect(screen.getByRole('status', 'Greeting')).toContainText('ada');
   await expect(screen.getByRole('status', 'Saved theme')).toHaveText('forest');
 

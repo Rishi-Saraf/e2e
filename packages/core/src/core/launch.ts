@@ -12,29 +12,28 @@ import { storedRecordingsFor, type StoredRecordings } from '../cache/rekeyed.ts'
 import { checkPlainTools } from '../config/agent.ts';
 import { envName } from '../config/secrets.ts';
 import { resolveConfig, type ResolvedConfig, type ResolvedTarget } from '../config/resolve.ts';
-import { isEngineHandle } from '../engine/manifest.ts';
+import { engineProblem } from '../engine/results.ts';
 import type { SessionEvent } from '../engine/session.ts';
 import { tell } from '../engine/session-routes.ts';
 import { classifyErrors, ConfigurationError, E2EError, InfrastructureError, TestError } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
-import { waitAtMost } from '../internal/time.ts';
+import { NEVER_ABORTS, waitAtMost } from '../internal/time.ts';
 import { isLaunchedContext } from '../run/context.ts';
 import { checkContextName, checkSignal, checkStorage, contextState } from '../run/context-options.ts';
-import { closeHost, closeSession, openWithOutput, throwClosingErrors, type HostOutput } from '../run/host-lifecycle.ts';
+import { closeHost, closeSession, openWithOutput, throwClosingErrors, type ClosingFailure, type HostOutput } from '../run/host-lifecycle.ts';
 import { redactOpening } from '../run/redact-opening.ts';
-import { registerProviderKeys, shareStaticSecrets } from '../run/secrecy.ts';
+import { registerProviderKeys, shareLaunchSecrets } from '../run/secrecy.ts';
 import { targetIdentity } from '../run/sessions.ts';
 import { restoredStorage, restorableStorage } from '../run/storage-blob.ts';
 import { openCoreHost, type StandaloneHost } from '../run/standalone.ts';
-import type { StandaloneAttempt } from '../run/standalone-attempt.ts';
 import { WorkerModels } from '../run/worker-models.ts';
 import type { AppConfig, CacheConfig, CacheMode, SecretsConfig } from '../types.ts';
 import type { AgentsConfig } from '../types/agent-config.ts';
-import type { Context, LaunchEngine } from '../types/context.ts';
+import type { Context, ContextOptions, LaunchEngine } from '../types/context.ts';
 import { FailureWatch } from './internals.ts';
 
 export interface LaunchOptions {
-  /** The app: `url` on a browser; `bundleId` or `appPath` on a device, and `linkBase` for `app.open(path)` there. */
+  /** The app: `url` on a browser; `bundleId` or `appPath` on a device, and `linkBase` for `screen.navigate(path)` there. */
   readonly app?: AppConfig | undefined;
   /**
    * Secret values by name, at least 6 characters each. Read one with
@@ -61,18 +60,18 @@ export interface LaunchOptions {
   readonly headed?: boolean | undefined;
   /**
    * Default timeout of one operation in milliseconds: an action, a wait, a
-   * read, `app.open()` or `app.restart()`, and the engine's start. Without
-   * it an action, a wait, or a read gets 30000, an app open or restart
-   * 120000, and the engine's start 60000. An agent step has its own, `act`'s
+   * read, `screen.navigate()` or `app.open()`, and the engine's start.
+   * Without it an action, a wait, or a read gets 30000, a navigation or an
+   * open 120000, and the engine's start 60000. An agent step has its own, `act`'s
    * `timeout`.
    */
   readonly timeout?: number | undefined;
-  /** Cancels opening, and every context and operation. Disposing still releases what was opened. */
+  /** Cancels opening and operations on every context. Close each open context even after aborting. */
   readonly signal?: AbortSignal | undefined;
   /**
    * Where screenshots, downloads, and recordings are written, from `cwd`.
    * Default: a fresh directory under the system temp directory, deleted
-   * when the first context is disposed of.
+   * when the last context closes.
    */
   readonly artifactsDir?: string | undefined;
   /** The directory upload paths and relative files resolve against, `artifactsDir` and the cache directory included; default `process.cwd()`. */
@@ -101,8 +100,8 @@ const RETAINED_STEPS = 500;
  * Launches `engine`: prepares it (a first-run browser download, a device
  * lease), starts one worker scope, and opens the first context on it.
  * Contexts may share one engine instance across `launch` calls: each call
- * starts its own scope. Even inside a test, the caller closes the context
- * with `await using` or `close()`. Its steps and videos stay out of the report.
+ * starts its own scope. Close each context with `await using` or `close()`,
+ * even inside a test. Its steps and videos stay out of the report.
  */
 export function launch<Engine extends LaunchEngine>(engine: Engine, options?: LaunchOptions): Promise<Context<Engine>>;
 export function launch(engine: LaunchEngine, options: LaunchOptions = {}): Promise<Context> {
@@ -124,9 +123,13 @@ interface CheckedLaunch {
 }
 
 function checkLaunch(engine: unknown, options: LaunchOptions): CheckedLaunch {
-  if (!isEngineHandle(engine)) {
+  if (typeof engine !== 'object' || engine === null) {
     const got = typeof engine === 'function' ? 'a function' : engine === null ? 'null' : typeof engine;
     throw new TestError('INVALID_ARGUMENT', `launch takes an engine as its first argument and got ${got}: call the engine's factory, such as launch(web()) with web from @e2e-dev/web/engine`);
+  }
+  const problem = engineProblem(engine);
+  if (problem !== undefined) {
+    throw new TestError('INVALID_ARGUMENT', `launch takes an engine as its first argument (${problem})`);
   }
   rejectUnknownOptions('launch', options, LAUNCH_OPTION_KEYS);
   if (options.app !== undefined) checkLaunchApp(options.app);
@@ -163,12 +166,19 @@ interface Family {
   readonly host: StandaloneHost;
   readonly recordings: StoredRecordings | undefined;
   readonly timeout: number | undefined;
-  /** The contexts open or opening, each with what ends it alone. */
-  readonly open: Set<() => Promise<void>>;
-  /** What closing a context that failed to open found: its opener met the opening's failure, so the first context's dispose reports these. */
-  readonly lostCleanups: unknown[];
-  /** Set once the first context's dispose started: no context opens after it. */
-  closing: Promise<void> | undefined;
+  readonly output: HostOutput;
+  readonly withdrawSecrets: () => void;
+  /** Each context holds the worker from the start of opening until its session finishes closing. */
+  readonly open: Set<ContextLifetime>;
+  /** Cleanup failures from unsuccessful openings, reported when the last context closes. */
+  readonly lostCleanups: ClosingFailure[];
+}
+
+interface ContextLifetime {
+  /** Set as soon as the attempt opens, before the engine builds its context members. */
+  closeAttempt?: () => Promise<ClosingFailure[]>;
+  /** Shared by close(), async disposal and any reentrant close from an abort listener. */
+  closing?: Promise<void>;
 }
 
 /** Opens the worker `launch` checked and its first context. */
@@ -202,7 +212,7 @@ async function launchFamily(engine: LaunchEngine, options: LaunchOptions, checke
       }
       // Set past resolution, which keeps a run's output inside its project: a program's lives where it says.
       const config: ResolvedConfig = { ...resolved, output: dir };
-      withdrawSecrets = shareStaticSecrets(config.allSecrets);
+      withdrawSecrets = shareLaunchSecrets(config.allSecrets);
       const target = config.targets[0]!;
       // Checked before the engine prepares, and again as it restores: an expired or mismatched Blob downloads no browser and leases no device.
       if (checked.storage !== undefined) restorableStorage('launch()', checked.storage, target);
@@ -214,7 +224,7 @@ async function launchFamily(engine: LaunchEngine, options: LaunchOptions, checke
         // Workers name their targets alike, so their artifact folders are named after a token per worker instead.
         // Random, so workers in other processes, worker threads, or copies of this package differ too.
         hostId: randomBytes(12).toString('hex'),
-        signal: anySignal(options.signal),
+        signal: options.signal ?? NEVER_ABORTS,
         onEvent,
         ...(onEvent === undefined ? {} : { notice: (_target: string, message: string) => onEvent({ type: 'notice', message }) }),
       });
@@ -224,52 +234,11 @@ async function launchFamily(engine: LaunchEngine, options: LaunchOptions, checke
     withdrawSecrets();
     throw cause;
   }
-  const family: Family = { config: opened.config, target: opened.target, host: opened.host, recordings: storedRecordingsFor(opened.config.cache), timeout: checked.timeout, open: new Set(), lostCleanups: [], closing: undefined };
-  const disposeAll = (): Promise<void> => published(family, () => (async () => {
-      const errors = await closeHost({
-        // Each context's dispose throws what it found, as a program meets it.
-        session: async () => [
-          ...(await Promise.all([...family.open].map((dispose) => dispose().then(() => [], classifyErrors)))).flat(),
-          ...family.lostCleanups.splice(0).flatMap(classifyErrors),
-        ],
-        host: {
-          close: async () => {
-            try {
-              return await family.host.close();
-            } finally {
-              withdrawSecrets();
-            }
-          },
-        },
-        output,
-      });
-      throwClosingErrors(errors, 'disposing of the context');
-    })());
-  try {
-    return await openContext(family, { storage: checked.storage, signal: undefined, api: 'launch()', name: undefined }, disposeAll);
-  } catch (cause) {
-    try {
-      await disposeAll();
-    } catch (cleanup) {
-      throw new AggregateError([cause, ...classifyErrors(cleanup)], `launch failed, and so did closing what it opened: ${errorMessage(cause)}`, { cause: cleanup });
-    }
-    throw cause;
-  }
-}
-
-/**
- * Sets `family.closing` (or a context's own) to the close `start` begins,
- * and starts it a microtask later: a cancellation it signals can call
- * `close()` again synchronously, from an abort listener, and that call must
- * join this close instead of starting another.
- */
-function published(holder: { closing: Promise<void> | undefined }, start: () => Promise<void>): Promise<void> {
-  holder.closing ??= Promise.resolve().then(start);
-  return holder.closing;
-}
-
-function errorMessage(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
+  const family: Family = {
+    ...opened, output, withdrawSecrets, recordings: storedRecordingsFor(opened.config.cache),
+    timeout: checked.timeout, open: new Set(), lostCleanups: [],
+  };
+  return openContext(family, { storage: checked.storage, api: 'launch()' });
 }
 
 /** Opens a sibling context on the same worker. */
@@ -288,28 +257,56 @@ function createSibling(family: Family, options: unknown): Promise<Context> {
   } catch (cause) {
     return Promise.reject(cause);
   }
-  return openContext(family, { storage, signal, api: 'context.create()', name }, undefined);
+  return openContext(family, { storage, signal, api: 'context.create()', name });
 }
 
-/**
- * Opens one context of `family`. `disposeAll` is the first
- * context's: its dispose ends the whole family. A sibling's ends itself.
- */
-async function openContext(
-  family: Family,
-  options: {
-    readonly storage: Blob | undefined;
-    readonly signal: AbortSignal | undefined;
-    /** The call opening it, as a refused storage names it. */
-    readonly api: string;
-    readonly name: string | undefined;
-  },
-  disposeAll: (() => Promise<void>) | undefined,
-): Promise<Context> {
-  if (family.closing !== undefined) throw disposedOf();
+type Opening = ContextOptions & { readonly api: 'launch()' | 'context.create()' };
+
+/** Keeps the worker alive through the entire opening, even if the caller of `create()` closes in the meantime. */
+async function openContext(family: Family, options: Opening): Promise<Context> {
+  const own: ContextLifetime = {};
+  family.open.add(own);
+  try {
+    return await openSession(family, own, options);
+  } catch (cause) {
+    try {
+      await closeContext(family, own, true);
+    } catch (cleanup) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      throw new AggregateError([cause, ...classifyErrors(cleanup)], `${options.api} failed, and so did closing what it opened: ${message}`, { cause: cleanup });
+    }
+    throw cause;
+  }
+}
+
+/** Releases a context's share only after its calls, recordings and engine handle have settled. */
+function closeContext(family: Family, own: ContextLifetime, failedToOpen = false): Promise<void> {
+  // Publish before cancellation so a synchronous abort listener calling close() joins this close.
+  own.closing ??= Promise.resolve().then(async () => {
+    const errors: ClosingFailure[] = await own.closeAttempt?.().catch(classifyErrors) ?? [];
+    family.open.delete(own);
+    if (family.open.size === 0) {
+      try {
+        errors.push(...await closeHost({ session: async () => family.lostCleanups, host: family.host, output: family.output }));
+      } finally {
+        family.withdrawSecrets();
+      }
+    } else if (failedToOpen) {
+      // The caller receives the opening error. The last close reports any cleanup failures.
+      family.lostCleanups.push(...errors);
+      return;
+    }
+    throwClosingErrors(errors, 'disposing of the context');
+  });
+  return own.closing;
+}
+
+/** Opens the context's session and builds the members its engine supplies. */
+async function openSession(family: Family, own: ContextLifetime, options: Opening): Promise<Context> {
   const { config, target } = family;
-  const { storage, api } = options;
-  // Checked again past the engine's preparation, which can take long enough for a Blob to expire, and once more as it restores.
+  const { storage, api, signal = NEVER_ABORTS } = options;
+  const close = (): Promise<void> => closeContext(family, own);
+  // Preparation can take long enough for a Blob to expire. Check again here and once more as it restores.
   const restored = storage === undefined ? undefined : restoredStorage(api, storage, target);
   const failures = new FailureWatch();
   const cache = createAgentCacheContext({
@@ -321,44 +318,8 @@ async function openContext(
     attemptIndex: 0,
     recordings: family.recordings,
   });
-  let attempt: StandaloneAttempt | undefined;
-  const own: { closing: Promise<void> | undefined } = { closing: undefined };
-  let failedToOpen = false;
-  /** Aborts the opening when the context is disposed of before it is open. */
-  const abandoned = new AbortController();
-  const signal = anySignal(options.signal, abandoned.signal);
-  let opening: Promise<StandaloneAttempt> | undefined;
-  const closeOwn = (): Promise<void> => published(own, async () => {
-    try {
-      // Only an opening is cut here: an open context's calls are cancelled by its close, each by name.
-      if (attempt === undefined) abandoned.abort(new E2EError('infrastructure', 'CANCELLED', 'the context was disposed of while it was opening'));
-      // An opening still running is waited out, so what it opened is closed here and not left behind.
-      const opened = attempt ?? await opening?.catch(() => undefined);
-      if (opened === undefined) return;
-      // Cancellation cuts running calls immediately. Only steps verified before close can confirm recordings.
-      const settlement = opened.budget.signal.aborted ? undefined : failures.settlement(opened.steps);
-      opened.cancel();
-      const flush = cache === undefined ? [] : [() => waitAtMost(settleStagedTraces(cache, settlement), config.cleanupTimeout)];
-      throwClosingErrors(await closeSession(opened, flush), 'disposing of the context');
-    } catch (cause) {
-      // The opener and the family may both await this close. Only the close itself records its failure.
-      if (!failedToOpen) throw cause;
-      family.lostCleanups.push(cause);
-    } finally {
-      // Counted among the family's contexts until it is closed: the first context's dispose awaits this same close before it ends the worker.
-      family.open.delete(closeOwn);
-    }
-  });
-  const dispose = disposeAll ?? closeOwn;
-  /** Closes the context that failed to open; what that finds the first context's dispose reports, since the caller meets the opening's failure. */
-  const closeLost = (): Promise<void> => {
-    failedToOpen = true;
-    return closeOwn();
-  };
-  // Counted among the family's contexts while it opens: the first context's dispose ends it too.
-  family.open.add(closeOwn);
   // An engine's open or storage restore can fail with a cause holding a cookie or a proxy password; none of it leaves core.
-  opening = redactOpening(() => family.host.openAttempt({
+  const opened = await redactOpening(() => family.host.openAttempt({
     signal,
     onProgress: failures.onProgress,
     cancelsOnClose: {
@@ -371,67 +332,46 @@ async function openContext(
     ...(restored === undefined ? {} : { state: restored }),
     environment: () => ({
       ...(cache === undefined ? {} : { cache }),
-      // Its own: a model failure a program caught is that call's, so it neither fails the close nor the other agents.
+      // A model failure a program caught belongs to that call alone.
       models: new WorkerModels(),
       contextOwner: {
         kind: 'launched',
         create: (createOptions) => {
-          // A context disposed of, or one of a family that is, opens no sibling: the worker is ending or the caller let it go.
-          if (own.closing !== undefined || family.closing !== undefined) return Promise.reject(disposedOf());
+          if (own.closing !== undefined) return Promise.reject(disposedOf());
           if (signal.aborted) return Promise.reject(new E2EError('infrastructure', 'CANCELLED', 'the context is cancelled: its signal aborted'));
           return createSibling(family, createOptions);
         },
-        close: dispose,
-        dispose,
+        close,
+        dispose: close,
       },
     }),
   }));
-  try {
-    attempt = await opening;
-  } catch (cause) {
-    family.open.delete(closeOwn);
-    throw cause;
-  }
-  if (own.closing !== undefined) {
-    await own.closing.catch(() => undefined);
-    throw new E2EError('infrastructure', 'CANCELLED', 'the context was disposed of while it was opening');
-  }
-  failures.watch(attempt.steps);
-  const opened = attempt;
+  own.closeAttempt = async () => {
+    // Cancellation cuts running calls immediately. Only steps verified before close can confirm recordings.
+    const settlement = opened.budget.signal.aborted ? undefined : failures.settlement(opened.steps);
+    opened.cancel();
+    const flush = cache === undefined ? [] : [() => waitAtMost(settleStagedTraces(cache, settlement), config.cleanupTimeout)];
+    return closeSession(opened, flush);
+  };
+  failures.watch(opened.steps);
   if (family.timeout !== undefined) {
     opened.agentRuntime.engine.setDefaultTimeouts({ action: family.timeout, assertion: family.timeout, lifecycle: family.timeout });
   }
-  let context: Context;
-  try {
-    // The engine's `context` members are built now: a failure there ends the context it would have opened.
-    // Redacted while the session is open, so its secrets are still known; an engine's `extend` can quote one.
-    context = await redactOpening(async () => {
-      opened.engineMembers();
-      const built = opened.fixtures.context;
-      if (!isLaunchedContext(built)) throw new InfrastructureError('WORKER_PROTOCOL', 'the context fixture of a launch() attempt is not a launched context');
-      return built;
-    });
-  } catch (cause) {
-    await closeLost();
-    throw cause;
+  // Redact extension failures while the session is open and its secrets are still known.
+  const context = await redactOpening(async () => {
+    opened.engineMembers();
+    const built = opened.fixtures.context;
+    if (!isLaunchedContext(built)) throw new InfrastructureError('WORKER_PROTOCOL', 'the context fixture of a launch() attempt is not a launched context');
+    return built;
+  });
+  // The attempt also follows the launch signal, which may have aborted while building engine members.
+  if (opened.signal.aborted) {
+    throw new E2EError('infrastructure', 'CANCELLED', 'the context was cancelled while it was opening');
   }
-  // The engine's members can take a while to build; a dispose of this context or of the family, or a signal, meanwhile closes it.
-  // The attempt's signal, not the local one: it also follows the worker's, which `launch({ signal })` aborts.
-  if (own.closing !== undefined || family.closing !== undefined || opened.signal.aborted) {
-    await closeLost();
-    throw new E2EError('infrastructure', 'CANCELLED', 'the context was disposed of or cancelled while it was opening');
-  }
-  Object.freeze(context);
-  return context;
+  return Object.freeze(context);
 }
 
 /** What every call on a context closed fails with, as the docs promise for each operation after `close()`. */
 function disposedOf(): E2EError {
   return new E2EError('infrastructure', 'CANCELLED', 'the context is closed');
-}
-
-/** A signal that aborts when any of the given ones does; one that never aborts when none is given. */
-function anySignal(...signals: readonly (AbortSignal | undefined)[]): AbortSignal {
-  const given = signals.filter((signal) => signal !== undefined);
-  return given.length === 1 ? given[0]! : AbortSignal.any(given);
 }

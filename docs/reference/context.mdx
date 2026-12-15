@@ -5,7 +5,8 @@ description: "API reference for the context fixture in e2e: the test's own clien
 
 The `context` fixture is one isolated client of the app: a browser context
 on the web, an app process on Electron and the desktop, the app on a device.
-It holds the `app`, `screen`, and `agent` a test gets, what the engine adds
+It holds the `app`, `screen`, and `agent` a test gets, the app's storage,
+what the engine adds
 (`context.cookies()` on a browser, `context.setLocale()` on a device), and on
 an engine with tabs or windows, every other screen the app opened.
 
@@ -18,8 +19,8 @@ tab or window.
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('pays in the checkout popup', async ({ app, screen, context }) => {
-  await app.open('/cart');
+test('pays in the checkout popup', async ({ screen, context }) => {
+  await screen.navigate('/cart');
   const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
   await checkout.getByRole('button', 'Confirm').tap();
   await expect(screen.getByRole('status')).toHaveText('Paid');
@@ -39,15 +40,59 @@ with what that engine adds.
 | [`platform`](#platform) | `string`, the target's platform label |
 | [`metadata`](#metadata) | the engine's, such as `WebMetadata` |
 | [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`storage`](#storage) | `ContextStorage` |
 | [the engine's members](#engine-members) | the engine's |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
-| [`newScreen`](#newscreen) | `Promise<WebScreen>`, on bidi `Promise<BidiScreen>` |
+| [`newScreen`](#newscreen) | `Promise<WebScreen>` |
 | [`create`](#create) | `Promise<this>` |
 | [`close`](#close) | `Promise<void>` |
 
 `screens`, `waitForScreen`, and `newScreen` exist only where
 [the engine has them](#what-each-engine-has).
+
+#### `storage`
+
+The context's persisted storage as one opaque `Blob`: cookies and local
+storage on a browser, app data on a device.
+
+```ts
+const saved = await context.storage.get();
+await context.storage.set(saved); // a context of the same engine and app
+await context.storage.clear();
+```
+
+| Method | Does |
+| --- | --- |
+| `get()` | Reads the storage. |
+| `set(storage)` | Replaces the whole storage with what `get()` returned and leaves the app closed. A failed web restore keeps the live tabs. |
+| `clear()` | Clears storage and leaves the app closed. If reset is unsupported, the app stays open. |
+
+The app stays closed after `set` and `clear`: call
+[`app.open()`](/reference/app#open) next.
+
+```ts
+await context.storage.clear();
+await app.open();
+```
+
+- `get` and `set` work only on web. In a [persistent web context](/reference/web#recovering-a-cdp-transport)
+  or on another platform, they fail with `UNSUPPORTED_CAPABILITY`.
+- `get`, `set`, and `clear` are bounded by
+  [`timeout`](/reference/config#timeout).
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | `set` gets anything but a `Blob`. |
+| `SESSION_INVALID` | `set` gets a `Blob` that holds no storage the engine wrote. |
+| `ACTION_FAILED`, `ENGINE_FAILURE` | The operation or the engine failed. |
+| `UNSUPPORTED_CAPABILITY` | `get` or `set` on an engine with no storage, `clear` on one that can't reset, or on a device with no `app.bundleId`, the build not installed yet. |
+
+<Warning>
+The blob holds credentials. Keep it out of logs and version control.
+`storage.clear()` inside a serial group destroys the shared state the group
+depends on: use it in `beforeEach` of an ordinary group instead.
+</Warning>
 
 #### Engine members
 
@@ -56,20 +101,18 @@ own: `async ({ browser }) => {}`.
 
 What the target's engine adds to the context, flat on it: deterministic
 control of the platform beside `screen`, such as `context.cookies()` on a
-browser and `context.setLocale()` on a device. `expect(context)` reaches the
-engine's matchers, such as `toHaveURL` on a browser.
+browser and `context.setLocale()` on a device.
 
 | Engine | Members | Reference |
 | --- | --- | --- |
-| `web()`, `bidi()` | routes, cookies, dialogs, downloads, page code | [The browser](/reference/web#the-browser) |
-| `mobile()` | device settings, apps, hardware keys | [Device](/reference/mobile#device) |
-| `desktop()` | windows, keys, quitting the app | [Desktop](/reference/desktop#context-members) |
-| `electron()` | launch, main process, windows | [Electron](/reference/electron#context-members) |
+| `web()` | routes, cookies, dialogs, downloads | [The browser](/reference/web#the-browser) |
+| `mobile()` | device settings, hardware keys | [Device](/reference/mobile#device) |
+| `desktop()` | none | [Desktop](/reference/desktop#context-members) |
+| `electron()` | dialogs, downloads | [Electron](/reference/electron#context-members) |
 
 ```ts
-// web() only: bidi() has no waitForDownload.
-test('exports a report', async ({ app, screen, context }) => {
-  await app.open('/reports');
+test('exports a report', async ({ screen, context }) => {
+  await screen.navigate('/reports');
   const file = await context.waitForDownload(() => screen.getByRole('button', 'Export').tap());
   expect(file.suggestedFilename).toBe('report.csv');
 });
@@ -80,10 +123,9 @@ that [`create`](#create) made has its own. In a config with targets of
 several engines, check [`platform`](#platform) to narrow `context` to one
 engine's members.
 
-The `browser`, `device`, `desktop`, and `electron` fixtures still work,
-deprecated: each has the same members as `context` on its engine. On a
-target whose engine doesn't keep one, it is `undefined`. The same holds for
-`session.browser` and the others on a [`launch()` session](/reference/core).
+Web and mobile keep the deprecated `browser` and `device` fixtures.
+The runner warns on first use per target.
+Electron and desktop use `app`, `context`, and `screen` directly.
 
 #### `platform`
 
@@ -105,7 +147,7 @@ version, is there once it is known.
 
 | Engine | `metadata` |
 | --- | --- |
-| `web()`, `bidi()` | `{ browser, version }`: `'chromium'`, `'firefox'`, or `'webkit'`, and the version the running browser reports |
+| `web()` | `{ browser, version }`: `'chromium'`, `'firefox'`, or `'webkit'`, and the version the running browser reports |
 | `mobile()` | `{ deviceId, deviceName, session }`: a simulator UDID or Android serial, the device's name, and its agent-device session |
 | `desktop()` | `{ driverVersion }`: the driver's version |
 | `electron()` | `{ version, chromium }`: the Electron and Chromium versions, `undefined` until known |
@@ -114,9 +156,11 @@ An engine that reports none leaves it empty.
 
 #### `name`, `target`
 
-`name` is `default` for the test's own context, and the name given to
-[`create`](#create) for one a test made. `target` is the name of the config
+`name` is `default` for the test's own context, and the explicit or generated
+name for one [`create`](#create) made. `target` is the name of the config
 target the context runs on.
+
+<a id="screen-agent" />
 
 #### `app`, `screen`, `agent`
 
@@ -124,15 +168,16 @@ The context's own [`app`](/reference/app), [`screen`](/reference/screen), and
 [`agent`](/reference/agent). On the test's own context they are the fixtures
 of the same names, including an
 [override from `test.extend()`](/reference/test#extending-a-fixture). Code
-that names `context` sets up the overrides of all three, as if it named them,
+that names `context` sets up their overrides, as if it named them,
 except an override that needs that code: a fixture that wraps a member of
-`context` and an `app` override that names that fixture are no cycle, and the
-fixture's context holds the built-in `app`. A context made by
-[`create`](#create) holds its own and gets no override.
+`context` and a `screen` override that names that fixture are no cycle, and
+the fixture's context holds the built-in `screen`. A context made by
+[`create`](#create) holds its own and gets no override. The built-in `app` and
+`context.app` share the same [lifecycle methods](/reference/app).
 
 ```ts
 test('same objects', async ({ app, screen, context }) => {
-  expect(context.app === app).toBe(true);
+  expect(context.app).toBe(app);
   expect(context.screen === screen).toBe(true);
 });
 ```
@@ -201,12 +246,12 @@ const docs = await context.waitForScreen({ url: /\/docs\// });
 
 #### `newScreen`
 
-Web and bidi only. Opens a blank tab with the context's cookies and storage.
-It becomes neither the active tab nor `screen`.
+Web only. Opens a tab with the context's cookies and storage, blank
+or at `url`. It opens in the background. Call `app.open()` or
+`screen.navigate()` first, or the call fails with `APP_NOT_OPEN`.
 
 ```ts
-const second = await context.newScreen();
-await second.goto('/settings');
+const second = await context.newScreen('/settings');
 ```
 
 #### `create`
@@ -216,15 +261,15 @@ cookies, storage, and app data of its own.
 
 ```ts
 test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
-  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
-  await reviewer.app.open('/inbox');
+  await using reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  await reviewer.screen.navigate('/inbox');
   await reviewer.screen.getByRole('link', 'Drafts').tap();
 });
 ```
 
 | Option | Type | Default |
 | --- | --- | --- |
-| `name` | `string` | required |
+| `name` | `string` | `context-1`, `context-2`, ... |
 | `session` | `string` | - |
 | `storage` | `Blob` | - |
 | `signal` | `AbortSignal` | - |
@@ -233,6 +278,8 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   digits, `_`, `.`, or `-`, and unique among the test's open contexts.
   Names are compared without case: `Reviewer` and `reviewer` are one name,
   and `default` and `video` are refused.
+  Without `name`, `create()` picks `context-1`, `context-2`, and so on, skipping
+  names already used in this test.
 - `session` is a session a setup test saved. The test must list it in its
   [`sessions`](/reference/test#sessions) or `session` option, so the setup
   test runs first. Without `session` or `storage`, browser and Electron
@@ -247,18 +294,18 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   `'worker'` scope leases none. One in `'attempt'` scope leases a fresh
   browser for it, and one that runs the app beside each browser, such as
   [smol](/integrations/smol) with `app`, gives it a copy of the app of its
-  own. On bidi it is a second user context in the test's browser,
-  on Electron a second app process, and on mobile another free device of
-  the target's pool. It uses the target's app as configured and starts no
-  app command.
-- It has its own `app`, `screen`, `agent`, and engine members, and the same
-  screen members as the test's context.
+  own. Electron starts a second app process. Mobile uses another free
+  device from the target's pool. The new context uses the configured app
+  without starting another app command.
+- It has its own `app`, `screen`, `agent`, `storage`, and engine members,
+  and the same screen members as the test's context. Its app is not open:
+  call `app.open()` or `screen.navigate()` on it first.
 - The report lists its steps under `name`. When the test records video, its
   video is kept as `video/<name>.webm`, with later parts as
   `video/<name>~part<n>.webm`. Its agent steps have recordings of their own.
 - A name used again after its context closed keeps its files apart, under
   `<name>~2`, then `<name>~3`.
-- It closes with the test, or earlier with [`close`](#close).
+- It is closed with the test, or earlier with [`close`](#close).
 
 | Throws | When |
 | --- | --- |
@@ -266,18 +313,23 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 | `INVALID_CONFIG` | `session` names a session the test lists in neither `sessions` nor `session`. |
 | `UNSUPPORTED_CAPABILITY` | The engine hosts one context per test: desktop, mobile with no other free device in the pool or with a leased pool, and a web target on `connect.reconnectEndpoint`. Also in a `beforeAll` or `afterAll` hook and in an `e2e mcp` session, where no test would close the context. |
 
+<a id="dispose" />
+
 #### `close`
 
-Closes a context that `create` made and cancels the calls still running on
+Ends a context that `create` made and cancels the calls still running on
 it, which fail with `CANCELLED`. Closing it twice does nothing.
+`await using` closes it at the end of the block. To close the app and keep
+the context, call [`app.close()`](/reference/app#close).
 
 ```ts
-await reviewer.close();
+await using reviewer = await context.create({ name: 'reviewer' });
+await reviewer.close(); // or let await using do it
 ```
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | Called on the test's own context, which closes with the test. |
+| `INVALID_ARGUMENT` | Called on the test's own context, which ends with the test. |
 
 ### Screens
 
@@ -295,10 +347,12 @@ these members too, each on the engines
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
 | [`url`](#screen-url) | `Promise<string>` |
-| [`goto`](#screen-goto) | `Promise<void>` |
+| [`waitForURL`](#screen-waitforurl) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |
+| [`forward`](#screen-forward) | `Promise<void>` |
+| [`keyboard`, `mouse`](#screen-keyboard-screen-mouse) | `Keyboard`, `WebMouse` |
 
 Every call goes to that screen, in the background. Only `activate()` makes it
 the active one. The `screen` fixture has these members as well.
@@ -312,9 +366,9 @@ await popup.close();
 
 #### `screen.title`
 
-The title as a user reads it: the document's title, or the window's title
-bar. Once the screen has closed it fails with `ACTION_FAILED`:
-`the screen has closed; context.screens() lists the open ones`.
+The document title or window title. If the app isn't open, `title()` fails
+with `APP_NOT_OPEN`. If the app is open but this screen has closed, it
+fails with `ACTION_FAILED`.
 
 #### `screen.isClosed`
 
@@ -327,8 +381,8 @@ once it has closed.
 
 #### `screen.activate`
 
-Makes this the [active screen](#which-screen-a-call-goes-to). Bidi and
-Electron also bring it to the front. A headed browser on `@e2e-dev/web`
+Makes this the [active screen](#which-screen-a-call-goes-to). Electron
+also brings the window to the front. A headed browser on `@e2e-dev/web`
 keeps showing the tab it showed, and the desktop leaves the window where it
 is. A recorded step named `screen.activate`.
 
@@ -339,17 +393,22 @@ recorded step named `screen.close`.
 
 #### `screen.url`
 
-Web, bidi, and Electron. The page's current URL.
+Web and Electron. The page's current URL.
 
-#### `screen.goto`
+#### `screen.waitForURL`
 
-Web and bidi. Navigates the tab, as
-[`context.goto`](/reference/web#goto) navigates the active one, with the same
-options.
+Web and Electron. Waits for this screen's URL to match: a string as a
+URL glob against `app.url`, or a RegExp. Electron takes an absolute URL or a
+RegExp. It is bounded by the test's timeout, or its own `timeout` option.
+
+```ts
+await screen.getByRole('button', 'Pay').tap();
+await screen.waitForURL('**/receipt');
+```
 
 #### `screen.locator`
 
-Web, bidi, and Electron. A CSS locator on this screen, for an element no
+Web and Electron. A CSS locator on this screen, for an element no
 role, label, text, or test id names. On the web it also takes XPath and
 `{ within }`: see [`locator`](/reference/web#locator). Available from
 `@e2e-dev/web` 0.18.0 on the test's own `screen`: earlier releases have
@@ -357,63 +416,70 @@ role, label, text, or test id names. On the web it also takes XPath and
 
 #### `screen.evaluate`
 
-Web, bidi, and Electron. Runs trusted test code in the screen's page, JSON
-in and out, by the rules of [`context.evaluate`](/reference/web#evaluate) on
+Web and Electron. Runs trusted test code in the screen's page, JSON
+in and out, by the rules of [`screen.evaluate`](/reference/web#evaluate) on
 the web and of a [window's `evaluate`](/reference/electron#windows-and-the-active-window)
 on Electron.
 
 #### `screen.reload`
 
-Electron only. Reloads the window's document and resolves once it has loaded
-again.
+Web and Electron. Reloads the page and waits for it to load again.
+Pass `{ timeout }` to override the default for this call.
 
 ```ts
-const theme = await popup.evaluate(() => localStorage.getItem('theme'));
+await popup.reload();
+```
+
+#### `screen.forward`
+
+Web only. Navigates the tab's history forward once.
+[`screen.back()`](/reference/screen#screen-back) goes the other way.
+
+#### `screen.keyboard`, `screen.mouse`
+
+On web and Electron, [`screen.keyboard`](/reference/screen#keyboard) adds
+`down(key)`, `up(key)`, and `insertText(text)`. Use `screen.mouse` to send
+pointer input in viewport CSS pixels with `move`, `wheel`, `down`, and `up`.
+
+```ts
+await screen.keyboard.down('Shift');
+await screen.mouse.move(120, 300);
+await screen.mouse.down();
+await screen.mouse.move(420, 300);
+await screen.mouse.up();
+await screen.keyboard.up('Shift');
 ```
 
 ## Which screen a call goes to
 
-- `screen` and `app` stay on the first screen for the whole test: the first
-  tab or window the app showed since the last launch, restart, or
-  `app.clearState()`. A popup or a second window never moves them. When a
+- `screen` stays on the first screen for the whole test: the first tab or
+  window the app showed since the last `app.open()` that started it. A popup or second window has its own screen. When a
   locator or assertion on `screen` finds nothing while another screen is
   active, its error has a hint that points at `context.waitForScreen()` and
   `context.screens()`.
 - A screen from `context.screens()`, `waitForScreen()`, or `newScreen()`
   reads and acts on itself, whichever screen is active.
-- The agent, the engine's members on `context` (such as `context.evaluate()`
-  and `context.keyboard`), and matchers such as `expect(context).toHaveURL()`
-  act on the active screen. That is the first screen until `activate()` or the agent's
-  `switch_tab` changes it.
-- When the first screen closes while another is open, `screen` and `app`
-  calls fail with `ACTION_FAILED`. They never read another screen in its
-  place. `app.restart()` starts a new first screen. So does closing the
-  other screens: the next one to open is then the first.
+- [Video recording](/reference/screen#screen-startrecording) follows the
+  active screen, even when you start it from a background tab.
+- The agent acts on the active screen. On web, the deprecated
+  `expect(browser)` matchers also check the active tab.
+- When the first screen closes while another is open, `screen` calls fail
+  with `ACTION_FAILED`. They never read another screen in its place.
+  On web, `app.open()` or `screen.navigate(url)` opens a new
+  first tab and keeps the others open.
 - A locator belongs to the screen that made it. Passing it to a method of
-  another screen is `INVALID_LOCATOR`. A locator from the engine's members,
-  such as the deprecated `electron.locator()`, goes with any screen.
-- A locator built from an engine member's locator and one from a screen,
-  with `filter({ has })` or `or()`, reads that screen:
-  `electron.locator('span').or(screen.getByTestId('box'))` reads the first
-  screen while another one is active. Parts from two different screens are
-  `INVALID_LOCATOR`.
+  another screen is `INVALID_LOCATOR`. The same applies when combining
+  locators from different screens with `filter({ has })` or `or()`.
 
-The engine's own tab and window methods are deprecated from `e2e` 0.27.0,
-and will be removed no earlier than June 7, 2027. They are on the
-deprecated `browser`, `electron`, and `desktop` fixtures only, not on
-`context`:
+Web's tab methods are deprecated from `e2e` 0.27.0 and will be removed no
+earlier than June 7, 2027.
 
 | Deprecated | Use |
 | --- | --- |
-| `tabs()` (web), `windows()` (Electron, desktop) | `context.screens()` |
-| `waitForPopup()` (web), `waitForWindow()` (Electron, desktop) | `context.waitForScreen(trigger)`, then `activate()` when the agent or the engine's members must act on it |
-| `window()` (Electron, desktop) | `context.waitForScreen({ title, url })` |
-| `newTab()` (web) | `context.newScreen()`, then `activate()` |
-| `activeWindow()` (Electron) | `isActive()` on a screen |
-| `BrowserTab`, `ElectronWindow`, `DesktopWindow`, `WindowMatcher` | `WebScreen`, `ElectronScreen`, `WindowScreen`, `ScreenMatcher` |
-
-The deprecated calls that wait for a tab or window also make it the active
-one. `context.waitForScreen()` does not.
+| `browser.tabs()` | `context.screens()` |
+| `browser.waitForPopup()` | `context.waitForScreen(trigger)`, then `activate()` to switch tabs |
+| `browser.newTab()` | `context.newScreen()`, then `activate()` |
+| `BrowserTab` | `WebScreen` |
 
 To let the agent work in a popup, activate it first:
 
@@ -425,24 +491,31 @@ await agent.act('Pay with the saved card');
 
 ## What each engine has
 
-| Member | Web, bidi | Electron | Desktop | Mobile |
+| Member | Web | Electron | Desktop | Mobile |
 | --- | --- | --- | --- | --- |
 | `context.screens`, `context.waitForScreen` | yes | yes | yes | - |
+| `screen.navigate` | yes | - | - | yes |
+| `screen.back` | yes | yes | - | yes |
 | `context.newScreen` | yes | - | - | - |
 | `title`, `isClosed`, `isActive`, `activate`, `close` on a screen | yes | yes | yes | - |
-| `url`, `locator`, `evaluate` on a screen | yes | yes | - | - |
-| `goto` on a screen | yes | - | - | - |
-| `reload` on a screen | - | yes | - | - |
-| [`keyboard.dismiss`](/reference/screen#screen-keyboard-dismiss) on a screen | - | - | - | yes |
+| `url`, `waitForURL`, `evaluate` on a screen | yes | yes | - | - |
+| `locator` on a screen | yes | yes | - | yes |
+| `reload`, `keyboard.down`, `keyboard.up`, `mouse` on a screen | yes | yes | - | - |
+| `keyboard.insertText` on a screen | web | yes | - | - |
+| `forward` on a screen | yes | - | - | - |
+| [`keyboard.dismiss`, `keyboard.isShown`](/reference/mobile#screen) on a screen | - | - | - | yes |
+| `context.storage.get`, `context.storage.set` | yes | - | - | - |
 | `context.create` | yes | yes | - | yes |
 | `context.create({ session })` | yes | - | - | - |
 
-A member marked - is a type error when `test` comes from the engine's
-package or from [`createTest`](/reference/test#createtest), with one
-exception: `context.create({ session })` compiles on Electron and mobile,
-where no setup test can save a session to name.
-`context.create()` on a web target without a fresh browser context, and
-`close()` on the test's own context, compile and fail at run time.
+A dash usually means a type error with the engine's `test` or
+[`createTest`](/reference/test#createtest). A few calls compile and fail at runtime.
+
+- `screen.navigate()` throws `UNSUPPORTED_CAPABILITY` on Electron and desktop. On desktop, `screen.back()` does too.
+- `context.storage.get()` and `context.storage.set()` throw `UNSUPPORTED_CAPABILITY` on Electron, desktop, and mobile.
+- `context.create({ session })` fails on Electron and mobile, where setup tests cannot save sessions.
+- `context.create()` fails on a web target without a fresh browser context.
+- `close()` fails on the test's own context.
 
 A mobile target has one screen. Electron and the desktop engine save no
 sessions.
@@ -462,13 +535,22 @@ export interface Context<Platform extends string = string, Metadata = object> {
   readonly app: App;
   readonly agent: Agent;
   readonly screen: Screen;
-  create(options: ContextOptions): Promise<this>;
+  readonly storage: ContextStorage;
+  create(options?: ContextOptions): Promise<this>;
   close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
+export interface ContextStorage {
+  get(): Promise<Blob>;
+  set(storage: Blob): Promise<void>;
+  clear(): Promise<void>;
+}
+
 export interface ContextOptions {
-  name: string;
+  readonly name?: string;
+  readonly storage?: Blob;
+  readonly signal?: AbortSignal;
   session?: string;
 }
 
@@ -497,12 +579,11 @@ export interface ScreenMatcher {
 }
 ```
 
-`@e2e-dev/web` exports `WebContext` and `WebScreen`, `@e2e-dev/bidi`
-`BidiContext` and `BidiScreen`, `@e2e-dev/electron` `ElectronContext` and
-`ElectronScreen`, `@e2e-dev/desktop` `DesktopContext`, and `@e2e-dev/mobile`
-`MobileContext`, `MobileScreen`, and `MobileKeyboard`. Each engine's context
-type extends `Context` with its platform label, its `metadata`, and its
-members, such as `WebContext`, which adds `WebContextMembers`.
+`@e2e-dev/web` exports `WebContext` and `WebScreen`, and `@e2e-dev/electron` exports
+`ElectronContext` and `ElectronScreen`. `@e2e-dev/desktop` exports `DesktopContext`.
+`@e2e-dev/mobile` exports `MobileContext`, `MobileScreen`, and `MobileKeyboard`.
+Each context type extends `Context` with its platform label, `metadata`,
+and engine members. For example, `WebContext` adds `WebContextMembers`.
 
 ## Related
 

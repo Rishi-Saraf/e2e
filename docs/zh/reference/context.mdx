@@ -28,12 +28,12 @@ test('pays in the checkout popup', async ({ app, screen, context }) => {
 | 成员 | 返回值 |
 | --- | --- |
 | [`name`, `target`](#name-target) | `string` |
-| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`app`, `screen`, `agent`](#screen-agent) | `App`, `Screen`, `Agent` |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
-| [`newScreen`](#newscreen) | `Promise<WebScreen>`，在 bidi 上为 `Promise<BidiScreen>` |
+| [`newScreen`](#newscreen) | `Promise<WebScreen>` |
 | [`create`](#create) | `Promise<this>` |
-| [`close`](#close) | `Promise<void>` |
+| [`close`](#dispose) | `Promise<void>` |
 
 `screens`、`waitForScreen` 和 `newScreen` 仅在[支持它们的引擎](#what-each-engine-has)上存在。
 
@@ -102,7 +102,7 @@ const docs = await context.waitForScreen({ url: /\/docs\// });
 
 #### `newScreen`
 
-仅支持网页端和 bidi。打开一个共享当前上下文 cookie 与存储的空白标签页。它既不会成为活动标签页，也不会成为 `screen`。
+仅支持网页端。打开一个共享当前上下文 cookie 与存储的空白标签页。它既不会成为活动标签页，也不会成为 `screen`。
 
 ```ts
 const second = await context.newScreen();
@@ -128,11 +128,11 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 
 - `name` 是该上下文在报告中的名称。长度须为 1 到 64 个 ASCII 字母、数字、`_`、`.` 或 `-`，且在测试当前已打开的上下文中唯一。名称比较不区分大小写：`Reviewer` 与 `reviewer` 视为同一名称，且拒绝使用 `default`、`video` 和 `launch-<n>`。
 - `session` 是准备测试保存的会话名称。测试必须在 [`sessions`](/reference/test#sessions) 或 `session` 选项中列出该会话，以确保准备测试先运行。不传 `session` 时，上下文以未登录状态启动。
-- 在网页端引擎上，新上下文是测试所在浏览器中的第二个浏览器上下文：不会启动第二个浏览器，浏览器提供方也不会额外租用实例。在 bidi 上会启动第二个浏览器，在 Electron 上会启动第二个应用进程。它沿用测试目标配置的应用，不会重新启动应用命令。
+- 在网页端引擎上，新上下文是测试所在浏览器中的第二个浏览器上下文：不会启动第二个浏览器，浏览器提供方也不会额外租用实例。在 Electron 上会启动第二个应用进程。它沿用测试目标配置的应用，不会重新启动应用命令。
 - 它拥有专属的 `app`、`screen` 和 `agent`，以及与测试上下文相同的屏幕成员。它没有 `browser` 或 `electron` 测试夹具：请使用其屏幕上的 `url` 和 `evaluate`，在网页端还可使用 `goto`。
 - 报告会将它的步骤归类在 `name` 下。如果测试录制视频，其视频保存为 `video/<name>.webm`，后续分段为 `video/<name>~part<n>.webm`。它的智能体步骤也有各自独立的录制记录。
 - 上下文关闭后再次使用同一名称时，文件会分别保存为 `<name>~2`、`<name>~3` 等。
-- 它会在测试结束时关闭，也可通过 [`close`](#close) 提前关闭。
+- 它会在测试结束时关闭，也可通过 [`close`](#dispose) 提前关闭。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -164,7 +164,7 @@ await reviewer.close();
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
 | [`url`](#screen-url) | `Promise<string>` |
-| [`goto`](#screen-goto) | `Promise<void>` |
+| [`goto`](/reference/screen#screen-navigate) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |
@@ -192,7 +192,7 @@ await popup.close();
 
 #### `screen.activate`
 
-将其设为[活动屏幕](#which-screen-a-call-goes-to)。bidi 和 Electron 还会将其置于前台。`@e2e-dev/web` 的有头模式浏览器会继续显示原先展示的标签页，桌面端则保持窗口位置不变。该调用会记录为一个名为 `screen.activate` 的步骤。
+将其设为[活动屏幕](#which-screen-a-call-goes-to)。Electron 还会将其置于前台。`@e2e-dev/web` 的有头模式浏览器会继续显示原先展示的标签页，桌面端则保持窗口位置不变。该调用会记录为一个名为 `screen.activate` 的步骤。
 
 #### `screen.close`
 
@@ -200,19 +200,19 @@ await popup.close();
 
 #### `screen.url`
 
-网页端、bidi 和 Electron。页面当前的 URL。
+网页端和 Electron。页面当前的 URL。
 
 #### `screen.goto`
 
-网页端和 bidi。导航该标签页，行为与选项均与导航活动标签页的 [`browser.goto`](/reference/web#goto) 相同。
+网页端。导航该标签页，行为与选项均与导航活动标签页的 [`browser.goto`](/reference/web#goto) 相同。
 
 #### `screen.locator`
 
-网页端、bidi 和 Electron。在此屏幕上创建 CSS 定位器，用于定位没有角色、标签、文本或测试 ID 的元素。在网页端也支持 XPath 和 `{ within }`，与 [`browser.locator`](/reference/web#locator) 一致。
+网页端和 Electron。在此屏幕上创建 CSS 定位器，用于定位没有角色、标签、文本或测试 ID 的元素。在网页端也支持 XPath 和 `{ within }`，与 [`browser.locator`](/reference/web#locator) 一致。
 
 #### `screen.evaluate`
 
-网页端、bidi 和 Electron。在该屏幕的页面中运行受信任的测试代码，输入输出均为 JSON，规则与网页端的 [`browser.evaluate`](/reference/web#evaluate) 以及 Electron 上[窗口的 `evaluate`](/reference/electron#windows-and-the-active-window) 相同。
+网页端和 Electron。在该屏幕的页面中运行受信任的测试代码，输入输出均为 JSON，规则与网页端的 [`browser.evaluate`](/reference/web#evaluate) 以及 Electron 上[窗口的 `evaluate`](/reference/electron#windows-and-the-active-window) 相同。
 
 #### `screen.reload`
 
@@ -253,7 +253,7 @@ await agent.act('Pay with the saved card');
 
 ## 各引擎支持情况
 
-| 成员 | 网页端、bidi | Electron | 桌面端 | 移动端 |
+| 成员 | 网页端 | Electron | 桌面端 | 移动端 |
 | --- | --- | --- | --- | --- |
 | `context.screens`、`context.waitForScreen` | 支持 | 支持 | 支持 | - |
 | `context.newScreen` | 支持 | - | - | - |
@@ -308,7 +308,7 @@ export interface ScreenMatcher {
 }
 ```
 
-`@e2e-dev/web` 导出 `WebContext` 和 `WebScreen`，`@e2e-dev/bidi` 导出 `BidiContext` 和 `BidiScreen`，`@e2e-dev/electron` 导出 `ElectronContext` 和 `ElectronScreen`，`@e2e-dev/desktop` 导出 `DesktopContext`，`@e2e-dev/mobile` 导出 `MobileContext`、`MobileScreen` 和 `MobileKeyboard`。
+`@e2e-dev/web` 导出 `WebContext` 和 `WebScreen`，`@e2e-dev/electron` 导出 `ElectronContext` 和 `ElectronScreen`，`@e2e-dev/desktop` 导出 `DesktopContext`，`@e2e-dev/mobile` 导出 `MobileContext`、`MobileScreen` 和 `MobileKeyboard`。
 
 ## 相关内容
 

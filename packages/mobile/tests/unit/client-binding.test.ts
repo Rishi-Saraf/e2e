@@ -19,7 +19,7 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
     ...(remote ? { daemon: { baseUrl: 'https://leased.example', authToken: 'lease-token' } } : {}),
   };
   const engine = mobile({ platform: 'ios', device: 'leased-device' });
-  const worker = await engine.start({
+  const worker = await engine.start!({
     app: { declared: { bundleId: 'com.example.app' } },
     projectRoot: '/project',
     worker: { binding: { ...binding, session: 'e2e-lease-lease-1' }, session: 'e2e-lease-lease-1', runId: 'run', targetName: 'ios' },

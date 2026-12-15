@@ -114,9 +114,9 @@ artifacts.
 - `setInputFiles` uploads files up to 50 MB, and no folders.
 - The app must be reachable from Notte's cloud, so `localhost` addresses
   don't load. Point `app.url` at a deployed or tunneled URL.
-- `app.clearState()` and saved [sessions](/authentication) are unavailable,
-  as in any per-attempt lease. Every attempt already starts on a fresh
-  session.
+- `context.storage.clear()` and saved [sessions](/authentication) are
+  unavailable, as in any per-attempt lease. Every attempt already starts on
+  a fresh session.
 
 ## Next
 

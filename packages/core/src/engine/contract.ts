@@ -31,10 +31,10 @@ export type SelectOption =
  * Names the first screen of a handle wherever a screen id goes
  * (`EngineCall.screenId`, `EngineScreens`): the one the app showed first
  * since the last launch, restart, or reset. A test's `screen` is pinned to
- * it. Once it has closed it stays closed, and a call that names it fails,
- * until the handle has no open screen and opens one again. It shares the
- * namespace of `EngineScreen.id` and is never one: no engine may give a
- * screen this id.
+ * it. Closing it never promotes another screen: a call that names it fails
+ * until the engine opens a replacement, which navigating the first screen
+ * may do even while other screens stay open. It shares the namespace of
+ * `EngineScreen.id` and is never one: no engine may give a screen this id.
  */
 export const FIRST_SCREEN = 'first';
 
@@ -611,6 +611,7 @@ export const ENGINE_ERROR_CODES = [
   'CANCELLED',
   'UNSUPPORTED_CAPABILITY',
   'INVALID_STATE',
+  'APP_UNREACHABLE',
   'ENGINE_FAILURE',
 ] as const;
 

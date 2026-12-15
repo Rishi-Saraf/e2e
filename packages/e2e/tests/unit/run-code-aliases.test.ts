@@ -12,6 +12,7 @@ function aliasOnlyAttempt(aliases: Readonly<Record<string, object>>): ReturnType
     budget: { capped: (_ms: number, work: () => Promise<unknown>) => work() },
     session: { windows: { addressable: false }, extend: () => undefined },
     agentRuntime: {
+      engine: { setDefaultTimeouts: () => () => undefined },
       redact: (text: string) => text,
       redactCut: (text: string) => text,
       config: { credentials: new Map(), actionTimeout: 1_000, assertionTimeout: 1_000, projectRoot: '/project', limits: { maxObservationBytes: 100_000 } },
@@ -20,7 +21,7 @@ function aliasOnlyAttempt(aliases: Readonly<Record<string, object>>): ReturnType
       artifacts: {},
       app: { base: undefined },
     },
-    fixtures: { app: {}, services: {} },
+    fixtures: { app: {}, screen: {}, services: {} },
     engineAliases: () => aliases,
   };
   return attempt as unknown as ReturnType<RunCodeSession['attempt']>;

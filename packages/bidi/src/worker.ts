@@ -19,10 +19,11 @@ import {
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import type { Budget } from './budget.ts';
+import { consoleLevel, consoleText, exceptionText } from './console-text.ts';
 import { invalidState, unsupported } from './errors.ts';
 import type { BidiExtension } from './fixtures.ts';
 import { sessionHandle } from './handle.ts';
-import { ensureBrowser, installedExecutable, pinnedVersion } from './install/index.ts';
+import { ensureBrowser, installedExecutable, pinnedVersion, type BrowserName } from './install/index.ts';
 import { launchBrowser, type LaunchedBrowser } from './launch/launch.ts';
 import type { ResolvedBidiOptions } from './options.ts';
 import { installPreloadScripts } from './page-lib.ts';
@@ -43,8 +44,25 @@ const EVENTS: [string, ...string[]] = [
   'browsingContext.userPromptOpened',
   'browsingContext.navigationStarted',
   'browsingContext.load',
-  'log.entryAdded',
 ];
+
+/**
+ * The events that tell the worker what a page logged: `log.entryAdded` on
+ * Firefox, and on Chromium the DevTools events the mapper forwards
+ * (`followCdpLogs`).
+ */
+const LOG_EVENTS: Readonly<Record<BrowserName, readonly string[]>> = {
+  firefox: ['log.entryAdded'],
+  chromium: [
+    'goog:cdp.Runtime.consoleAPICalled',
+    'goog:cdp.Runtime.exceptionThrown',
+    'goog:cdp.Runtime.executionContextCreated',
+    'goog:cdp.Runtime.executionContextDestroyed',
+    'goog:cdp.Runtime.executionContextsCleared',
+    'goog:cdp.Target.attachedToTarget',
+    'goog:cdp.Target.detachedFromTarget',
+  ],
+};
 
 /** What a browser may lack; each is subscribed on its own, and one it refuses leaves its feature out. */
 const OPTIONAL_EVENTS: readonly (readonly [string, ...string[]])[] = [
@@ -188,16 +206,18 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     const run = this.windowResize.then(async () => {
       if (budget !== undefined && !budget.live()) return;
       if (this.windowSize !== undefined && this.windowSize.width >= needWidth && this.windowSize.height >= needHeight) return;
-      const connection = this.connection();
+      const browser = this.browser;
+      if (browser === undefined || !browser.running) return;
+      const { connection } = browser;
       const clientWindows = (await connection.send('browser.getClientWindows', {}).catch(() => undefined))?.clientWindows ?? [];
-      if (budget !== undefined && !budget.live()) return;
+      if (this.browser !== browser || (budget !== undefined && !budget.live())) return;
       const win = clientWindows.find((each) => each.active) ?? clientWindows[0];
       if (win === undefined) return;
       const width = Math.max(win.width, this.windowSize?.width ?? 0, needWidth);
       const height = Math.max(win.height, this.windowSize?.height ?? 0, needHeight);
       if (width > win.width || height > win.height) {
         const state = await connection.send('browser.setClientWindowState', { clientWindow: win.clientWindow, state: 'normal', width, height }).catch(() => undefined);
-        if (state === undefined) return;
+        if (state === undefined || this.browser !== browser) return;
         this.windowSize = {
           width: typeof state.width === 'number' ? state.width : width,
           height: typeof state.height === 'number' ? state.height : height,
@@ -306,8 +326,11 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
   /** Subscribes to the events the worker follows and routes each to the handle it concerns. */
   private async follow(browser: LaunchedBrowser): Promise<void> {
     const { connection } = browser;
+    // Start Firefox client window growth alongside session setup without blocking the worker launch budget;
+    // the first handle's open() awaits this queued resize within its own budget via `this.windowResize`.
+    void this.ensureWindowFits(this.options.viewport).catch(() => undefined);
     await Promise.all([
-      connection.send('session.subscribe', { events: EVENTS }),
+      connection.send('session.subscribe', { events: [...EVENTS, ...LOG_EVENTS[this.options.browser]] }),
       ...OPTIONAL_EVENTS.map((events) => connection.send('session.subscribe', { events: [...events] }).catch(() => undefined)),
       installPreloadScripts(connection),
     ]);
@@ -338,9 +361,13 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
       connection.on('browsingContext.load', (info) => {
         this.owner(info.context)?.loaded(info.context, info.navigation, info.url);
       }),
-      connection.on('log.entryAdded', (entry) => {
-        this.owner(entry.source.context)?.logged({ type: entry.type, level: entry.level, text: entry.text ?? '' });
-      }),
+      ...(this.options.browser === 'chromium'
+        ? this.followCdpLogs(connection)
+        : [
+            connection.on('log.entryAdded', (entry) => {
+              this.owner(entry.source.context)?.logged({ type: entry.type, level: entry.level, text: entry.text ?? '' });
+            }),
+          ]),
       connection.on('network.fetchError', (event) => {
         this.owner(event.context)?.emit({ type: 'network', method: event.request.method, url: event.request.url, error: event.errorText });
       }),
@@ -352,5 +379,88 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
         for (const handle of this.handles) handle.browserLost(reason);
       }),
     );
+  }
+
+  /**
+   * FIXME: Follows what Chromium's pages log through the DevTools events the
+   * mapper forwards, never `log.entryAdded`: the mapper builds that event's
+   * text only once a client subscribes to it, and its formatter throws on
+   * valid console calls, which ends the mapper and the browser with it. It
+   * keeps the last 100 calls of each context unbuilt, so a subscription to
+   * `log` or `log.entryAdded` made later builds those and fails the same
+   * way: nothing may subscribe to either on Chromium. An event names its
+   * DevTools session and execution context. A frame's context, in its tab's
+   * session or an out-of-process frame's own, names the frame as it is
+   * created. A dedicated worker's session logs for the frame that started
+   * it, and a service worker's, attached under each page it serves, for a
+   * frame of the first such page, as on `log.entryAdded`. The mapper
+   * follows a service worker under that first page only, so its lines stop
+   * once that page closes. A service worker's uncaught errors are dropped,
+   * since `web()` reports none. A worker another worker started logs nothing,
+   * here or on `log.entryAdded`, and a shared worker belongs to no frame, so
+   * its lines are dropped. Each entry goes with the context, session, or
+   * frame it names, and with the tab or frame that holds that frame, since
+   * the frames of a closed tab are destroyed with no event of their own.
+   */
+  private followCdpLogs(connection: LaunchedBrowser['connection']): (() => void)[] {
+    const frames = new Map<string, Map<number, string>>();
+    const workers = new Map<string, { readonly frame: string; readonly type: string }>();
+    const parents = new Map<string, string>();
+    const within = (frame: string | undefined, context: string): boolean => frame !== undefined && (frame === context || within(parents.get(frame), context));
+    const frameOf = (session: string | undefined, executionContextId: number | undefined): string | undefined => {
+      if (session === undefined) return undefined;
+      return (executionContextId === undefined ? undefined : frames.get(session)?.get(executionContextId)) ?? workers.get(session)?.frame;
+    };
+
+    return [
+      connection.on('browsingContext.contextCreated', (info) => {
+        if (info.parent !== null && info.parent !== undefined) parents.set(info.context, info.parent);
+      }),
+      connection.on('goog:cdp.Runtime.executionContextCreated', ({ session, params }) => {
+        const frame: unknown = params.context.auxData?.frameId;
+        if (session === undefined || typeof frame !== 'string') return;
+        const contexts = frames.get(session) ?? new Map<number, string>();
+        frames.set(session, contexts.set(params.context.id, frame));
+      }),
+      connection.on('goog:cdp.Runtime.executionContextDestroyed', ({ session, params }) => {
+        if (session !== undefined) frames.get(session)?.delete(params.executionContextId);
+      }),
+      connection.on('goog:cdp.Runtime.executionContextsCleared', ({ session }) => {
+        if (session !== undefined) frames.delete(session);
+      }),
+      connection.on('goog:cdp.Target.attachedToTarget', ({ session, params }) => {
+        const { type, parentFrameId } = params.targetInfo;
+        // A service worker is also attached under a session of no page, which has no frames here.
+        const frame = type === 'worker' ? parentFrameId : type === 'service_worker' && session !== undefined ? frames.get(session)?.values().next().value : undefined;
+        if (frame !== undefined) workers.set(params.sessionId, { frame, type });
+      }),
+      connection.on('goog:cdp.Target.detachedFromTarget', ({ params }) => {
+        frames.delete(params.sessionId);
+        workers.delete(params.sessionId);
+      }),
+      connection.on('browsingContext.contextDestroyed', (info) => {
+        for (const [session, contexts] of frames) {
+          for (const [id, frame] of contexts) {
+            if (within(frame, info.context)) contexts.delete(id);
+          }
+
+          if (contexts.size === 0) frames.delete(session);
+        }
+
+        for (const [session, { frame }] of workers) {
+          if (within(frame, info.context)) workers.delete(session);
+        }
+
+        const gone = [...parents.keys()].filter((frame) => within(frame, info.context));
+        for (const frame of gone) parents.delete(frame);
+      }),
+      connection.on('goog:cdp.Runtime.consoleAPICalled', ({ session, params }) => {
+        this.owner(frameOf(session, params.executionContextId))?.logged({ type: 'console', level: consoleLevel(params.type), text: consoleText(params) });
+      }),
+      connection.on('goog:cdp.Runtime.exceptionThrown', ({ session, params }) => {
+        if (session !== undefined && workers.get(session)?.type === 'service_worker') return;
+        this.owner(frameOf(session, params.exceptionDetails.executionContextId))?.logged({ type: 'javascript', level: 'error', text: exceptionText(params.exceptionDetails) });
+      }),
+    ];
   }
 }

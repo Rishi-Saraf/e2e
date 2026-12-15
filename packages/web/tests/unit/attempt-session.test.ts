@@ -6,6 +6,7 @@ import type { Browser, Page } from 'playwright-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_SCREEN } from '@e2e-dev/core/engine';
 import { connectCdp } from '../../src/browser-connection.ts';
+import { VideoRecorder } from '../../src/video.ts';
 import { AttemptSession } from '../../src/attempt-session.ts';
 import type { WebMedia } from '../../src/media.ts';
 
@@ -154,6 +155,36 @@ describe('AttemptSession', () => {
     closed = true;
     expect(await owner.ensurePage()).toBe(opened.page);
     expect(newPage).toHaveBeenCalledTimes(1);
+    await owner.close(cleanup());
+  });
+
+  it('discards a replacement first tab when its open times out during preparation', async () => {
+    const current = remote('current');
+    const first = closable('first');
+    current.pages.push(first.page);
+    vi.mocked(connectCdp).mockResolvedValue(current.browser);
+    const owner = session();
+    await owner.start(cleanup());
+    await owner.ensurePage();
+    const popup = closable('popup', 'first');
+    current.popup(popup.page);
+    await expect.poll(() => owner.openTabs().length).toBe(2);
+    first.close();
+    await owner.tabsSettled();
+    expect(owner.current().page).toBe(popup.page);
+
+    const replacement = closable('replacement');
+    const controller = new AbortController();
+    const timeout = new Error('open timed out');
+    const close = vi.fn(async () => replacement.close());
+    Object.assign(replacement.page, { close, setViewportSize: async () => controller.abort(timeout) });
+    current.pages.push(replacement.page);
+    using opened = vi.spyOn(VideoRecorder.prototype, 'pageOpened');
+    await expect(owner.ensurePage(true, controller.signal)).rejects.toBe(timeout);
+    expect(opened).not.toHaveBeenCalledWith(replacement.page);
+    expect(close).toHaveBeenCalledOnce();
+    expect(owner.openTabs().map((tab) => tab.page)).toEqual([popup.page]);
+    expect(owner.current().page).toBe(popup.page);
     await owner.close(cleanup());
   });
 
@@ -554,11 +585,13 @@ describe('AttemptSession', () => {
     const next = session({ videoDir: path.join(directory, 'next') });
     try {
       await first.start(new AbortController().signal);
+      await first.ensurePage();
       const oldRecording = first.startVideo(new AbortController().signal);
       await started.promise;
       await first.close(cleanup());
       await next.start(new AbortController().signal);
       await next.startVideo(new AbortController().signal);
+      await next.ensurePage();
       resume.resolve();
       await oldRecording;
       await first.collectVideo(operation());

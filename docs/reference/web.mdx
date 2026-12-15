@@ -8,7 +8,8 @@ description: "API reference for @e2e-dev/web: web() options, the context members
 `@e2e-dev/web` is the browser engine. It drives Chromium, Firefox, and WebKit
 through Playwright. A web target names it as its engine with `web()`, and it
 adds browser-only members to `context`, such as `context.route()` and
-`context.cookies()`, and `locator` and `frameLocator` to every screen.
+`context.cookies()`, the page's own members to every screen, such as
+`screen.evaluate()`, and `app.baseUrl`.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -25,10 +26,10 @@ Import `test` from the package to have `context` typed with them:
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/web';
 
-test('orders in dark mode', async ({ app, screen, context }) => {
+test('orders in dark mode', async ({ screen, context }) => {
   await context.emulateMedia({ colorScheme: 'dark' });
-  await app.open('/orders');
-  await expect(context).toHaveURL('/orders');
+  await screen.navigate('/orders');
+  await expect(screen).toHaveURL('/orders');
   await expect(screen.getByRole('heading', { name: 'Orders' })).toBeVisible();
 });
 ```
@@ -153,7 +154,7 @@ web({ deviceScaleFactor: 2 }); // default: 1
 ```
 
 - Saved screenshots are in device pixels:
-  [`app.screenshot()`](/reference/app#screenshot), a failure's, and an
+  [`screen.screenshot()`](/reference/screen), a failure's, and an
   `agent.assert`'s. At 2, a 1280 by 720 viewport makes a 2560 by 1440 file.
 - The factor does not change the image the model reads or the one
   [`toHaveScreenshot`](/reference/expect#tohavescreenshot) compares.
@@ -234,7 +235,7 @@ The remote browser:
   detaches its connection and does not terminate the host's browser.
 - The attempt's first page is the browser's own first tab, navigated to
   `about:blank`, not a second tab beside it. A page opened later, such as
-  the one `app.restart` opens, is a new tab.
+  the one `app.open({ restart: true })` opens, is a new tab.
 
 How recovery runs:
 
@@ -259,8 +260,8 @@ What survives:
 - Recovery clears old node references. Observation-derived `tapAt` and
   `doubleTapAt` calls, observation-root swipes, and focused engine keyboard input need a fresh
   engine observation before they resume.
-- `context.mouse` and `context.keyboard` stay available without an agent
-  observation. Read current geometry and focus with `context.evaluate`
+- `screen.mouse` and `screen.keyboard` stay available without an agent
+  observation. Read current geometry and focus with `screen.evaluate`
   before acting.
 - Code that uses [`surfaceOf(engine)`](#surfaceof) must read its accessors
   again after recovery.
@@ -277,11 +278,11 @@ To reuse one sign-in across files, keep isolated contexts (no
 <Note>
 A persistent context does not support `headers`, `basicAuth`, `userAgent`,
 `locale`, `timezoneId`, `deviceScaleFactor` (see [Options](#options)),
-`app.clearState`, or session state capture and restore. `app.clearState`
-fails with `UNSUPPORTED_CAPABILITY`. With `reconnectEndpoint`,
-[`context.create()`](/reference/context#create) does too; a provider with
-`scope: 'attempt'` leases a fresh browser for each context instead.
-`app.restart` remains available.
+`context.storage`, or session state capture and restore.
+`context.storage.clear()` fails with `UNSUPPORTED_CAPABILITY`. With
+`reconnectEndpoint`, [`context.create()`](/reference/context#create) does
+too; a provider with `scope: 'attempt'` leases a fresh browser for each
+context instead. `app.open({ restart: true })` remains available.
 </Note>
 
 #### `headers`
@@ -427,9 +428,10 @@ await context.emulateMedia({ colorScheme: 'light' });
 - The page's `@media` rules and `matchMedia` read them from the first paint.
 - A persistent context takes the options too.
 - `emulateMedia` applies for the rest of the attempt, on every open tab and
-  every tab opened after them, through `app.restart()` and `app.clearState()`.
-- It works before the first navigation, so the next `app.open` loads with
-  them.
+  every tab opened after them, through `app.close()`,
+  `app.open({ restart: true })`, and `context.storage.clear()`.
+- It works before the first navigation, so the next `screen.navigate` loads
+  with them.
 - A feature it leaves out keeps its value.
 - A tab the app opens itself gets a test's change as it appears, on a
   persistent context too, so a script it runs at load may still read the
@@ -457,7 +459,7 @@ tab and frame. `web({ initScripts })` applies to every test;
 web({ initScripts: [{ path: 'tests/init.js' }] }); // every test
 
 await context.addInitScript((value) => { Math.random = () => value; }, 0.5); // one test
-await app.open('/raffle');
+await screen.navigate('/raffle');
 ```
 
 - A script is JavaScript source, `{ path }` to a file relative to the
@@ -472,15 +474,60 @@ await app.open('/raffle');
 export type WebInitScript = string | { readonly path: string } | (() => unknown);
 ```
 
+### App
+
+A web target's `app` is the browser's tabs at `app.url`. `app.open()` opens
+the first tab there. If it's open, the call activates it without navigating.
+Use `screen.navigate('/')` to go home. `app.open({ restart: true })`
+replaces all tabs with one at `app.url` in the same browser context.
+`app.close()` closes every tab and keeps the context: cookies, storage,
+routes, dialog handlers, and init scripts. `screen.navigate()` or
+`app.open()` then reopens the same `screen`. See [`app`](/reference/app).
+
+```ts
+await app.open();
+await app.close();
+expect(await screen.isClosed()).toBe(true);
+await screen.navigate('/orders'); // the same screen, open again
+```
+
+#### `baseUrl`
+
+Available from `@e2e-dev/web` 0.18.0.
+
+`app.baseUrl` returns the target's required `app.url` with the run's port
+and no trailing slash. To access it on `WebApp`, import `test` from
+`@e2e-dev/web` or use `createTest(config)`.
+
+```ts
+const response = await request.get(`${app.baseUrl}/api/users`);
+```
+
 ### Screen members
 
 Available from `@e2e-dev/web` 0.18.0. Earlier releases have `locator` and
 `frameLocator` on the `browser` fixture, acting on the active tab.
 
-A web target adds `locator` and `frameLocator` to `screen` and to every tab's
-screen. Each builds a locator on that screen without touching the page: the
-action or assertion on it is the step. A tab's screen also has `url`, `goto`,
-and `evaluate` ([screen members](/reference/context#screen-url)).
+A web target adds these to `screen` and to every tab's screen. `locator`
+and `frameLocator` build a locator on that screen without touching the page:
+the action or assertion on it is the step. Every tab's screen has
+[`navigate` and `back`](/reference/screen) too; a `frameLocator` screen has
+neither. `expect(screen)` takes the
+[browser matchers](/reference/expect#browser-matchers) `toHaveURL`,
+`toHaveTitle`, and `toHaveClass`, on that tab.
+
+| Member | Returns |
+| --- | --- |
+| [`locator`](#locator) | `Locator` |
+| [`frameLocator`](#framelocator) | `FrameScreen` |
+| [`url`](#url) | `Promise<string>` |
+| [`waitForURL`](#waitforurl) | `Promise<void>` |
+| [`evaluate`](#evaluate) | `Promise<T>` |
+| [`reload`](#reload-forward) | `Promise<void>` |
+| [`forward`](#reload-forward) | `Promise<void>` |
+| [`navigate`](#navigate) | `Promise<void>` |
+| [`keyboard`](#keyboard) | `{ type, press, down, up, insertText }` |
+| [`mouse`](#mouse) | `{ move, wheel, down, up }` |
 
 #### `locator`
 
@@ -541,7 +588,7 @@ await payment.getByLabel('Card number').fill('4242424242424242');
 ```
 
 It returns a `FrameScreen`, a `Screen` whose queries answer from inside the
-frame. In a frame, `locator` takes a CSS or XPath selector and no options,
+frame, without `navigate`, `back`, and `screenshot`. In a frame, `locator` takes a CSS or XPath selector and no options,
 and `frameLocator` enters a nested frame. To scope a selector inside a locator
 in the frame, pass that locator to `screen.locator` as `within`. Use the frame's `locator` only when the
 control has no accessible name, label, placeholder, or test id.
@@ -564,7 +611,7 @@ for its steps:
   [replay](/cache#when-a-recording-is-written).
 
 ```ts
-export interface FrameScreen extends Screen {
+export interface FrameScreen extends ScreenScope {
   locator(selector: string): Locator;
   frameLocator(selector: string): FrameScreen;
 }
@@ -579,21 +626,186 @@ The errors are the same at the page and inside a frame:
 | `LOCATOR_NOT_FOUND` | No frame matches. |
 | `LOCATOR_AMBIGUOUS` | Several frames match. |
 
+#### `navigate`
+
+[`screen.navigate()`](/reference/screen#screen-navigate) opens a URL in
+this tab. Both `screen.navigate()` and the first navigation in `app.open()`
+wait for `DOMContentLoaded` (`'domcontentloaded'`). Images can still be
+loading. Use a locator or assertion to wait for the content you need.
+Available from `@e2e-dev/web` 0.18.0.
+
+```ts
+await screen.navigate('/dashboard', { timeout: 10_000 });
+```
+
+| Throws | When |
+| --- | --- |
+| `POLICY_DENIED` | A URL whose scheme is not `http:` or `https:`. `about:blank` is admitted. On a target whose [`app.url` is a file](/reference/config#a-file-as-the-app), a `file:` URL outside that file's directory, or of a directory. |
+| `APP_URL_REQUIRED` | A relative URL, on a target that declares no `app.url`. |
+| `INVALID_ARGUMENT` | An option other than `timeout`. |
+| `ACTION_FAILED` | The navigation failed. |
+
+<a id="url-title" />
+
+#### `url`
+
+Returns the tab's current URL.
+
+```ts
+const url = await screen.url();
+```
+
+#### `waitForURL`
+
+Waits for the tab's URL to match, within
+[`expect.timeout`](/reference/config#expect-timeout) or its own `timeout`.
+
+```ts
+await screen.waitForURL('**/checkout');
+await screen.waitForURL(/\/orders\/\d+$/, { timeout: 15_000 });
+```
+
+- A string uses Playwright's URL glob grammar: `*` matches within
+  one path segment, `**` across `/`, `{a,b}` matches either, and `\` escapes
+  the next character. `?` is literal, so a query string reads as written, and a
+  string with no wildcard matches that URL exactly. A glob resolves against the
+  base URL unless it starts with `*` or is an absolute URL such as
+  `https://x.test/**` or `about:blank`, and a
+  resolved glob's scheme and host match in any letter case. A glob matches
+  a character the browser percent-encodes in a URL (non-ASCII text, a
+  space, `"`, `<`, `>`) written as itself.
+  The empty string matches any URL.
+- `expect(screen).toHaveURL` reads `*` and `{` as themselves, as Playwright's
+  does; [`route`](#route), `unroute`, `waitForResponse`, and `waitForRequest`
+  read the same globs as this wait.
+- A `RegExp` tests the full URL.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | A pattern that is not a string or `RegExp` (a predicate function, say), a glob that nests a `{` or leaves a `{` or `}` unmatched, or an option other than `timeout`, such as Playwright's `waitUntil`. |
+| `ASSERTION_FAILED` | The URL did not match before the timeout. |
+| `APP_URL_REQUIRED` | A relative pattern on a target with no `app.url`. |
+
+#### `evaluate`
+
+Evaluates trusted test code in the tab's page and returns its result.
+
+```ts
+const count = await screen.evaluate(() => document.querySelectorAll('li').length);
+const flag = await screen.evaluate(
+  (name: string) => window.localStorage.getItem(name),
+  'featureFlags',
+);
+const title = await screen.evaluate<string>('document.title');
+```
+
+- The function runs in the page, so it cannot close over anything outside
+  its own body. Helpers declared inside the body work. Pass outside values
+  through `arg`.
+- A string is evaluated as a single expression, not as statements. If it
+  evaluates to a function, that function is called with `arg`; otherwise its
+  value is the result.
+- A promise, from either, is awaited.
+- Use `evaluate` only for state that `screen` can't read.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | `arg` or the return value is not a [`JsonValue`](#jsonvalue). A class instance, such as a `DOMRect` or an element, is not: return `rect.toJSON()` or the fields you need. |
+| `EVALUATE_FAILED` | The evaluated code threw, or the page replaced a JavaScript built-in such as `Map` that the engine needs. The error carries the message. |
+| `ACTION_FAILED` | A Playwright timeout. |
+| `ENGINE_FAILURE` | The page closed or the context was lost. |
+
+<a id="reload-back-forward" />
+
+#### `reload`, `forward`
+
+Available from `@e2e-dev/web` 0.18.0: earlier releases have them on
+the `browser` fixture, on the active tab.
+
+`reload` reloads the tab's document, and `forward` navigates its history
+forward once. Both wait for the document load, as
+[`screen.back()`](/reference/screen) does. A back/forward-cache restore can
+reuse an already-loaded document. Use locators and assertions to wait for
+app content.
+
+```ts
+await screen.reload();
+await screen.forward({ timeout: 10_000 }); // default: the config's timeout
+```
+
+When the tab has no page in that direction, `screen.back()`, `forward`, and
+the agent's `back` fail and stay on the current URL. Available from
+`@e2e-dev/web` 0.18.0. Earlier releases resolve without moving.
+
+In Chromium and WebKit, a new tab keeps `about:blank` in its history, so
+`back` from the first loaded page goes there instead of failing. Firefox
+doesn't, and neither does a tab opened to a URL with `target="_blank"` or
+`window.open(url)`.
+
+| Throws | When |
+| --- | --- |
+| `ACTION_FAILED` | The navigation failed, or `forward` has no page to go to. |
+
+#### `keyboard`
+
+Available from `@e2e-dev/web` 0.18.0: earlier releases have it on
+the `browser` fixture, on the active tab.
+
+Keys sent to the tab, for whatever has focus there, by Playwright's key
+names: `Enter`, `Digit5`, `NumpadEnter`, `Shift+Numpad1`, `ControlOrMeta+KeyA`.
+
+```ts
+await screen.keyboard.press('Escape');
+await screen.keyboard.type('hello', { delay: 50 }); // default: 0
+await screen.keyboard.down('Shift');
+await screen.keyboard.up('Shift');
+await screen.keyboard.insertText('héllo');
+```
+
+- `press` and `type` replace the [core keyboard's](/reference/screen#keyboard)
+  with Playwright's, from `e2e` 0.27.0. `type` takes a `delay` between keys.
+- `down(key)` holds a key until `up(key)` releases it, and a repeated `down`
+  sends a repeat event.
+- `insertText(text)` inserts text as an input method would: an `input`
+  event and no key events. Available from `e2e` 0.27.0.
+- Prefer `locator.press` and `locator.fill` when a target exists.
+
+| Throws | When |
+| --- | --- |
+| `POLICY_DENIED` | A `Secret`: fill one with `locator.fill`, which never types it as keystrokes. |
+| `INVALID_ARGUMENT` | A key Playwright has no name for, a key or text that is not a string, a `delay` that is not a number of milliseconds, or an option other than `timeout` (and `delay` on `type`). |
+
+#### `mouse`
+
+Available from `@e2e-dev/web` 0.18.0: earlier releases have it on
+the `browser` fixture, on the active tab.
+
+Pointer input on the tab from test code, independent of agent observations.
+
+```ts
+await screen.mouse.move(120, 240);
+await screen.mouse.down();
+await screen.mouse.move(320, 240);
+await screen.mouse.up();
+```
+
+`move(x, y)` moves the pointer, `wheel(deltaX, deltaY)` scrolls, and `down`
+and `up` press and release the primary button.
+
 ### The browser
 
 A web target's `context` is the whole browser, showing one active tab. Its
-members hold the browser-only work: routes, dialogs, downloads, cookies, and
-code that runs in the page. For navigation, interactions, and checks, use
-`screen`, `app`, and `expect`. Available from `@e2e-dev/web` 0.18.0: earlier
-releases have these members on the `browser` fixture, which still works,
-deprecated, with the same members and `name` and `version`.
+members hold the browser-only work: routes, dialogs, downloads, cookies,
+and init scripts. For navigation, the page's URL and code, keys, the mouse,
+and checks, use [`screen`](#screen-members) and `expect(screen)`. Available from `@e2e-dev/web`
+0.18.0: earlier releases have these members on the `browser` fixture, which
+still works, deprecated, with the same members and `name` and `version`.
 
-- What reads or acts on a page acts on the active tab: `goto`, `reload`,
-  `back`, `forward`, `url`, `title`, `waitForURL`, `evaluate`, `keyboard`,
-  `mouse`, and the `expect(context)` matchers.
+- The deprecated `expect(browser)` matchers act on the active tab. Use
+  `expect(screen)`.
 - `waitForResponse`, `waitForRequest`, and `waitForDownload` hear every tab
   of the browser.
-- `screen` and `app` do not follow the active tab. They stay on the first
+- `screen` does not follow the active tab. They stay on the first
   tab, and every other tab is a [screen of its own](#tabs).
 - What belongs to the browser covers every tab: `cookies`, `setCookies`,
   `clearCookies`, `route`, `unroute`, `unrouteAll`, `onDialog`,
@@ -603,27 +815,16 @@ deprecated, with the same members and `name` and `version`.
 - [`setNetwork`](#setnetwork) takes every tab and service worker offline.
 - A tab the app opens stays in the background until `activate` on its
   screen makes it active. See [Tabs](#tabs).
-- Every call is a recorded `context.<method>` step, such as `context.goto`.
+- Every call is a recorded `context.<method>` step, such as `context.route`.
 - A relative URL resolves against the target's `app.url`, else
   `APP_URL_REQUIRED`.
 - In a suite with device targets, add `{ platforms: ['web'] }` to a test
   that uses these members, so the runner skips it on devices, or check
   `context.platform === 'web'` first.
-- `expect(context)` returns the `BrowserExpectation` the engine attaches:
-  `toHaveURL`, `toHaveTitle`, and `toHaveClass`. See
-  [browser matchers](/reference/expect#browser-matchers).
 
 | Member | Returns |
 | --- | --- |
 | [`metadata`](#metadata) | `WebMetadata` |
-| [`goto`](#goto) | `Promise<void>` |
-| [`reload`](#reload-back-forward) | `Promise<void>` |
-| [`back`](#reload-back-forward) | `Promise<void>` |
-| [`forward`](#reload-back-forward) | `Promise<void>` |
-| [`url`](#url-title) | `Promise<string>` |
-| [`title`](#url-title) | `Promise<string>` |
-| [`waitForURL`](#waitforurl) | `Promise<void>` |
-| [`evaluate`](#evaluate) | `Promise<T>` |
 | [`addInitScript`](#init-scripts) | `Promise<void>` |
 | [`route`](#route) | `Promise<void>` |
 | [`unroute`](#unroute) | `Promise<void>` |
@@ -637,35 +838,36 @@ deprecated, with the same members and `name` and `version`.
 | [`emulateMedia`](#media-emulation) | `Promise<void>` |
 | [`setNetwork`](#setnetwork) | `Promise<void>` |
 | [`onDialog`](#ondialog) | `Promise<() => Promise<void>>` |
-| [`waitForDownload`](#waitfordownload) | `Promise<{ path, absolutePath, … }>` |
-| [`waitForDownloads`](#waitfordownloads) | `Promise<{ path, absolutePath, … }[]>` |
-| [`keyboard`](#keyboard) | `{ press, down, up, type }` |
-| [`mouse`](#mouse) | `{ move, wheel, down, up }` |
+| [`waitForDownload`](#waitfordownload) | `Promise<{ path, suggestedFilename }>` |
+| [`waitForDownloads`](#waitfordownloads) | `Promise<{ path, suggestedFilename }[]>` |
 | [`webmcp`](#webmcp) | `{ tools, callTool }` |
 | [`clock`](#clock) | `BrowserClock` |
 
 The [config](/reference/config) sets each member's budget:
+[`actionTimeout`](/reference/config#actiontimeout). `metadata` touches no
+page and takes none.
 
-- `goto`, `reload`, `back`, and `forward`: [`timeout`](/reference/config#timeout),
-  the same budget `app.open()` uses.
-- `waitForURL`: [`expect.timeout`](/reference/config#expect-timeout).
-- Every other member: [`actionTimeout`](/reference/config#actiontimeout).
-  `metadata` touches no page and takes none.
-
-A `{ timeout }` option overrides the budget on `goto`, `reload`, `back`,
-`forward`, `waitForURL`, `waitForResponse`, `waitForRequest`, `waitForDownload`, and `waitForDownloads`, capped
+A `{ timeout }` option overrides the budget on `waitForResponse`, `waitForRequest`, `waitForDownload`, and `waitForDownloads`, capped
 by the test deadline (`cleanupTimeout` in `afterEach`); `0` waits until it.
 No other member takes an override.
+
+#### `goto`
+
+On the deprecated `browser` fixture only: `browser.goto(url, { waitUntil })`
+navigates the active tab. It takes `timeout` and `waitUntil` (`'load'` by
+default, `'domcontentloaded'`, or `'networkidle'`). For new tests use
+[`screen.navigate()`](#navigate) and assert on the page. The fixture's `url`, `title`, `waitForURL`, and
+`evaluate` act on the active tab too: use them on a screen.
 
 #### `metadata`
 
 The browser the test runs in, and the version that browser reports.
 
 ```ts
-test('exports a PDF', async ({ app, context }) => {
+test('exports a PDF', async ({ screen, context }) => {
   test.skip(context.metadata.browser !== 'chromium', 'PDF export is Chromium only');
   console.log(context.metadata.version); // 159.0.8154.6
-  await app.open('/invoice');
+  await screen.navigate('/invoice');
 });
 ```
 
@@ -686,114 +888,6 @@ test('exports a PDF', async ({ app, context }) => {
 - To tell Chrome from Edge, read `navigator.userAgentData.brands` with
   [`evaluate`](#evaluate). Chromium exposes it only in a secure context: an HTTPS, loopback, or `file:` page.
 
-#### `goto`
-
-Navigates the active tab to a URL.
-
-```ts
-await context.goto('/dashboard', { waitUntil: 'networkidle' }); // default: 'load'
-```
-
-`waitUntil` is `'load'`, `'domcontentloaded'`, or `'networkidle'`.
-
-| Throws | When |
-| --- | --- |
-| `POLICY_DENIED` | A URL whose scheme is not `http:` or `https:`. `about:blank` is admitted. On a target whose [`app.url` is a file](/reference/config#a-file-as-the-app), a `file:` URL outside that file's directory, or of a directory. |
-| `APP_URL_REQUIRED` | A relative URL, on a target that declares no `app.url`. |
-| `ACTION_FAILED` | The navigation failed. |
-
-#### `reload`, `back`, `forward`
-
-`reload` reloads the current document. `back` and `forward` navigate browser
-history once. All three wait for the document load. A back/forward-cache restore can reuse an already-loaded document.
-Use locators and assertions to wait for app content.
-
-```ts
-await context.reload();
-await context.back({ timeout: 10_000 });
-```
-
-When the tab has no page in that direction, `back`, `forward`, `app.back()`,
-and the agent's `back` fail and stay on the current URL. Available from
-`@e2e-dev/web` 0.18.0. Earlier releases resolve without moving.
-
-In Chromium and WebKit, a new tab keeps `about:blank` in its history, so
-`back` from the first loaded page goes there instead of failing. Firefox
-doesn't, and neither does a tab opened to a URL with `target="_blank"` or
-`window.open(url)`.
-
-| Throws | When |
-| --- | --- |
-| `ACTION_FAILED` | The navigation failed, or `back` or `forward` has no page to go to. |
-
-#### `url`, `title`
-
-Return the active tab's current URL and title.
-
-```ts
-const url = await context.url();
-const title = await context.title();
-```
-
-#### `waitForURL`
-
-Waits for the current URL to match.
-
-```ts
-await context.waitForURL('**/checkout');
-await context.waitForURL(/\/orders\/\d+$/, { timeout: 15_000 });
-```
-
-- A string uses Playwright's URL glob grammar: `*` matches within
-  one path segment, `**` across `/`, `{a,b}` matches either, and `\` escapes
-  the next character. `?` is literal, so a query string reads as written, and a
-  string with no wildcard matches that URL exactly. A glob resolves against the
-  base URL unless it starts with `*` or is an absolute URL such as
-  `https://x.test/**` or `about:blank`, and a
-  resolved glob's scheme and host match in any letter case. A glob matches
-  a character the browser percent-encodes in a URL (non-ASCII text, a
-  space, `"`, `<`, `>`) written as itself.
-  The empty string matches any URL.
-- `expect(context).toHaveURL` reads `*` and `{` as themselves, as Playwright's
-  does; [`route`](#route), `unroute`, `waitForResponse`, and `waitForRequest`
-  read the same globs as this wait.
-- A `RegExp` tests the full URL.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | A pattern that is not a string or `RegExp` (a predicate function, say), a glob that nests a `{` or leaves a `{` or `}` unmatched, or an option other than `timeout`, such as Playwright's `waitUntil`. |
-| `ASSERTION_FAILED` | The URL did not match before the timeout. |
-| `APP_URL_REQUIRED` | A relative pattern on a target with no `app.url`. |
-
-#### `evaluate`
-
-Evaluates trusted test code in the page and returns its result.
-
-```ts
-const count = await context.evaluate(() => document.querySelectorAll('li').length);
-const flag = await context.evaluate(
-  (name: string) => window.localStorage.getItem(name),
-  'featureFlags',
-);
-const title = await context.evaluate<string>('document.title');
-```
-
-- The function runs in the page, so it cannot close over anything outside
-  its own body. Helpers declared inside the body work. Pass outside values
-  through `arg`.
-- A string is evaluated as a single expression, not as statements. If it
-  evaluates to a function, that function is called with `arg`; otherwise its
-  value is the result.
-- A promise, from either, is awaited.
-- Use `evaluate` only for state that `screen` can't read.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | `arg` or the return value is not a [`JsonValue`](#jsonvalue). A class instance, such as a `DOMRect` or an element, is not: return `rect.toJSON()` or the fields you need. |
-| `EVALUATE_FAILED` | The evaluated code threw, or the page replaced a JavaScript built-in such as `Map` that the engine needs. The error carries the message. |
-| `ACTION_FAILED` | A Playwright timeout. |
-| `ENGINE_FAILURE` | The page closed or the context was lost. |
-
 #### `route`
 
 Adds an attempt-scoped network route.
@@ -803,7 +897,7 @@ await context.route('**/api/quote', async (route) => {
   await route.fulfill({ json: { cents: 4200 } });
 });
 
-await app.open('/checkout');
+await screen.navigate('/checkout');
 await expect(screen.getByText('$42.00')).toBeVisible();
 
 await context.route({ method: 'POST', url: '**/api/orders' }, async (route) => {
@@ -828,14 +922,15 @@ It does not follow redirects.
 - A route answers requests made after it is registered, also on an open
   page. Register it before the page opens to answer a request the page
   makes as it loads.
-- A route survives `app.restart()`, `app.clearState()`, and session restore.
+- A route survives `app.close()`, `app.open({ restart: true })`,
+  `context.storage.clear()`, and session restore.
 - Routes run newest first.
 - The handler must decide exactly once, with `fulfill`, `continue`,
   `fallback`, or `abort`.
 - `fulfill` answers the request. `continue` sends it to the network and
   skips every other route. `fallback` hands it to the route registered
   before this one, or to the network when none matches. `abort` aborts it.
-- A `continue` URL goes through the same rule as `goto` and must keep the
+- A `continue` URL goes through the same rule as `screen.navigate` and must keep the
   request's scheme. `continue` headers replace every request header, with
   the configured `headers` added on top. A `continue` header set to
   `undefined` is dropped, also on redirects.
@@ -848,8 +943,8 @@ It does not follow redirects.
   `route.fetch()` headers report them. Any other line break in a header is refused.
 - A handler that throws (a failed `expect` on the request, say) fails the
   next step with that error, or the attempt at its end when no step follows.
-  A step the handler made fail, such as the `goto` whose request it left
-  aborted, fails with the handler's error. A `goto` whose request a handler
+  A step the handler made fail, such as the `screen.navigate` whose request it left
+  aborted, fails with the handler's error. A `screen.navigate` whose request a handler
   aborted on purpose fails with `ACTION_FAILED`.
   A handler still running then gets the cleanup budget to finish. Whatever it
   throws after the budget is dropped.
@@ -961,7 +1056,7 @@ expect(ready.request.method).toBe('GET');
 ```
 
 - Start the wait before the action that triggers the request, usually in
-  `Promise.all`. It also works before the first `context.goto` or `app.open`.
+  `Promise.all`. It also works before the first `screen.navigate`.
 - A predicate runs once per response with a `PageResponse`. Any truthy
   value matches. Async predicates can run at the same time on several
   responses, and the first to match wins.
@@ -1030,7 +1125,7 @@ expect(search.method).toBe('GET');
 ```
 
 - Start the wait before the action that triggers the request, usually in
-  `Promise.all`. It also works before the first `context.goto` or `app.open`.
+  `Promise.all`. It also works before the first `screen.navigate`.
 - Returns a [`WebRequest`](#route), the same type as `route.request`. The
   cookie headers the browser adds on its own are there only when a
   [`route`](#route) intercepts the request.
@@ -1058,7 +1153,7 @@ const either = await context.cookies(['/api/orders', 'https://auth.example.com']
 - A cookie matches a URL by its domain, its path, and `Secure`: a `Secure`
   cookie matches `https` URLs, and `http` ones on a loopback host such as
   `localhost`.
-- A relative URL resolves against the base URL, as `goto` resolves it.
+- A relative URL resolves against the base URL, as `screen.navigate` resolves it.
 - An empty list returns no cookies.
 
 | Throws | When |
@@ -1075,7 +1170,7 @@ Validates every cookie, then sets them.
 await context.setCookies([{ url: 'http://localhost:3000', name: 'tz', value: 'UTC' }]);
 ```
 
-- A relative `url` resolves against the base URL, as `goto` resolves it.
+- A relative `url` resolves against the base URL, as `screen.navigate` resolves it.
 - For the `domain` form the scheme follows the base URL, and a leading `.` is
   stripped.
 - `expires` is a Unix timestamp in whole seconds.
@@ -1129,20 +1224,20 @@ and the report omits its viewport.
 
 ```ts
 await context.setViewport({ width: 390, height: 844 });
-await app.open('/');
+await screen.navigate('/');
 ```
 
-- It works before the first navigation, so the next `app.open` loads at
-  that size.
-- The size holds for the rest of the attempt, through `app.restart()` and
-  `app.clearState()`.
+- It works before the first navigation, so the next `screen.navigate` loads
+  at that size.
+- The size holds for the rest of the attempt, through
+  `app.open({ restart: true })` and `context.storage.clear()`.
 
 #### `setNetwork`
 
 Takes the browser offline, or back online, for the rest of the attempt.
 
 ```ts
-await app.open('/');
+await screen.navigate('/');
 await context.setNetwork('offline');
 await screen.getByRole('button', 'Refresh').tap();
 await expect(screen.getByText('You are offline')).toBeVisible();
@@ -1153,7 +1248,7 @@ await context.setNetwork('online');
   connection, and `navigator.onLine` is `false`. The open page gets an
   `offline` event.
 - It covers every tab, every tab opened after, and the page's service
-  workers. A worker can still answer from its cache, so `context.reload()`
+  workers. A worker can still answer from its cache, so `screen.reload()`
   loads a page it cached.
 - The browser's HTTP cache still answers too. Chromium serves a response
   that is still fresh, Firefox any response it stored, and WebKit none. A
@@ -1161,7 +1256,7 @@ await context.setNetwork('online');
 - A connection that is already open, such as an event stream, stays open.
 - After a navigation fails, Chromium shows its own error page, and a
   `reload()` of that page resolves. Assert on the screen.
-- It holds through `app.restart()` and `app.clearState()`. Every attempt
+- It holds through `app.open({ restart: true })` and `context.storage.clear()`. Every attempt
   starts online, a retry too.
 - It works before the first navigation.
 - Chromium and WebKit still fulfill a request a [`route`](#route) answers.
@@ -1236,15 +1331,16 @@ await popup.close();
 await screen.getByRole('textbox', 'Verification code').fill(code ?? '');
 ```
 
-A screen has the whole [`screen` API](/reference/screen) and `title()`,
-`url()`, `goto()`, `locator()`, `evaluate()`, `isClosed()`, `activate()`, and
-`close()`. Every call but `activate()` runs in the background and leaves
+A screen has the whole [`screen` API](/reference/screen), the
+[screen members](#screen-members), and `title()`, `url()`, `evaluate()`,
+`isClosed()`, `activate()`, and `close()`. Every call but `activate()` runs in the background and leaves
 the active tab as it is, unless it closes that tab.
 [`context.screens()`](/reference/context#screens) lists the open tabs, and
-[`context.newScreen()`](/reference/context#newscreen) opens a blank one.
+[`context.newScreen(url?)`](/reference/context#newscreen) opens one, blank
+or at `url`.
 
-The page methods on `context`, `expect(context)`, and the agent act on the
-active tab instead. A tab the app opens stays in the background, and the
+The agent and the deprecated `expect(browser)` act on the active tab
+instead. A tab the app opens stays in the background, and the
 active tab stays where it was. When the active tab closes, the tab that
 opened it is active again, or the open tab that was active most recently
 when the opener is gone too.
@@ -1261,7 +1357,7 @@ June 7, 2027. They change the active tab:
 const popup = await browser.waitForPopup(() =>
   screen.getByRole('button', 'Open verification tab').tap(),
 );
-await expect(context).toHaveTitle('Verification'); // the popup is active
+expect(await popup.title()).toBe('Verification'); // the popup is active
 await popup.close(); // the opener is active again
 ```
 
@@ -1313,18 +1409,18 @@ import { readFile } from 'node:fs/promises';
 const file = await context.waitForDownload(() =>
   screen.getByRole('link', 'Export CSV').tap(),
 );
-const csv = await readFile(file.absolutePath, 'utf8');
+const csv = await readFile(file.path, 'utf8');
 expect(csv).toContain('Invoice');
 ```
 
-- It returns the saved file's `absolutePath` on the runner's machine, the
-  same value as `path`, and `suggestedFilename`. The file is deleted when the
+- It returns the saved file's absolute `path` on the runner's machine, and
+  `suggestedFilename`. The file is deleted when the
   test's browser context closes; copy it elsewhere to keep it.
 - The report keeps its own copy as a `download` artifact, with
   [secrets redacted](/reference/security#downloads). The returned file keeps
   the original bytes.
-- Use `absolutePath` with file APIs to inspect the contents, including on a
-  hosted browser.
+- Use `path` with file APIs to inspect the contents, including on a hosted
+  browser.
 - On a hosted browser the file comes back through the provider's
   [`downloads`](#downloads-on-the-provider).
 - The wait includes the trigger's own time.
@@ -1341,35 +1437,6 @@ throws fails with its own error.
 `waitForDownloads(trigger, { count })` calls the trigger once and returns
 `count` files in start order, each its own artifact, under the same timeout.
 When fewer start in time, the error names both counts; extra downloads are ignored.
-
-#### `keyboard`
-
-Viewport-level keyboard input, for whatever has focus.
-
-```ts
-await context.keyboard.press('Escape');
-await context.keyboard.type('hello');
-```
-
-- `press(key)` sends one key. `down(key)` holds a key until `up(key)`
-  releases it, and a repeated `down` sends a repeat event.
-- `type(text)` types plain text only, never a `Secret`.
-- Prefer `locator.press` and `locator.fill` when a target exists.
-
-#### `mouse`
-
-Viewport-level pointer input from test code, independent of agent
-observations.
-
-```ts
-await context.mouse.move(120, 240);
-await context.mouse.down();
-await context.mouse.move(320, 240);
-await context.mouse.up();
-```
-
-`move(x, y)` moves the pointer, `wheel(deltaX, deltaY)` scrolls, and `down`
-and `up` press and release the primary button.
 
 #### WebMCP
 
@@ -1471,7 +1538,7 @@ Playwright's `page.clock`, with the same methods and arguments.
 ```ts
 await context.clock.install({ time: new Date('2024-02-02T08:00:00Z') });
 await context.clock.pauseAt(new Date('2024-02-02T09:00:00Z'));
-await app.open('/offer');
+await screen.navigate('/offer');
 await context.clock.runFor(3000); // fires every timer due in 3 seconds
 await context.clock.fastForward('30:00'); // jumps 30 minutes, firing each due timer once
 ```
@@ -1491,12 +1558,13 @@ await context.clock.fastForward('30:00'); // jumps 30 minutes, firing each due t
   `'mm:ss'`, or `'hh:mm:ss'`.
 - Every other method installs the clock first if it isn't, as Playwright
   does: it starts at the Unix epoch, 1970-01-01, so call `install({ time })`
-  first unless the next call sets the time. Install before `app.open` so the
+  first unless the next call sets the time. Install before `screen.navigate` so the
   page loads on it; a page already open gets the clock at once.
 - The clock covers every tab and frame, the ones the app opens included.
-  It holds through navigation, `app.restart()`, and `app.clearState()`, and
+  It holds through navigation, `app.open({ restart: true })`, and
+  `context.storage.clear()`, and
   ends with the attempt.
-- After `app.clearState()` or a session restore, a paused or fixed clock
+- After `context.storage.clear()` or a session restore, a paused or fixed clock
   comes back as it was. A running one loses the real time that passed
   before the clear.
 - Only the page's time moves. The test's timeouts, `expect` polling, and the
@@ -1948,8 +2016,8 @@ The package exports these types for typing config helpers and fixtures:
 `BrowserExpectation`, `BrowserClock`, `ClockTime`, `ClockTicks`, `WebRoute`, `RouteFulfillResponse`,
 `RouteContinueOverrides`, `RouteMatcher`, `WebRequest`, `WebResponse`,
 `PageResponse`, `Cookie`, `CookieFields`,
-`CookieFilter`, `Dialog`, `DialogHandler`, `WebContext`, `WebContextMembers`,
-`WebMetadata`, and `WebScreen`.
+`CookieFilter`, `Dialog`, `DialogHandler`, `WebContext`, `WebContextMembers`, `WebKeyboard`, `WebMouse`, `WebTypeOptions`,
+`WebMetadata`, `WebScreen`, and `WebScreenMembers`.
 
 The runtime exports are `web`, [`surfaceOf`](#surfaceof), and `test`,
 `describe`, `beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed
@@ -1982,12 +2050,17 @@ export interface WebOptions {
 ### `Browser` interface
 
 A web target's `context` has every member of `Browser` but `name` and
-`version` (`WebContextMembers`), which it reads from `metadata`, and the
-deprecated tab calls, which screens replace. The deprecated `browser`
-fixture is the whole `Browser`.
+`version` (`WebContextMembers`), which it reads from `metadata`, the
+deprecated tab calls, which screens replace, and the navigation, page
+reads, `evaluate`, `keyboard`, and `mouse`, which are on `screen`. The deprecated `browser` fixture is the
+whole `Browser`. Use `expect(screen)` for browser matchers.
 
 ```ts
-export type WebContextMembers = Omit<Browser, 'name' | 'version' | 'tabs' | 'newTab' | 'waitForPopup'>;
+export type WebContextMembers = BrowserMembers;
+
+export interface WebApp extends App {
+  readonly baseUrl: string;
+}
 
 export interface WebMetadata {
   readonly browser: BrowserName;
@@ -2044,11 +2117,11 @@ export interface Browser extends Expectable<BrowserExpectation> {
   waitForDownload(
     trigger: () => Promise<void>,
     options?: { timeout?: number },
-  ): Promise<{ path: string; absolutePath: string; suggestedFilename: string }>;
+  ): Promise<{ path: string; suggestedFilename: string }>;
   waitForDownloads(
     trigger: () => Promise<void>,
     options: { count: number; timeout?: number },
-  ): Promise<readonly { path: string; absolutePath: string; suggestedFilename: string }[]>;
+  ): Promise<readonly { path: string; suggestedFilename: string }[]>;
   readonly keyboard: {
     press(key: string): Promise<void>;
     down(key: string): Promise<void>;
@@ -2083,5 +2156,5 @@ export type JsonValue =
 ## Related
 
 The [web guide](/web) covers starting the app, protected previews, and
-viewports. The portable operations live on the [`app`](/reference/app)
-fixture.
+viewports. The portable operations live on [`screen`](/reference/screen)
+and [`context`](/reference/context).

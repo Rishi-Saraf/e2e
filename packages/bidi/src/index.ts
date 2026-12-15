@@ -14,9 +14,8 @@ export { default } from './engine-entry.ts';
 
 /**
  * `test` typed with this engine's `context` (with the browser's members
- * flat on it, `context.goto()`) and `screen`. `browser` is a fixture too,
- * deprecated: use `context.<method>()`. The same runtime `test` as
- * `e2e`'s; only the fixture types differ.
+ * flat on it, `context.cookies()`) and `screen` (`screen.navigate()`). The
+ * same runtime `test` as `e2e`'s; only the fixture types differ.
  */
 export const test = runnerTest().extend<BidiFixtures>();
 

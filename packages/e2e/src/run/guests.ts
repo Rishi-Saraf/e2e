@@ -22,7 +22,7 @@ import type { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 const VIDEO_DIR = 'video';
 /** Where an attempt's screenshots go, beside its own; a report path, so POSIX. */
 const SCREENSHOT_DIR = 'screenshots';
-/** Where a session's `app.startRecording` recordings go, as the test's own do. */
+/** Where a session's `screen.startRecording` recordings go, as the test's own do. */
 const RECORDING_DIR = 'recordings';
 /** Where a session's downloads go, as the test's own do. */
 const DOWNLOAD_DIR = 'downloads';
@@ -276,7 +276,7 @@ export class AttemptGuestSessions {
   }
 
   /**
-   * Takes a recording `app.startRecording` made in a session, whatever the
+   * Takes a recording `screen.startRecording` made in a session, whatever the
    * test's `video` says: the test asked for this one by name. Copied for the
    * reason a screenshot is, and filed as the test's own recordings are.
    */
@@ -325,7 +325,7 @@ export class AttemptGuestSessions {
   }
 
   /**
-   * Takes a recording `app.startRecording` made in a session that a hosted
+   * Takes a recording `screen.startRecording` made in a session that a hosted
    * service keeps, whatever the test's `video` says, as `holdRecording`
    * takes a file: linked on the attempt's sink under the session's actor and
    * attached to the mirrored step that stopped it. Nothing is copied, since

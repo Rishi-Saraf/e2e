@@ -4,10 +4,10 @@
  * and state stay the engine's.
  */
 
-import { LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, type EngineSessionHandle } from '@e2e-dev/core/engine';
-import { createBrowser } from './browser.ts';
-import type { BidiExtension } from './fixtures.ts';
-import { screenMembers, urlResolver } from './page-members.ts';
+import { expectable, LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, rejectUnknownOptions, type EngineSessionHandle, type Expectable } from '@e2e-dev/core/engine';
+import { browserExpectation, contextMembers, waitForUrlStep } from './browser.ts';
+import type { BidiExpectation, BidiExtension, BidiScreenMembers } from './fixtures.ts';
+import { screenKeyboard, screenMembers, urlResolver } from './page-members.ts';
 import type { BidiSurface } from './surface.ts';
 
 export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExtension> {
@@ -21,11 +21,15 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     pointerActions: { kinds: POINTER_ACTION_KINDS },
     measureViewportIntersection: (ref, call) => surface.measureViewportIntersection(ref, call),
     info: async () => surface.info(),
-    // Resolved here, so every caller (`app.open`, the agent's `navigate`) meets the scheme rule `goto` does.
-    navigate: async ({ url }, call) => surface.navigate(resolveUrl(url), 'complete', call, 'navigation'),
+    // Resolved here, so screen and agent navigations follow the same scheme policy.
+    navigate: async ({ url, options }, call) => {
+      rejectUnknownOptions('screen.navigate', options as object | undefined, ['timeout']);
+      await surface.navigate(resolveUrl(url), 'interactive', call, 'navigation');
+    },
     back: (call) => surface.back(call),
     resize: (size, call) => surface.resize(size, call),
-    restart: (call) => surface.restart(call),
+    openApp: (options, call) => surface.openApp(options, call),
+    closeApp: (call) => surface.closeApp(call),
     reset: (call) => surface.reset(call),
     flush: (call) => surface.flush(call),
     keyboard: {
@@ -47,12 +51,20 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
       screenshot: (options, call) => surface.screenshot(options, call),
     },
     extend(step) {
-      const { members, metadata, browser } = createBrowser(surface, step, resolveUrl);
+      const { members, metadata } = contextMembers(surface, step, resolveUrl);
       return {
         context: members,
         metadata,
-        aliases: { browser },
-        screen: (screen, _info, screenStep) => ({ ...screenMembers(surface, screen, screenStep, resolveUrl) }),
+        app: { get baseUrl() { return resolveUrl('').replace(/\/$/, ''); } },
+        screen: (screen, _info, screenStep) => {
+          const expectation = browserExpectation(surface, screenStep, resolveUrl, screen);
+          const screenParts: Omit<BidiScreenMembers, 'keyboard' | keyof Expectable<BidiExpectation>> = {
+            ...screenMembers(surface, screen, screenStep),
+            waitForURL: waitForUrlStep(surface, screenStep, resolveUrl),
+          };
+          return expectable<Record<string, unknown>, BidiExpectation>({ ...screenParts }, () => expectation(false));
+        },
+        keyboard: (_core, _info, screenStep) => screenKeyboard(surface, screenStep),
       };
     },
     dispose: (options) => surface.dispose(options),

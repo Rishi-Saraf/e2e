@@ -8,8 +8,8 @@ function box(screen: Screen, index: number): Locator {
 }
 
 test.describe('otp auto-advance', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/otp-auto-advance');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/otp-auto-advance');
   });
 
   test('focus advances with each digit and the full code verifies', async ({ screen }) => {

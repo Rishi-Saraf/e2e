@@ -1,7 +1,7 @@
 import { test, expect } from 'e2e';
 
-test.beforeEach(async ({ app }) => {
-  await app.open('/todos');
+test.beforeEach(async ({ screen }) => {
+  await screen.navigate('/todos');
 });
 
 test('deterministic: a locator that is not there', async ({ screen }) => {

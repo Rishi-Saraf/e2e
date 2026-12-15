@@ -17,7 +17,7 @@ import { testStep } from '../helpers/harness.ts';
 /** A core screen with the web members on it, over its own engine session; building a locator reaches neither the engine nor the page. */
 function webScreen() {
   const screen = createScreen({ engine: { session: {}, screen: undefined } } as unknown as ScreenContext);
-  const members = screenMembers({} as PlaywrightSurface, screen, testStep(), () => 'http://app.test/');
+  const members = screenMembers({} as PlaywrightSurface, screen, testStep());
   return { screen, members };
 }
 

@@ -6,6 +6,8 @@
 
 import type { Page } from 'playwright-core';
 import { Deadline, withTimeout, type EngineCall, type EngineScreen, type EngineScreens } from '@e2e-dev/core/engine';
+import { NO_PAGE_OPEN } from './tab-target.ts';
+import { invalidState } from './support.ts';
 import type { AttemptSession, AttemptTab } from './attempt-session.ts';
 import { isNavigationRace, isPwTimeout } from './support.ts';
 import type { PlaywrightSurface } from './surface.ts';
@@ -56,6 +58,7 @@ export function screensOf(surface: PlaywrightSurface): EngineScreens {
           throw cause;
         }
       }));
+      if (call.screenId !== undefined && !listed.some(Boolean)) throw invalidState(NO_PAGE_OPEN);
       return listed.filter((screen) => screen !== undefined);
     }),
     focus: ({ id }, call) => surface.guard(call, 'screen', () => {
@@ -68,7 +71,8 @@ export function screensOf(surface: PlaywrightSurface): EngineScreens {
     }),
     open: (call) => surface.guard(call, 'screen', async (current) => {
       const session = surface.requireSession();
-      return describe(session, await session.openTab(), current);
+      const tab = await session.openTab(current.signal);
+      return { id: session.idOf(tab), title: '', location: 'about:blank', focused: false, first: false };
     }),
   };
 }

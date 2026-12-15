@@ -51,6 +51,11 @@ export function oxcParser(): typeof OxcParser {
   return parser ??= loadOxc('oxc-parser') as typeof OxcParser;
 }
 
+/** The transformer shared by the loader and MCP draft fixture detection. */
+export function oxcTransform(): typeof OxcTransform {
+  return transform ??= loadOxc('oxc-transform') as typeof OxcTransform;
+}
+
 /** The first ECMAScript edition that defines class fields rather than assigning them. */
 const DEFINED_FIELDS_SINCE = 2022;
 
@@ -299,8 +304,7 @@ function inlineSourceMap(base64: string): EncodedSourceMap | undefined {
  */
 export function compileTypeScript(file: string, source: string, kind: CompiledExtension, compilerOptions: CompilerOptions): string {
   rejectUnsupportedSyntax(file, source, kind, compilerOptions);
-  transform ??= loadOxc('oxc-transform') as typeof OxcTransform;
-  const result = transform.transformSync(file, source, {
+  const result = oxcTransform().transformSync(file, source, {
     ...transformOptions(compilerOptions),
     lang: kind.lang,
     sourceType: kind.format,

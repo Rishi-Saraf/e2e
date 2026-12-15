@@ -428,9 +428,11 @@ describe('session hooks, viewport swipe, location, artifacts', () => {
     expect(await location(h)).toBe('com.apple.Preferences');
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, appBundleId: 'other.app' }));
     expect(await location(h)).toBe('other.app / General');
-    // Nothing pinned, nothing opened, no title: no location, and never an invented URL.
-    const cold = harness({}, false);
+    // An OS-routed link can open an app without reporting its identity.
+    const cold = harness({ platform: 'android' }, false);
     await openHandle(cold);
+    cold.fake.respond('apps.open', () => ({}));
+    await cold.handle.navigate!({ url: 'https://example.test' }, operation());
     cold.fake.respond('capture.snapshot', () => ({ nodes: [{ ref: '@e1', type: 'button', rect: { x: 0, y: 0, width: 10, height: 10 } }] }));
     expect(await location(cold)).toBeUndefined();
   });
@@ -524,7 +526,7 @@ describe('session hooks, viewport swipe, location, artifacts', () => {
       expect(opened).toBe(false);
       finishCapture!();
       await next;
-      await h.handle.restart!(operation());
+      await h.handle.openApp!({ restart: true }, operation());
       expect(opened).toBe(true);
       expect(temporaryFilesRemoved).toBe(true);
     } finally {
@@ -565,7 +567,7 @@ describe('session hooks, viewport swipe, location, artifacts', () => {
     expect(nextDone).toBe(false);
     release!();
     await next;
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     expect(openedAfterSettle).toBe(true);
 
     // A command that never settles fails the launch within its budget instead of racing it.

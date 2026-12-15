@@ -63,7 +63,7 @@ describe('app permissions', () => {
     const booted = await boot({ 'clipboard-read': 'grant', 'clipboard-write': 'grant' });
     try {
       expect(await copy(booted, 'first')).toBe('first');
-      await booted.opened.handle.restart(operation());
+      await booted.opened.handle.openApp({ restart: true }, operation());
       expect(await copy(booted, 'second')).toBe('second');
       await booted.opened.handle.reset(operation());
       expect(await copy(booted, 'third')).toBe('third');

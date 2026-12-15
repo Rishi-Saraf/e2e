@@ -47,29 +47,29 @@ export default {
 
 const SUITE = `import { test, expect } from 'e2e';
 
-test('signs in through basic auth', async ({ app, screen }) => {
-  await app.open('/basic-auth');
+test('signs in through basic auth', async ({ screen }) => {
+  await screen.navigate('/basic-auth');
   await expect(screen.getByRole('heading', { name: 'Signed in as ada' })).toBeVisible();
 });
 
-test('fails on the echoed password', async ({ app, screen }) => {
-  await app.open('/basic-auth');
+test('fails on the echoed password', async ({ screen }) => {
+  await screen.navigate('/basic-auth');
   await expect(screen.getByTestId('echo')).toHaveText('something else', { timeout: 500 });
 });
 
-test('fails on the echoed Authorization header', async ({ app, screen }) => {
-  await app.open('/basic-auth');
+test('fails on the echoed Authorization header', async ({ screen }) => {
+  await screen.navigate('/basic-auth');
   await expect(screen.getByTestId('header')).toHaveText('something else', { timeout: 500 });
 });
 
-test('downloads the echoed headers', async ({ app, context, screen }) => {
-  await app.open('/basic-auth');
+test('downloads the echoed headers', async ({ context, screen }) => {
+  await screen.navigate('/basic-auth');
   await context.waitForDownload(() => screen.locator('a[download]').tap());
 });
 
-test('takes a screenshot of the page with an engine-held secret', async ({ app }) => {
-  await app.open('/basic-auth');
-  await app.screenshot('echo');
+test('takes a screenshot of the page with an engine-held secret', async ({ screen }) => {
+  await screen.navigate('/basic-auth');
+  await screen.screenshot('echo');
 });
 `;
 
@@ -132,8 +132,8 @@ describe('what the model sees of an engine-held secret', () => {
       {
         'tests/judge.e2e.ts': `import { test } from 'e2e';
 
-test('judges the echo with vision on', async ({ app, agent }) => {
-  await app.open('/basic-auth');
+test('judges the echo with vision on', async ({ screen, agent }) => {
+  await screen.navigate('/basic-auth');
   await agent.assert('the page shows a Basic credential', { vision: true });
 });
 `,

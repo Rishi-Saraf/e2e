@@ -10,6 +10,6 @@ test('swipe a results list while the keyboard is up', { platforms: ['ios'] }, as
   await openScenario(context, 'Debounced Search');
   await screen.getByTestId('search-input').fill('e');
   await expect(screen.getByTestId('result-Echo Environment')).toBeVisible();
-  await expect.poll(() => context.isKeyboardShown()).toBe(true);
+  await expect.poll(() => screen.keyboard.isShown()).toBe(true);
   await screen.getByTestId('search-results').swipe({ direction: 'up' });
 });

@@ -1,6 +1,6 @@
 /**
  * The app's main process, reached over the Node inspector it opens with
- * `--inspect`: where `context.evaluate` runs, and where the main process's
+ * `--inspect`: where `app.evaluate` runs, and where the main process's
  * console is read. An app that opens no inspector has none of this.
  */
 
@@ -52,8 +52,8 @@ export class MainProcess {
    * source text, and `arg` as JSON.
    */
   async evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A): Promise<R> {
-    checkJsonArgument(arg, 'context.evaluate');
-    const source = functionSource(fn, 'context.evaluate');
+    checkJsonArgument(arg, 'app.evaluate');
+    const source = functionSource(fn, 'app.evaluate');
     const objectId = await this.electronModule();
     return (await callForPlainData(this.connection.root, { objectId, source, leading: [{ objectId }], arg })) as R;
   }

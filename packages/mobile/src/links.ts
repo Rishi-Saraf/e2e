@@ -1,8 +1,8 @@
 /**
  * The links a device opens: `app.linkBase` as a target declares it, the
- * link `navigate` (`app.open(path)`, the agent's `navigate` verb) opens, the
- * scheme rule `context.openLink` applies, the label a link enters the report
- * under, and the guard that keeps a link out of `context.openApp`.
+ * link `navigate` (the agent's `navigate` verb) opens, the
+ * scheme rule `screen.navigate` applies, the label a link enters the report
+ * under, and the guard that keeps a link out of `app.open`.
  *
  * A device link may be any app's custom scheme. Every one of them refuses
  * the schemes that read local content or inline a document, and the browser
@@ -33,8 +33,11 @@ export function isLink(value: string): boolean {
   return LINK_SHAPE.test(value.trim());
 }
 
+/** Android's own content and intent links: either can reach another app's data or start any activity, so no test link opens one. */
+const DEVICE_REFUSED_SCHEMES: ReadonlySet<string> = new Set(['intent:', 'content:']);
+
 function denyForbiddenScheme(protocol: string): void {
-  if (isRefusedLinkScheme(protocol)) {
+  if (isRefusedLinkScheme(protocol) || DEVICE_REFUSED_SCHEMES.has(protocol.toLowerCase())) {
     throw new ConfigurationError('POLICY_DENIED', `forbidden URL scheme: ${protocol}`);
   }
 }
@@ -42,8 +45,7 @@ function denyForbiddenScheme(protocol: string): void {
 /**
  * Parses a link a test asked to open. A string that is not an absolute URL
  * is `INVALID_ARGUMENT`; a `file:`, `data:`, `javascript:`, `view-source:`,
- * `blob:`, or `filesystem:` link is `POLICY_DENIED`, as it is for `app.open`
- * on the web. The message never echoes the input: a malformed link can carry
+ * `blob:`, `filesystem:`, `intent:`, or `content:` link is `POLICY_DENIED`. The message never echoes the input: a malformed link can carry
  * a magic-link token in its query, path, or userinfo, and nothing about a
  * string that failed to parse says which part is safe to repeat.
  */
@@ -54,7 +56,7 @@ export function linkTarget(input: string): URL {
   } catch {
     throw new TestError(
       'INVALID_ARGUMENT',
-      'openLink needs an absolute URL such as myapp://orders/42 or https://example.com/verify',
+      'screen.navigate needs a path or an absolute URL such as myapp://orders/42 or https://example.com/verify',
     );
   }
   denyForbiddenScheme(url.protocol);
@@ -65,8 +67,8 @@ export function linkTarget(input: string): URL {
  * Refuses a link handed to `openApp`, which opens an app by bundle id,
  * package, or display name. agent-device opens any `scheme:rest` string as
  * a URL, so the check runs before the device sees it: a link with a
- * forbidden scheme is `POLICY_DENIED` as it is for `openLink`, any
- * other link is `INVALID_ARGUMENT` pointing at `openLink`. The message
+ * forbidden scheme is `POLICY_DENIED` as it is for `screen.navigate`, any
+ * other link is `INVALID_ARGUMENT` pointing at `screen.navigate`. The message
  * never echoes the link, whose query may carry a magic-link token.
  */
 export function assertAppId(app: string): void {
@@ -75,7 +77,7 @@ export function assertAppId(app: string): void {
   denyForbiddenScheme(`${(link[1] ?? '').toLowerCase()}:`);
   throw new TestError(
     'INVALID_ARGUMENT',
-    'openApp opens an app by bundle id, package, or display name; open a deep link or web link with context.openLink',
+    'an app opens by bundle id, package, or display name; open a deep link or web link with screen.navigate',
   );
 }
 
@@ -83,7 +85,7 @@ export function assertAppId(app: string): void {
 const LINK_PLACEHOLDER = '<link>';
 
 /**
- * The link as the report shows it: parsed with the parser `openLink` opens
+ * The link as the report shows it: parsed with the parser `screen.navigate` opens
  * it with, then without its userinfo, query, or fragment, any of which may
  * carry a credential (a magic link's one-time token, a `user:password@`
  * login), as `printableUrl` does on the web. A step label is kept for as long
@@ -152,19 +154,18 @@ export function joinLink(linkBase: string, link: string): string {
 const WEB_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:']);
 
 /**
- * The link `navigate` opens for `input`, as `app.open(path)` or the agent
- * wrote it. With a link base, a path joins it, and a link may take http(s)
+ * The link `navigate` opens for `input`, as the agent wrote it. With a link base, a path joins it, and a link may take http(s)
  * or the base's own scheme; without one, a path is `APP_URL_REQUIRED` and a
  * link may take http(s) alone. A link with credentials is refused: they
  * would reach the report and the cache. The agent names the link and a screen can
  * tell it to, so any other scheme (`tel:`, `sms:`, another app's) would let
  * app content dial, text, or run something on the device; a test opens one
- * with `context.openLink`.
+ * with `screen.navigate`.
  */
 export function navigationLink(input: string, linkBase: string | undefined): URL {
   const trimmed = input.trim();
   if (linkBase === undefined && !HAS_SCHEME.test(trimmed)) {
-    throw new ConfigurationError('APP_URL_REQUIRED', `navigation to "${trimmed}" needs app.linkBase to join a path to; the target declares none`);
+    throw new ConfigurationError('APP_URL_REQUIRED', `navigation needs app.linkBase to join a path to; the target declares none`);
   }
   let url: URL;
   try {
@@ -183,3 +184,20 @@ export function navigationLink(input: string, linkBase: string | undefined): URL
   }
   return url;
 }
+
+/**
+ * The link `screen.navigate` opens for `input`: a link of any scheme but a
+ * refused one, as `linkTarget` parses it, or a path joined to `app.linkBase`
+ * (`APP_URL_REQUIRED` without one).
+ */
+export function screenLink(input: string, linkBase: string | undefined): URL {
+  if (typeof input !== 'string') throw new TestError('INVALID_ARGUMENT', 'screen.navigate takes the link or path to open, as a string');
+  const trimmed = input.trim();
+  if (HAS_SCHEME.test(trimmed)) return linkTarget(trimmed);
+  if (linkBase === undefined) {
+    throw new ConfigurationError('APP_URL_REQUIRED', `screen.navigate() needs app.linkBase to join a path to; the target declares none`);
+  }
+  return linkTarget(joinLink(linkBase, trimmed));
+}
+
+

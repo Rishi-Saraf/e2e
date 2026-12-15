@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('subscribing creates a Stripe customer', async ({ app, screen, services }) => {
+test('subscribing creates a Stripe customer', async ({ screen, services }) => {
   const email = `ada+${randomUUID()}@example.com`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Email' }).fill(email);
   await screen.getByRole('button', { name: 'Subscribe' }).click();
   await expect(screen.getByRole('heading', { name: 'You are subscribed' })).toBeVisible();

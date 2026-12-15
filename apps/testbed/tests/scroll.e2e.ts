@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('scrolling', { platforms: ['web'], tags: ['scroll'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/scroll');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/scroll');
   });
 
   test('scrollUntilVisible pages the viewport until a row far down renders', async ({ screen }) => {
@@ -28,7 +28,7 @@ test.describe('scrolling', { platforms: ['web'], tags: ['scroll'] }, () => {
     await expect(screen.getByRole('status', 'Picked row')).toHaveText('picked Item 40');
   });
 
-  test('a viewport swipe and a wheel gesture both move the page', async ({ screen, context }) => {
+  test('a viewport swipe and a wheel gesture both move the page', async ({ screen }) => {
     const position = screen.getByRole('status', 'Scroll position');
     await expect(position).toHaveText('0');
 
@@ -37,7 +37,7 @@ test.describe('scrolling', { platforms: ['web'], tags: ['scroll'] }, () => {
     const afterSwipe = Number(await position.textContent());
     expect(afterSwipe).toBeGreaterThan(0);
 
-    await context.mouse.wheel(0, 600);
+    await screen.mouse.wheel(0, 600);
     await expect(position).toHaveText(String(afterSwipe + 600));
 
     await screen.swipe({ direction: 'up' });

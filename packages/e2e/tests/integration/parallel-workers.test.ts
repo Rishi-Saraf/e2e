@@ -62,8 +62,8 @@ test('${name} runs', async ({ app }) => {
     async () => {
       const setupFile = `import { test, expect } from 'e2e';
 
-test.setup('seed storage', { sessions: ['seeded'] }, async ({ app, screen, session }) => {
-  await app.open('/storage');
+test.setup('seed storage', { sessions: ['seeded'] }, async ({ screen, session }) => {
+  await screen.navigate('/storage');
   await screen.getByRole('button', { name: 'Save marker' }).tap();
   await expect(screen.getByRole('status', { name: 'Marker' })).toHaveText('saved');
   await session.save('seeded');
@@ -71,13 +71,13 @@ test.setup('seed storage', { sessions: ['seeded'] }, async ({ app, screen, sessi
 `;
       const consumerFile = `import { test, expect } from 'e2e';
 
-test('starts with the seeded state', { session: 'seeded' }, async ({ app, screen }) => {
-  await app.open('/storage');
+test('starts with the seeded state', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/storage');
   await expect(screen.getByRole('status', { name: 'Marker' })).toHaveText('saved');
 });
 
-test('without a session starts clean', async ({ app, screen }) => {
-  await app.open('/storage');
+test('without a session starts clean', async ({ screen }) => {
+  await screen.navigate('/storage');
   await expect(screen.getByRole('status', { name: 'Marker' })).toHaveText('empty');
 });
 `;
@@ -476,15 +476,15 @@ test.afterAll(() => {
   process.exit(7);
 });
 
-test.setup('seed storage', { sessions: ['seeded'] }, async ({ app, session }) => {
-  await app.open('/storage');
+test.setup('seed storage', { sessions: ['seeded'] }, async ({ screen, session }) => {
+  await screen.navigate('/storage');
   await session.save('seeded');
 });
 `;
       const consumerFile = `import { test } from 'e2e';
 
-test('starts with the seeded state', { session: 'seeded' }, async ({ app }) => {
-  await app.open('/storage');
+test('starts with the seeded state', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/storage');
 });
 `;
       const { outcome, project } = await runProjectWithConfigFile(
@@ -513,8 +513,8 @@ test.afterAll(() => {
   process.exit(7);
 });
 
-test.setup('never saves', { sessions: ['seeded'] }, async ({ app }) => {
-  await app.open('/storage');
+test.setup('never saves', { sessions: ['seeded'] }, async ({ screen }) => {
+  await screen.navigate('/storage');
 });
 `;
       const { outcome, project } = await runProjectWithConfigFile(
@@ -522,8 +522,8 @@ test.setup('never saves', { sessions: ['seeded'] }, async ({ app }) => {
           'tests/auth.setup.e2e.ts': setupFile,
           'tests/consumer.e2e.ts': `import { test } from 'e2e';
 
-test('starts with the seeded state', { session: 'seeded' }, async ({ app }) => {
-  await app.open('/storage');
+test('starts with the seeded state', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/storage');
 });
 `,
         },

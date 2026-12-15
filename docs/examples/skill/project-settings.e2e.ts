@@ -26,12 +26,12 @@ const projectTest = test.extend<{ project: { id: string } }>({
 });
 
 describe('project settings', { session: 'admin' }, () => {
-  projectTest('renames a project', async ({ agent, app, screen, project }) => {
-    await app.open(`/projects/${project.id}/settings`); // straight to the screen under test
+  projectTest('renames a project', async ({ agent, screen, project }) => {
+    await screen.navigate(`/projects/${project.id}/settings`); // straight to the screen under test
 
     await agent.act('Rename the project to {name} and save', { params: { name: 'Atlas' } });
     await screen.getByRole('status').filter({ hasText: /^Saved$/ }).waitFor();
-    await app.open(`/projects/${project.id}/settings`); // reopened: the promise is that it is saved
+    await screen.navigate(`/projects/${project.id}/settings`); // reopened: the promise is that it is saved
 
     await expect(screen.getByLabel('Name')).toHaveValue('Atlas');
   });

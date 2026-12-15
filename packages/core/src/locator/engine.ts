@@ -107,6 +107,8 @@ interface LocatorEngineOptions {
    * them.
    */
   readonly lifecycleTimeout?: number;
+  /** A session tool can bound screen navigation separately from app launches. */
+  readonly navigationTimeout?: number;
   /** Records what an action did under the running step; omitted where no step records (`e2e mcp`). */
   readonly recordEvent?: (event: StepEvent) => void;
   /** Replaces secret values in text an event quotes from the screen, before it is clipped; identity when omitted. */
@@ -164,16 +166,29 @@ export class LocatorEngine {
 
   /**
    * Replaces the default timeouts of the operations that start from now on,
-   * for an `@e2e-dev/core` session's `setDefaultTimeout`. A running operation keeps
-   * the deadline it started with.
+   * for `launch({ timeout })` of `@e2e-dev/core`. A running operation keeps
+   * the deadline it started with. Returns a function restoring the previous defaults.
    */
-  setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle: number }): void {
-    this.options = { ...this.options, actionTimeout: timeouts.action, assertionTimeout: timeouts.assertion, lifecycleTimeout: timeouts.lifecycle };
+  setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle?: number; readonly navigation?: number }): () => void {
+    const previous = this.options;
+    this.options = {
+      ...previous,
+      actionTimeout: timeouts.action,
+      assertionTimeout: timeouts.assertion,
+      ...(timeouts.lifecycle === undefined ? {} : { lifecycleTimeout: timeouts.lifecycle }),
+      ...(timeouts.navigation === undefined ? {} : { navigationTimeout: timeouts.navigation }),
+    };
+    return () => { this.options = previous; };
   }
 
   /** The default timeout of an app open, restart, or link open, when a program set one. */
   get lifecycleTimeout(): number | undefined {
     return this.options.lifecycleTimeout;
+  }
+
+  /** The default for screen.navigate() when it differs from the app's lifecycle budget. */
+  get navigationTimeout(): number | undefined {
+    return this.options.navigationTimeout;
   }
 
   get session(): TargetSession {

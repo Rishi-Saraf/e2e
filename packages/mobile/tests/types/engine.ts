@@ -1,8 +1,9 @@
 /** Compile-time assertions for the handle `mobile()` returns: named by this package, accepted wherever an engine handle is. */
 import { launch, type Context } from '@e2e-dev/core';
-import type { EngineHandle, EngineSessionHandle, ViewportSize as CoreViewportSize } from '@e2e-dev/core/engine';
+import type { Engine, EngineSessionHandle, ViewportSize as CoreViewportSize } from '@e2e-dev/core/engine';
 import { createTest, defineConfig, test as baseTest, type Context as TestContext } from 'e2e';
-import { mobile, test, type Device, type MobileEngine, type MobileFixtures, type ViewportSize } from '../../src/index.ts';
+import type { Locator } from '@e2e-dev/core';
+import { mobile, test, type Device, type MobileContextMembers, type MobileEngine, type MobileFixtures, type ViewportSize } from '../../src/index.ts';
 import type {
   Device as EntryDevice,
   MobileExtension,
@@ -14,10 +15,10 @@ import type {
 } from '../../src/engine-entry.ts';
 
 void (mobile({ platform: 'ios' }) satisfies MobileEngine);
-void (mobile({ platform: 'ios' }) satisfies EngineHandle<MobileWorkerData, string, MobileExtension>);
-// Accepted wherever any engine handle is, as `launch()` and a target's `engine` take one.
-void (mobile({ platform: 'ios' }) satisfies EngineHandle<MobileWorkerData>);
-declare const handle: EngineHandle<MobileWorkerData, string, MobileExtension>;
+void (mobile({ platform: 'ios' }) satisfies Engine<MobileWorkerData, string, MobileExtension>);
+// Accepted wherever any engine is, as `launch()` and a target's `engine` take one.
+void (mobile({ platform: 'ios' }) satisfies Engine<MobileWorkerData>);
+declare const handle: Engine<MobileWorkerData, string, MobileExtension>;
 void (handle satisfies MobileEngine);
 void (handle satisfies EntryMobileEngine);
 // What a worker opens is a session handle whose `extend` adds the device's members to `context`, flat.
@@ -36,8 +37,7 @@ void (fixtures.context.viewport() satisfies Promise<ViewportSize>);
 void (fixtures.context.metadata.deviceId satisfies string);
 void (fixtures.context.platform satisfies 'ios' | 'android');
 void (fixtures.context satisfies TestContext);
-// @ts-expect-error a mobile test fixture has no storage API
-void fixtures.context.storage;
+void (fixtures.context.storage.clear() satisfies Promise<void>);
 const phone = await launch(mobile({ platform: 'ios' }));
 void (phone satisfies Context<MobileEngine<'ios'>>);
 void (phone satisfies Context);
@@ -96,14 +96,24 @@ void (fixtures.context.screen satisfies MobileFixtures['screen']);
 // A second context drives another free device of the target's pool.
 void (fixtures.context.create({ name: 'second' }) satisfies Promise<MobileFixtures['context']>);
 test('a mobile context drives its device through its own members', async ({ context, screen, device: deprecated }) => {
-  void (context satisfies Device);
+  void (context satisfies MobileContextMembers);
   void (deprecated satisfies Device);
   void (screen satisfies MobileFixtures['screen']);
+  void (screen.locator('id=ABOUT') satisfies Locator);
+  void (screen.keyboard.isShown() satisfies Promise<boolean>);
+  await screen.keyboard.dismiss();
+  // @ts-expect-error the keyboard and agent-device selectors moved onto screen
+  void context.keyboard;
+  // @ts-expect-error screen.keyboard.isShown() replaces it
+  void context.isKeyboardShown();
+  // @ts-expect-error screen.locator() replaces it
+  void context.locator('id=ABOUT');
+  void deprecated.locator('id=ABOUT');
   await context.setLocale('pl-PL');
   const second = await context.create({ name: 'second' });
-  void (second satisfies Device);
+  void (second satisfies MobileContextMembers);
   void (second.platform satisfies 'ios' | 'android');
-  await second.installApp();
+  await second.app.install();
   await second.close();
 });
 
@@ -122,6 +132,33 @@ const createdMobileTest = createTest(defineConfig({ targets: [{ engine: mobile({
 createdMobileTest('preserves mobile context on create()', async ({ context }) => {
   const second = await context.create({ name: 'second' });
   await second.setLocale('pl-PL');
-  await second.installApp();
+  await second.app.install();
   await second.close();
+});
+
+// The app's lifecycle and builds are `app`'s, links and history are the screen's; the device keeps the old names as deprecated.
+configTest('opens, links, and closes', async ({ app, context, screen }) => {
+  await app.open();
+  await app.open({ restart: true, launchArguments: ['-flag'], permissions: { camera: 'grant' }, timeout: 60_000 });
+  await context.app.install('./build/App.app', { reinstall: true });
+  void ((await app.isInstalled('dev.example')) satisfies boolean);
+  void ((await app.uninstall()) satisfies boolean);
+  // @ts-expect-error only the deprecated device fixture has openApp
+  await context.openApp('com.apple.Preferences');
+  await screen.navigate('myapp://orders/42', { app: 'dev.example', timeout: 10_000 });
+  await screen.back({ timeout: 5_000 });
+  await app.close();
+  await app.open({ app: 'Settings', restart: true, permissions: 'all' });
+  // @ts-expect-error An app id is a string.
+  void app.open({ app: 42 });
+  // @ts-expect-error context.deliverLink() is screen.navigate() now
+  void context.deliverLink('myapp://orders/42');
+  // @ts-expect-error context.closeApp() is app.close() now
+  void context.closeApp();
+  // @ts-expect-error context.installApp() is app.install() now
+  void context.installApp();
+  // @ts-expect-error context.back() is screen.back() now
+  void context.back();
+  // @ts-expect-error the context stays open across app closes: there is no context.restart()
+  void context.restart();
 });

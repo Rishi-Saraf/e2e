@@ -122,7 +122,7 @@ describe('prepare', () => {
     await h.start({ worker: workers![0]! });
     await h.open();
     const before = h.fake.calls.length;
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['settings.update', { setting: 'permission', permission: 'camera', state: 'grant', platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
       ['apps.open', { snapshot: false, app: 'Settings', platform: 'ios', device: 'iPhone 16e', relaunch: true, launchArgs: ['-e2e', 'YES'] }],

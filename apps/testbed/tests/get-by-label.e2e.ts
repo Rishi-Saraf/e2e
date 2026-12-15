@@ -9,22 +9,22 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('getByLabel', { platforms: ['web'] }, () => {
-  test('skips a button named by its own text', async ({ screen, context }) => {
-    await context.goto(content(`<button>Contacts</button><div role="tab" aria-label="Contacts">C</div>`));
+  test('skips a button named by its own text', async ({ screen }) => {
+    await screen.navigate(content(`<button>Contacts</button><div role="tab" aria-label="Contacts">C</div>`));
     await expect(screen.getByLabel('Contacts')).toHaveCount(1);
     await expect(screen.getByLabel('Contacts')).toHaveText('C');
   });
 
-  test('matches a control by exact, substring, and regex label queries', async ({ screen, context }) => {
-    await context.goto(content(`<label for="email">Work   email</label><input id="email"><button>Work email</button>`));
+  test('matches a control by exact, substring, and regex label queries', async ({ screen }) => {
+    await screen.navigate(content(`<label for="email">Work   email</label><input id="email"><button>Work email</button>`));
     await expect(screen.getByLabel('Work email')).toHaveAttribute('id', 'email');
     await expect(screen.getByLabel('work', { exact: false })).toHaveAttribute('id', 'email');
     await expect(screen.getByLabel(/^Work\s+email$/)).toHaveAttribute('id', 'email');
     await expect(screen.getByLabel('Work')).toHaveCount(0);
   });
 
-  test('matches a control labelled by aria-labelledby or by a label around it', async ({ screen, context }) => {
-    await context.goto(
+  test('matches a control labelled by aria-labelledby or by a label around it', async ({ screen }) => {
+    await screen.navigate(
       content(`
         <span id="billing">Billing address</span><input id="by-labelledby" aria-labelledby="billing"><button>Billing address</button>
         <label>Phone <input id="by-wrapping-label"></label><button>Phone</button>
@@ -34,8 +34,8 @@ test.describe('getByLabel', { platforms: ['web'] }, () => {
     await expect(screen.getByLabel('Phone')).toHaveAttribute('id', 'by-wrapping-label');
   });
 
-  test('skips elements named only by a placeholder, title, alt text, or fieldset legend', async ({ screen, context }) => {
-    await context.goto(
+  test('skips elements named only by a placeholder, title, alt text, or fieldset legend', async ({ screen }) => {
+    await screen.navigate(
       content(`
         <input placeholder="Search">
         <input title="Coupon code">
@@ -53,9 +53,9 @@ test.describe('getByLabel', { platforms: ['web'] }, () => {
     await expect(screen.getByLabel('Shipping')).toHaveCount(0);
   });
 
-  test('matches a labelled control inside a frame and skips a button named by its own text there', async ({ screen, context }) => {
+  test('matches a labelled control inside a frame and skips a button named by its own text there', async ({ screen }) => {
     const frame = content(`<label for="card">Card number</label><input id="card"><button>Card number</button>`);
-    await context.goto(content(`<iframe src="${frame}"></iframe>`));
+    await screen.navigate(content(`<iframe src="${frame}"></iframe>`));
     await expect(screen.frameLocator('iframe').getByLabel('Card number')).toHaveAttribute('id', 'card');
     await expect(screen.frameLocator('iframe').getByLabel('card', { exact: false })).toHaveAttribute('id', 'card');
   });

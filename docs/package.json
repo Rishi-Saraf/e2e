@@ -4,11 +4,12 @@
   "description": "The e2e documentation pages and their checks",
   "type": "module",
   "scripts": {
-    "check": "node ../scripts/check-docs-examples.ts && node ../scripts/check-docs-package-managers.ts && node ../scripts/check-docs-anchors.ts && node ../scripts/check-docs-logos.ts && node ../scripts/check-docs-mdx.ts && node ../scripts/check-docs-versions.ts && node ../scripts/check-docs-translations.ts",
+    "check": "node ../scripts/check-docs-browser.ts && node ../scripts/check-docs-examples.ts && node ../scripts/check-docs-package-managers.ts && node ../scripts/check-docs-anchors.ts && node ../scripts/check-docs-logos.ts && node ../scripts/check-docs-mdx.ts && node ../scripts/check-docs-versions.ts && node ../scripts/check-docs-translations.ts",
     "typecheck": "tsc --noEmit --project examples/tsconfig.json"
   },
   "devDependencies": {
     "@ai-sdk/typesafe-ai": "3.0.50",
+    "@e2e-dev/argent": "workspace:*",
     "@e2e-dev/browser-run": "workspace:*",
     "@e2e-dev/browserstack": "workspace:*",
     "@e2e-dev/core": "workspace:*",

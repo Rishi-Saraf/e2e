@@ -10,8 +10,8 @@ the test process. Tests use the same `agent`, `screen`, and `expect` APIs as
 browser tests.
 
 <Warning>
-  **Desktop support is experimental.** The `desktop()` options, the `desktop`
-  fixture, and how the engine behaves can change in any release, including a
+  **Desktop support is experimental.** The `desktop()` options and
+  behavior can change in any release, including a
   patch, until it's stable. Pin `@e2e-dev/desktop` to an exact version in
   `package.json`, with no `^`, and read the
   [release notes](https://github.com/e2e-inc/e2e/releases) before you upgrade.
@@ -130,13 +130,13 @@ target's name is free, such as `windows`.
 
 ## Write a test
 
-Import `test` from `@e2e-dev/desktop`. By default, `app.open()` leaves the
-app in the background. Run with `--headed` for apps that need to come forward
+Import `test` from `@e2e-dev/desktop` and start the test with `app.open()`.
+By default, the app stays in the background. Run with `--headed` for apps that need to come forward
 before they show a window. `desktop({ physicalInput: true })` brings the app
 forward too, and turns on the physical input described below. When the engine
 launched it before, it quits that copy first. A copy you opened yourself is left alone,
 and the engine never reads or drives it. An app that runs one copy at a time
-hands the launch to a copy that is already running, so `app.open()` fails and
+hands the launch to a copy that is already running, so the launch fails and
 names that copy: quit it first. Every test ends with the app quit. On macOS, no
 window the app saved at its last quit comes back.
 
@@ -144,7 +144,7 @@ On macOS, a session or test can work in the copy you already run instead,
 with [`desktop({ attach: true })`](/reference/desktop#attach). Closing the
 session leaves that copy open. A running copy
 cannot be given launch arguments, so on a target that declares
-`launchArguments`, `app.open()` fails with `INVALID_STATE` while one runs.
+`launchArguments`, the launch fails with `INVALID_STATE` while one runs.
 
 To let a coding agent use a desktop app for you, with no e2e project, see
 [Use a desktop app](/coding-agents#use-a-desktop-app).
@@ -176,11 +176,8 @@ for how elements map to roles.
 
 ## Control the app
 
-`context` on a desktop target also does what a test asks of the desktop
-itself: send keys with `context.keyboard.press()` and
-`context.keyboard.type()`, and end the app with `context.closeApp()`. Its
-window methods are deprecated: windows are screens of
-[`context`](/reference/context).
+Send keys with `screen.keyboard.press()` and `screen.keyboard.type()`, and
+end the app with `app.close()`.
 The [desktop engine reference](/reference/desktop#context-members) lists
 every member with its parameters, defaults, and errors.
 
@@ -208,9 +205,11 @@ A screen has everything `screen` has, and `title()`, `isClosed()`,
 keys to the front window. For a window that's already open, such as a dialog
 the app showed by itself, pick it from `context.screens({ title })`.
 
-`context.keyboard` and the agent act on one active window instead: the
-one a test made active with `activate()`, else
-the app's focused window. See
+Each screen's keyboard sends keys to its own window: `screen.keyboard` to
+the first window, so after `settings.activate()` close the dialog with
+`settings.keyboard.press('Escape')`, not `screen.keyboard.press('Escape')`.
+The agent acts on one active window: the one a test made active with
+`activate()`, else the app's focused window. See
 [Windows and the active window](/reference/desktop#windows-and-the-active-window).
 
 ## Test a menu bar app
@@ -222,7 +221,6 @@ right of the menu bar, along with the active window. Each one is a `menuitem` un
 `menubar`. Tap it to open its menu, and tap it again to close the menu.
 
 ```ts
-await app.open();
 await screen.getByRole('menuitem', 'Focus').tap();
 await screen.getByRole('menuitem', 'Start focus').tap();
 await expect(screen.getByRole('menuitem', 'Focus 25:00')).toBeVisible();
@@ -239,7 +237,7 @@ and what doesn't work without a window.
 | Input | The app runs in the background. Actions use the macOS Accessibility API or Windows UI Automation, so your mouse and keyboard stay free. On Windows, some actions can still bring the app forward, as in WPF and WinUI apps and in an app that runs as administrator. Apps that don't open a window in the background, like document-based apps, need `--headed` or `physicalInput: true`. See [Input](/reference/desktop#input) |
 | Physical input | `doubleTap`, `hover`, and coordinate taps require `desktop({ physicalInput: true })`, which brings the app forward and uses the real pointer and keyboard. See [Physical input](/reference/desktop#physical-input) |
 | Clipboard | On macOS, e2e puts back your clipboard when a test or session that pressed Copy or Cut ends. On Windows, a Copy or Cut replaces your clipboard. See [Clipboard](/reference/desktop#clipboard) |
-| Keys | `press` and typing reach only the focused control in the app's key window. Shortcuts that quit, lock, or log out, like `ControlOrMeta+q` on macOS and `Alt+F4` on Windows, are blocked: `context.closeApp()` ends the app instead. `ControlOrMeta` is Command on macOS and Control on Windows, and some shortcuts need `physicalInput`. See [Keys](/reference/desktop#keys) |
+| Keys | `press` and typing reach only the focused control in the app's key window. Shortcuts that quit, lock, or log out, like `ControlOrMeta+q` on macOS and `Alt+F4` on Windows, are blocked: `app.close()` ends the app instead. `ControlOrMeta` is Command on macOS and Control on Windows, and some shortcuts need `physicalInput`. See [Keys](/reference/desktop#keys) |
 | Select | `selectOption` matches by option label, not index. For editable combo boxes, use `fill()` instead. See [Select](/reference/desktop#select) |
 | Windows | `screen` reads the app's [first window](#work-with-several-windows), with its sheets and open menus. Minimized windows and rows scrolled out of their list read as hidden, so `getByRole` skips them. See [Visibility](/reference/desktop#visibility) |
 | Reading | A read that finds the screen locked fails at once. If the window is too deep or too large to read whole, locators keep retrying until timeout instead of returning false negatives. See [Reading a window](/reference/desktop#reading-a-window) |
@@ -247,7 +245,7 @@ and what doesn't work without a window.
 | Web content | Browser windows, Electron apps, and web views aren't supported. Use `@e2e-dev/web` for web apps and [`@e2e-dev/electron`](/electron) for Electron apps. |
 | Workers | Limited to one worker per desktop target. If you run two desktop targets with `physicalInput: true`, set `workers: 1` so they don't fight over the cursor and keyboard. |
 | Scrolling | `scrollTo(edge)` isn't supported. Use `scrollUntilVisible` instead. |
-| State | `app.clearState()` and `app.back()` aren't supported yet, and neither are a `test.setup` session or `video: 'on'`. |
+| State | `context.storage.clear()` and `screen.back()` aren't supported yet, and neither are a `test.setup` session or `video: 'on'`. |
 | Not supported | `getByPlaceholder`, `toBeInViewport`, `toBeEmpty`, `blur`, `longPress`, `dragTo`, `setInputFiles`, tap `modifiers`, and `selectOption({ index })` fail with a message that says so. |
 | Secrets | Password fields never expose their value and are painted black in screenshots. A screenshot that can't cover one fails instead of saving. |
 

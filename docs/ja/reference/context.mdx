@@ -28,12 +28,12 @@ test('pays in the checkout popup', async ({ app, screen, context }) => {
 | メンバー | 戻り値 |
 | --- | --- |
 | [`name`, `target`](#name-target) | `string` |
-| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`app`, `screen`, `agent`](#screen-agent) | `App`, `Screen`, `Agent` |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
-| [`newScreen`](#newscreen) | `Promise<WebScreen>`、bidi では `Promise<BidiScreen>` |
+| [`newScreen`](#newscreen) | `Promise<WebScreen>` |
 | [`create`](#create) | `Promise<this>` |
-| [`close`](#close) | `Promise<void>` |
+| [`close`](#dispose) | `Promise<void>` |
 
 `screens`、`waitForScreen`、`newScreen` は、[それらを備えるエンジン](#what-each-engine-has) でのみ存在します。
 
@@ -102,7 +102,7 @@ const docs = await context.waitForScreen({ url: /\/docs\// });
 
 #### `newScreen`
 
-Web と bidi 専用です。コンテキストの Cookie とストレージを共有する空のタブを開きます。アクティブなタブにも `screen` にもなりません。
+Web 専用です。コンテキストの Cookie とストレージを共有する空のタブを開きます。アクティブなタブにも `screen` にもなりません。
 
 ```ts
 const second = await context.newScreen();
@@ -128,11 +128,11 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 
 - `name` はレポート上でコンテキストを識別する名前です。1〜64 文字の ASCII 英数字、`_`、`.`、`-` で構成し、そのテストで開いているコンテキストの中で一意である必要があります。大文字・小文字は区別されないため `Reviewer` と `reviewer` は同じ名前として扱われ、`default`、`video`、`launch-<n>` は拒否されます。
 - `session` はセットアップテストが保存したセッションです。セットアップテストを先に実行するため、テストの [`sessions`](/reference/test#sessions) または `session` オプションにその名前を列挙しておく必要があります。`session` を省略するとサインアウト状態で開始します。
-- Web エンジンでは、テスト自身のブラウザ内に 2 つ目のブラウザコンテキストを作成します。新しいブラウザは起動せず、ブラウザプロバイダーからのリースも発生しません。bidi では 2 つ目のブラウザ、Electron では 2 つ目のアプリプロセスになります。ターゲットに設定されたアプリをそのまま使用し、アプリ起動コマンドは新たに実行しません。
+- Web エンジンでは、テスト自身のブラウザ内に 2 つ目のブラウザコンテキストを作成します。新しいブラウザは起動せず、ブラウザプロバイダーからのリースも発生しません。Electron では 2 つ目のアプリプロセスになります。ターゲットに設定されたアプリをそのまま使用し、アプリ起動コマンドは新たに実行しません。
 - 独自の `app`、`screen`、`agent` を持ち、テストのコンテキストと同じスクリーンメンバーを備えます。`browser` や `electron` フィクスチャは持たないため、各スクリーンの `url` や `evaluate`（Web ではさらに `goto`）を使ってください。
 - レポートではそのコンテキストのステップが `name` の下に一覧表示されます。テストで動画を録画している場合、動画は `video/<name>.webm`（後続パートは `video/<name>~part<n>.webm`）として保存されます。エージェントステップのリプレイ記録も個別に保持されます。
 - コンテキストを閉じたあとに同じ名前を再利用した場合、ファイルが混ざらないよう `<name>~2`、`<name>~3` のように分けて保存されます。
-- テストの終了時に自動で閉じます。[`close`](#close) で先に閉じることもできます。
+- テストの終了時に自動で閉じます。[`close`](#dispose) で先に閉じることもできます。
 
 | 送出エラー | 条件 |
 | --- | --- |
@@ -164,7 +164,7 @@ await reviewer.close();
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
 | [`url`](#screen-url) | `Promise<string>` |
-| [`goto`](#screen-goto) | `Promise<void>` |
+| [`goto`](/reference/screen#screen-navigate) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |
@@ -192,7 +192,7 @@ await popup.close();
 
 #### `screen.activate`
 
-このスクリーンを [アクティブなスクリーン](#which-screen-a-call-goes-to) にします。bidi と Electron ではウィンドウやタブを前面にも出します。`@e2e-dev/web` の headed ブラウザでは表示中のタブはそのままで、デスクトップでもウィンドウの前後位置は変わりません。`screen.activate` という名前のステップとして記録されます。
+このスクリーンを [アクティブなスクリーン](#which-screen-a-call-goes-to) にします。Electron ではウィンドウを前面にも出します。`@e2e-dev/web` の headed ブラウザでは表示中のタブはそのままで、デスクトップでもウィンドウの前後位置は変わりません。`screen.activate` という名前のステップとして記録されます。
 
 #### `screen.close`
 
@@ -200,19 +200,19 @@ await popup.close();
 
 #### `screen.url`
 
-Web、bidi、Electron 専用です。ページの現在の URL を返します。
+Web と Electron 専用です。ページの現在の URL を返します。
 
 #### `screen.goto`
 
-Web と bidi 専用です。[`browser.goto`](/reference/web#goto) がアクティブなタブを遷移させるのと同じオプションで、このタブを遷移させます。
+Web 専用です。[`browser.goto`](/reference/web#goto) がアクティブなタブを遷移させるのと同じオプションで、このタブを遷移させます。
 
 #### `screen.locator`
 
-Web、bidi、Electron 専用です。ロール、ラベル、テキスト、テスト ID のいずれでも指定できない要素に対する、このスクリーン上の CSS ロケーターを返します。Web では [`browser.locator`](/reference/web#locator) と同様に XPath と `{ within }` も受け取ります。
+Web と Electron 専用です。ロール、ラベル、テキスト、テスト ID のいずれでも指定できない要素に対する、このスクリーン上の CSS ロケーターを返します。Web では [`browser.locator`](/reference/web#locator) と同様に XPath と `{ within }` も受け取ります。
 
 #### `screen.evaluate`
 
-Web、bidi、Electron 専用です。このスクリーンのページ内で信頼済みテストコードを実行し、JSON で値を受け渡します。Web では [`browser.evaluate`](/reference/web#evaluate)、Electron では [ウィンドウの `evaluate`](/reference/electron#windows-and-the-active-window) のルールに従います。
+Web と Electron 専用です。このスクリーンのページ内で信頼済みテストコードを実行し、JSON で値を受け渡します。Web では [`browser.evaluate`](/reference/web#evaluate)、Electron では [ウィンドウの `evaluate`](/reference/electron#windows-and-the-active-window) のルールに従います。
 
 #### `screen.reload`
 
@@ -253,7 +253,7 @@ await agent.act('Pay with the saved card');
 
 ## 各エンジンが備えるメンバー
 
-| メンバー | Web、bidi | Electron | Desktop | Mobile |
+| メンバー | Web | Electron | Desktop | Mobile |
 | --- | --- | --- | --- | --- |
 | `context.screens`, `context.waitForScreen` | あり | あり | あり | - |
 | `context.newScreen` | あり | - | - | - |
@@ -308,7 +308,7 @@ export interface ScreenMatcher {
 }
 ```
 
-`@e2e-dev/web` は `WebContext` と `WebScreen`、`@e2e-dev/bidi` は `BidiContext` と `BidiScreen`、`@e2e-dev/electron` は `ElectronContext` と `ElectronScreen`、`@e2e-dev/desktop` は `DesktopContext`、`@e2e-dev/mobile` は `MobileContext`、`MobileScreen`、`MobileKeyboard` をエクスポートします。
+`@e2e-dev/web` は `WebContext` と `WebScreen`、`@e2e-dev/electron` は `ElectronContext` と `ElectronScreen`、`@e2e-dev/desktop` は `DesktopContext`、`@e2e-dev/mobile` は `MobileContext`、`MobileScreen`、`MobileKeyboard` をエクスポートします。
 
 ## 関連ページ
 

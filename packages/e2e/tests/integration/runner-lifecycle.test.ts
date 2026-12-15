@@ -564,9 +564,9 @@ const log = (entry: string) => appendFileSync(process.env.HOOK_LOG!, entry + '\\
 test.beforeAll(() => log('beforeAll:file'));
 test.afterAll(() => log('afterAll:file'));
 
-test.setup('seed', { sessions: ['seeded'] }, async ({ app, session }) => {
+test.setup('seed', { sessions: ['seeded'] }, async ({ screen, session }) => {
   log('body:setup');
-  await app.open('/storage');
+  await screen.navigate('/storage');
   await session.save('seeded');
 });
 

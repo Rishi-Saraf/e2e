@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('card fields', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/card-fields');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/card-fields');
   });
 
   test('each field reformats, focus moves to the next frame, and Pay enables', async ({ screen }) => {
@@ -44,7 +44,7 @@ test.describe('card fields', () => {
     );
   });
 
-  test('a wrong expiry or security code is reported independently', async ({ app, screen }) => {
+  test('a wrong expiry or security code is reported independently', async ({ screen }) => {
     await screen.frameLocator('iframe[title="Secure card number input"]').getByLabel('Card number').fill('4242424242424242');
     await screen.frameLocator('iframe[title="Secure expiration date input"]').getByLabel('Expiration (MM / YY)').fill('1135');
     await screen.frameLocator('iframe[title="Secure CVC input"]').getByLabel('Security code').fill('123');
@@ -55,7 +55,7 @@ test.describe('card fields', () => {
       'number:expected expiry:other cvc:expected',
     );
 
-    await app.open('/e/card-fields');
+    await screen.navigate('/e/card-fields');
     await screen.frameLocator('iframe[title="Secure card number input"]').getByLabel('Card number').fill('4242424242424242');
     await screen.frameLocator('iframe[title="Secure expiration date input"]').getByLabel('Expiration (MM / YY)').fill('1234');
     await screen.frameLocator('iframe[title="Secure CVC input"]').getByLabel('Security code').fill('999');
@@ -67,8 +67,8 @@ test.describe('card fields', () => {
     );
   });
 
-  test('frame messages omit full card values and keep parent state minimized', async ({ screen, context }) => {
-    await context.evaluate(() => {
+  test('frame messages omit full card values and keep parent state minimized', async ({ screen }) => {
+    await screen.evaluate(() => {
       const messages: unknown[] = [];
       (window as unknown as { cardFieldMessages: unknown[] }).cardFieldMessages = messages;
       window.addEventListener('message', (event) => {
@@ -89,7 +89,7 @@ test.describe('card fields', () => {
     );
 
     const serialized = String(
-      await context.evaluate(() =>
+      await screen.evaluate(() =>
         JSON.stringify((window as unknown as { cardFieldMessages: unknown[] }).cardFieldMessages),
       ),
     );
@@ -116,20 +116,25 @@ test.describe('card fields', () => {
     const number = screen.frameLocator('iframe[title="Secure card number input"]').getByLabel('Card number');
     const expiry = screen.frameLocator('iframe[title="Secure expiration date input"]').getByLabel('Expiration (MM / YY)');
     const cvc = screen.frameLocator('iframe[title="Secure CVC input"]').getByLabel('Security code');
-    try {
-      // The page's scripts are held back, so the server's HTML is all there is.
-      await context.route('**/_next/static/**/*.js', async (route) => {
-        await held;
-        await route.continue();
-      });
-      await context.goto('/e/card-fields', { waitUntil: 'domcontentloaded' });
-      // Three frames, none with a document yet, so there is no field to type into.
-      await expect(screen.locator('iframe[title^="Secure"]')).toHaveCount(3);
-      await expect(screen.locator('iframe[srcdoc]')).toHaveCount(0);
-      for (const field of [number, expiry, cvc]) await expect(field).toHaveCount(0);
-    } finally {
-      release();
-    }
+    // Leave the hydrated page so the assertions can only see the new document.
+    await screen.navigate('about:blank');
+    await context.route('**/_next/static/**/*.js', async (route) => {
+      await held;
+      await route.continue();
+    });
+    // Loading finishes only after the checks on the server HTML release the scripts.
+    await Promise.all([
+      screen.navigate('/e/card-fields'),
+      (async () => {
+        try {
+          await expect(screen.locator('iframe[title^="Secure"]')).toHaveCount(3);
+          await expect(screen.locator('iframe[srcdoc]')).toHaveCount(0);
+          for (const field of [number, expiry, cvc]) await expect(field).toHaveCount(0);
+        } finally {
+          release();
+        }
+      })(),
+    ]);
 
     // Each fill lands as soon as its field exists, and the page hears all three.
     await number.fill('4242424242424242');
@@ -162,8 +167,8 @@ test.describe('card fields', () => {
     await expect(frame.getByRole('alert')).toHaveText('');
   });
 
-  test('the page cannot read inside the sandboxed frames', async ({ context }) => {
-    const readable = await context.evaluate(() =>
+  test('the page cannot read inside the sandboxed frames', async ({ screen }) => {
+    const readable = await screen.evaluate(() =>
       [...document.querySelectorAll('iframe')].map((frame) => {
         try {
           return frame.contentDocument !== null;

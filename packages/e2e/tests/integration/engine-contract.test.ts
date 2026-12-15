@@ -24,24 +24,24 @@ const APP_URL = FAKE_APP_URL;
 
 const PASSING_TEST = `import { test } from 'e2e';
 
-test('taps a node', async ({ app, screen }) => {
-  await app.open('/');
+test('taps a node', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit' }).tap();
 });
 `;
 
 const OBSERVE_TEST = `import { test } from 'e2e';
 
-test('asserts a node', async ({ app, agent }) => {
-  await app.open('/');
+test('asserts a node', async ({ screen, agent }) => {
+  await screen.navigate('/');
   await agent.assert('the Submit button is visible');
 });
 `;
 
 const WAIT_TEST = `import { test } from 'e2e';
 
-test('waits for a condition', async ({ app, agent }) => {
-  await app.open('/');
+test('waits for a condition', async ({ screen, agent }) => {
+  await screen.navigate('/');
   await agent.waitFor('the Submit button is enabled', { interval: 100, timeout: 1500 });
 });
 `;
@@ -85,12 +85,12 @@ describe('runner <-> engine contract', () => {
         'tests/one.e2e.ts': PASSING_TEST,
         'tests/two.e2e.ts': `import { test } from 'e2e';
 
-test('second test', async ({ app }) => {
-  await app.open('/');
+test('second test', async ({ screen }) => {
+  await screen.navigate('/');
 });
 
-test('third test', async ({ app }) => {
-  await app.open('/');
+test('third test', async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       };
@@ -166,8 +166,8 @@ test('third test', async ({ app }) => {
       const file = `import { existsSync, writeFileSync } from 'node:fs';
 import { test } from 'e2e';
 
-test('flaky against engine', { retries: 1 }, async ({ app }) => {
-  await app.open('/');
+test('flaky against engine', { retries: 1 }, async ({ screen }) => {
+  await screen.navigate('/');
   const marker = process.env.ENGINE_CONTRACT_MARKER!;
   if (!existsSync(marker)) {
     writeFileSync(marker, 'attempted');
@@ -266,8 +266,8 @@ test('flaky against engine', { retries: 1 }, async ({ app }) => {
         {
           'tests/auth.setup.e2e.ts': `import { test } from 'e2e';
 
-test.setup('capture session', { sessions: ['acct'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('capture session', { sessions: ['acct'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('acct');
 });
 `,
@@ -351,8 +351,8 @@ test.describe('wizard', { serial: true, retries: 2 }, () => {
       const file = `import { test } from 'e2e';
 
 test.describe('wizard', { serial: true }, () => {
-  test('step 1', async ({ app }) => {
-    await app.open('/');
+  test('step 1', async ({ screen }) => {
+    await screen.navigate('/');
   });
   test('step 2', async () => {});
 });
@@ -497,8 +497,8 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
     'names APP_UNREACHABLE, with the URL, when the network refused the navigation',
     async () => {
       const refused = createFakeEngine({
-        onNavigate(url) {
-          throw engineFailure('ENGINE_FAILURE', `navigation failed: page.goto: net::ERR_CONNECTION_REFUSED at ${url}`);
+        onNavigate() {
+          throw engineFailure('APP_UNREACHABLE', 'ERR_CONNECTION_REFUSED');
         },
       });
       const { outcome, project } = await runProject(
@@ -536,7 +536,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
     const url = `http://127.0.0.1:${port}`;
     const refused = createFakeEngine({
       onNavigate() {
-        throw engineFailure('ENGINE_FAILURE', 'navigation failed: net::ERR_CONNECTION_REFUSED');
+        throw engineFailure('APP_UNREACHABLE', 'NS_ERROR_CONNECTION_REFUSED');
       },
     });
     const { outcome, project } = await runProject({ 'tests/refused.e2e.ts': PASSING_TEST }, {
@@ -755,9 +755,9 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
       const fake = createFakeEngine();
       const file = `import { test } from 'e2e';
 
-test('reads browser', async ({ app, browser }) => {
+test('reads browser', async ({ screen, browser }) => {
   if (browser !== undefined) throw new Error('expected no browser on the fake target');
-  await app.open('/');
+  await screen.navigate('/');
 });
 `;
       const { outcome, project } = await runProject(
@@ -779,8 +779,8 @@ test('reads browser', async ({ app, browser }) => {
       const gadgets = createFakeEngine({ gadget: true, platform: 'gadgets' });
       const file = `import { test } from 'e2e';
 
-test('pokes the gadget where there is one', async ({ app, platform, context }) => {
-  await app.open('/');
+test('pokes the gadget where there is one', async ({ screen, platform, context }) => {
+  await screen.navigate('/');
   const { gadget } = context as { gadget?: { poke(what: string): Promise<string> } };
   if (platform === 'plain') {
     if (gadget !== undefined) throw new Error('expected no gadget on the plain target');
@@ -856,15 +856,15 @@ test('names the member as a fixture', async ({ gadget }: { gadget: unknown }) =>
       const files = {
         'tests/no-state.setup.e2e.ts': `import { test } from 'e2e';
 
-test.setup('capture session', { sessions: ['acct'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('capture session', { sessions: ['acct'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('acct');
 });
 `,
         'tests/wants-session.e2e.ts': `import { test } from 'e2e';
 
-test('wants session', { session: 'acct' }, async ({ app }) => {
-  await app.open('/');
+test('wants session', { session: 'acct' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       };
@@ -892,15 +892,15 @@ test('wants session', { session: 'acct' }, async ({ app }) => {
       const files = {
         'tests/auth.setup.e2e.ts': `import { test } from 'e2e';
 
-test.setup('capture session', { sessions: ['acct'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('capture session', { sessions: ['acct'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('acct');
 });
 `,
         'tests/uses-session.e2e.ts': `import { test } from 'e2e';
 
-test('consumes session', { session: 'acct' }, async ({ app }) => {
-  await app.open('/');
+test('consumes session', { session: 'acct' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       };
@@ -1000,8 +1000,8 @@ test('consumes session', { session: 'acct' }, async ({ app }) => {
         {
           'tests/observe-degraded.e2e.ts': `import { test } from 'e2e';
 
-test('asserts after a degraded pixel request', async ({ app, agent }) => {
-  await app.open('/');
+test('asserts after a degraded pixel request', async ({ screen, agent }) => {
+  await screen.navigate('/');
   await agent.assert('the Submit button is visible', { vision: true });
   await agent.assert('the Submit button is enabled');
 });
@@ -1082,15 +1082,15 @@ test('asserts after a degraded pixel request', async ({ app, agent }) => {
       const files = {
         'tests/auth.setup.e2e.ts': `import { test } from 'e2e';
 
-test.setup('capture session', { sessions: ['acct'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('capture session', { sessions: ['acct'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('acct');
 });
 `,
         'tests/uses-session.e2e.ts': `import { test } from 'e2e';
 
-test('consumes session', { session: 'acct' }, async ({ app }) => {
-  await app.open('/');
+test('consumes session', { session: 'acct' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       };
@@ -1183,9 +1183,9 @@ test('refuses a negative timeout', async ({ context }) => {
       const fake = createFakeEngine({ artifacts: true });
       const file = `import { test } from 'e2e';
 
-test('takes evidence', async ({ app }) => {
-  await app.open('/');
-  await app.screenshot('after-open');
+test('takes evidence', async ({ screen }) => {
+  await screen.navigate('/');
+  await screen.screenshot('after-open');
 });
 `;
       const { outcome, project } = await runProject(
@@ -1210,8 +1210,8 @@ test('takes evidence', async ({ app }) => {
     async () => {
       const file = `import { test } from 'e2e';
 
-test('shift-clicks', async ({ app, screen }) => {
-  await app.open('/');
+test('shift-clicks', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit' }).click({ modifiers: ['Shift'] });
 });
 `;
@@ -1246,8 +1246,8 @@ test('shift-clicks', async ({ app, screen }) => {
 describe('video artifacts', () => {
   const FAILING_TEST = `import { test } from 'e2e';
 
-test('fails on purpose', async ({ app }) => {
-  await app.open('/');
+test('fails on purpose', async ({ screen }) => {
+  await screen.navigate('/');
   throw new Error('nope');
 });
 `;
@@ -1411,12 +1411,12 @@ test('fails on purpose', async ({ app }) => {
       const fake = createFakeEngine({ video: true });
       const tests = `import { test } from 'e2e';
 
-test('keeps quiet', { video: 'off' }, async ({ app }) => {
-  await app.open('/');
+test('keeps quiet', { video: 'off' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 
-test('follows the run', async ({ app }) => {
-  await app.open('/');
+test('follows the run', async ({ screen }) => {
+  await screen.navigate('/');
 });
 `;
       const flagged = await runProject({ 'tests/video.e2e.ts': tests }, { appUrl: APP_URL, config: engineConfig(fake.engine), runOptions: { video: 'on' } });
@@ -1441,8 +1441,8 @@ test('follows the run', async ({ app }) => {
       const file = `import { test } from 'e2e';
 
 test.describe('checkout', () => {
-  test('records', { video: 'on' }, async ({ app }) => {
-    await app.open('/');
+  test('records', { video: 'on' }, async ({ screen }) => {
+    await screen.navigate('/');
   });
 });
 `;
@@ -1518,13 +1518,13 @@ describe('artifact directories', () => {
   const SHARED_PREFIX_FILE = `import { test } from 'e2e';
 
 test.describe(${JSON.stringify(LONG_DESCRIBE)}, () => {
-  test('keeps the coupon after a reload', async ({ app }) => {
-    await app.open('/');
+  test('keeps the coupon after a reload', async ({ screen }) => {
+    await screen.navigate('/');
     throw new Error('first');
   });
 
-  test('drops the coupon after sign-out', async ({ app }) => {
-    await app.open('/');
+  test('drops the coupon after sign-out', async ({ screen }) => {
+    await screen.navigate('/');
     throw new Error('second');
   });
 });

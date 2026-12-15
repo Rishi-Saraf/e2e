@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/bidi';
 import { expect } from 'e2e';
 
 test.describe('advanced forms and input edge cases', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/forms');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/forms');
   });
 
   test('fills special HTML5 input types (number, date, time, datetime-local, color, range) and rejects invalid values', async ({ screen }) => {
@@ -37,7 +37,7 @@ test.describe('advanced forms and input edge cases', () => {
     await expect(range).toHaveValue('75');
   });
 
-  test('handles multiline textarea, rich contenteditable replace/clear, and Unicode/emoji input', async ({ screen, context }) => {
+  test('handles multiline textarea, rich contenteditable replace/clear, and Unicode/emoji input', async ({ screen }) => {
     const bio = screen.getByLabel('Multiline bio');
     await bio.fill('line 1\nline 2\nline 3');
     await expect(bio).toHaveValue('line 1\nline 2\nline 3');
@@ -55,7 +55,7 @@ test.describe('advanced forms and input edge cases', () => {
 
     await unicode.clear();
     await unicode.focus();
-    await context.keyboard.type('Hello, 世界!');
+    await screen.keyboard.type('Hello, 世界!');
     await expect(unicode).toHaveValue('Hello, 世界!');
 
     const editor = screen.getByRole('textbox', 'Rich editor');

@@ -15,7 +15,7 @@ import {
   type LocatorExpression,
   LOCATOR_ACTION_KINDS,
 } from '@e2e-dev/core/lib/engine/index';
-import type { ActionOptions, Locator, Screen, TapOptions } from '@e2e-dev/core/lib/types';
+import type { ActionOptions, Locator, ScreenScope, TapOptions } from '@e2e-dev/core/lib/types';
 import { invalid } from '../helpers/invalid.ts';
 import { screenOver } from '../helpers/screen-over.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -27,7 +27,7 @@ const BOX = { ref: { id: 'agree', revision: '' }, role: 'checkbox' as const, nam
 const BIN = { ref: { id: 'bin', revision: '' }, role: 'region' as const, name: 'Bin' };
 const NODES = [BOX, BIN];
 
-type Call = (locator: Locator, options: ActionOptions, screen: Screen) => Promise<void>;
+type Call = (locator: Locator, options: ActionOptions, screen: ScreenScope) => Promise<void>;
 
 const CALLS: Record<string, Call> = {
   tap: (locator, options) => locator.tap(options),

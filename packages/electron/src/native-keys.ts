@@ -1,6 +1,6 @@
 /**
  * A key of the `press` grammar spelled as the desktop driver's key combo,
- * for `context.keyboard.press(key, { native: true })`. The driver's names
+ * for `screen.keyboard.press(key, { native: true })`. The driver's names
  * are a Mac's: its `delete` deletes backwards, so the forward Delete is
  * `forwarddelete`, and Insert has no key there.
  */
@@ -81,7 +81,7 @@ export function nativeCombo(key: string, held: Iterable<KeyModifier> = []): stri
   const modifiers = [...held, ...parsed.modifiers].map((modifier) => MODIFIER_NAMES[modifier]);
   const pressed = name.toLowerCase();
   if (REFUSED.some((shortcut) => shortcut.key === pressed && shortcut.modifiers.every((modifier) => modifiers.includes(modifier)))) {
-    throw unsupported(`a native key press refuses "${key}", a shortcut that quits, logs out, or force-quits; to run the app's Quit item, use context.menu.click()`);
+    throw unsupported(`a native key press refuses "${key}", a shortcut that quits, logs out, or force-quits; to run the app's Quit item, use app.menu.click()`);
   }
   return [...new Set(modifiers), name].join('+');
 }

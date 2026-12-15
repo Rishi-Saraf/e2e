@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/bidi';
 import { expect } from 'e2e';
 
 test.describe('real-world app patterns', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/app-patterns');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/app-patterns');
   });
 
   test('handles async skeleton loaders, mid-action DOM re-renders, and optimistic checkboxes', async ({ screen }) => {
@@ -82,9 +82,9 @@ test.describe('real-world app patterns', () => {
     await expect(status).toHaveText('wrapped-link-clicked');
   });
 
-  test('scrolls past sticky header occlusion to click a covered item', async ({ screen, context }) => {
+  test('scrolls past sticky header occlusion to click a covered item', async ({ screen }) => {
     // Scroll row 12 directly underneath the sticky header at the top of the viewport.
-    await context.evaluate(() => {
+    await screen.evaluate(() => {
       const btn = document.getElementById('sticky-item-12');
       const header = document.getElementById('sticky-header');
       if (btn && header) {

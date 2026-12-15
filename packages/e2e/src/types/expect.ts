@@ -90,7 +90,7 @@ export interface ScreenExpectation {
   toHaveScreenshot(options?: ScreenScreenshotOptions): Promise<void>;
 }
 
-/** Options of `expect(screen).toHaveScreenshot`: those of a locator's, and the part of the screen `app.screenshot` takes. */
+/** Options of `expect(screen).toHaveScreenshot`: those of a locator's, and the part of the screen `screen.screenshot` takes. */
 export interface ScreenScreenshotOptions extends ScreenshotOptions, AppScreenshotOptions {}
 
 /** Options of a locator matcher that compares text. */
@@ -298,6 +298,8 @@ type NotAny<T> = 0 extends 1 & T ? never : T;
 export interface ExpectCall {
   /** `message` opens each assertion failure and an ambiguous locator's error, before the matcher and the locator it names. */
   <L extends Locator>(actual: NotAny<L>, message?: string): AsyncExpectation;
+  /** Engine matchers, such as a browser tab's `toHaveURL`, alongside the screen's own. */
+  <E extends object>(actual: Screen & Expectable<E>, message?: string): ScreenExpectation & E;
   /** `message` opens each assertion failure, before the matcher. */
   <S extends Screen>(actual: NotAny<S>, message?: string): ScreenExpectation;
   <E extends object>(actual: Expectable<E>): E;
@@ -310,6 +312,8 @@ export interface ExpectCall {
 export interface SoftExpectCall {
   /** `message` opens each assertion failure and an ambiguous locator's error, before the matcher and the locator it names. */
   <L extends Locator>(actual: NotAny<L>, message?: string): AsyncExpectation;
+  /** Engine matchers, such as a browser tab's `toHaveURL`, alongside the screen's own. */
+  <E extends object>(actual: Screen & Expectable<E>, message?: string): ScreenExpectation & E;
   /** `message` opens each assertion failure, before the matcher. */
   <S extends Screen>(actual: NotAny<S>, message?: string): ScreenExpectation;
   <E extends object>(actual: Expectable<E>): E;

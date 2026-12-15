@@ -10,8 +10,8 @@ async function tapTiles(screen: Screen, tiles: readonly string[]): Promise<void>
 }
 
 test.describe('div soup', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/div-soup');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/div-soup');
   });
 
   test('a wrong code is rejected', async ({ screen }) => {

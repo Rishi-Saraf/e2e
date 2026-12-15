@@ -10,8 +10,8 @@ import { failed, passed, scriptedSuite, step } from '../helpers/scripted-suite.t
 
 const READS = `import { test, expect } from 'e2e';
 
-test('reads answer from the current tree', async ({ app, screen }) => {
-  await app.open('/');
+test('reads answer from the current tree', async ({ screen }) => {
+  await screen.navigate('/');
   expect(await screen.getByRole('heading', { level: 1 }).textContent()).toBe('Dashboard');
   expect(await screen.getByRole('image', { name: 'Map' }).textContent()).toBeNull();
   expect(await screen.getByLabel('Search').inputValue()).toBe('hello-value');
@@ -49,40 +49,40 @@ test('reads answer from the current tree', async ({ app, screen }) => {
   await screen.getByText('Never rendered').waitFor({ state: 'hidden' });
 });
 
-test('secure fields still answer state reads', async ({ app, screen }) => {
-  await app.open('/');
+test('secure fields still answer state reads', async ({ screen }) => {
+  await screen.navigate('/');
   expect(await screen.getByLabel('Password').isEnabled()).toBe(true);
   expect(await screen.getByLabel('Password').isVisible()).toBe(true);
   expect(await screen.getByLabel('Password').boundingBox()).toEqual({ x: 10, y: 140, width: 200, height: 30 });
 });
 
-test('textContent on a secure field is denied', async ({ app, screen }) => {
-  await app.open('/');
+test('textContent on a secure field is denied', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByLabel('Password').textContent();
 });
 
-test('inputValue on a secure field is denied', async ({ app, screen }) => {
-  await app.open('/');
+test('inputValue on a secure field is denied', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByLabel('Password').inputValue();
 });
 
-test('getAttribute on a secure field is denied', async ({ app, screen }) => {
-  await app.open('/');
+test('getAttribute on a secure field is denied', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByLabel('Password').getAttribute('type');
 });
 
-test('allTextContents over a secure field is denied', async ({ app, screen }) => {
-  await app.open('/');
+test('allTextContents over a secure field is denied', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('textbox').allTextContents();
 });
 
-test('filter without a predicate is INVALID_LOCATOR', async ({ app, screen }) => {
-  await app.open('/');
+test('filter without a predicate is INVALID_LOCATOR', async ({ screen }) => {
+  await screen.navigate('/');
   screen.getByTestId('todo').filter({});
 });
 
-test('a negative index is INVALID_LOCATOR', async ({ app, screen }) => {
-  await app.open('/');
+test('a negative index is INVALID_LOCATOR', async ({ screen }) => {
+  await screen.navigate('/');
   screen.getByTestId('todo').nth(-1);
 });
 

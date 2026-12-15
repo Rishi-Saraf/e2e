@@ -11,7 +11,7 @@ import type { Unique } from './params.ts';
 import type { RecordedAction } from './cache/trace.ts';
 import type { PROJECT_TOOL_EVENT_PREFIX } from './agent/action-names.ts';
 import type { StepCacheInfo } from './run/steps.ts';
-import type { EngineBasicAuth, EngineHandle } from './engine/index.ts';
+import type { Engine, EngineBasicAuth } from './engine/index.ts';
 import type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
 import type { CacheStore } from './cache/store.ts';
 import type { AgentConfig as CoreAgentConfig, AgentsConfig as CoreAgentsConfig } from './types/agent-config.ts';
@@ -543,7 +543,21 @@ export interface SwipePathOptions {
   momentum?: never;
 }
 
+/**
+ * The queries and input of a screen, without what drives the whole screen
+ * (`ScreenLifecycleMember`): what a frame scope (`scopeScreen`) is, and what
+ * an engine's `extend` builds its members over.
+ */
+export type ScreenScope = Omit<Screen, ScreenLifecycleMember>;
+
+/** The members of a screen that drive the whole screen, which a locator and a frame scope leave out. */
+export type ScreenLifecycleMember = 'screenshot' | 'startRecording' | 'stopRecording' | 'navigate' | 'back';
+
 export interface Screen {
+  /** Opens a URL or path on this screen, or a deep link on mobile. Rejects with UNSUPPORTED_CAPABILITY on engines without navigation. */
+  navigate(url: string, options?: ActionOptions): Promise<void>;
+  /** Goes back once, using the action timeout. Rejects with UNSUPPORTED_CAPABILITY where unavailable. */
+  back(options?: ActionOptions): Promise<void>;
   /** Creates a lazy role query. An alias such as `img` is rewritten to its role. */
   getByRole(role: Role | RoleAlias, options?: RoleOptions): Locator;
   /** Creates a lazy role query narrowed to an accessible name: `getByRole('button', 'Sign in')`. */
@@ -603,6 +617,19 @@ export interface Screen {
   pause(): Promise<void>;
   /** Keys sent to this screen, to whatever holds focus on it. */
   readonly keyboard: Keyboard;
+  /**
+   * Captures a redacted evidence screenshot and returns its absolute path:
+   * the viewport, the whole page with `fullPage`, or the part `clip` keeps.
+   */
+  screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
+  screenshot(options: AppScreenshotOptions): Promise<string>;
+  /**
+   * Records the active tab or window until `stopRecording`. All screens in a
+   * context share one recorder. Set `{ video: 'off' }` on the test to use it.
+   */
+  startRecording(options?: RecordingOptions): Promise<void>;
+  /** Returns the videos in play order. On the web, switching tabs or replacing the page starts another video. */
+  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
 }
 
 /** Keyboard input to one screen. */
@@ -641,7 +668,7 @@ export interface ScreenMatcher {
 
 /**
  * The runner's context fixture. Each test has its own context and can
- * create named siblings on the same target, optionally from saved sessions.
+ * create siblings on the same target, optionally from saved sessions.
  */
 export interface TestContext<Platform extends string = string, Metadata = object> extends ContextBase<Platform, Metadata> {
   /** `default` for the test's own context. */
@@ -652,11 +679,11 @@ export interface TestContext<Platform extends string = string, Metadata = object
    * Makes another context of the test on the same target: a second user,
    * with cookies, storage, and app data of its own, and its own `app`,
    * `screen`, and `agent`. It gets the target's app as configured, and does
-   * not run the target's `app.command`. It closes with the test, or earlier
-   * through its `close()`. Rejects with `UNSUPPORTED_CAPABILITY` on an engine
-   * that cannot host a second one, and outside a test.
+   * not run the target's `app.command`. It is closed with the test, or
+   * earlier through its `close()`. Rejects with `UNSUPPORTED_CAPABILITY` on
+   * an engine that cannot host a second one, and outside a test.
    */
-  create(options: TestContextOptions): Promise<this>;
+  create(options?: TestContextOptions): Promise<this>;
   /** Closes a context `create()` made, and cancels the calls still running on it. Idempotent. The test's own context closes with the test, and throws here. */
   close(): Promise<void>;
   /** `close()` on a context `create()` made; nothing on the test's own context, which closes with the test. */
@@ -665,12 +692,6 @@ export interface TestContext<Platform extends string = string, Metadata = object
 
 /** What `context.create()` takes. */
 export interface TestContextOptions extends ContextOptions {
-  /**
-   * What the context is called: its steps in the report, its video, and its
-   * agent's recordings carry it. 1 through 64 ASCII letters, numbers, "_", "-", or ".", unique among the test's open contexts by more than case.
-   * The names `default` and `video` are reserved, ignoring case.
-   */
-  name: string;
   /**
    * A session a setup test saved, which the context starts from. The test
    * lists it in its `sessions` option, so that setup runs first. Use either
@@ -684,7 +705,7 @@ export interface TestWindowContext<S extends WindowScreen = WindowScreen, Platfo
   readonly screen: S;
 }
 
-export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyboard'> {
+export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyboard' | ScreenLifecycleMember> {
   /** Taps exactly one matching actionable node, `count` times in a row; with `position`, taps that point of its box once it is in view, with no other actionability check. */
   tap(options?: TapOptions): Promise<void>;
   /** Alias of tap. */
@@ -777,49 +798,35 @@ export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyb
   nth(index: number): Locator;
 }
 
-export interface App {
+/** What `app.open()` takes on every engine; an engine may take options of its own beside them. */
+export interface AppOpenOptions {
   /**
-   * The resolved base URL of the target's app, with the port the run
-   * allocated when `app.url` declared port 0 and no trailing slash, so
-   * `${app.baseUrl}/api/users` joins with one slash; undefined for a target
-   * that declares no `app.url`.
+   * Starts the app fresh. Web and BiDi replace all tabs in the same
+   * browser context, keeping storage. A device or desktop app quits and launches again
+   * with its data kept.
    */
-  readonly baseUrl: string | undefined;
+  readonly restart?: boolean;
+  /** Deadline of the open in milliseconds; defaults to the lifecycle timeout. */
+  readonly timeout?: number;
+}
+
+/**
+ * The app under test in one context. Nothing launches it on its own: a
+ * screen read or action before `open()`, or after `close()`, fails with
+ * `APP_NOT_OPEN`.
+ */
+export interface App<OpenOptions extends AppOpenOptions = AppOpenOptions> {
   /**
-   * Opens the app: the declared URL, a path relative to it, or any absolute
-   * http(s) URL. On a device target, which has no URL, it launches the pinned
-   * app fresh and takes no path.
+   * Opens the app or brings it forward without changing its current page.
+   * Use `{ restart: true }` to start fresh with the same storage.
    */
-  open(path?: string): Promise<void>;
+  open(options?: OpenOptions): Promise<void>;
   /**
-   * Recreates the execution context while preserving persisted state, then
-   * reopens the app at its base URL when the target declares one.
+   * Closes the app and keeps the context: a browser closes its tabs, a
+   * device, Electron, or desktop app quits. Storage, cookies, and routes
+   * stay, and the next `open()` starts the app fresh.
    */
-  restart(): Promise<void>;
-  /**
-   * Clears persisted client state, recreates the execution context, then
-   * reopens the app at its base URL when the target declares one.
-   */
-  clearState(): Promise<void>;
-  /** Navigates back once. */
-  back(): Promise<void>;
-  /**
-   * Captures a redacted evidence screenshot and returns its absolute path:
-   * the viewport, the whole page with `fullPage`, or the part `clip` keeps.
-   */
-  screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
-  screenshot(options: AppScreenshotOptions): Promise<string>;
-  /**
-   * Starts recording the screen, until `stopRecording`. One recording at a
-   * time, and none while the test's `video` records: set `{ video: 'off' }`
-   * on the test.
-   */
-  startRecording(options?: RecordingOptions): Promise<void>;
-  /**
-   * Stops the recording and returns its videos in play order: one, or on the
-   * web one per page it showed: a tab switch or a replaced page starts another.
-   */
-  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
+  close(options?: ActionOptions): Promise<void>;
 }
 
 /** A rectangle of a screenshot to keep, in CSS pixels from its top-left corner. */
@@ -830,7 +837,7 @@ export interface ScreenshotClip {
   height: number;
 }
 
-/** The part of the screen `app.screenshot` and `expect(screen).toHaveScreenshot` take. */
+/** The part of the screen `screen.screenshot` and `expect(screen).toHaveScreenshot` take. */
 export interface AppScreenshotOptions {
   /**
    * The whole scrollable page rather than the viewport. Needs an engine that
@@ -843,19 +850,19 @@ export interface AppScreenshotOptions {
    * from the page's with `fullPage`. The part outside the screenshot is left
    * out. Without `fullPage`, one with nothing of the viewport inside it fails
    * with `INVALID_ARGUMENT`. With `fullPage`, one past the end of the page
-   * fails the same way in `app.screenshot`, while `toHaveScreenshot` waits for
+   * fails the same way in `screen.screenshot`, while `toHaveScreenshot` waits for
    * the page to grow to it.
    */
   clip?: ScreenshotClip;
 }
 
-/** How `app.startRecording` names its file. */
+/** How `screen.startRecording` names its file. */
 export interface RecordingOptions {
   /** File name stem, `recordings/001-<name>.<ext>`; defaults to `recording`. */
   readonly name?: string;
 }
 
-/** One video `app.stopRecording` returns: a file, or a link to a recording a hosted service keeps. */
+/** One video `screen.stopRecording` returns: a file, or a link to a recording a hosted service keeps. */
 export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
 
 /** A video file under the attempt's `recordings/` directory. */
@@ -962,7 +969,7 @@ export interface SetupSession {
 export interface TestFixtures {
   /** Agent steps. Acquiring the built-in agent without a configured model is `MODEL_UNAVAILABLE`. */
   readonly agent: Agent;
-  /** App lifecycle: open, restart, clear state, back, screenshot, recording. */
+  /** The app under test: `app.open()` and `app.close()`; `context.app` is the same object. */
   readonly app: App;
   /** Semantic queries and the actions on their matches, on the first screen of the test's context for the whole test. */
   readonly screen: Screen;
@@ -1139,8 +1146,8 @@ export interface AppConfig {
    */
   bundleId?: string | undefined;
   /**
-   * Where `app.open(path)` opens on a device target: the link base a path
-   * joins, so `app.open('/orders/42')` opens `https://shop.example.com/orders/42`
+   * Where `screen.navigate(path)` opens on a device target: the link base a path
+   * joins, so `screen.navigate('/orders/42')` opens `https://shop.example.com/orders/42`
    * (a universal or App Link) or, with `shopapp://`, `shopapp://orders/42`
    * (a custom scheme), in the pinned app. The engine checks and joins it:
    * `mobile()` takes it, and refuses `file:`, `data:`, `javascript:`,
@@ -1165,7 +1172,7 @@ export interface AppConfig {
   identity?: string | undefined;
   /**
    * Arguments a device app is launched with on every fresh launch
-   * (`app.open()`, `app.restart()`, `app.clearState()`). Arguments that
+   * (`app.open()`, `app.open({ restart: true })`). Arguments that
    * select a build mode change what the app is: give each mode its own
    * `identity` so their recordings stay apart.
    */
@@ -1225,8 +1232,8 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   readonly [targetAnnotation]?: never;
   /** Label in reports and for `--target`; defaults to the engine's platform. */
   name?: string;
-  /** The engine driving the surface: `web(...)`, `mobile(...)`, or any `defineEngine` handle. Its `platform` is the target's. */
-  engine: EngineHandle;
+  /** The engine driving the surface: `web(...)`, `mobile(...)`, or any `Engine`. Its `platform` is the target's. */
+  engine: Engine;
   /** The app under test: what it is, where it is served, and the command that starts it. */
   app?: TargetApp<Services>;
   /**

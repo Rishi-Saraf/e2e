@@ -23,7 +23,7 @@ test(${JSON.stringify(TITLE)}, async ({ app, agent, screen }) => {
     onAction: async (event) => {
       const { index, action, source, summary } = event;
       for (const field of ['point', 'from', 'to']) expect(event).not.toHaveProperty(field);
-      await app.screenshot(\`\${index} \${source} \${action}: \${summary}\`);
+      await screen.screenshot(\`\${index} \${source} \${action}: \${summary}\`);
     },
   });
   await expect(screen.getByRole('status')).toHaveText('2');
@@ -59,12 +59,12 @@ test('throws after a hand-off', async ({ app, agent, screen }) => {
 
 const DELAYED_SUITE = `import { test } from 'e2e';
 
-test('the hook sees a change that lands after the tap', async ({ app, agent, screen }) => {
-  await app.open('/delayed');
+test('the hook sees a change that lands after the tap', async ({ agent, screen }) => {
+  await screen.navigate('/delayed');
   await agent.act('continue to the second view', {
     onAction: async () => {
       const arrived = await screen.getByRole('heading', { name: 'Second view' }).isVisible();
-      await app.screenshot(arrived ? 'arrived' : 'not yet');
+      await screen.screenshot(arrived ? 'arrived' : 'not yet');
     },
   });
 });
@@ -72,10 +72,10 @@ test('the hook sees a change that lands after the tap', async ({ app, agent, scr
 
 const TOOL_SUITE = `import { test } from 'e2e';
 
-test('a mutating tool reaches the hook', async ({ app, agent }) => {
+test('a mutating tool reaches the hook', async ({ app, screen, agent }) => {
   await app.open();
   await agent.act('seed the data', {
-    onAction: ({ index, action, summary }) => app.screenshot(\`\${index} \${action}: \${summary}\`),
+    onAction: ({ index, action, summary }) => screen.screenshot(\`\${index} \${action}: \${summary}\`),
   });
 });
 `;
@@ -131,10 +131,10 @@ const toolExecutor: StepExecutor = {
   },
 };
 
-/** The labels of the `app.screenshot` steps the hook took, in order. */
+/** The labels of the `screen.screenshot` steps the hook took, in order. */
 function screenshotLabels(outcome: RunOutcome, title: string): string[] {
   const attempt = resultByTitle(outcome, title).attempts.at(-1)!;
-  return attempt.steps.filter((step) => step.api === 'app.screenshot').map((step) => step.label);
+  return attempt.steps.filter((step) => step.api === 'screen.screenshot').map((step) => step.label);
 }
 
 /**
@@ -184,7 +184,7 @@ describe('agent.act onAction', () => {
         expect.stringMatching(/^2 model tap: /),
       ]);
       const attempt = resultByTitle(recorded, TITLE).attempts.at(-1)!;
-      for (const step of attempt.steps.filter((candidate) => candidate.api === 'app.screenshot')) {
+      for (const step of attempt.steps.filter((candidate) => candidate.api === 'screen.screenshot')) {
         expect(step.artifacts).toHaveLength(1);
       }
       expect(resultByTitle(replayed, TITLE).status).toBe('passed');
@@ -215,8 +215,8 @@ describe('agent.act onAction', () => {
     };
     const project = createProject({ 'tests/points.e2e.ts': `import { test, expect } from 'e2e';
 
-test('captures point geometry', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('captures point geometry', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   const events = [];
   await agent.act('hover, tap the red pin, and drag it to the middle', {
     onAction: (event) => {

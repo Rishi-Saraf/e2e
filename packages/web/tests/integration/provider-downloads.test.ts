@@ -105,7 +105,6 @@ describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a 
     for (const [index, file] of files.entries()) {
       expect(file.suggestedFilename).toBe(`report-${index}.txt`);
       expect(path.isAbsolute(file.path)).toBe(true);
-      expect(file.absolutePath).toBe(file.path);
       expect(file.path.startsWith(handle.dir)).toBe(true);
       expect(readFileSync(file.path, 'utf8')).toBe(`report body ${index}`);
     }

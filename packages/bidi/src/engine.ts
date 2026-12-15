@@ -16,10 +16,10 @@ import {
   ConfigurationError,
   defineEngine,
   rejectUnknownKeys,
+  type Engine,
   type EngineAppDeclaration,
   type EngineDoctorCheck,
   type EngineDoctorOptions,
-  type EngineHandle,
   type EngineValidateOptions,
 } from '@e2e-dev/core/engine';
 import type { BidiExtension } from './fixtures.ts';
@@ -33,7 +33,7 @@ import { BidiWorker } from './worker.ts';
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface BidiEngine extends EngineHandle<undefined, 'web', BidiExtension> {}
+export interface BidiEngine extends Engine<undefined, 'web', BidiExtension> {}
 
 /** App fields that describe an installed native app, which a browser target cannot open. */
 const NATIVE_APP_KEYS = ['bundleId', 'appPath', 'launchArguments'] as const;

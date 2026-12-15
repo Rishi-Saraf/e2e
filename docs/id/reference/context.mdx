@@ -35,12 +35,12 @@ tambahan dari engine tersebut.
 | Anggota | Mengembalikan |
 | --- | --- |
 | [`name`, `target`](#name-target) | `string` |
-| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`app`, `screen`, `agent`](#screen-agent) | `App`, `Screen`, `Agent` |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
-| [`newScreen`](#newscreen) | `Promise<WebScreen>`, di bidi `Promise<BidiScreen>` |
+| [`newScreen`](#newscreen) | `Promise<WebScreen>` |
 | [`create`](#create) | `Promise<this>` |
-| [`close`](#close) | `Promise<void>` |
+| [`close`](#dispose) | `Promise<void>` |
 
 `screens`, `waitForScreen`, dan `newScreen` hanya ada di tempat
 [engine memilikinya](#what-each-engine-has).
@@ -127,7 +127,7 @@ const docs = await context.waitForScreen({ url: /\/docs\// });
 
 #### `newScreen`
 
-Hanya web dan bidi. Membuka tab kosong dengan cookie dan penyimpanan milik
+Hanya web. Membuka tab kosong dengan cookie dan penyimpanan milik
 context. Tab ini tidak menjadi tab aktif maupun `screen`.
 
 ```ts
@@ -163,8 +163,8 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   berjalan lebih dulu. Tanpa `session`, context dimulai dalam keadaan keluar.
 - Pada engine web, context baru adalah konteks browser kedua di dalam browser
   milik tes: tidak ada browser kedua yang dimulai, dan provider browser tidak
-  meminjamkan apa pun. Pada bidi, context baru adalah browser kedua, dan pada
-  Electron proses aplikasi kedua. Context ini memakai aplikasi target sesuai
+  meminjamkan apa pun. Pada Electron, context baru menjalankan
+  proses aplikasi kedua. Context ini memakai aplikasi target sesuai
   konfigurasi dan tidak memulai perintah aplikasi.
 - Context ini punya `app`, `screen`, dan `agent` sendiri, serta anggota screen
   yang sama dengan context milik tes. Tidak ada fixture `browser` atau
@@ -175,7 +175,7 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   sendiri.
 - Nama yang dipakai lagi setelah context-nya ditutup menjaga file-nya tetap
   terpisah, di bawah `<name>~2`, lalu `<name>~3`.
-- Context ini ditutup bersama tes, atau lebih awal dengan [`close`](#close).
+- Context ini ditutup bersama tes, atau lebih awal dengan [`close`](#dispose).
 
 | Melempar | Ketika |
 | --- | --- |
@@ -213,7 +213,7 @@ anggota berikut juga, masing-masing pada engine
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
 | [`url`](#screen-url) | `Promise<string>` |
-| [`goto`](#screen-goto) | `Promise<void>` |
+| [`goto`](/reference/screen#screen-navigate) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |
@@ -245,7 +245,7 @@ screen ditutup.
 
 #### `screen.activate`
 
-Menjadikan ini [screen aktif](#which-screen-a-call-goes-to). Bidi dan Electron
+Menjadikan ini [screen aktif](#which-screen-a-call-goes-to). Electron
 juga membawanya ke depan. Browser dengan tampilan di `@e2e-dev/web` tetap
 menampilkan tab yang tadi ditampilkan, dan desktop membiarkan jendela di
 tempatnya. Langkah terekam bernama `screen.activate`.
@@ -257,22 +257,22 @@ Langkah terekam bernama `screen.close`.
 
 #### `screen.url`
 
-Web, bidi, dan Electron. URL halaman saat ini.
+Web dan Electron. URL halaman saat ini.
 
 #### `screen.goto`
 
-Web dan bidi. Menavigasi tab, seperti [`browser.goto`](/reference/web#goto)
+Hanya web. Menavigasi tab, seperti [`browser.goto`](/reference/web#goto)
 menavigasi tab aktif, dengan opsi yang sama.
 
 #### `screen.locator`
 
-Web, bidi, dan Electron. Locator CSS pada screen ini, untuk elemen yang tidak
+Web dan Electron. Locator CSS pada screen ini, untuk elemen yang tidak
 dinamai oleh role, label, teks, atau test id. Di web, fungsi ini juga menerima
 XPath dan `{ within }`, seperti [`browser.locator`](/reference/web#locator).
 
 #### `screen.evaluate`
 
-Web, bidi, dan Electron. Menjalankan kode tes tepercaya di halaman screen,
+Web dan Electron. Menjalankan kode tes tepercaya di halaman screen,
 dengan JSON masuk dan keluar, menurut aturan
 [`browser.evaluate`](/reference/web#evaluate) di web dan
 [`evaluate` milik jendela](/reference/electron#windows-and-the-active-window)
@@ -335,7 +335,7 @@ await agent.act('Pay with the saved card');
 
 ## Apa yang dimiliki setiap engine
 
-| Anggota | Web, bidi | Electron | Desktop | Mobile |
+| Anggota | Web | Electron | Desktop | Mobile |
 | --- | --- | --- | --- | --- |
 | `context.screens`, `context.waitForScreen` | ya | ya | ya | - |
 | `context.newScreen` | ya | - | - | - |
@@ -396,8 +396,8 @@ export interface ScreenMatcher {
 }
 ```
 
-`@e2e-dev/web` mengekspor `WebContext` dan `WebScreen`, `@e2e-dev/bidi`
-`BidiContext` dan `BidiScreen`, `@e2e-dev/electron` `ElectronContext` dan
+`@e2e-dev/web` mengekspor `WebContext` dan `WebScreen`,
+`@e2e-dev/electron` `ElectronContext` dan
 `ElectronScreen`, `@e2e-dev/desktop` `DesktopContext`, dan `@e2e-dev/mobile`
 `MobileContext`, `MobileScreen`, dan `MobileKeyboard`.
 

@@ -44,9 +44,9 @@ For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migra
 | --- | --- |
 | `applicationId` in `build.gradle.kts` | `app: { bundleId }` on the target |
 | Debug or release APK (`app-debug.apk`) | `app: { appPath }`. No `androidTest` APK is built or installed |
-| `testInstrumentationRunnerArguments` | Values the app reads move to `app.launchArguments` (an object of extra names to values, or an `am start` flag list, read from the launch `Intent`). Runner controls map separately: filters to `--tag` or `--grep`, sharding to `e2e run --shard <index>/<total>`, and `clearPackageData` to `app.clearState()` |
+| `testInstrumentationRunnerArguments` | Values the app reads move to `app.launchArguments` (an object of extra names to values, or an `am start` flag list, read from the launch `Intent`). Runner controls map separately: filters to `--tag` or `--grep`, sharding to `e2e run --shard <index>/<total>`, and `clearPackageData` to `context.storage.clear()` |
 | `GrantPermissionRule.grant(...)` | `app.permissions: { camera: 'grant' }`, or `app.permissions: 'all'` for every runtime permission the manifest declares |
-| `clearPackageData: true` (Test Orchestrator) | `app.clearState()` at the start of the test |
+| `clearPackageData: true` (Test Orchestrator) | `context.storage.clear()` before `app.open()` at the start of the test |
 | `ANDROID_SERIAL` or a connected device | `mobile({ platform: 'android', device: 'emulator-5554' })` |
 | Gradle Managed Devices, parallel devices | `device: ['emulator-5554', 'emulator-5556']` with `workers: 2`, or a [hosted device provider](/mobile#hosted-devices); split across CI jobs with `--shard <index>/<total>` |
 | `ActivityScenarioRule(MainActivity::class.java)` | `app.open()` in the test or `beforeEach` |
@@ -97,11 +97,11 @@ class LoginTest {
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('signs in', async ({ app, context, screen }) => {
+test('signs in', async ({ app, screen }) => {
   await app.open();
   await screen.getByTestId('email').fill('ada@example.test');
   await screen.getByTestId('password').fill('hunter2');
-  await context.dismissKeyboard();
+  await screen.keyboard.dismiss();
   await screen.getByTestId('sign_in').tap();
   await expect(screen.getByText('Welcome, Ada')).toBeVisible({ timeout: 10_000 });
 });
@@ -109,7 +109,7 @@ test('signs in', async ({ app, context, screen }) => {
 
 - Nothing launches on its own, so the test starts with `app.open()`.
 - Actions wait for their view and assertions retry, so `IdlingResource` goes
-  away. Keep `context.dismissKeyboard()` when the soft keyboard can cover the
+  away. Keep `screen.keyboard.dismiss()` when the soft keyboard can cover the
   next control.
 
 Where a run of scripted taps breaks often, one `agent.act` goal can replace
@@ -146,7 +146,7 @@ await agent.act('sign in as {username}', { params: { username: ada.username, pas
 - Like Espresso's `AmbiguousViewMatcherException`, an e2e action requires
   one match and fails with `LOCATOR_AMBIGUOUS` on several. Narrow with
   `.filter()`, `.first()`, or `.nth()`.
-- For a selector the queries can't express, use `context.locator('role=text label="Total"')`
+- For a selector the queries can't express, use `screen.locator('role=text label="Total"')`
   with agent-device's selector syntax.
 
 ## Map each call
@@ -158,11 +158,11 @@ await agent.act('sign in as {username}', { params: { username: ada.username, pas
 | --- | --- |
 | `click()`, `doubleClick()`, `longClick()` | `.tap()`, `.doubleTap()`, `.longPress()` |
 | `typeText("a")` | `.pressSequentially('a')`, or `.pressSequentially('a', { delay: 50 })` when the app relies on per-character key events |
-| `typeTextIntoFocusedView("a")` | `context.keyboard.type('a')` |
+| `typeTextIntoFocusedView("a")` | `screen.keyboard.type('a')` |
 | `replaceText("a")`, `clearText()` | `.fill('a')`, `.clear()` |
 | `pressImeActionButton()`, `pressKey(KeyEvent.KEYCODE_ENTER)`, `pressKey(KeyEvent.KEYCODE_DEL)` | `.press('Enter')`, `.press('Backspace')`. On an Android device from BrowserStack, TestMu AI, or Revyl, Backspace is [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard): `.fill()` the shorter text there |
-| `closeSoftKeyboard()` | `context.dismissKeyboard()` |
-| `Espresso.pressBack()`, `pressBackUnconditionally()` | `app.back()`, or `context.back()` |
+| `closeSoftKeyboard()` | `screen.keyboard.dismiss()` |
+| `Espresso.pressBack()`, `pressBackUnconditionally()` | `screen.back()` |
 | `scrollTo()` | `screen.scrollUntilVisible(locator)` |
 | `swipeUp()`, `swipeDown()`, `swipeLeft()`, `swipeRight()` | `.swipe({ direction: 'down' \| 'up' \| 'right' \| 'left' })`. Espresso names the finger's direction, e2e the content's |
 | `RecyclerViewActions.scrollTo(hasDescendant(withText("x")))` | `list.scrollUntilVisible(screen.getByText('x'))` |
@@ -193,12 +193,12 @@ await agent.act('sign in as {username}', { params: { username: ada.username, pas
 | Espresso / JUnit | e2e |
 | --- | --- |
 | `ActivityScenario.launch(MainActivity::class.java)` | `app.open()` |
-| `ActivityScenario.launch(intent)` with a deep link URI | `context.openLink('myapp://orders/42')` |
-| `ActivityScenario.launch(intent)` with extras | `context.openApp('com.example.app', { relaunch: true, launchArguments: { ... } })` |
+| `ActivityScenario.launch(intent)` with a deep link URI | `screen.navigate('myapp://orders/42')` |
+| `ActivityScenario.launch(intent)` with extras | `app.open({ restart: true, launchArguments: { ... } })` |
 | `scenario.recreate()` | To test a configuration change, rotate with `context.setOrientation('landscape-left')` and back. Keep tests that require activity recreation and saved-state restoration in Espresso. |
 | `GrantPermissionRule.grant(...)` | `app.permissions` on the target, or `context.setPermission('location', 'grant')` before `app.open()` |
-| `UiDevice.pressHome()`, `UiDevice.pressBack()` | `context.home()`, `context.back()` |
-| `UiDevice.takeScreenshot()` | `app.screenshot('label')`, or `await expect(screen).toHaveScreenshot('name.png')` for [visual comparison](/visual-testing) |
+| `UiDevice.pressHome()`, `UiDevice.pressBack()` | `context.home()`, `screen.back()` |
+| `UiDevice.takeScreenshot()` | `screen.screenshot('label')`, or `await expect(screen).toHaveScreenshot('name.png')` for [visual comparison](/visual-testing) |
 | `@Before`, `@After`, `@BeforeClass` | `beforeEach`, `afterEach`, `beforeAll` |
 | JUnit `@Category`, custom annotations (`-e annotation ...`) | `{ tags: ['smoke'] }` on the test and `--tag smoke` |
 | Gradle XML test report | `--reporter list,junit`, which writes `.e2e/junit.xml`; or [`htmlReporter()`](/reference/reporters#htmlreporter) |
@@ -232,7 +232,7 @@ import { expect } from 'e2e';
 test('opens an order from a deep link', async ({ app, context, screen }) => {
   await context.setPermission('location', 'grant');
   await app.open();
-  await context.openLink('myapp://orders/42');
+  await screen.navigate('myapp://orders/42');
   await expect(screen.getByTestId('order_title')).toHaveText('Order #42');
 });
 ```
@@ -272,7 +272,7 @@ is not a step, so it skips the report and secret redaction.
 | `PickerActions.setDate()`, `setTime()` | Swipe the picker and read `.inputValue()`, or use an `agent.act` goal |
 | `pressKey()` for keys other than `KEYCODE_ENTER` and `KEYCODE_DEL` (such as `KEYCODE_TAB`, `KEYCODE_DPAD_*`, or `KEYCODE_SEARCH`) | `.press()` takes `Enter`, `Space`, `Backspace`, or one character. On Android TV, `context.pressRemote()` sends the D-pad |
 | Android permissions outside `DevicePermission` | `app.permissions: 'all'` grants every runtime permission the manifest declares, or run `adb shell pm grant` before the run |
-| Launching a non-launcher Activity (`ActivityScenario.launch(DetailActivity::class.java)`) | `context.openLink(url)`, or `client.apps.open` through [`unstable_raw`](/reference/mobile#unstable_raw) |
+| Launching a non-launcher Activity (`ActivityScenario.launch(DetailActivity::class.java)`) | `screen.navigate(url)`, or `client.apps.open` through [`unstable_raw`](/reference/mobile#unstable_raw) |
 | Disabling animations (`testOptions.animationsDisabled = true`) | Run `adb shell settings put global ...` in CI, or `client.settings.update` through [`unstable_raw`](/reference/mobile#unstable_raw) |
 | Logcat capture on failure | Run `adb logcat` from a CI step or hook |
 
@@ -296,7 +296,7 @@ is not a step, so it skips the report and secret redaction.
 | `onData()` custom `Hamcrest` matchers on Java adapter objects | e2e reads the rendered accessibility tree, not Java model objects. Match by visible text, label, or resource ID |
 | `hasSibling()`, `withParent()`, `withChild()` layout-hierarchy matchers | Chain `screen.getByTestId('row').getByText('Delete')` or use `.filter({ has })` |
 | `hasErrorText()`, `hasTextColor()`, `hasBackground()` view-property checks | Assert visible error text with `getByText()`, or use [`toHaveScreenshot`](/visual-testing) for visual checks |
-| `testInstrumentationRunner`, Android Test Orchestrator (`ANDROIDX_TEST_ORCHESTRATOR`) | Not needed. Call `app.clearState()` when a test needs a clean slate |
+| `testInstrumentationRunner`, Android Test Orchestrator (`ANDROIDX_TEST_ORCHESTRATOR`) | Not needed. Call `context.storage.clear()`, then `app.open()`, when a test needs a clean slate |
 
 ## What differs on purpose
 
@@ -308,7 +308,7 @@ is not a step, so it skips the report and secret redaction.
   [`transition`](/reference/mobile#transition); for agent actions,
   [`settle`](/reference/mobile#settle).
 - The engine installs nothing on its own. Install the APK with
-  `./gradlew installDebug`, or call `context.installApp()` once per device in
+  `./gradlew installDebug`, or call `app.install()` once per device in
   a fixture with `auto: true`.
 - [Locators](/reference/screen) are strict. An action on several matches fails
   with `LOCATOR_AMBIGUOUS`. Narrow with `.filter()`, `.first()`, or `.nth()`.

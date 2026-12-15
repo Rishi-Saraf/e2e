@@ -327,7 +327,7 @@ describe('tabs', () => {
     const { session, open } = createHandleSession({ engine, targetName: 'web', artifactsDir: projectRoot });
     await open(worker, { signal: new AbortController().signal });
     try {
-      await session.app.open(`${url}/opener`, shown());
+      await session.app.navigate(`${url}/opener`, shown());
       const button: LocatorExpression = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, name: { kind: 'string', value: 'Open window', exact: true } } };
       const [node] = await session.locateNodes(button, shown());
       await session.perform(node!.ref, { kind: 'tap' }, shown());

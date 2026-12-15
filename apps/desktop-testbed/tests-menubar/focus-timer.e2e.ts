@@ -1,10 +1,10 @@
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/desktop';
 
-test('opens a menu bar app on its status items, with no window', async ({ app, desktop, screen }) => {
+test('opens a menu bar app on its status items, with no window', async ({ app, context, screen }) => {
   await app.open();
-  expect(await desktop.windows()).toHaveLength(0);
   await expect(screen.getByRole('menuitem', 'Focus')).toBeVisible();
+  expect(await context.screens()).toHaveLength(0);
   await expect(screen.getByRole('menuitem', 'Focus')).not.toBeExpanded();
   // An image-only status item is named by its image's description, and with none by its tooltip.
   await expect(screen.getByRole('menuitem', 'Reminders')).toBeVisible();
@@ -53,10 +53,10 @@ test('picks from a submenu', async ({ app, screen }) => {
   await expect(screen.getByRole('menuitem', 'Focus 50:00')).toBeVisible();
 });
 
-test('follows the window a menu item opens, and still reads the status items', async ({ app, desktop, screen }) => {
+test('follows the window a menu item opens, and still reads the status items', async ({ app, context, screen }) => {
   await app.open();
   await screen.getByRole('menuitem', 'Focus').tap();
-  const settings = await desktop.waitForWindow(() => screen.getByRole('menuitem', 'Settings…').tap());
+  const settings = await context.waitForScreen(() => screen.getByRole('menuitem', 'Settings…').tap());
   expect(await settings.title()).toBe('FocusTimer Settings');
   await screen.getByRole('checkbox', 'Play a sound when focus ends').check();
   await expect(screen.getByRole('checkbox', 'Play a sound when focus ends')).toBeChecked();

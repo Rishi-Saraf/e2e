@@ -779,8 +779,8 @@ describe('agent.act with the default ToolLoopAgent executor', () => {
 
 const DELAYED_SUITE = `import { test, expect } from 'e2e';
 
-test('default agent reads the second view', async ({ app, agent, screen }) => {
-  await app.open('/delayed');
+test('default agent reads the second view', async ({ agent, screen }) => {
+  await screen.navigate('/delayed');
   await agent.act('continue to the second view');
   await expect(screen.getByRole('heading', { name: 'Second view' })).toBeVisible();
 });
@@ -788,8 +788,8 @@ test('default agent reads the second view', async ({ app, agent, screen }) => {
 
 const DEAD_END_SUITE = `import { test } from 'e2e';
 
-test('default agent taps a control with no effect', async ({ app, agent }) => {
-  await app.open('/delayed');
+test('default agent taps a control with no effect', async ({ screen, agent }) => {
+  await screen.navigate('/delayed');
   await agent.act('tap the dead end button once and report what happened');
 });
 `;
@@ -917,8 +917,8 @@ describe('the default agent reads action results after their effect', () => {
 
 const CHURN_SUITE = `import { test, expect } from 'e2e';
 
-test('default agent taps a control that remounts under it', async ({ app, agent, screen }) => {
-  await app.open('/churn');
+test('default agent taps a control that remounts under it', async ({ agent, screen }) => {
+  await screen.navigate('/churn');
   await agent.act('tap the "Tap me" button three times');
   await expect(screen.getByRole('status')).toHaveText('3 / 3');
 });

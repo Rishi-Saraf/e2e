@@ -92,12 +92,12 @@ export interface SessionDownload {
   readonly stepId?: string | undefined;
 }
 
-/** A recording `app.startRecording` made in a session, as its owner hands it on while the file is on disk. */
+/** A recording `screen.startRecording` made in a session, as its owner hands it on while the file is on disk. */
 export interface SessionRecording extends SessionScreenshot {
   readonly startedAt?: string | undefined;
 }
 
-/** A recording `app.startRecording` made in a session that a hosted service keeps, as its owner hands it on: the link and the step that produced it. */
+/** A recording `screen.startRecording` made in a session that a hosted service keeps, as its owner hands it on: the link and the step that produced it. */
 export interface SessionRecordingLink {
   readonly url: string;
   readonly mediaType: string;

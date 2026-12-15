@@ -5,6 +5,7 @@
  * command is rejected once the transport closes.
  */
 
+import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping.js';
 import type { Commands, Event as BidiEvent } from 'webdriver-bidi-protocol';
 
 /** A text transport carrying BiDi messages. */
@@ -20,9 +21,21 @@ export interface BidiTransport {
 export type BidiMethod = keyof Commands;
 export type BidiParams<M extends BidiMethod> = Commands[M]['params'];
 export type BidiResult<M extends BidiMethod> = Commands[M]['returnType'];
+/** The DevTools events the engine follows on Chromium, which the chromium-bidi mapper sends as `goog:cdp.<event>` with the DevTools session they came from. */
+type CdpEventName =
+  | 'Runtime.consoleAPICalled'
+  | 'Runtime.exceptionThrown'
+  | 'Runtime.executionContextCreated'
+  | 'Runtime.executionContextDestroyed'
+  | 'Runtime.executionContextsCleared'
+  | 'Target.attachedToTarget'
+  | 'Target.detachedFromTarget';
+type CdpEvent = {
+  [E in CdpEventName]: { readonly method: `goog:cdp.${E}`; readonly params: { readonly event: E; readonly params: ProtocolMapping.Events[E][0]; readonly session?: string } };
+}[CdpEventName];
 /** A BiDi event's name, and its parameters. */
-export type BidiEventName = BidiEvent['method'];
-export type BidiEventParams<E extends BidiEventName> = Extract<BidiEvent, { method: E }>['params'];
+export type BidiEventName = (BidiEvent | CdpEvent)['method'];
+export type BidiEventParams<E extends BidiEventName> = Extract<BidiEvent | CdpEvent, { method: E }>['params'];
 
 /**
  * A BiDi error response: `error` is the protocol's error code (`no such

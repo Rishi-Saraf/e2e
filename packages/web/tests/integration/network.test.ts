@@ -2,7 +2,7 @@
  * `context.setNetwork` in a real browser: offline fails the page's requests
  * and navigations the way a lost connection does, reaches the page's service
  * worker, so a cached document still loads, and holds for the rest of the
- * handle, through `app.restart()` and `app.clearState()`, until the test
+ * handle, through `app.open({ restart: true })` and `context.storage.clear()`, until the test
  * goes back online. The next handle starts online. Driven through the engine
  * and the `browser` fixture, as core drives them.
  * Firefox and WebKit run where Playwright's builds are installed.
@@ -142,7 +142,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
       // Before the first page: the page that opens next is offline from its first request.
       await browser.setNetwork('offline');
       await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-      await handle.restart(operation());
+      await expect(handle.openApp({ restart: true }, operation())).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       await handle.reset(operation());
       await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });

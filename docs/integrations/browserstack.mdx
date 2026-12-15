@@ -64,8 +64,8 @@ shows them: `13.0` on Android, `18` on iOS.
 from an earlier upload; an `https` URL, which BrowserStack fetches once per
 run; or a local path, resolved against the directory of `e2e.config.ts` and
 uploaded. Use an `.apk` or `.aab` on Android and a signed `.ipa` on iOS.
-Leave the target's `app.appPath` out, and keep `app.bundleId` for
-`app.open()`.
+Leave the target's `app.appPath` out, and keep `app.bundleId` so the test
+knows which app to launch.
 
 Set `appiumVersion`: without it BrowserStack runs its default Appium 1.x,
 which lacks the `mobile:` commands deep links and hardware buttons use.
@@ -143,7 +143,7 @@ the same video. Runs that overlap and share a fixed `build` and
   alerts, recording and device logs through agent-device, and port reverse
   are not available. Read logs on the BrowserStack dashboard, and use
   BrowserStack Local to reach a server on your network.
-- On Android, `press('Backspace')` and `context.keyboard.press('Backspace')`
+- On Android, `press('Backspace')` and `screen.keyboard.press('Backspace')`
   fail with `UNSUPPORTED_CAPABILITY`: these devices take text through
   WebDriver, and agent-device sends no delete key there. Use `clear()` or
   `fill()`.

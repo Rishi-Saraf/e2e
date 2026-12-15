@@ -8,6 +8,12 @@ import type { WebScreen } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import type { Locator, Point } from 'e2e';
 
+/** Next serves the controls before the scripts that handle the first gesture have loaded. */
+export async function openInteractiveExample(screen: WebScreen, path: string): Promise<void> {
+  await screen.navigate(path);
+  await expect.poll(() => screen.evaluate(() => document.readyState)).toBe('complete');
+}
+
 /**
  * Waits until `target` shows `pattern`, then returns the match, the way a
  * person copies a code off the screen.

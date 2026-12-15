@@ -18,7 +18,7 @@ import type { VideoRecording } from '../internal/recording-modes.ts';
 import { createAttemptArtifacts, type AttemptArtifacts } from './artifacts.ts';
 import { AttemptBudget } from './budget.ts';
 import type { ClosingRecord, WorkerEngine, RestoredState } from './worker-engine.ts';
-import { createFixtures, type AttemptEnvironment } from './fixtures.ts';
+import { createFixtures, type AttemptFixtures, type AttemptEnvironment } from './fixtures.ts';
 import { routeDownloads } from './downloads.ts';
 import type { AttemptRecord, SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from './records.ts';
 import { redactForSession, sessionLedger } from './secrecy.ts';
@@ -35,9 +35,9 @@ export interface StandaloneSessionOptions {
   readonly mirror?: (progress: StepProgress, record: StepRecord) => void;
   /** Called when a screenshot artifact is registered in this session, while its file is on disk. */
   readonly onScreenshot?: (screenshot: SessionScreenshot) => void;
-  /** Called when a recording of `app.startRecording` is registered in this session, while its file is on disk. */
+  /** Called when a recording of `screen.startRecording` is registered in this session, while its file is on disk. */
   readonly onRecording?: (recording: SessionRecording) => void;
-  /** Called when a recording of `app.startRecording` that a hosted service keeps is linked in this session. */
+  /** Called when a recording of `screen.startRecording` that a hosted service keeps is linked in this session. */
   readonly onRecordingLink?: (recording: SessionRecordingLink) => void;
   /** Called when a download the app made is registered in this session, while its file is on disk. */
   readonly onDownload?: (download: SessionDownload) => void;
@@ -85,8 +85,8 @@ export interface StandaloneAttempt {
   readonly budget: AttemptBudget;
   readonly artifacts: AttemptArtifacts;
   readonly artifactsDir: string;
-  /** The inputs the attempt's own fixtures were built from, for fixtures of another budget. */
-  readonly fixtureBase: FixtureBase;
+  /** Build the test's separate fixture graph on this session, with its own budget and title. */
+  fixturesForTest(options: Pick<AttemptEnvironment, 'budget' | 'agentContext' | 'test' | 'cache'>, titlePath: ExecutorAttempt['titlePath']): AttemptFixtures['fixtures'];
   /** The worker's, the caller's, and the attempt's own cancellation together. */
   readonly signal: AbortSignal;
   readonly redact: (text: string) => string;
@@ -210,7 +210,7 @@ export async function launchAttempt(
   const deadline = new Deadline(timeoutMs);
   const budget = new AttemptBudget(attemptSignal, deadline);
   const attempt: ExecutorAttempt = { testId: identity.testId, attemptId, titlePath: [], index: 0, signal: end.signal, memory: new Map<string, unknown>() };
-  const fixtureBase = {
+  const environment = {
     config, target, session: opened, steps, runId, attemptId, attempt, artifacts: artifacts.sink,
     priorSteps: () => steps.completed(), agent: options.agent, saveSession: undefined,
     models: new WorkerModels((error) => recordFailure(error, 'body')), debug: worker.debug, services: executor.services,
@@ -218,7 +218,7 @@ export async function launchAttempt(
   } satisfies FixtureBase;
   let acquired: ReturnType<typeof createFixtures>;
   try {
-    acquired = createFixtures({ ...fixtureBase, budget, agentContext: undefined, ...options.environment?.(fixtureBase) });
+    acquired = createFixtures({ ...environment, budget, agentContext: undefined, ...options.environment?.(environment) });
   } catch (cause) {
     end.abort();
     const record: ClosingRecord = { status: 'failed', cleanup: 'complete' };
@@ -285,7 +285,8 @@ export async function launchAttempt(
   };
   return {
     runId, attemptId, fixtures: acquired.fixtures, agentRuntime: acquired.agentRuntime, engineMembers: acquired.engineMembers, engineAliases: acquired.engineAliases,
-    session: opened, steps, budget, artifacts, artifactsDir: artifacts.dir, fixtureBase, signal: attemptSignal, redact, cancel, close,
+    session: opened, steps, budget, artifacts, artifactsDir: artifacts.dir, signal: attemptSignal, redact, cancel, close,
+    fixturesForTest: (inputs, titlePath) => createFixtures({ ...environment, ...inputs, attempt: { ...attempt, titlePath } }).fixtures,
     videos: () => artifacts.records.flatMap((artifact): SessionVideo[] => {
       if (artifact.kind !== 'video') return [];
       if (artifact.path !== undefined) return [{ path: path.join(worker.resultsDir, artifact.path), startedAt: artifact.startedAt }];

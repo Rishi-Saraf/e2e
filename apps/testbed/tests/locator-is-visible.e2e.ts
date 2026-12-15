@@ -14,8 +14,8 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('locator is visible', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('isVisible and isHidden should work', async ({ screen, context }) => {
-    await context.goto(content(`<div>Hi</div><span></span>`));
+  test('isVisible and isHidden should work', async ({ screen }) => {
+    await screen.navigate(content(`<div>Hi</div><span></span>`));
 
     const div = screen.locator('div');
     expect(await div.isVisible()).toBe(true);
@@ -29,18 +29,18 @@ test.describe('locator is visible', { platforms: ['web'], tags: ['playwright'] }
     expect(await screen.locator('no-such-element').isHidden()).toBe(true);
   });
 
-  test('isVisible should be true for opacity:0', async ({ screen, context }) => {
-    await context.goto(content(`<div style="opacity:0">Hi</div>`));
+  test('isVisible should be true for opacity:0', async ({ screen }) => {
+    await screen.navigate(content(`<div style="opacity:0">Hi</div>`));
     await expect(screen.locator('div')).toBeVisible();
   });
 
-  test('isVisible should be true for element outside view', async ({ screen, context }) => {
-    await context.goto(content(`<div style="position: absolute; left: -1000px">Hi</div>`));
+  test('isVisible should be true for element outside view', async ({ screen }) => {
+    await screen.navigate(content(`<div style="position: absolute; left: -1000px">Hi</div>`));
     await expect(screen.locator('div')).toBeVisible();
   });
 
-  test('isVisible and isHidden should work with details', async ({ screen, context }) => {
-    await context.goto(content(`<details>
+  test('isVisible and isHidden should work with details', async ({ screen }) => {
+    await screen.navigate(content(`<details>
       <summary>click to open</summary>
         <ul>
           <li>hidden item 1</li>
@@ -52,8 +52,8 @@ test.describe('locator is visible', { platforms: ['web'], tags: ['playwright'] }
     await expect(screen.locator('ul')).toBeHidden();
   });
 
-  test('isVisible and isHidden should work with nested details', async ({ screen, context }) => {
-    await context.goto(content(`<details>
+  test('isVisible and isHidden should work with nested details', async ({ screen }) => {
+    await screen.navigate(content(`<details>
       <summary>outer</summary>
       <details open>
         <summary>inner</summary>
@@ -67,8 +67,8 @@ test.describe('locator is visible', { platforms: ['web'], tags: ['playwright'] }
     await expect(screen.getByRole('button')).toHaveCount(0);
   });
 
-  test('isVisible and isHidden should work with unslotted content', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('isVisible and isHidden should work with unslotted content', async ({ screen }) => {
+    await screen.navigate(content(`
       <div id=unslotted><span>hidden 1</span><div><span>hidden 2</span></div></div>
       <div id=slotted><span>visible</span></div>
       <script>
@@ -82,8 +82,8 @@ test.describe('locator is visible', { platforms: ['web'], tags: ['playwright'] }
     await expect(screen.locator('span').filter({ hasText: 'visible' })).toBeVisible();
   });
 
-  test('isVisible and isHidden should work with list box options', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('isVisible and isHidden should work with list box options', async ({ screen }) => {
+    await screen.navigate(content(`
       <select multiple>
         <option>visible 1</option>
         <optgroup label="group"><option>visible 2</option></optgroup>
@@ -100,8 +100,8 @@ test.describe('locator is visible', { platforms: ['web'], tags: ['playwright'] }
       await expect(screen.locator('option').filter({ hasText: text })).toBeHidden();
   });
 
-  test('isVisible inside a button', async ({ screen, context }) => {
-    await context.goto(content(`<button><span></span>a button</button>`));
+  test('isVisible inside a button', async ({ screen }) => {
+    await screen.navigate(content(`<button><span></span>a button</button>`));
     const span = screen.locator('span');
     expect(await span.isVisible()).toBe(false);
     expect(await span.isHidden()).toBe(true);
@@ -111,8 +111,8 @@ test.describe('locator is visible', { platforms: ['web'], tags: ['playwright'] }
     await screen.locator('button').waitFor({ state: 'visible' });
   });
 
-  test('isVisible inside a role=button', async ({ screen, context }) => {
-    await context.goto(content(`<div role=button><span></span>a button</div>`));
+  test('isVisible inside a role=button', async ({ screen }) => {
+    await screen.navigate(content(`<div role=button><span></span>a button</div>`));
     const span = screen.locator('span');
     expect(await span.isVisible()).toBe(false);
     expect(await span.isHidden()).toBe(true);
@@ -122,9 +122,9 @@ test.describe('locator is visible', { platforms: ['web'], tags: ['playwright'] }
     await screen.locator('[role=button]').waitFor({ state: 'visible' });
   });
 
-  test('isVisible during navigation should not throw', async ({ screen, context }) => {
+  test('isVisible during navigation should not throw', async ({ screen }) => {
     for (let i = 0; i < 20; i++) {
-      await context.goto(content(`
+      await screen.navigate(content(`
         <script>
           setTimeout(() => {
             window.location.href = '/empty.html';

@@ -1,6 +1,7 @@
 /** Compile-time assertions for the handle `electron()` returns. */
+import { launch } from '@e2e-dev/core';
 import { createTest, defineConfig, expect, test as baseTest } from 'e2e';
-import { electron, test, type Electron, type ElectronContextMembers, type ElectronScreen } from '../../src/index.ts';
+import { electron, test, type ElectronContextMembers, type ElectronScreen } from '../../src/index.ts';
 
 // A literal platform keeps a config-typed `test` narrowing on `platform`: a
 // `string` one would widen every target's `platform` to `string`.
@@ -14,26 +15,49 @@ test('a window the app opens on its own is a screen, waited for by title or URL'
   void ((await context.screens())[0] satisfies ElectronScreen | undefined);
 });
 
-test('what the app does is flat on context', async ({ context }) => {
+test('the app is on app, its windows on screens, dialogs and downloads on context', async ({ app, context, screen }) => {
   void (context satisfies ElectronContextMembers);
-  // @ts-expect-error deprecated on arrival: `context.screens()` replaces it, so only the deprecated `electron` has it
+  // @ts-expect-error Windows are screens.
   void context.windows();
   // @ts-expect-error a CSS locator queries one window: `screen.locator()`
   void context.locator('#id');
-  void (context.userDataDir satisfies string);
-  void (context.launch({ launchArguments: ['--lang=de'] }) satisfies Promise<void>);
+  void (app.userDataDir satisfies string);
+  void (context.app.userDataDir satisfies string);
+  void (app.open({ launchArguments: ['--lang=de'], env: { A: '1' }, cwd: '.' }) satisfies Promise<void>);
+  void (app.open({ restart: true }) satisfies Promise<void>);
+  void (app.close() satisfies Promise<void>);
+  void ((await app.evaluate((main) => main.app.getName())) satisfies string);
+  void (app.menu.items() satisfies Promise<readonly unknown[]>);
+  // @ts-expect-error open takes Electron's launch options
+  void app.open({ bogus: true });
+  // @ts-expect-error `app.open()` replaces it
+  void context.launch();
+  // @ts-expect-error `app.userDataDir` replaces it
+  void context.userDataDir;
+  // @ts-expect-error `app.evaluate()` replaces it
+  void context.evaluate(() => 1);
+  // @ts-expect-error `app.menu` replaces it
+  void context.menu;
+  // @ts-expect-error `screen.waitForURL()` replaces it
+  void context.waitForURL('/');
+  void (screen.waitForURL(/index/) satisfies Promise<void>);
+  await expect(screen).toHaveURL(/index/);
+  await expect(screen).not.toHaveTitle('Gone');
+  // @ts-expect-error input goes to one window: `screen.keyboard` and `screen.mouse`
+  void context.keyboard;
   void (context.platform satisfies 'electron');
   void (context.metadata.version satisfies string | undefined);
+  await expect(screen).toHaveClass(screen.locator('body'), 'home');
+  // @ts-expect-error window assertions belong to a screen
   await expect(context).toHaveTitle('Home');
-  // @ts-expect-error the members are flat: there is no `context.electron`
-  void context.electron;
+  await screen.keyboard.type('a', { delay: 10 });
+  await screen.keyboard.down('Shift');
+  await screen.keyboard.insertText('ą');
+  await screen.mouse.move(1, 2);
 });
 
-test('the electron fixture keeps the same members, deprecated', async ({ electron: alias, context }) => {
-  void (alias satisfies Electron);
-  void (alias.launch === context.launch);
-  await expect(alias).toHaveURL(/index/);
-});
+// @ts-expect-error Electron has no engine-specific fixture alias
+test('no alias', ({ electron: alias }) => void alias);
 
 // `context` is a test fixture, on the engine's own `test` and inferred from a config.
 // @ts-expect-error context is a test fixture: a suite hook does not get it
@@ -49,6 +73,18 @@ const createdElectronTest = createTest(defineConfig({ targets: [{ engine: electr
 createdElectronTest('preserves electron context on create()', async ({ context }) => {
   const second = await context.create({ name: 'second' });
   await second.waitForScreen({ title: 'Updates' });
-  await second.launch({ launchArguments: ['--lang=de'] });
+  await second.app.open({ launchArguments: ['--lang=de'] });
   await second.close();
 });
+
+// A context `launch()` opens opens the app with Electron's launch options too, and only those.
+export async function launchedApp(): Promise<void> {
+  const context = await launch(electron());
+  await context.app.open();
+  await context.app.close();
+  await context.app.open({ launchArguments: ['--lang=de'] });
+  void (context.app.userDataDir satisfies string);
+  // @ts-expect-error open takes Electron's launch options
+  await context.app.open({ bogus: true });
+  await context.close();
+}

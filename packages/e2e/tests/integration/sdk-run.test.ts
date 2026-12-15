@@ -28,8 +28,8 @@ describe('public run', () => {
   it('executes selected browser tests from a runtime config and streams their results', async () => {
     const fixture = project({
       'tests/home.e2e.ts': `import { test, expect } from 'e2e';
-test('home', async ({ app, screen }) => {
-  await app.open('/');
+test('home', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('heading', { name: 'Home' })).toBeVisible();
 });`,
       'tests/other.e2e.ts': `import { test } from 'e2e'; test('not selected', async () => { throw new Error('must not run'); });`,
@@ -67,7 +67,7 @@ test('home', async ({ app, screen }) => {
 
   it('runs past screen.pause() right away, and fails the test at the pause with PAUSE_UNAVAILABLE when CI is set', async () => {
     const fake = createFakeEngine({ platform: 'test' });
-    const fixture = project({ 'tests/pause.e2e.ts': `import { test } from 'e2e';\ntest('pauses', async ({ app, screen }) => {\n  await app.open('/');\n  await screen.pause();\n});\n` });
+    const fixture = project({ 'tests/pause.e2e.ts': `import { test } from 'e2e';\ntest('pauses', async ({ screen }) => {\n  await screen.navigate('/');\n  await screen.pause();\n});\n` });
     const targets = [{ name: 'fake', engine: fake.engine, app: FAKE_APP }];
     const ci = process.env['CI'];
 
@@ -97,8 +97,8 @@ test('home', async ({ app, screen }) => {
     const fixture = project({ 'tests/cancel.e2e.ts': `import { writeFileSync } from 'node:fs';
 import { test, expect } from 'e2e';
 test.afterEach(() => writeFileSync(new URL('../cleanup.txt', import.meta.url), 'complete'));
-test('waits', async ({ app, screen }) => {
-  await app.open('/');
+test('waits', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('heading', { name: 'never appears' })).toBeVisible();
 });` });
     const controller = new AbortController();
@@ -106,7 +106,7 @@ test('waits', async ({ app, screen }) => {
       cwd: fixture.dir,
       config: { targets: [webTarget('web', app.url)] },
       interruptSignal: controller.signal,
-      onEvent: (event) => { if (event.type === 'step' && event.progress.api === 'app.open' && event.progress.phase === 'end') controller.abort(); },
+      onEvent: (event) => { if (event.type === 'step' && event.progress.api === 'screen.navigate' && event.progress.phase === 'end') controller.abort(); },
     });
     expect(outcome.exitCode).toBe(130);
     expect(outcome.status).toBe('interrupted');

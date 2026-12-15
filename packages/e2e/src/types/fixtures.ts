@@ -4,7 +4,7 @@
  * add. The ones `test.extend()` takes are re-exported from the package entry.
  */
 
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import type { Engine as CoreEngine } from '@e2e-dev/core/lib/engine/index';
 import type { targetAnnotation } from '@e2e-dev/core/lib/internal/brands';
 import type { FixtureScope } from '@e2e-dev/core/lib/types';
 import type { EngineAliasesOf, EngineAppOf, EnginePlatformOf, EngineScreenOf, EngineTestContextOf } from '@e2e-dev/core/lib/types/fixtures';
@@ -74,7 +74,7 @@ export type WorkerFixtureDefinition<Worker, Value> = readonly [
  * a worker fixture is declared with `scope: 'worker'` here, since the
  * fixtures this call returns keep it a worker fixture:
  *
- *   base.extend({ app: async ({ app }, use) => { await app.open('/'); await use(app); } })
+ *   base.extend({ app: async ({ app }, use) => { await app.open(); await use(app); } })
  */
 export type FixtureDefinitions<Base, Extra, Worker = {}, ExtraWorker = {}> = {
   readonly [K in keyof Extra]: K extends keyof Base
@@ -191,14 +191,14 @@ type InferredTargets<Targets> = Targets extends readonly (infer Each)[]
 
 /**
  * Targets typed by an annotation, or `never`: they carry the key only the
- * `Target` type declares, and their engine is still the `EngineHandle` it
+ * `Target` type declares, and their engine is still the `Engine` it
  * declares. A target spread from an annotated one that sets an inferred
  * engine of its own keeps the key but has engine types again.
  */
 type UninferredTarget<Each> = Each extends unknown
   ? typeof targetAnnotation extends keyof Each
     ? Each extends { readonly engine: infer Engine }
-      ? [EngineHandle] extends [Engine]
+      ? [CoreEngine] extends [Engine]
         ? Each
         : never
       : Each

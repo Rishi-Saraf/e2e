@@ -24,8 +24,8 @@ const IOS_ONLY_ARGUMENTS: ReadonlySet<string> = new Set([
   'NSForceRightToLeftWritingDirection',
 ]);
 
-export function launchArgumentsForOpen(platform: MobilePlatform, declared: unknown): ResolvedLaunchArguments | undefined {
-  const label = 'context.openApp({ launchArguments })';
+export function launchArgumentsForOpen(platform: MobilePlatform, declared: unknown, api = 'app.open'): ResolvedLaunchArguments | undefined {
+  const label = `${api}({ launchArguments })`;
   const launchArguments = checkLaunchArguments(label, declared, 'INVALID_ARGUMENT');
   assertLaunchArgumentsFor(platform, label, launchArguments, 'INVALID_ARGUMENT');
   return launchArguments;

@@ -10,7 +10,7 @@ export { secrets } from '../secrets.ts';
 export type { AgentConfig, AgentsConfig } from '../types/agent-config.ts';
 export type { AppConfig, Secrets, SecretsConfig } from '../types.ts';
 export { ConfigurationError, isE2EError, type ErrorCategory, type ErrorDetails } from '../internal/errors.ts';
-export type { EngineHandle } from '../engine/index.ts';
+export type { Engine } from '../engine/index.ts';
 export type { Context, ContextStorage, ContextOptions, WindowContext } from '../types/context.ts';
 export type { EngineAppOf, EngineContextOf, EngineScreenOf } from '../types/fixtures.ts';
 export type { SessionEvent } from '../engine/session.ts';
@@ -19,6 +19,7 @@ export type {
   ActOptions,
   Agent,
   App,
+  AppOpenOptions,
   AppScreenshotOptions,
   CacheConfig,
   CacheMode,

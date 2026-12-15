@@ -1,6 +1,7 @@
 /** The engine errors this surface raises, and the translation of a protocol failure into them. */
 
 import { EngineError, isE2EError, translateCallFailure } from '@e2e-dev/core/engine';
+import { unreachableReason } from '@e2e-dev/dom';
 import { BidiClosedError, BidiError } from './protocol/connection.ts';
 
 export function stale(message: string, cause?: unknown): EngineError {
@@ -104,19 +105,10 @@ export function translate(cause: unknown, label: string, committed: boolean): Er
   return translateCallFailure(cause, label, committed);
 }
 
-/** Navigation failures that mean nothing listens where the app should be, in the words the runner's hint reads. */
-const UNREACHABLE: readonly [RegExp, string][] = [
-  [/NS_ERROR_CONNECTION_REFUSED/, 'ERR_CONNECTION_REFUSED'],
-  [/NS_ERROR_UNKNOWN_HOST/, 'ERR_NAME_NOT_RESOLVED'],
-  [/NS_ERROR_NET_TIMEOUT/, 'ERR_CONNECTION_TIMED_OUT'],
-];
-
-/** A navigation failure with the browser's words for nothing listening said the way the runner's hint reads them. */
+/** Classifies browser connection failures as `APP_UNREACHABLE` so core attaches its recovery hint. */
 export function unreachable(cause: unknown): unknown {
-  if (!(cause instanceof Error)) return cause;
-  for (const [pattern, word] of UNREACHABLE) {
-    if (pattern.test(cause.message)) return new EngineError('ENGINE_FAILURE', `navigation failed: ${word} (${cause.message.split('\n')[0]})`, { retryable: false, cause });
-  }
+  const reason = unreachableReason(cause);
+  if (reason !== undefined) return new EngineError('APP_UNREACHABLE', reason, { retryable: false, cause });
   return cause;
 }
 

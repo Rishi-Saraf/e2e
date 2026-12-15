@@ -121,15 +121,17 @@ describe('what a handle adds to context', () => {
     await withBrowser({}, async (browser, { opened }) => {
       const extension = opened.handle.extend(testStep());
       const members: Record<string, unknown> = { ...extension.context };
-      expect(typeof members['goto']).toBe('function');
       expect(typeof members['cookies']).toBe('function');
+      // Navigation and input are the screen's now; the deprecated alias keeps them.
+      for (const member of ['goto', 'reload', 'back', 'forward', 'keyboard', 'mouse']) expect(members).not.toHaveProperty(member);
+      expect(typeof extension.aliases?.browser.goto).toBe('function');
       expect(members).not.toHaveProperty('name');
       expect(members).not.toHaveProperty('version');
       expect({ ...extension.metadata }).toEqual({ browser: browser.name, version: browser.version });
       expect(extension.aliases?.browser.name).toBe('chromium');
-      // `expect(context)` and `expect(browser)` reach the same matchers.
       const brand = Symbol.for('e2e.expectation.v1');
-      expect(Object.keys(Reflect.get(extension.context!, brand) as object).toSorted()).toEqual(Object.keys(Reflect.get(browser, brand) as object).toSorted());
+      expect(Reflect.has(extension.context!, brand)).toBe(false);
+      expect(Reflect.has(browser, brand)).toBe(true);
     });
   }, 60_000);
 });

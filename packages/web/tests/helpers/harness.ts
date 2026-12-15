@@ -65,9 +65,9 @@ export async function startWorker(
   options: WebOptions | WebEngine = {},
   start: Partial<EngineStartOptions<WebWorkerData>> = {},
 ): Promise<StartedWorker> {
-  const engine = 'start' in options ? options : web(options);
+  const engine = 'name' in options ? options : web(options);
   const notices: string[] = [];
-  const worker = await engine.start({
+  const worker = await engine.start!({
     app: appAt(undefined),
     projectRoot: process.cwd(),
     headed: false,
@@ -118,7 +118,7 @@ export interface StepTimeouts {
 
 /**
  * A step builder as core's: each step resolves its budget the way core does
- * (`action` by default, `assertion`, `test`, a number, 0 for none, `false`
+ * (`action` by default, `assertion`, `test` or `lifecycle`, a number, 0 for none, `false`
  * for the test's), capped by the test's, aborts its call with a timeout
  * reason at that budget, and records itself in `steps`, with the budget it
  * declared.
@@ -136,7 +136,7 @@ export function testStep(steps: RecordedStep[] = [], timeouts: StepTimeouts = {}
       budget =
         declared === undefined || declared === 'action' ? action
         : declared === 'assertion' ? assertion
-        : declared === 'test' || declared === false ? test
+        : declared === 'test' || declared === 'lifecycle' || declared === 'navigation' || declared === false ? test
         : stepTimeout(declared, options.name);
     } catch (cause) {
       return Promise.reject(cause);

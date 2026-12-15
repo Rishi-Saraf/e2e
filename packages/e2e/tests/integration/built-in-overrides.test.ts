@@ -143,31 +143,51 @@ test('names it', ({ seed }) => log('body:' + seed));
     120_000,
   );
 
+  it('sets up the app override when a test requests only context', async () => {
+    const file = `import { test as base, expect } from 'e2e';
+
+const test = base.extend({
+  app: async ({ app }, use) => {
+    await app.open();
+    await use({ ...app, extended: true });
+  },
+});
+test('uses the extended app', async ({ context }) => {
+  expect(context.app.extended).toBe(true);
+});
+`;
+    const { outcome, project } = await runProject({ 'tests/app.e2e.ts': file }, { config: engineConfig(createFakeEngine().engine) });
+    try {
+      const result = resultByTitle(outcome, 'uses the extended app');
+      expect(result.status).toBe('passed');
+      expect(result.attempts[0]!.steps.map((step) => step.api)).toContain('app.open');
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it(
-    "hands the test's own context the overrides of app and screen, and a context the test made its own",
+    "hands the test's own context the overrides of screen, and a context the test made its own",
     async () => {
       const support = `import { test as base } from 'e2e';
 import { log } from './log.ts';
 
 export const test = base.extend({
-  app: async ({ app }, use) => {
-    log('setup:app');
-    await use({ ...app, open: async (url) => { log('open:' + url); await app.open(url); } });
-  },
   screen: async ({ screen }, use) => {
+    log('setup:screen');
     await use(new Proxy(screen, {}));
   },
 });
 
-// An override of app that names context: the context it gets holds the app it extends,
-// and no other override, so the agent override naming app closes no cycle through it.
+// An override of screen that names context: the context it gets holds the screen it extends,
+// and no other override, so the agent override naming screen closes no cycle through it.
 export const extending = base.extend({
-  app: async ({ app, context }, use) => {
-    log('extends:' + (context.app === app));
-    await use(app);
+  screen: async ({ screen, context }, use) => {
+    log('extends:' + (context.screen === screen));
+    await use(screen);
   },
-  agent: async ({ app }, use) => {
-    log('agent:' + (typeof app.open));
+  agent: async ({ screen }, use) => {
+    log('agent:' + (typeof screen.navigate));
     await use(undefined);
   },
 });
@@ -175,21 +195,18 @@ export const extending = base.extend({
       const file = `import { test, extending } from './support.ts';
 import { log } from './log.ts';
 
-test('names app and context', async ({ app, screen, context }) => {
-  await app.open('/a');
-  await context.app.open('/b');
+test('names screen and context', async ({ screen, context }) => {
   const [first] = await context.screens();
-  log('same:' + (context.app === app) + ':' + (context.screen === screen) + ':' + (first === screen));
+  log('same:' + (context.screen === screen) + ':' + (first === screen));
 });
 test('names context only', async ({ context }) => {
-  await context.app.open('/c');
+  log('context:' + typeof context.screen);
 });
 test('makes a context', async ({ context }) => {
   const other = await context.create({ name: 'other' });
-  await other.app.open('/d');
-  log('made:' + (other.app === context.app) + ':' + (other.screen === context.screen));
+  log('made:' + (other.screen === context.screen));
 });
-extending('extends app through context', ({ app, context }) => log('body:' + (context.app === app)));
+extending('extends screen through context', ({ screen, context }) => log('body:' + (context.screen === screen)));
 `;
       const log = hookLog('override-context');
       const fake = createFakeEngine({ screens: {} });
@@ -200,22 +217,20 @@ extending('extends app through context', ({ app, context }) => log('body:' + (co
       try {
         assertValidReport(outcome.report);
         expect(outcome.report.run.errors).toEqual([]);
-        for (const title of ['names app and context', 'names context only', 'makes a context', 'extends app through context']) {
+        for (const title of ['names screen and context', 'names context only', 'makes a context', 'extends screen through context']) {
           expect(resultByTitle(outcome, title).status).toBe('passed');
         }
         expect(log.lines()).toEqual([
-          'setup:app',
-          'open:/a',
-          'open:/b',
-          'same:true:true:true',
-          // Naming context sets the override of app up, as naming app does.
-          'setup:app',
-          'open:/c',
-          // A made context holds its own app and screen: no override reaches it.
-          'setup:app',
-          'made:false:false',
+          'setup:screen',
+          'same:true:true',
+          // Naming context sets the override of screen up, as naming screen does.
+          'setup:screen',
+          'context:object',
+          // A made context holds its own screen: no override reaches it.
+          'setup:screen',
+          'made:false',
           'extends:true',
-          // The test names context, so the agent override is set up, on the app override.
+          // The test names context, so the agent override is set up, on the screen override.
           'agent:function',
           'body:true',
         ]);

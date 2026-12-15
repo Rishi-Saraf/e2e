@@ -207,7 +207,7 @@ describe('web({ browser: provider })', () => {
       expect(preparation.engine.prepare).toBeTypeOf('function');
       const worker = await started(preparation);
       const handle = await opened(worker);
-      expect(handle.restart).toBeTypeOf('function');
+      expect(handle.openApp).toBeTypeOf('function');
       if (scope === 'worker') {
         expect(handle.storage).toBeDefined();
       } else {
@@ -215,7 +215,7 @@ describe('web({ browser: provider })', () => {
         await expect(handle.reset(call())).rejects.toMatchObject({
           code: 'UNSUPPORTED_CAPABILITY',
           message:
-            'app.clearState() is unavailable with browser provider "toy-cloud" with scope "attempt": it replaces the browser context, and the context rides one persistent context; every context already starts on a fresh browser, and scope "worker" can clear one mid-test',
+            'context.storage.clear() is unavailable with browser provider "toy-cloud" with scope "attempt": it replaces the browser context, and the context rides one persistent context; every context already starts on a fresh browser, and scope "worker" can clear one mid-test',
         });
       }
       await worker.dispose(cleanup());
@@ -883,6 +883,7 @@ describe('recording', () => {
     const [first, second] = await Promise.all([opened(worker), opened(worker)]);
     await Promise.all([first.artifacts.startVideo!(call()), second.artifacts.startVideo!(call())]);
     expect(cloud.recorded).toHaveLength(1);
+    await Promise.all([first.ensurePage(), second.ensurePage()]);
     const segments = await Promise.all([first.artifacts.stopVideo!(call()), second.artifacts.stopVideo!(call())]);
     expect(segments.flat().map((segment) => ('data' in segment ? segment.data.type : segment.url)).toSorted()).toEqual(['video/mp4', 'video/webm']);
     await worker.dispose(cleanup());
@@ -891,6 +892,7 @@ describe('recording', () => {
   it('records the screencast when the provider does not record', async () => {
     const { worker, handle } = await recordingWorker(provider().impl);
     await handle.artifacts.startVideo!(call());
+    await handle.ensurePage();
     const segments = await handle.artifacts.stopVideo!(call());
     expect(segments).toHaveLength(1);
     const [segment] = segments;

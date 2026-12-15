@@ -55,7 +55,15 @@ describe('context members', () => {
         return { context: members, metadata: { handle: handle.index }, aliases: { device: members } };
       },
     });
-    const { outcome, project } = await runProject({ 'tests/bell.e2e.ts': SUITE }, { appUrl: FAKE_APP_URL, config: engineConfig(fake.engine) });
+    const notices: string[] = [];
+    const { outcome, project } = await runProject({ 'tests/bell.e2e.ts': SUITE }, {
+      appUrl: FAKE_APP_URL,
+      config: engineConfig(fake.engine),
+      runOptions: { onEvent: (event) => {
+        if (event.type === 'notice') notices.push(event.message);
+      } },
+    });
+    expect(notices.filter((message) => message.includes('device fixture is deprecated'))).toHaveLength(1);
     const result = resultByTitle(outcome, 'calls the engine on context');
     expect(result.attempts[0]?.error).toBeUndefined();
     expect(result.status).toBe('passed');

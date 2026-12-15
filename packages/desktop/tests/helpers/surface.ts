@@ -78,7 +78,7 @@ export async function startedSurface(scenario: Scenario | FakeDriver = {}, { opt
 export async function launched(scenario: Scenario | FakeDriver = {}, launch: Launch = {}) {
   const { openTimeoutMs = 10_000, observe = true } = launch;
   const { surface, fake, logs } = await startedSurface(scenario, launch);
-  await surface.restart({ ...operation(), timeoutMs: openTimeoutMs });
+  await surface.openApp({ ...operation(), timeoutMs: openTimeoutMs }, true);
   const nodes = observe ? await surface.observe(operation(), undefined).then((observed) => [observed.root, ...(observed.root.children ?? [])]) : [];
   const byTestId = (value: string) => {
     const node = nodes.find((candidate) => candidate.testId === value);

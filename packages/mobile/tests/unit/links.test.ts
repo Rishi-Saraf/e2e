@@ -49,7 +49,7 @@ describe('links', () => {
       expect(() => linkTarget(malformed)).toThrowError(
         expect.objectContaining({
           code: 'INVALID_ARGUMENT',
-          message: expect.stringContaining('openLink needs an absolute URL'),
+          message: expect.stringContaining('screen.navigate needs a path or an absolute URL'),
         }),
       );
       expect(() => linkTarget(malformed)).toThrowError(

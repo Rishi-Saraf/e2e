@@ -16,8 +16,8 @@ describe('manifest', () => {
     await h.start();
     const handle = await h.open();
     expect(Object.keys(handle).toSorted()).toEqual([
-      'actions', 'artifacts', 'back', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'measureViewportIntersection',
-      'navigate', 'observe', 'perform', 'performAt', 'pointerActions', 'reset', 'restart',
+      'actions', 'artifacts', 'back', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'measureViewportIntersection',
+      'navigate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'reset',
     ]);
     expect(Object.keys(handle.keyboard!).toSorted()).toEqual(['dismiss', 'press', 'type']);
     expect(Object.keys(handle.artifacts!).toSorted()).toEqual(['screenshot', 'startVideo', 'stopVideo']);
@@ -49,7 +49,7 @@ describe('manifest', () => {
     expect(() => validate({})).toThrowError(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('mobile() needs app.bundleId or app.appPath') }),
     );
-    expect(() => validate({ bundleId: 'myapp://orders' })).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('context.openLink') }));
+    expect(() => validate({ bundleId: 'myapp://orders' })).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('screen.navigate') }));
     expect(() => validate({ url: 'file:///tmp/index.html' }, true)).toThrowError(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('names a file on this machine') }),
     );

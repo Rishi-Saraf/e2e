@@ -3,8 +3,8 @@ import { expect } from 'e2e';
 import { readCode } from './support.ts';
 
 test.describe('shadow DOM form', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/shadow-dom-form');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/shadow-dom-form');
   });
 
   test('rejects a wrong access code', async ({ screen }) => {

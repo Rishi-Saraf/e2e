@@ -499,7 +499,7 @@ targets: [
 | Option | Type | Default |
 | --- | --- | --- |
 | [`name`](#name) | `string` | the platform |
-| [`engine`](#engine) | `EngineHandle` | required |
+| [`engine`](#engine) | `Engine` | required |
 | [`app`](#the-app-under-test) | `TargetApp` | - |
 | [`trace`](#trace) | `RecordingMode` | the config's `trace` |
 | [`video`](#video) | `RecordingMode` | the config's `video` |
@@ -528,7 +528,7 @@ name: 'chromium', // default: the platform
 #### `engine`
 
 The engine driving the surface: `web(...)`, `mobile(...)`, or any
-`defineEngine` handle.
+`Engine` (such as one built with `defineEngine`).
 
 ```ts
 engine: web({ browser: 'firefox' }),
@@ -591,8 +591,7 @@ target. A target with `app` needs an [engine](#engine).
   `app.url` and `app.permissions`. With both, it launches the `appPath`
   build, which `bundleId` must name: its bundle id on macOS, its executable
   name on Windows (with or without `.exe`, in any case).
-- `app.linkBase` is for `mobile()`, which checks it; `web()`, `bidi()`,
-  `electron()`, and `desktop()` refuse it.
+- `app.linkBase` is only available on `mobile()`. Other built-in engines reject it.
 - An unknown key in `app` or `app.command` fails with a did-you-mean.
 
 <Note>
@@ -604,8 +603,8 @@ target, and a top-level `app` or `url`.
 
 #### `url`
 
-The base URL: `app.open()` opens it and relative navigation resolves against
-it.
+The base URL: relative navigation, such as `screen.navigate('/')`, resolves
+against it.
 
 ```ts
 url: 'http://localhost:3000',
@@ -651,7 +650,7 @@ app: {
   the base64 credential of the `Authorization` header it becomes is redacted
   too.
 - [`web()`](/reference/web#basicauth) sends it, and to the origins in
-  `credentialOrigins` too. `bidi()` refuses it.
+  `credentialOrigins` too.
 
 | Throws | When |
 | --- | --- |
@@ -667,7 +666,7 @@ installed Windows app (`mspaint`).
 bundleId: 'com.example.app',
 ```
 
-A link is `INVALID_CONFIG`: a test opens one with `context.openLink`.
+A link is `INVALID_CONFIG`: a test opens one with `screen.navigate`.
 
 #### `appPath`
 
@@ -684,26 +683,27 @@ Without `bundleId`, the app it installs is the one launched. See
 
 #### `linkBase`
 
-Where `app.open(path)` opens on a device target: the path joins the link base,
+Where `screen.navigate(path)` opens on a device target: the path joins the link base,
 and the link opens in the pinned app.
 
 ```ts
-linkBase: 'https://shop.example.com', // app.open('/orders/42') opens https://shop.example.com/orders/42
-linkBase: 'shopapp://', // app.open('/orders/42') opens shopapp://orders/42
+linkBase: 'https://shop.example.com', // screen.navigate('/orders/42') opens https://shop.example.com/orders/42
+linkBase: 'shopapp://', // screen.navigate('/orders/42') opens shopapp://orders/42
 ```
 
 - One slash joins the base and the path; none follows a bare scheme
   (`shopapp://`).
-- An absolute link passed to `app.open` opens as given on `http:`, `https:`,
-  or the link base's own scheme; any other scheme is `POLICY_DENIED`. Open
-  another app's link with [`context.openLink`](/reference/mobile#openlink).
-- Without `linkBase`, `app.open()` on a device launches the app, and
-  `app.open(path)` takes a web URL alone (`APP_URL_REQUIRED` for a path).
+- An absolute link passed to `screen.navigate` opens as given, on any
+  scheme but the ones [the mobile engine refuses](/reference/mobile#navigate).
+  The agent's `navigate` verb takes `http:`, `https:`, and the link base's
+  own scheme only.
+- Without `linkBase`, `screen.navigate(path)` on a device takes an absolute
+  link alone (`APP_URL_REQUIRED` for a path).
 
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | The engine opens no links (a `web()` target), the target declares `app.url`, the value is not an absolute URL or a scheme, it has a query or fragment (an empty `?` or `#` included), it has leading or trailing whitespace, or it names `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, or `filesystem:`. |
-| `POLICY_DENIED` | `app.open` got a link on a scheme other than `http:`, `https:`, or the link base's own, or a link with credentials (`user:pass@`). |
+| `POLICY_DENIED` | `screen.navigate` got a link on a scheme other than `http:`, `https:`, or the link base's own, or a link with credentials (`user:pass@`). |
 
 #### `identity`
 
@@ -737,8 +737,8 @@ environment: 'staging', // default: 'test' for a local host or no URL, else 'pro
 
 #### `launchArguments`
 
-Arguments every fresh launch passes the app: `app.open()`, `app.restart()`,
-and `app.clearState()`. Give a list of strings, the arguments themselves, or
+Arguments every fresh launch passes the app: `app.open()` and
+`app.open({ restart: true })`. Give a list of strings, the arguments themselves, or
 an object of argument name to value. On iOS and macOS an entry becomes
 `-name value`. On Android it becomes an `am start` extra of the value's type.
 
@@ -924,7 +924,7 @@ app: { url: pathToFileURL('dist/index.html').href },
 ```
 
 - Navigation takes a `file:` URL only for a file in that file's directory or
-  below it: `app.open('pages/about.html')`. A file outside it and any
+  below it: `screen.navigate('pages/about.html')`. A file outside it and any
   directory are `POLICY_DENIED`, with symbolic links resolved. A path that
   starts with `/` is the disk's root, so write it relative.
 - That directory is what the agent may read. Keep the file in a folder
@@ -974,7 +974,7 @@ app: {
   will bind.
 - Each target asking for port `0` gets its own port and its own process. Two
   targets that declare the same command on a fixed port share one.
-- Tests read the allocated URL from [`app.baseUrl`](/reference/app).
+- Tests read the allocated URL from [`app.baseUrl`](/reference/web#baseurl).
 
 ### output
 
@@ -1114,7 +1114,7 @@ share one directory.
 
 | Artifact | When |
 | --- | --- |
-| Screenshots | A failed attempt captures one when the engine can. The built-in `agent.assert` captures one after either verdict, unless `screenshot: false`. `app.screenshot('label')` captures one on request, and `locator.screenshot('label')` one element. They mask secure fields only. See [screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill). |
+| Screenshots | A failed attempt captures one when the engine can. The built-in `agent.assert` captures one after either verdict, unless `screenshot: false`. `screen.screenshot('label')` captures one on request, and `locator.screenshot('label')` one element. They mask secure fields only. See [screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill). |
 | Downloads | Files saved through `context.waitForDownload`, kind `download`, as the app served them. [Downloads](/reference/security#downloads) says when the runner masks secrets in them. |
 | Videos | When a [`video`](#video) mode records the attempt. Videos mask nothing. See [where redaction stops](/reference/security#where-redaction-stops). |
 | Agent transcripts | With [`--debug`](/reference/cli#debug-output), one per planned agent step. |
@@ -1889,7 +1889,7 @@ secret, and `CI` switches the defaults below.
 
 | Setting | Order |
 | --- | --- |
-| Base URL | the target's `app.url`, required at config load for `web()` and `bidi()` (`INVALID_CONFIG` if missing); [`app.linkBase`](#linkbase) for `app.open(path)` on a device without `app.url`; [`app.open()`](/reference/app#open) can launch a pinned mobile, Electron, or desktop app without a URL |
+| Base URL | the target's `app.url`, required at config load for `web()` (`INVALID_CONFIG` if missing); [`app.linkBase`](#linkbase) for `screen.navigate(path)` on a device without `app.url`; a pinned mobile, Electron, or desktop app launches without a URL before the first screen operation |
 | Built-in agent model | `agents.<name>.model`, then `MODEL_UNAVAILABLE` at `agent` acquisition |
 | Custom executor model | `agents.<name>.model`, or the model the executor brought; two different values is `INVALID_CONFIG` |
 | Model credential | the provider package's own variable or the key passed at construction, read by the provider on the first model call |
@@ -2088,7 +2088,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
 ```ts
 export interface Target<Services = Readonly<Record<string, unknown>>> {
   name?: string;
-  engine: EngineHandle;
+  engine: Engine;
   app?: TargetApp<Services>;
   trace?: RecordingMode;
   video?: RecordingMode;

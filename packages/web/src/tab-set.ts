@@ -11,8 +11,8 @@ import type { AttemptTab } from './attempt-session.ts';
 import { invalidState } from './support.ts';
 import { NO_PAGE_OPEN } from './tab-target.ts';
 
-/** Who opened a tab: the attempt (its own page, `newTab`, `screens.open`), or the app (`window.open`, a link with a target). */
-export type TabOrigin = 'attempt' | 'app';
+/** The attempt, the app, or an explicit replacement for a closed first tab. */
+export type TabOrigin = 'attempt' | 'app' | 'first' | 'blank';
 
 /** The failure of a call that names a tab that closed, or an id that names none: the two read the same once a tab is forgotten. */
 export function closedScreen(screen: string): TestError {
@@ -45,12 +45,17 @@ export class TabSet {
    * is the browser's event order, which decides nothing here.
    */
   add(tab: AttemptTab, origin: TabOrigin): void {
-    if (origin === 'attempt' && (this.first === undefined || !this.anyOpen)) this.first = tab;
+    if (origin === 'first' || (origin === 'attempt' && (this.first === undefined || !this.anyOpen))) this.first = tab;
     this.ordinal += 1;
     const id = `tab-${String(this.ordinal)}`;
     this.ids.set(tab, id);
     this.byId.set(id, tab);
     this.list.push(tab);
+  }
+
+  /** Only a navigation of the pinned screen replaces a closed first tab while others remain. */
+  get firstOpen(): boolean {
+    return this.first !== undefined && this.ids.has(this.first) && !this.first.page.isClosed();
   }
 
   /** Forgets a tab that closed, with the nodes read on it. */

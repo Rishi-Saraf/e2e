@@ -10,7 +10,7 @@ await using root = await launch(web(), {
   cache: { dir: '.shop-bot/cache', mode: 'read-write' },
 });
 await using context = await root.create({ name: 'best-coupon' });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 
 await context.agent.act('Add the item to the cart and apply the coupon with the largest discount');
 // A check after the step lets the cache keep its recording.

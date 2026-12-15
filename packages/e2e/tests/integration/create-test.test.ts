@@ -730,7 +730,7 @@ test('narrows fixtures across engines', async ({ app, context, platform, screen 
     await expect(screen.locator('body')).toBeVisible();
     await context.cookies();
   } else {
-    await expect(context.locator('role=navigation-bar')).toBeVisible();
+    await expect(screen.locator('role=navigation-bar')).toBeVisible();
   }
 });
 `,

@@ -1,8 +1,8 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('accepts the terms once the button clears the sticky footer', async ({ app, screen }) => {
-  await app.open('/e/sticky-chrome');
+test('accepts the terms once the button clears the sticky footer', async ({ screen }) => {
+  await screen.navigate('/e/sticky-chrome');
   await expect(screen.getByTestId('sticky-header')).toHaveText('Terms of Service');
   await expect(screen.getByTestId('success-message')).toBeHidden();
 

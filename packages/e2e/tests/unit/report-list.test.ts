@@ -2862,19 +2862,19 @@ describe('screenshots row', () => {
   const step = (api: string, artifacts: string[]) =>
     ({ id: api, index: 0, kind: 'app', api, label: '', status: 'passed', startedAt: new Date(0).toISOString(), durationMs: 1, events: [], artifacts }) as unknown as AttemptRecord['steps'][number];
   const shot = (id: string, file: string): AttemptRecord['artifacts'][number] =>
-    ({ id, kind: 'screenshot', mediaType: 'image/png', path: file, redaction: 'complete', producer: { kind: 'step', stepId: 'app.screenshot' } });
+    ({ id, kind: 'screenshot', mediaType: 'image/png', path: file, redaction: 'complete', producer: { kind: 'step', stepId: 'screen.screenshot' } });
 
-  it('names each app.screenshot and locator.screenshot file, ordinary and serial, and leaves out assertion and failure screenshots', () => {
+  it('names each screen.screenshot and locator.screenshot file, ordinary and serial, and leaves out assertion and failure screenshots', () => {
     const { lines, output } = capture();
     const reporter = plainReporter(output);
     reporter.handle(runStarted());
     reporter.handle(plan([{ file: 'tests/case.e2e.ts', tests: 2 }]));
-    const group = serialGroup('g1', [{ members: [serialMember('m1', { steps: [step('app.screenshot', ['g:0'])] })] }]) as RunEventOf<'serial-group'>;
+    const group = serialGroup('g1', [{ members: [serialMember('m1', { steps: [step('screen.screenshot', ['g:0'])] })] }]) as RunEventOf<'serial-group'>;
     group.group.attempts[0]!.artifacts.push(shot('g:0', 'wizard/attempt-1/screenshots/001-wizard.png'));
     reporter.handle(group);
     reporter.handle(finished(result({ status: 'passed', id: 'm1', title: ['wizard', 'step 1'], serialGroupId: 'g1' })));
     const taken = attempt({
-      steps: [step('app.screenshot', ['a:0']), step('agent.assert', ['a:1']), step('locator.screenshot', ['a:3'])],
+      steps: [step('screen.screenshot', ['a:0']), step('agent.assert', ['a:1']), step('locator.screenshot', ['a:3'])],
       artifacts: [shot('a:0', 'case/attempt-1/screenshots/001-plan.png'), shot('a:1', 'case/attempt-1/screenshots/002-assert.png'), shot('a:2', 'case/attempt-1/failure.png'), shot('a:3', 'case/attempt-1/screenshots/003-total.png')],
     });
     reporter.handle(finished(result({ status: 'passed', declarationIndex: 1, attempts: [taken] })));
@@ -2894,7 +2894,7 @@ describe('screenshots row', () => {
     const ids = Array.from({ length: 12 }, (_, index) => `a:${index}`);
     reporter.handle(finished(result({
       status: 'passed',
-      attempts: [attempt({ steps: [step('app.screenshot', ids)], artifacts: ids.map((id, index) => shot(id, `s/${index}.png`)) })],
+      attempts: [attempt({ steps: [step('screen.screenshot', ids)], artifacts: ids.map((id, index) => shot(id, `s/${index}.png`)) })],
     })));
     reporter.handle(runFinished());
     const row = lines.findIndex((line) => line.startsWith('Screenshots'));

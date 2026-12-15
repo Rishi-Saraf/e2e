@@ -170,8 +170,8 @@ test.afterEach(async () => {
   log('afterEach.end');
 });
 
-test('sleeps until interrupted', async ({ app }) => {
-  await app.open('/');
+test('sleeps until interrupted', async ({ screen }) => {
+  await screen.navigate('/');
   log('test.start');
   await new Promise((resolve) => setTimeout(resolve, 600_000));
 });

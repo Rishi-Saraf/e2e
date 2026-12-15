@@ -28,10 +28,10 @@ import { pollDelay, sleep, withAbort } from '../internal/time.ts';
 import { pixelsProvenMasked } from '../run/secrecy.ts';
 import { screenPixels } from './screen-pixels.ts';
 import type {
+  Engine,
   EngineDisposeOptions,
   EngineEvent,
   EngineOpenOptions,
-  EngineHandle,
   EngineScreen,
   EngineScreenshotOptions,
   EngineSessionHandle,
@@ -43,7 +43,7 @@ import type {
 } from './index.ts';
 import { FIRST_SCREEN, type EngineCall, type LocatorAction } from './contract.ts';
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
-import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreen } from './results.ts';
+import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreenSteps } from './results.ts';
 import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell } from './session-routes.ts';
 import { engineCall, raceAbort } from './timing.ts';
 import {
@@ -62,7 +62,7 @@ import {
 } from './surface.ts';
 
 export interface HandleSessionOptions {
-  readonly engine: EngineHandle;
+  readonly engine: Engine;
   readonly targetName: string;
   /** Absolute directory of the attempt's artifacts: screenshots and videos are written under it. */
   readonly artifactsDir: string;
@@ -340,7 +340,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       what: string,
       receiver: (current: EngineSessionHandle) => Owner | undefined,
       member: (owner: Owner) => ((...args: [...A, EngineCall]) => Promise<R>) | undefined,
-      { steps = true, read }: { steps?: boolean; read?: (result: R) => Promise<R> } = {},
+      { steps = true, read, bound = false }: { steps?: boolean; bound?: boolean; read?: (result: R) => Promise<R> } = {},
     ) =>
     async (operation: SessionCall, ...args: A): Promise<R> => {
       const owner = receiver(requireHandle());
@@ -351,7 +351,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       if (step) pending.throwFirst();
       const { call, done } = engineCall(operation);
       try {
-        const result = await Reflect.apply(invoke, owner, [...args, call]);
+        const run = () => Reflect.apply(invoke, owner, [...args, call]);
+        const result = await (bound ? raceAbort(run, call.signal, what) : run());
         return read === undefined ? result : await read(result);
       } catch (cause) {
         if (step) pending.throwOver(cause, operation.signal);
@@ -465,9 +466,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     await turn;
   };
 
-  const restart = guard('app restart', onHandle, (h) => h.restart);
   const app: SessionApp = {
-    open: (url, operation) => navigateRaw(operation, { url }),
+    get hasOpen() {
+      return handle?.openApp !== undefined;
+    },
+    open: guard('opening the app', onHandle, (h) => h.openApp, { bound: true }),
+    close: guard('closing the app', onHandle, (h) => h.closeApp),
+    navigate: (url, operation, extra) => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra }),
     back: guard('back navigation', onHandle, (h) => h.back),
     resize: (size, operation) => resizeRaw(operation, size),
     async switchTab(index, operation) {
@@ -476,10 +481,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       await focusScreenRaw(leftSince(operation, startedMs), { id });
     },
     closeTab,
-    // Present only while the open handle declares it.
-    get restart() {
-      return handle?.restart === undefined ? undefined : restart;
-    },
     reset: guard('app state reset', onHandle, (h) => h.reset),
   };
 
@@ -856,9 +857,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const current = requireHandle();
       if (current.extend === undefined) return undefined;
       const extension = checkExtension(current.extend(pendingFirst(step), screen), engine.name);
-      const members = extension.screen;
-      if (members === undefined) return extension;
-      return withScreen(extension, (shown, info, screenStep) => members.call(extension, shown, info, pendingFirst(screenStep)));
+      return withScreenSteps(extension, pendingFirst);
     },
     // Only this handle ends here, exactly once; the worker belongs to the
     // worker's owner. A close while one runs waits for that one.

@@ -15,7 +15,7 @@ test(${JSON.stringify(TITLE)}, async ({ app, agent, screen }) => {
   await agent.act('increment twice', {
     onBeforeAction: async ({ index, source }) => {
       await expect(screen.getByRole('status')).toHaveText(String(index - 1));
-      await app.screenshot(\`before \${index} \${source}\`);
+      await screen.screenshot(\`before \${index} \${source}\`);
     },
     onAction: async ({ index }) => {
       await expect(screen.getByRole('status')).toHaveText(String(index));
@@ -34,7 +34,7 @@ function twoTaps() {
 
 function labels(outcome: RunOutcome, title = TITLE): string[] {
   return resultByTitle(outcome, title).attempts[0]!.steps
-    .filter(step => step.api === 'app.screenshot').map(step => step.label);
+    .filter(step => step.api === 'screen.screenshot').map(step => step.label);
 }
 
 describe('agent.act onBeforeAction', () => {
@@ -112,9 +112,9 @@ test('observer fails', async ({ app, agent, screen }) => {
       return { status: 'passed', summary: 'ran tools' };
     } };
     const suite = `import { test } from 'e2e';
-test('tool observer', async ({ app, agent }) => {
+test('tool observer', async ({ app, agent, screen }) => {
   await app.open();
-  await agent.act('run tools', { onBeforeAction: async ({ index, source }) => { await app.screenshot(\`before \${index} \${source}\`); } });
+  await agent.act('run tools', { onBeforeAction: async ({ index, source }) => { await screen.screenshot(\`before \${index} \${source}\`); } });
 });`;
     const { outcome, project } = await runProject({ 'tests/before.e2e.ts': suite }, { appUrl: app.url, config: { agents: { default: { executor } } } });
     try {
@@ -131,7 +131,7 @@ test('tool observer', async ({ app, agent }) => {
 test('failed dispatch', async ({ app, agent, screen }) => {
   await app.open();
   await agent.act('attempt a missing target', {
-    onBeforeAction: async ({ index }) => { await app.screenshot(\`before \${index}\`); },
+    onBeforeAction: async ({ index }) => { await screen.screenshot(\`before \${index}\`); },
     onAction: () => { throw new Error('must not complete'); },
   });
   await expect(screen.getByRole('status')).toHaveText('0');

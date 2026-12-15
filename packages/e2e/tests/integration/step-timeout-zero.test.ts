@@ -41,7 +41,7 @@ const MADE_CONTEXT = `import { test, expect } from 'e2e';
 test('taps with timeout 0 in a made context', async ({ app, context }) => {
   await app.open();
   const guest = await context.create({ name: 'guest' });
-  await guest.app.open();
+  await guest.screen.navigate('/');
   await guest.screen.getByRole('button', 'Increment').tap({ timeout: 0 });
   await expect(guest.screen.getByRole('status', 'Count')).toHaveText('1');
 });
@@ -69,7 +69,7 @@ describe('timeout: 0 on an engine with no session deadline', { timeout: 120_000 
   it('sends the fake engine a finite budget from an @e2e-dev/core context', async () => {
     const fake = createFakeEngine({ scene: counter });
     await inSession(fake.engine, FAKE_APP, async (context) => {
-      await context.app.open('/');
+      await context.screen.navigate('/');
       await context.screen.getByRole('button', 'Increment').tap({ timeout: 0 });
       expect(await context.screen.getByRole('status', 'Count').textContent()).toBe('1');
     });
@@ -90,7 +90,7 @@ describe('timeout: 0 on an engine with no session deadline', { timeout: 120_000 
 
   it('taps in a real browser from an @e2e-dev/core context', async () => {
     await inSession(web(), { url: app.url }, async (context) => {
-      await context.app.open('/');
+      await context.screen.navigate('/');
       await context.screen.getByRole('button', 'Increment').tap({ timeout: 0 });
       expect(await context.screen.getByRole('status', 'Counter').textContent()).toBe('1');
     });

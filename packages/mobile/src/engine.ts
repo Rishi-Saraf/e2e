@@ -9,12 +9,12 @@
 
 import { createRequire } from 'node:module';
 import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
-import { ConfigurationError, defineEngine, raceAbort, type EngineExtension, type EngineHandle } from '@e2e-dev/core/engine';
+import { ConfigurationError, defineEngine, raceAbort, type Engine, type EngineExtension } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import { mobileApp, validateApp } from './app.ts';
 import type { MobileWorkerData } from './bindings.ts';
-import type { Device, MobileMetadata } from './device.ts';
-import type { MobileKeyboard } from './fixtures.ts';
+import type { Device, DeviceAppMember, DeviceScreenMember, MobileMetadata } from './device.ts';
+import type { MobileApp, MobileScreenMembers } from './fixtures.ts';
 import { mobileDoctor } from './doctor.ts';
 import { prepareLeased } from './leased.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
@@ -22,8 +22,13 @@ import { ambientDaemonIsLocal, DevicePool } from './pool.ts';
 import { surfaceSettings } from './surface.ts';
 import { startWorker, type MobileRuntime } from './worker.ts';
 
-/** What a `mobile()` target adds to a test's `context`, flat: deterministic device management on the context's device. */
-export type MobileContextMembers = Device;
+/**
+ * What a `mobile()` target adds to a test's `context`, flat: deterministic
+ * device management on the context's device. Its locator, keyboard,
+ * `navigate`, and `back` are on `screen`; opening, closing, and installing
+ * the app are on `app`.
+ */
+export type MobileContextMembers = Omit<Device, DeviceScreenMember | DeviceAppMember>;
 
 /** What a mobile handle's `extend` returns, as the `mobile()` engine's type carries it. */
 export type MobileExtension = EngineExtension<
@@ -33,7 +38,9 @@ export type MobileExtension = EngineExtension<
     /** @deprecated Use `context.<method>()` instead, such as `context.setLocale()`. */
     readonly device: Device;
   },
-  { readonly keyboard: MobileKeyboard }
+  MobileScreenMembers,
+  false,
+  MobileApp
 >;
 
 /**
@@ -41,10 +48,10 @@ export type MobileExtension = EngineExtension<
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface MobileEngine<Platform extends string = string> extends EngineHandle<MobileWorkerData, Platform, MobileExtension> {}
+export interface MobileEngine<Platform extends string = string> extends Engine<MobileWorkerData, Platform, MobileExtension> {}
 
 /** The runtime behind each engine this package created, for `@e2e-dev/mobile/tools`. */
-const runtimes = new WeakMap<EngineHandle, MobileRuntime>();
+const runtimes = new WeakMap<Engine, MobileRuntime>();
 
 /** Assembles the engine for one runtime. Exported for tests that script the client. */
 export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRuntime<Platform>): MobileEngine<Platform> {
@@ -130,7 +137,7 @@ export function mobileRuntime<Platform extends MobilePlatform>(options: MobileOp
 }
 
 /** The runtime behind a handle this package created; undefined for any other engine. */
-export function runtimeOf(engine: EngineHandle): MobileRuntime | undefined {
+export function runtimeOf(engine: Engine): MobileRuntime | undefined {
   return runtimes.get(engine);
 }
 

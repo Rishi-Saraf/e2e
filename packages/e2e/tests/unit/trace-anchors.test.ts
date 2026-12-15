@@ -62,6 +62,16 @@ describe('describeDelta', () => {
     expect(describeDelta(start, end, false).gone).toEqual([{ role: 'textbox', name: 'City', value: 'Paris' }]);
   });
 
+  it('still finds a field after its test id changes when several controls share its name and value', () => {
+    const start = nodes([node('a', { role: 'textbox', name: 'Quantity', value: '0', testId: 'old' })]);
+    const end = nodes([
+      node('b', { role: 'textbox', name: 'Price', value: '0' }),
+      node('c', { role: 'button', name: 'Quantity', value: '0' }),
+      node('d', { role: 'textbox', name: 'Quantity', value: '0', testId: 'new', text: 'Units' }),
+    ]);
+    expect(describeDelta(start, end, false).gone).toEqual([]);
+  });
+
   it('records a removal as what vanished, so a delete has something to check', () => {
     const itemA = node('a', { role: 'listitem', name: 'Item A' });
     const itemB = node('b', { role: 'listitem', name: 'Item B' });

@@ -73,7 +73,7 @@ describe('list reporter output', () => {
       });
       const run = await runProject(
         {
-          'tests/close-fail.e2e.ts': `import { test } from 'e2e';\n\ntest('taps a node', async ({ app, screen }) => {\n  await app.open('/');\n  await screen.getByRole('button', { name: 'Submit' }).tap();\n});\n`,
+          'tests/close-fail.e2e.ts': `import { test } from 'e2e';\n\ntest('taps a node', async ({ screen }) => {\n  await screen.navigate('/');\n  await screen.getByRole('button', { name: 'Submit' }).tap();\n});\n`,
         },
         {
           appUrl: 'http://127.0.0.1:4599',

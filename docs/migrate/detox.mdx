@@ -16,8 +16,8 @@ export const migrationPrompt = `Migrate this project's Detox tests to e2e, one s
 5. Port \`.detoxrc.js\` into the e2e config: one target per platform with \`mobile({ platform })\`, the app's \`bundleId\` and \`appPath\` on the target, and the device type as \`mobile({ device })\`. e2e uses the normal debug or release build, with no Detox framework.
 6. Install dependencies, then run \`npx e2e doctor\` (e2e 0.23.0 or newer) and fix what it reports.
 7. List the Detox specs and ask me which one to move first. Suggest a flow that needs frequent maintenance.
-8. Check each Detox call in that spec against "What e2e doesn't have yet". Use the "Use today" or "Use instead" entry, or leave the spec in Detox and say why. Then rewrite the spec as a \`.e2e.ts\` file under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default), not in the Detox folder, with the guide's mapping tables. Start it with \`app.open()\`, since nothing launches on its own. Narrow queries that match several nodes.
-9. Keep the launch and the final assertions deterministic, with \`app.open()\` and locator assertions. Where a run of scripted interactions breaks often, propose an \`agent.act\` goal for it instead.
+8. Check each Detox call in that spec against "What e2e doesn't have yet". Use the "Use today" or "Use instead" entry, or leave the spec in Detox and say why. Then rewrite the spec as a \`.e2e.ts\` file under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default), not in the Detox folder, with the guide's mapping tables. Start each test with \`await app.open()\`. Narrow queries that match several nodes.
+9. Keep the final assertions deterministic, with locator assertions. Where a run of scripted interactions breaks often, propose an \`agent.act\` goal for it instead.
 10. Build and install the app, run the new file with \`npx e2e run <file>\` on each platform target, and fix it until it passes. Keep the Detox spec until I confirm it can go.
 11. Summarize which tests moved, which stayed in Detox, and why.`;
 
@@ -78,8 +78,8 @@ export default {
 
 ## Rewrite one spec
 
-Nothing launches on its own, so the e2e test starts with `app.open()`. The
-password comes from [configured credentials](/authentication).
+The e2e test starts with `app.open()`, which launches the app fresh.
+The password comes from [configured credentials](/authentication).
 
 ```js title="Detox"
 describe('login', () => {
@@ -99,7 +99,7 @@ describe('login', () => {
 import { test } from '@e2e-dev/mobile';
 import { expect, credentials } from 'e2e';
 
-test('shows the home screen', async ({ agent, app, screen }) => {
+test('shows the home screen', async ({ app, agent, screen }) => {
   await app.open();
   const ada = credentials.user('ada');
   await agent.act('sign in as {username}', { params: { username: ada.username, password: ada.password } });
@@ -141,20 +141,21 @@ test('shows the home screen', async ({ agent, app, screen }) => {
 
 | Detox | e2e |
 | --- | --- |
-| `device.launchApp({ newInstance: true })` | `app.restart()` |
-| `device.launchApp()` in `beforeAll` | `app.open()` in `beforeEach`: `beforeAll` gets worker fixtures only |
-| `device.launchApp({ newInstance: false })` | `context.openApp(id)` without `relaunch` |
-| `device.launchApp({ launchArgs, permissions })` | `context.openApp(id, { relaunch: true, launchArguments, permissions })` |
-| `device.resetAppState()` | `app.clearState()` |
-| `device.launchApp({ delete: true })` | `context.installApp(path, { reinstall: true })`, then `app.open()` |
-| `device.uninstallApp()` | `context.uninstallApp(id)`; without an id, the pinned app |
-| `device.launchApp({ url })`, `device.openURL({ url })` | `context.openLink(url)` |
-| `device.terminateApp()`, `sendToHome()`, `pressBack()` | `context.closeApp()`, `home()`, `back()` |
+| `device.launchApp()` | `app.open()` |
+| `device.launchApp({ newInstance: true })` | `app.open({ restart: true })` |
+| `device.launchApp()` in `beforeAll` | `await app.open()` at the start of each test, which launches the app fresh |
+| `device.launchApp({ newInstance: false })` | `app.open()` |
+| `device.launchApp({ launchArgs, permissions })` | `app.open({ restart: true, launchArguments, permissions })` |
+| `device.resetAppState()` | `await context.storage.clear()`, then `await app.open()`. On a physical iPhone, `app.install(path, { reinstall: true })` |
+| `device.launchApp({ delete: true })` | `app.install(path, { reinstall: true })`, then `app.open()` |
+| `device.uninstallApp()` | `app.uninstall(id)`; without an id, the pinned app |
+| `device.launchApp({ url })`, `device.openURL({ url })` | `screen.navigate(url)` |
+| `device.terminateApp()`, `sendToHome()`, `pressBack()` | `app.close()`, `context.home()`, `screen.back()` |
 | `device.setLocation(lat, lon)`, `setOrientation('landscape')` | `context.setLocation({ latitude, longitude })`, `setOrientation('landscape-left')` |
 | `device.shake()` | `context.shake()`, on a local simulator or emulator |
 | `device.setBiometricEnrollment(true)` | `context.enrollBiometrics('faceid', true)` |
 | `device.matchFace()`, `unmatchFace()`, `matchFinger()`, `unmatchFinger()` | `context.setBiometrics('faceid' \| 'touchid', 'match' \| 'nonmatch')` |
-| `device.takeScreenshot()`, `element.takeScreenshot(name)` | `app.screenshot('label')`, `locator.screenshot('label')`, or [`toHaveScreenshot`](/visual-testing) to compare |
+| `device.takeScreenshot()`, `element.takeScreenshot(name)` | `screen.screenshot('label')`, `locator.screenshot('label')`, or [`toHaveScreenshot`](/visual-testing) to compare |
 | `device.getPlatform()` | The `platform` fixture |
 | `:ios:` / `:android:` in a test name | `{ platforms: ['ios'] }` on the test |
 
@@ -168,13 +169,13 @@ on purpose.
 | Detox | Use today |
 | --- | --- |
 | `artifacts.plugins.log`, `--record-logs` | `adb logcat` or `xcrun simctl spawn booted log stream` in a CI step |
-| `by.id('x').and(by.text('y'))` | `.filter({ hasText })`, or `context.locator('id=x label="y"')` |
+| `by.id('x').and(by.text('y'))` | `.filter({ hasText })`, or `screen.locator('id=x label="y"')` |
 | `system.element(by.system.label('Allow'))` | `context.alert('accept' \| 'dismiss')`, or `app.permissions` so no prompt shows |
 | `.longPressAndDrag()`, `.swipe()` offset | `.dragTo(target)`, `screen.swipe({ from, to })` |
 | `.setDatePickerDate()`, `.setColumnToValue()`, `.adjustSliderToPosition()` | An `agent.act` goal, or `screen.swipe({ from, to })` on a slider |
 | `permissions` for `health`, `homekit`, `speech`, `faceid`, `userTracking`; values `always`, `inuse`, `limited` | Tap the prompt's button, or `context.alert('accept')` |
 | `device.sendUserNotification()`, `.pinch()` | `client.apps.push()`, `client.interactions.pinch()` on [`unstable_raw`](/reference/mobile#unstable_raw) |
-| `launchApp({ languageAndLocale })` | `context.setLocale('fr-FR')` before `app.open()` (from `@e2e-dev/mobile` 0.14.0), see [Run the app in another language](/mobile#run-the-app-in-another-language) |
+| `launchApp({ languageAndLocale })` | `context.setLocale('fr-FR')` before the app launches (from `@e2e-dev/mobile` 0.14.0), see [Run the app in another language](/mobile#run-the-app-in-another-language) |
 | `device.reverseTcpPort()` | Run `adb reverse` in a CI step |
 | `.getAttributes()` | `.textContent()`, `.inputValue()`, `.getAttribute()`, `.isEnabled()`, `.isVisible()`, `.isChecked()`, `.boundingBox()` |
 | `device.setStatusBar()` | `xcrun simctl status_bar`. `toHaveScreenshot` holds the status bar fixed |
@@ -185,7 +186,7 @@ on purpose.
 | --- | --- |
 | `.toBeVisible(50)`, and the 75% default | `.toBeVisible()` checks the platform's flag, not the area. Compare `.boundingBox()` |
 | `web.element(by.web.cssSelector('x'))` | The WebView's accessibility text and labels, or an `agent.act` goal |
-| `device.resetContentAndSettings()` | `app.clearState()`, plus `context.clearKeychain()` on iOS |
+| `device.resetContentAndSettings()` | `await context.storage.clear()`, then `await context.clearKeychain()` on iOS, then `await app.open()` |
 | `.toHaveValue(v)` on a non-editable Android node whose value repeats its label | `.toHaveText(v)` |
 | `device: { type, os }`, `headless`, `bootArgs` | Create and boot the device in a CI step |
 
@@ -193,13 +194,13 @@ on purpose.
 
 | Detox | Use instead |
 | --- | --- |
-| `device.reloadReactNative()` | `app.restart()`. A reload needs the Detox framework in the app |
+| `device.reloadReactNative()` | `app.open({ restart: true })`. A reload needs the Detox framework in the app |
 | `device.disableSynchronization()`, `enableSynchronization()` | Delete the calls. There is no synchronization to switch off |
 | `device.setURLBlacklist()` | Delete the call. Network activity never blocks an action |
-| Install at init, `behavior.init.reinstallApp`, `--reuse` | `context.installApp()` in a fixture with `auto: true`, once per device |
+| Install at init, `behavior.init.reinstallApp`, `--reuse` | `app.install()` in a fixture with `auto: true`, once per device |
 | `apps.<name>.build`, `detox build` | Your normal build, before `e2e run` |
 | `.scroll()` by an exact offset | `screen.swipe({ from, to })` |
-| `by.type('RCTImageView')` | `context.locator('role=image')`, or a `testID` |
+| `by.type('RCTImageView')` | `screen.locator('role=image')`, or a `testID` |
 | Jest reporters, Allure | The `junit` reporter, or a custom reporter |
 
 ## What differs on purpose
@@ -207,7 +208,7 @@ on purpose.
 - e2e doesn't wait for the app to be idle. Actions wait and assertions retry.
   For a control that is still arriving, raise [`transition`](/reference/mobile#transition);
   for agent actions, [`settle`](/reference/mobile#settle).
-- The engine installs nothing on its own. Call `context.installApp()`.
+- The engine installs nothing on its own. Call `app.install()`.
 - [Locators](/reference/screen) are strict. An action on several matches fails
   with `LOCATOR_AMBIGUOUS`. Narrow with `.filter()`, `.first()`, or `.nth()`.
 - A device has no `test.setup` or `{ session }`. See

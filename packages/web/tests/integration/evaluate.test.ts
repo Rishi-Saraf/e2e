@@ -5,7 +5,7 @@ import { selectorNode } from '../../src/locators.ts';
 import { browserOf, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
-describe('context.evaluate error boundaries', () => {
+describe('screen.evaluate error boundaries', () => {
   let worker: WebWorker;
   let opened: OpenedHandle;
   let page: Page;

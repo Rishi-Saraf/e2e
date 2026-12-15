@@ -1,6 +1,6 @@
 /**
  * The engine's one video recorder, shared by the attempt's `video` and the
- * spans a test records with `app.startRecording()` / `app.stopRecording()`.
+ * spans a test records with `screen.startRecording()` / `screen.stopRecording()`.
  * Both ride the engine's `startVideo` / `stopVideo`, so only one may hold the
  * recorder at a time: a span refuses to start while the attempt's video
  * records, and the attempt's video never collects a span's segments. A span
@@ -17,7 +17,7 @@ import type { RecordedVideo } from '../types.ts';
 import { artifactFile } from './artifacts.ts';
 import type { ArtifactSink } from './fixtures.ts';
 
-/** A span `app.startRecording` started: its number in the attempt and its file name stem. */
+/** A span `screen.startRecording` started: its number in the attempt and its file name stem. */
 interface Span {
   readonly index: number;
   readonly stem: string;
@@ -63,16 +63,16 @@ class SessionRecordings {
   async startSpan(name: string | undefined, operation: EngineCall): Promise<void> {
     const { startVideo, stopVideo } = this.session.artifacts;
     if (startVideo === undefined || stopVideo === undefined) {
-      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `app.startRecording: target "${this.targetName}" has an engine that records no video`);
+      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `screen.startRecording(): target "${this.targetName}" has an engine that records no video`);
     }
     if (this.holder === 'attempt') {
       throw new ConfigurationError(
         'UNSUPPORTED_CAPABILITY',
-        `app.startRecording cannot record while the test's video records, since the engine has one recorder; set video: 'off' on the test: test('...', { video: 'off' }, ...)`,
+        `screen.startRecording() cannot record while the test's video records, since the engine has one recorder; set video: 'off' on the test: test('...', { video: 'off' }, ...)`,
       );
     }
     if (this.holder !== undefined) {
-      throw new TestError('INVALID_ARGUMENT', 'app.startRecording: a recording is already running; await app.stopRecording() before starting another');
+      throw new TestError('INVALID_ARGUMENT', 'screen.startRecording(): a recording is already running; await screen.stopRecording() before starting another');
     }
     const index = this.spans + 1;
     const span: Span = { index, stem: `${String(index).padStart(3, '0')}-${fileStem(name)}` };
@@ -95,7 +95,7 @@ class SessionRecordings {
   async stopSpan(operation: EngineCall, sink: ArtifactSink): Promise<{ readonly ids: readonly string[]; readonly videos: readonly [RecordedVideo, ...RecordedVideo[]] }> {
     const span = this.holder;
     if (span === undefined || span === 'attempt') {
-      throw new TestError('INVALID_ARGUMENT', 'app.stopRecording: no recording is running; call app.startRecording() first');
+      throw new TestError('INVALID_ARGUMENT', 'screen.stopRecording(): no recording is running; call screen.startRecording() first');
     }
     this.holder = undefined;
     const segments = await this.session.artifacts.stopVideo!(operation);
@@ -123,7 +123,7 @@ class SessionRecordings {
     }
     const [first, ...rest] = videos;
     if (first === undefined) {
-      throw new EngineError('ENGINE_FAILURE', `recording ${String(span.index)} stopped, but the engine wrote no video for it`, { retryable: false });
+      throw new TestError('ACTION_FAILED', 'nothing was shown while recording');
     }
     return { ids, videos: [first, ...rest] };
   }
@@ -147,7 +147,7 @@ export function sessionRecordings(session: TargetSession, targetName: string): S
 /** A recording name as a file name stem: letters, digits, `-`, and `_`, at most 64 characters. */
 function fileStem(name: string | undefined): string {
   if (name !== undefined && typeof name !== 'string') {
-    throw new TestError('INVALID_ARGUMENT', 'app.startRecording: name must be a string');
+    throw new TestError('INVALID_ARGUMENT', 'screen.startRecording(): name must be a string');
   }
   return (name ?? 'recording').replaceAll(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'recording';
 }

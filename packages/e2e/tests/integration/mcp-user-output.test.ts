@@ -40,7 +40,7 @@ const token = '${TOKEN}';
 console.log(\`config top level: \${token}\`);
 
 export default {
-  targets: [{ name: 'kiosk', engine: kiosk.engine }],
+  targets: [{ name: 'kiosk', engine: kiosk.engine, app: { url: 'http://127.0.0.1:4599' } }],
   secrets: { apiToken: token },
   agents: { default: {
     tools: {

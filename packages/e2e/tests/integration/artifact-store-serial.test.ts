@@ -22,12 +22,12 @@ test.describe('wizard', { serial: true }, () => {
     await app.open();
     await screen.getByRole('button', { name: 'Increment' }).tap();
     await expect(screen.getByRole('status')).toHaveText('1');
-    await app.screenshot('after-step-1');
+    await screen.screenshot('after-step-1');
   });
 
-  test('step 2 shares state', async ({ app, screen }) => {
+  test('step 2 shares state', async ({ screen }) => {
     await screen.getByRole('button', { name: 'Increment' }).tap();
-    await app.screenshot('after-step-2');
+    await screen.screenshot('after-step-2');
   });
 });
 `;
