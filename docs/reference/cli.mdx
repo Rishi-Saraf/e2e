@@ -682,6 +682,8 @@ Run `lines` to print the test steps the session could reproduce.
   underscores. When several sessions are open, choose one. Run `list` to see
   this project's sessions, or `list --all` to include other projects for this
   user. An id works from any directory. A name works only inside the project.
+  `list --all` and lookups by id skip unresponsive hosts. Run `list` in the
+  project to diagnose its host.
 - The first open sets the project's environment and `--max-sessions` limit.
   That limit takes 1 to 16 and defaults to 4. Bun supports only one session
   per project. Run `close --all` or

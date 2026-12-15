@@ -16,6 +16,8 @@ const Metadata = z.strictObject({
 });
 
 export interface SessionAddress {
+  /** Pin discovery to the client's selection. A reused host still reloads this file for each open. */
+  readonly configPath?: string | undefined;
   readonly file: string;
   readonly lock: string;
   readonly id: string;
@@ -48,7 +50,7 @@ export function projectAddress(config?: string): SessionAddress {
   // Two projects can link to the same config but have different file and artifact roots.
   const scope = createHash('sha256').update(fs.realpathSync(projectRoot));
   if (configPath !== undefined) scope.update('\0').update(fs.realpathSync(configPath));
-  return address(sessionDirectory(), scope.digest('hex').slice(0, 24));
+  return { ...address(sessionDirectory(), scope.digest('hex').slice(0, 24)), configPath };
 }
 
 /** Only enumerate host records in the calling user's private directory. */

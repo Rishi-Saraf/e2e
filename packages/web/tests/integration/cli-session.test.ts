@@ -34,7 +34,8 @@ function client(dir: string) {
 describe('e2e-web session', () => {
   it('pins every command, argument and flag type to the published @playwright/cli 0.1.26 contract', () => {
     // SHA-256 of JSON.stringify(require('./lib/tools/cli-client/help.json')) from
-    // playwright-core@1.66.0-alpha-2026-12-10, the release pinned by @playwright/cli.
+    // playwright-core@1.66.0-alpha-2026-12-10, pinned by @playwright/cli 0.1.26.
+    // The isolated 1.66.0 runtime must expose that same contract.
     const root = path.dirname(createRequire(import.meta.url).resolve('playwright-session-core/package.json'));
     const spec = JSON.parse(readFileSync(path.join(root, 'lib/tools/cli-client/help.json'), 'utf8'));
     expect(createHash('sha256').update(JSON.stringify(spec)).digest('hex')).toBe('3a5fe5653d174e40dac6135f33efdce7904f13ca6837f5fb4671e6b28ab88cb8');

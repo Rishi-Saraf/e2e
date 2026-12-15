@@ -68,7 +68,7 @@ async function readMessage(socket: net.Socket, limit: number): Promise<unknown> 
   }
 }
 
-/** Apply a deadline to authentication only. The host owns the attempt's timeout. */
+/** Bound authentication and discovery. The host owns the timeout for actual session work. */
 function handshake(socket: net.Socket): NodeJS.Timeout {
   socket.on('error', () => socket.destroy());
   const timer = setTimeout(() => socket.destroy(), HANDSHAKE_MS);
@@ -117,7 +117,8 @@ export async function exchange(endpoint: Endpoint, request: SessionRequest, sign
     const answer = await receive(socket, CHALLENGE_BYTES);
     if (!timingSafeEqual(answer, proof(endpoint.token, 'server', challenge))) throw interrupted();
     const server = await receive(socket, CHALLENGE_BYTES);
-    clearTimeout(timer);
+    // A busy host can stall after proving its identity. A list never runs project code.
+    if (request.action !== 'list') clearTimeout(timer);
     socket.write(Buffer.concat([proof(endpoint.token, 'client', server), body]));
     const result = SessionReply.safeParse(await readMessage(socket, REPLY_LIMIT));
     if (!result.success) throw interrupted();

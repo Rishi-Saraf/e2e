@@ -52,23 +52,40 @@ function listing(sessions: SessionInfo[]): SessionReply {
   return { ok: true, sessions, text: lines.length ? ['SESSION\tNAME\tTARGET\tPLATFORM\tMODE', ...lines].join('\n') : 'No sessions open.' };
 }
 
-/** List only live sessions. A stale file is replaced under the socket lock on the next open. */
-async function list(config: string | undefined, all: boolean, signal: AbortSignal): Promise<SessionReply> {
-  const sessions: SessionInfo[] = [];
-  for (const address of all ? allAddresses() : [projectAddress(config)]) {
-    const reply = await ask(address, { action: 'list' }, signal, all);
-    if (reply === undefined) continue;
-    if (!reply.ok) return reply;
-    sessions.push(...reply.sessions ?? []);
+/** Discovery is best effort. A different project's stopped or busy host cannot hide live sessions. */
+async function discover(address: SessionAddress, signal: AbortSignal): Promise<SessionInfo[]> {
+  try {
+    const reply = await ask(address, { action: 'list' }, signal, true);
+    return reply?.ok ? reply.sessions ?? [] : [];
+  } catch {
+    signal.throwIfAborted();
+    return [];
   }
+}
+
+/** Direct requests still surface failures, including a damaged local record. */
+async function list(config: string | undefined, all: boolean, signal: AbortSignal): Promise<SessionReply> {
+  if (!all) {
+    const reply = await ask(projectAddress(config), { action: 'list' }, signal);
+    return reply === undefined || reply.ok ? listing(reply?.sessions ?? []) : reply;
+  }
+  const sessions: SessionInfo[] = [];
+  for (const address of allAddresses()) sessions.push(...await discover(address, signal));
   return listing(sessions);
 }
 
-/** ID lookup never guesses from a name in another project. */
+/** Prefer the caller's project, but ids also work outside a project or beside an ambiguous config. */
 async function findById(id: string, signal: AbortSignal): Promise<SessionAddress | undefined> {
+  let local: SessionAddress | undefined;
+  try {
+    local = projectAddress();
+  } catch {
+    // A config is optional when the user supplied a session id.
+  }
+  const matches = (session: SessionInfo): boolean => session.sessionId === id;
+  if (local && (await discover(local, signal)).some(matches)) return local;
   for (const address of allAddresses()) {
-    const result = await ask(address, { action: 'list' }, signal, true);
-    if (result?.ok && result.sessions?.some(({ sessionId }) => sessionId === id)) return address;
+    if (address.id !== local?.id && (await discover(address, signal)).some(matches)) return address;
   }
   return undefined;
 }
@@ -85,7 +102,7 @@ export async function executeSession(
     const reply = await ask(address, request, signal);
     if (reply !== undefined) return reply;
     if (request.action === 'open') {
-      const boot = await launch(config, request.maxSessions, signal);
+      const boot = await launch(address.configPath, request.maxSessions, signal);
       if (!boot.ok && boot.code !== 'RUNNER_BUSY') return boot;
       const opened = await ask(address, request, signal);
       if (opened !== undefined) return opened;

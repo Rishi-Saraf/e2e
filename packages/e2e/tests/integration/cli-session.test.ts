@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createProject } from '../helpers/run-project.ts';
 import { beginList } from '../helpers/session-peer.ts';
 
@@ -54,6 +54,16 @@ function command(dir: string, args: string[], status = 0): string {
 }
 
 describe('e2e session', { timeout: 120_000 }, () => {
+  beforeEach(() => {
+    // A scan must never contact an existing user's hosts or another test's peer.
+    const temp = mkdtempSync(path.join(tmpdir(), 's-'));
+    vi.stubEnv(process.platform === 'win32' ? 'LOCALAPPDATA' : 'TMPDIR', temp);
+    return () => {
+      vi.unstubAllEnvs();
+      rmSync(temp, { recursive: true, force: true });
+    };
+  });
+
   it('drives one page across processes, saves a screenshot, prints test lines and closes', async () => {
     const project = createProject({ 'e2e.config.ts': CONFIG, 'page.html': PAGE });
     const run = (...args: string[]): string => command(project.dir, args);
@@ -187,6 +197,28 @@ test('draft', async ({ screen }) => {
     }
   });
 
+  it('keeps the selected config on a reused host while loading its latest contents', () => {
+    const project = createProject({ 'e2e.config.ts': KIOSK, 'nested/index.ts': '' });
+    const nested = path.join(project.dir, 'nested');
+    const parent = (...args: string[]): string => command(project.dir, ['--config', 'e2e.config.ts', ...args]);
+    try {
+      const first = JSON.parse(command(nested, ['open', '-s', 'first', '--json']));
+      expect(first.target).toBe('desk');
+      writeFileSync(path.join(nested, 'e2e.config.ts'), KIOSK.replace("'desk'", "'nested'"));
+      expect(JSON.parse(parent('open', '-s', 'second', '--json')).target).toBe('desk');
+      expect(command(nested, ['list'])).toContain('No sessions open');
+      parent('close', '-s', 'second');
+      rmSync(path.join(nested, 'e2e.config.ts'));
+      writeFileSync(path.join(project.dir, 'e2e.config.mts'), KIOSK);
+      expect(command(project.dir, ['list'], 2)).toContain('CONFIG_AMBIGUOUS');
+      writeFileSync(path.join(project.dir, 'e2e.config.ts'), KIOSK.replace("'desk'", "'updated'"));
+      expect(JSON.parse(parent('open', '-s', 'third', '--json')).target).toBe('updated');
+      expect(parent('list')).toContain(first.sessionId);
+    } finally {
+      try { parent('close-all'); } finally { project.cleanup(); }
+    }
+  });
+
   it('keeps project roots separate when both link to one config file', () => {
     const first = createProject({ 'e2e.config.ts': CONFIG, 'page.html': PAGE });
     const second = createProject({ 'page.html': PAGE });
@@ -248,9 +280,12 @@ export default () => createFakeEngine({
     const address = projectAddress(path.join(project.dir, 'e2e.config.ts'));
     try {
       command(project.dir, ['open']);
-      const { socket, frame } = await beginList(lookup(address)!);
+      const { exchange } = await import('../../src/cli/session-channel.ts');
+      const endpoint = lookup(address)!;
+      const { socket, frame } = await beginList(endpoint);
       try {
-        command(project.dir, ['close']);
+        // Stay within the handshake deadline even if starting another Node process is slow.
+        expect(await exchange(endpoint, { action: 'close' }, new AbortController().signal)).toMatchObject({ ok: true });
         expect(existsSync(address.file)).toBe(false);
         socket.write(frame);
         let reply = Buffer.alloc(0);
@@ -293,10 +328,8 @@ export default () => createFakeEngine({
   });
 
   it('ignores a damaged record only when searching for sessions across projects', async () => {
-    const temp = mkdtempSync(path.join(tmpdir(), 's-'));
     const project = createProject({ 'e2e.config.ts': KIOSK });
     const other = createProject({ 'e2e.config.ts': KIOSK });
-    vi.stubEnv(process.platform === 'win32' ? 'LOCALAPPDATA' : 'TMPDIR', temp);
     try {
       const { projectAddress } = await import('../../src/cli/session-endpoint.ts');
       const damaged = projectAddress(path.join(other.dir, 'e2e.config.ts'));
@@ -307,11 +340,55 @@ export default () => createFakeEngine({
       expect(command(other.dir, ['snapshot', '-s', id])).toContain('Start order');
     } finally {
       try { command(project.dir, ['close-all']); } finally {
-        vi.unstubAllEnvs();
-        rmSync(temp, { recursive: true, force: true });
         project.cleanup();
         other.cleanup();
       }
+    }
+  });
+
+  it('finds live sessions while another host stalls or refuses discovery', async () => {
+    const project = createProject({ 'e2e.config.ts': KIOSK });
+    const other = createProject({ 'e2e.config.ts': KIOSK });
+    const { newEndpoint, projectAddress, publish } = await import('../../src/cli/session-endpoint.ts');
+    const { readRequest, sendReply } = await import('../../src/cli/session-channel.ts');
+    const address = projectAddress(path.join(other.dir, 'e2e.config.ts'));
+    const endpoint = newEndpoint(address, 'old');
+    let refuse = false;
+    let contacts = 0;
+    const server = createServer((socket) => {
+      contacts++;
+      void readRequest(socket, endpoint).then(() => {
+        if (refuse) sendReply(socket, { ok: false, text: 'closing', code: 'SESSION_OPEN', exitCode: 2 });
+        else socket.resume();
+      }).catch(() => socket.destroy());
+    });
+    const run = async (cwd: string, ...args: string[]): Promise<string> => {
+      const result = await promisify(execFile)(process.execPath, [CLI, 'session', ...args], { cwd, timeout: 20_000 });
+      return result.stdout;
+    };
+    try {
+      const id = JSON.parse(command(project.dir, ['open', '--json'])).sessionId;
+      publish(address, endpoint);
+      server.listen(endpoint.socket);
+      await once(server, 'listening');
+      expect(await run(project.dir, 'snapshot', '-s', id)).toContain('Start order');
+      expect(contacts).toBe(0);
+      const [all, byId, direct] = await Promise.all([
+        run(other.dir, 'list', '--all'),
+        run(other.dir, 'snapshot', '-s', id),
+        run(other.dir, 'list').catch((error: { code: number }) => error.code),
+      ]);
+      expect(all).toContain(id);
+      expect(byId).toContain('Start order');
+      expect(direct).toBe(3);
+      refuse = true;
+      expect(await run(other.dir, 'list', '--all')).toContain(id);
+      writeFileSync(path.join(other.dir, 'e2e.config.mts'), KIOSK);
+      expect(await run(other.dir, 'snapshot', '-s', id)).toContain('Start order');
+    } finally {
+      if (server.listening) server.close();
+      rmSync(address.file, { force: true });
+      try { command(project.dir, ['close-all']); } finally { project.cleanup(); other.cleanup(); }
     }
   });
 
