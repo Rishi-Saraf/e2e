@@ -197,15 +197,24 @@ pub fn finite_point(x: f64, y: f64) -> Outcome<(f64, f64)> {
     Ok((x, y))
 }
 
+/// Maximum explicit `steps` accepted by `mouseMove`, bounding both memory allocation and event loop duration.
+pub const MAX_STEPS: u32 = 1_000;
+
 /// Computes waypoints from `from` to `to`.
 ///
 /// When `steps` is omitted:
 /// - with no button held (`dragging == false`), returns `[to]`;
 /// - while dragging from a known prior point more than 0.5 pt away, interpolates 2..=10 steps so
 ///   AppKit and SwiftUI drag recognizers observe motion across their drag thresholds.
+///
+/// When `from` is `None` (the first move for a holder), returns `[to]` directly so a multi-step
+/// move never interpolates from wherever the host cursor sat outside the app window.
 pub fn waypoints(from: Option<(f64, f64)>, to: (f64, f64), steps: Option<u32>, dragging: bool) -> Outcome<Vec<(f64, f64)>> {
     let count = match steps {
         Some(0) => return Err(Failure::refused(codes::INVALID_ARGS, "steps must be at least 1")),
+        Some(n) if n > MAX_STEPS => {
+            return Err(Failure::refused(codes::INVALID_ARGS, format!("steps must be at most {MAX_STEPS}")));
+        }
         Some(n) => n as usize,
         None if dragging => match from {
             Some((fx, fy)) => {
@@ -290,8 +299,10 @@ mod tests {
         // Explicit steps override default, including steps = 1 while dragging.
         assert_eq!(waypoints(Some((0.0, 0.0)), (100.0, 0.0), Some(1), true).unwrap(), vec![(100.0, 0.0)]);
         assert_eq!(waypoints(Some((0.0, 0.0)), (100.0, 20.0), Some(4), false).unwrap(), vec![(25.0, 5.0), (50.0, 10.0), (75.0, 15.0), (100.0, 20.0)]);
-        // steps = 0 is refused.
+        // steps = 0 and steps > MAX_STEPS are refused; missing origin jumps directly to target.
+        assert_eq!(waypoints(None, (100.0, 20.0), Some(4), false).unwrap(), vec![(100.0, 20.0)]);
         assert_eq!(waypoints(Some((0.0, 0.0)), (10.0, 10.0), Some(0), false).unwrap_err().code, crate::failure::codes::INVALID_ARGS);
+        assert_eq!(waypoints(Some((0.0, 0.0)), (10.0, 10.0), Some(super::MAX_STEPS + 1), false).unwrap_err().code, crate::failure::codes::INVALID_ARGS);
         assert_eq!(finite_point(f64::NAN, 0.0).unwrap_err().code, crate::failure::codes::INVALID_ARGS);
     }
 }

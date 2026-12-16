@@ -442,7 +442,7 @@ pub fn mouse_move(
     points: &[(f64, f64)],
     start: Option<(f64, f64)>,
     drag: Option<HeldButton>,
-    proceed: &dyn Fn(usize) -> Outcome<()>,
+    proceed: &dyn Fn(usize, (f64, f64)) -> Outcome<()>,
     on_sent: &dyn Fn((f64, f64)),
 ) -> Outcome<()> {
     let source = source()?;
@@ -472,7 +472,7 @@ pub fn mouse_move(
                 event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, 2);
             }
         }
-        proceed(index).map_err(|failure| if sent { failure.delivered() } else { failure })?;
+        proceed(index, (x, y)).map_err(|failure| if sent { failure.delivered() } else { failure })?;
         event.post(CGEventTapLocation::HID);
         sent = true;
         on_sent((x, y));

@@ -276,41 +276,34 @@ fn app_on_point(target: &PointTarget, x: f64, y: f64) -> Outcome<()> {
 }
 
 /// Moves the real pointer to `(x, y)` on screen, sending drag events while `holder` holds a mouse button down.
-pub fn mouse_move(
-    x: f64,
-    y: f64,
-    steps: Option<u32>,
-    holder: u32,
-    input_id: Option<u32>,
-    deadline: Instant,
-    target: Option<PointTarget>,
-) -> Outcome<()> {
+pub fn mouse_move(x: f64, y: f64, steps: Option<u32>, holder: u32, input_id: Option<u32>, deadline: Instant, target: Option<PointTarget>) -> Outcome<()> {
     let to = mouse::finite_point(x, y)?;
     let (drag, from) = mouse::snapshot(holder);
     let points = mouse::waypoints(from, to, steps, drag.is_some())?;
     guarded(input_id, deadline, || {
-        go("mouse move")?;
-        if let Some(target) = target.as_ref() {
-            if drag.is_some() {
-                app_on_point(target, to.0, to.1)?;
-            } else {
-                window_on_point(target, to.0, to.1)?;
-            }
-        }
-        input::mouse_move(&points, from, drag, &|_| go("mouse move"), &|point| mouse::set_last_point(holder, point))
+        input::mouse_move(
+            &points,
+            from,
+            drag,
+            &|_, (px, py)| {
+                go("mouse move")?;
+                if let Some(target) = target.as_ref() {
+                    if drag.is_some() {
+                        app_on_point(target, px, py)?;
+                    } else {
+                        window_on_point(target, px, py)?;
+                    }
+                    go("mouse move")?;
+                }
+                Ok(())
+            },
+            &|point| mouse::set_last_point(holder, point),
+        )
     })
 }
 
 /// Presses `button` down at `(x, y)` without releasing it, recording the held button under `holder`.
-pub fn mouse_down(
-    x: f64,
-    y: f64,
-    button: &str,
-    holder: u32,
-    input_id: Option<u32>,
-    deadline: Instant,
-    target: Option<PointTarget>,
-) -> Outcome<()> {
+pub fn mouse_down(x: f64, y: f64, button: &str, holder: u32, input_id: Option<u32>, deadline: Instant, target: Option<PointTarget>) -> Outcome<()> {
     let point = mouse::finite_point(x, y)?;
     let button = MouseButton::parse(button)?;
     if mouse::is_held(holder, button) {

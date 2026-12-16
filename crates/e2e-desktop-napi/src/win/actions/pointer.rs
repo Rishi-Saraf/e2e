@@ -23,23 +23,11 @@ pub fn pointer_at(x: f64, y: f64, kind: &str, input_id: Option<u32>, deadline: I
 fn app_over(x: f64, y: f64, target: &PointTarget) -> Outcome<()> {
     let under = unsafe { WindowFromPoint(POINT { x: x.round() as i32, y: y.round() as i32 }) };
     let root = window_list::root(under);
-    if window_list::owner_pid(root) == target.pid {
-        Ok(())
-    } else {
-        Err(Failure::refused(codes::ACTION_FAILED, "another app's window is over the point"))
-    }
+    if window_list::owner_pid(root) == target.pid { Ok(()) } else { Err(Failure::refused(codes::ACTION_FAILED, "another app's window is over the point")) }
 }
 
 /// Moves the real pointer to `(x, y)` on screen, interpolating steps when dragging or when `steps` is given.
-pub fn mouse_move(
-    x: f64,
-    y: f64,
-    steps: Option<u32>,
-    holder: u32,
-    input_id: Option<u32>,
-    deadline: Instant,
-    target: Option<PointTarget>,
-) -> Outcome<()> {
+pub fn mouse_move(x: f64, y: f64, steps: Option<u32>, holder: u32, input_id: Option<u32>, deadline: Instant, target: Option<PointTarget>) -> Outcome<()> {
     let to = mouse::finite_point(x, y)?;
     let guard = Guard::new(input_id, deadline);
     let (drag, from) = mouse::snapshot(holder);
@@ -82,15 +70,7 @@ pub fn mouse_move(
 }
 
 /// Presses `button` down at `(x, y)` without releasing it, recording the held button under `holder`.
-pub fn mouse_down(
-    x: f64,
-    y: f64,
-    button: &str,
-    holder: u32,
-    input_id: Option<u32>,
-    deadline: Instant,
-    target: Option<PointTarget>,
-) -> Outcome<()> {
+pub fn mouse_down(x: f64, y: f64, button: &str, holder: u32, input_id: Option<u32>, deadline: Instant, target: Option<PointTarget>) -> Outcome<()> {
     let to = mouse::finite_point(x, y)?;
     let button = MouseButton::parse(button)?;
     if mouse::is_held(holder, button) {
@@ -101,20 +81,37 @@ pub fn mouse_down(
     }
     let guard = Guard::new(input_id, deadline);
     let dragging = mouse::active_drag(holder).is_some();
-    if let Some(target) = target {
-        let hwnd = window_list::find(target.pid, target.window)?;
-        guard.go("mouse down")?;
-        if dragging {
-            app_over(to.0, to.1, &target)?;
-        } else {
-            bring_forward(hwnd, &guard)?;
-            until((Instant::now() + Duration::from_millis(500)).min(guard.deadline), || over(to.0, to.1, &target, hwnd).is_ok());
-            over(to.0, to.1, &target, hwnd)?;
+    let target = match target {
+        Some(target) => {
+            let hwnd = window_list::find(target.pid, target.window)?;
+            guard.go("mouse down")?;
+            if dragging {
+                app_over(to.0, to.1, &target)?;
+            } else {
+                bring_forward(hwnd, &guard)?;
+                until((Instant::now() + Duration::from_millis(500)).min(guard.deadline), || over(to.0, to.1, &target, hwnd).is_ok());
+                over(to.0, to.1, &target, hwnd)?;
+            }
+            Some((target, hwnd))
         }
-    }
+        None => None,
+    };
     guard.go("mouse down")?;
     input::move_to(to.0, to.1)?;
-    guard.go("mouse down").map_err(Failure::delivered)?;
+    // Recheck ownership and cursor location after moving, matching `point()`: a popup opened by the move or user cursor
+    // movement in the gap must not receive the press. The move already reached the app, so failures here count as delivered.
+    let after_move = || -> Outcome<()> {
+        if let Some((target, hwnd)) = &target {
+            if dragging {
+                app_over(to.0, to.1, target)?;
+            } else {
+                over(to.0, to.1, target, *hwnd)?;
+            }
+        }
+        input::cursor_at(to.0, to.1)?;
+        guard.go("mouse down")
+    };
+    after_move().map_err(Failure::delivered)?;
     let event_number = mouse::alloc_event_number();
     input::button_down(button).map_err(Failure::delivered)?;
     mouse::press(holder, button, event_number, to);
@@ -132,14 +129,14 @@ pub fn mouse_up(x: Option<f64>, y: Option<f64>, button: &str, holder: u32, input
         _ => return Err(Failure::refused(codes::INVALID_ARGS, "mouseUp requires both x and y when giving coordinates")),
     };
     let guard = Guard::new(input_id, deadline);
-    if !mouse::is_held(holder, button) {
+    if mouse::held_button(holder, button).is_none() {
         return Ok(());
     }
     guard.go("mouse up")?;
-    if let Some((ux, uy)) = coords {
-        if mouse::last_point(holder) != Some((ux, uy)) {
-            input::move_to(ux, uy)?;
-        }
+    if let Some((ux, uy)) = coords
+        && mouse::last_point(holder) != Some((ux, uy))
+    {
+        input::move_to(ux, uy)?;
     }
     input::button_up(button)?;
     mouse::release_one(holder, button, coords);
