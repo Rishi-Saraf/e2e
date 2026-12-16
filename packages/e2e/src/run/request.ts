@@ -272,24 +272,36 @@ function encodedParams(params: unknown): string {
 /** The options every method takes; `request.fetch` takes `method` too. */
 const OPTION_KEYS = ['headers', 'params', 'json', 'body', 'timeout', 'redirect', 'signal'] as const;
 
-/** What `headers` takes, for the refusal of anything else. */
-const HEADERS_SHAPE = 'request: headers must be an object of header names to string values, a Headers, or an array of [name, value] entries';
+const HEADERS_SHAPE = 'request: headers must be a plain object, a Headers, or an iterable of [name, value] entries';
 
-/** Keep repeated names in order so `Headers.append` can combine their values. */
+/** Read at most three items so a malformed pair cannot hang the request. */
+function headerPair(entry: unknown): readonly [string, unknown] {
+  if (typeof entry !== 'object' || entry === null || !(Symbol.iterator in entry)) throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
+  const items: unknown[] = [];
+  for (const item of entry as Iterable<unknown>) {
+    if (items.length === 2) throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
+    items.push(item);
+  }
+  if (items.length !== 2 || typeof items[0] !== 'string') throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
+  return [items[0], items[1]];
+}
+
+/** Prefer the iterator even on a plain object. A foreign Headers implements the same protocol. */
 function headerEntries(given: unknown): readonly (readonly [string, unknown])[] {
   if (given === undefined) return [];
-  // A handle is a plain object: its own keys would go out as headers.
   if (isSecret(given)) throw new ConfigurationError('POLICY_DENIED', 'request: headers must not be a Secret');
-  if (given instanceof Headers) return [...given];
-  if (Array.isArray(given)) {
-    // `Array.from` visits a hole, which `map` would leave in place for the caller to trip on.
-    return Array.from(given, (entry: unknown) => {
-      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string') throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
-      return [entry[0], entry[1]] as const;
-    });
+  if (typeof given !== 'object' || given === null) throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
+  try {
+    if (Symbol.iterator in given) {
+      const pairs: (readonly [string, unknown])[] = [];
+      for (const entry of given as Iterable<unknown>) pairs.push(headerPair(entry));
+      return pairs;
+    }
+    if (isPlainObject(given)) return Object.entries(given);
+  } catch {
+    // An iterator or getter can throw a message containing a credential.
   }
-  if (!isPlainObject(given)) throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
-  return Object.entries(given);
+  throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
 }
 
 /** The fetch init for one call: its method, headers, body, and redirect mode. An option it does not know is refused, never dropped. */
@@ -299,7 +311,7 @@ function requestInit(api: string, method: string, options: APIRequestOptions | u
   let acceptEncodingName: string | undefined;
   let connectionName: string | undefined;
   for (const [name, value] of headerEntries(options?.headers)) {
-    if (typeof value !== 'string') throw new TestError('INVALID_ARGUMENT', `request: header "${name}" must be a string`);
+    if (isSecret(value)) throw new TestError('INVALID_ARGUMENT', `request: header "${name}" must not be a Secret`);
     const lower = name.toLowerCase();
     if (OVERWRITTEN_HEADERS.has(lower)) {
       throw new TestError('INVALID_ARGUMENT', `request: header "${name}" is set by fetch itself; leave it out`);
@@ -311,8 +323,11 @@ function requestInit(api: string, method: string, options: APIRequestOptions | u
     if (lower === 'accept-encoding') acceptEncodingName = name;
     try {
       validateHeaderName(name);
-      validateHeaderValue(name, value);
-      headers.append(name, value);
+      // String(symbol) would succeed, unlike Fetch's ByteString conversion.
+      if (typeof value === 'symbol') throw new TypeError();
+      const text = String(value);
+      validateHeaderValue(name, text);
+      headers.append(name, text);
     } catch {
       // The value is not quoted: it may be a credential.
       throw new TestError('INVALID_ARGUMENT', `request: header "${name}" has an invalid name or value`);

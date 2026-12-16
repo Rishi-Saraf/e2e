@@ -961,14 +961,17 @@ export interface APIRequest {
   head(url: string, options?: APIRequestOptions): Promise<WebResponse>;
 }
 
+type RequestHeaderValue = string | number | boolean | bigint | null | undefined;
+
 /** What one `request` call sends beside its URL. */
 export interface APIRequestOptions {
   /**
-   * Request headers as a plain object, a `Headers` instance, or `[name, value]` entries.
+   * Request headers as a plain object, a `Headers` instance, or an iterable of `[name, value]` pairs.
+   * Values become strings, including `null` and `undefined`. Omit a key to leave it out.
    * Header names are case-insensitive. Fetch joins repeated values in order with `, `
    * or with `; ` for `cookie`.
    */
-  readonly headers?: Readonly<Record<string, string>> | Headers | readonly (readonly [string, string])[];
+  readonly headers?: Readonly<Record<string, RequestHeaderValue>> | Headers | Iterable<readonly [string, RequestHeaderValue]>;
   /** Query parameters, added after the query the URL already has: an object, a `URLSearchParams`, or a query string, added as text after one leading `?` is dropped: `%20` and `+` stay, while a space, a `#`, or a non-ASCII character is percent-encoded. A step label never shows a query. */
   readonly params?: Readonly<Record<string, string | number | boolean>> | URLSearchParams | string;
   /** A body sent as JSON, with `content-type: application/json` unless `headers` sets one. Not with `body`. */

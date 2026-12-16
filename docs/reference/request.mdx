@@ -67,13 +67,15 @@ A `GET` or `HEAD` request takes no body.
 | `signal` | `AbortSignal` | - |
 | `method` | `string` | `'GET'` |
 
-- `headers` accepts a plain object, a `Headers` instance, or an array of
-  `[name, value]` entries. Header names are case-insensitive. `request` joins
+- `headers` accepts a plain object, a `Headers` instance, or an iterable of
+  `[name, value]` pairs such as a `Map`. Values become strings, so
+  `{ 'x-n': 1 }` sends `x-n: 1`. Omit the key to skip a header. A value of
+  `null` or `undefined` sends the text `null` or `undefined`. A `Secret`
+  handle as a value fails with `INVALID_ARGUMENT`.
+  Header names are case-insensitive. `request` joins
   repeated values in order, just like `fetch`. For example,
   `{ 'X-Tag': 'a', 'x-tag': 'b' }` sends `X-Tag: a, b`.
   Cookies use `; ` instead of `, `.
-  For a `Headers` instance from another implementation, pass `[...headers]`
-  or use the local constructor with `new Headers(headers)`.
 - `params` adds query parameters after the query the URL already has. That
   query is not encoded again. `params` takes an object of string, finite
   number, or boolean values, a `URLSearchParams` when a name repeats, or a
@@ -176,7 +178,7 @@ URL goes where it names, on any target.
 | --- | --- |
 | `APP_URL_REQUIRED` | The URL is a path and the target declares no `app.url`. |
 | `POLICY_DENIED` | The URL is malformed, or has a scheme other than `http` or `https`, `about:blank` included. Also a `Secret` in `json` or `params`, as the `body`, or passed as the whole `params` or `headers`. |
-| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), an option has the wrong type or is one `request` does not take (Playwright's `data` or `multipart`, say), `headers` is not a plain object, a `Headers`, or an array of `[name, value]` entries, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, a `content-type` header with a `FormData` body, `params` is not a plain object, a `URLSearchParams`, or a string, a param is not a string, a finite number, or a boolean, `json` and `body` are both set, `json` is not JSON-safe, `body` is not one of its types or its buffer is detached, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, `signal` is not an `AbortSignal`, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
+| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), an option has the wrong type or is one `request` does not take (Playwright's `data` or `multipart`, say), `headers` is not a plain object, a `Headers`, or an iterable of `[name, value]` pairs, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, a `content-type` header with a `FormData` body, `params` is not a plain object, a `URLSearchParams`, or a string, a param is not a string, a finite number, or a boolean, `json` and `body` are both set, `json` is not JSON-safe, `body` is not one of its types or its buffer is detached, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, `signal` is not an `AbortSignal`, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
 
 ## Steps and timeouts
 
@@ -222,8 +224,10 @@ export interface APIRequest {
   head(url: string, options?: APIRequestOptions): Promise<WebResponse>;
 }
 
+type RequestHeaderValue = string | number | boolean | bigint | null | undefined;
+
 export interface APIRequestOptions {
-  readonly headers?: Readonly<Record<string, string>> | Headers | readonly (readonly [string, string])[];
+  readonly headers?: Readonly<Record<string, RequestHeaderValue>> | Headers | Iterable<readonly [string, RequestHeaderValue]>;
   readonly params?: Readonly<Record<string, string | number | boolean>> | URLSearchParams | string;
   readonly json?: unknown;
   readonly body?: string | URLSearchParams | FormData | Blob | ArrayBuffer | ArrayBufferView;

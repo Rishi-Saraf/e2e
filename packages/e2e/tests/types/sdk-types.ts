@@ -2791,6 +2791,9 @@ test('request', async ({ request }) => {
   await request.get('/api/orders', { params: { page: 2, open: true, q: 'a b' } });
   await request.get('/api/orders', { params: new URLSearchParams([['id', '1'], ['id', '2']]) });
   await request.get('/api/orders', { params: 'page=2&open=true' });
+  await request.fetch('/api/orders', { headers: new Map([['x-n', 'm']]) });
+  await request.get('/api/orders', { headers: { 'x-n': 1, flag: false, empty: null, missing: undefined } });
+  await request.get('/api/orders', { headers: [['x-n', 1], ['flag', false]] });
   await request.get('/api/orders', { headers: new Headers({ accept: 'application/json' }) });
   await request.get('/api/orders', { headers: [['accept', 'text/a'], ['accept', 'text/b']] });
   await request.get('/api/orders', { signal: new AbortController().signal });

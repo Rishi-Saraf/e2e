@@ -201,7 +201,8 @@ export class Recorder {
 
   private call(method: object, receiver: object | undefined, text: string, args: unknown[]): unknown {
     if (this.turn === 'cut') return PARKED;
-    const spelled = (line: boolean): string => `${text}(${args.map((arg, index) => this.spell(arg, 0, line, index === 1 && text.startsWith('request.'))).join(', ')})`;
+    const requestOptions = (index: number): boolean => index === 1 && text.startsWith('request.');
+    const spelled = (line: boolean): string => `${text}(${args.map((arg, index) => this.spell(arg, 0, line, requestOptions(index) ? 'request' : undefined)).join(', ')})`;
     const called = spelled(false);
     const recording = this.turn === 'running' && insideFunction.getStore() === undefined;
     // Asked before the call runs: a line the call itself makes, as a poll's read is, does not run alongside it.
@@ -210,7 +211,7 @@ export class Recorder {
     const logRead = receiver !== undefined && isLogStream(receiver);
     let returned: unknown;
     try {
-      returned = Reflect.apply(method as (...values: unknown[]) => unknown, receiver, args.map((arg) => this.real(arg, 0)));
+      returned = Reflect.apply(method as (...values: unknown[]) => unknown, receiver, args.map((arg, index) => this.real(arg, 0, requestOptions(index))));
     } catch (cause) {
       if (recording) this.slots.push({ source: `${called};`, error: classifyError(cause) });
       throw cause;
@@ -287,7 +288,7 @@ export class Recorder {
   }
 
   /** An argument as the real object takes it: what the code holds wrapped goes in as itself. */
-  private real(value: unknown, depth: number): unknown {
+  private real(value: unknown, depth: number, requestOptions = false): unknown {
     if ((typeof value !== 'object' && typeof value !== 'function') || value === null || depth > MAX_DEPTH) return value;
     const real = this.reals.get(value);
     if (real !== undefined) return real;
@@ -299,7 +300,8 @@ export class Recorder {
       return items.every((item, index) => item === value[index]) ? value : items;
     }
     if (!isPlainObject(value)) return value;
-    const entries = Object.entries(value).map(([key, item]) => [key, this.real(item, depth + 1)] as const);
+    // Rebuilding headers from enumerable properties would lose a custom iterator or conversion hook.
+    const entries = Object.entries(value).map(([key, item]) => [key, requestOptions && key === 'headers' ? item : this.real(item, depth + 1)] as const);
     return entries.every(([key, item]) => item === Reflect.get(value, key)) ? value : Object.fromEntries(entries);
   }
 
@@ -333,7 +335,7 @@ export class Recorder {
   }
 
   /** An argument as a test would write it. */
-  private spell(value: unknown, depth: number, byName = false, requestOptions = false): string {
+  private spell(value: unknown, depth: number, byName = false, kind?: 'request' | 'headers'): string {
     if (typeof value === 'string' && byName) {
       const named = this.named(value);
       if (named !== undefined) return named;
@@ -361,20 +363,39 @@ export class Recorder {
     }
     // An object only its maker can write, such as a FormData or bytes. Written as `undefined`, the line would run in a test and act without it, so it throws there instead.
     if (!isPlainObject(value)) return `(() => { throw new Error('run_code passed ${describeClass(value)} here: build it in the test'); })()`;
-    const entries = Object.entries(value).filter(([, item]) => item !== undefined);
+    // Unlike an omitted option, an undefined header sends the literal text "undefined".
+    const entries = Object.entries(value).filter(([, item]) => kind === 'headers' || item !== undefined);
     // `__proto__: x`, quoted or not, sets the prototype of a literal; only a computed key makes it an own property.
     const keyOf = (key: string): string => (key === '__proto__' ? "['__proto__']" : IDENTIFIER.test(key) ? key : JSON.stringify(key));
     const fields = entries.map(([key, item]) => {
       // Only request options give pairs this meaning. A JSON payload can have its own headers array.
-      if (requestOptions && key === 'headers' && Array.isArray(item)) {
-        const pairs = item.map((entry: unknown) => Array.isArray(entry) && entry.length === 2
-          ? `[${this.spell(entry[0], depth + 3)}, ${this.spell(entry[1], depth + 3, byName)}]`
-          : this.spell(entry, depth + 2, byName));
-        return `headers: [${pairs.join(', ')}]`;
-      }
+      if (kind === 'request' && key === 'headers') return `headers: ${this.spellHeaders(item, depth + 1, byName)}`;
       return `${keyOf(key)}: ${this.spell(item, depth + 1, byName)}`;
     });
     return `{ ${fields.join(', ')} }`;
+  }
+
+  /** Leave a one-shot iterator for the real call. Reading it to draft a line could empty it. */
+  private spellHeaders(value: unknown, depth: number, byName: boolean): string {
+    const rebuild = `(() => { throw new Error('run_code passed custom headers here: build them in the test'); })()`;
+    // Replaying an object literal would lose a custom string conversion or invoke a getter again.
+    const opaque = (item: unknown): boolean => (typeof item === 'object' && item !== null) || typeof item === 'function';
+    if (Array.isArray(value)) {
+      if (value[Symbol.iterator] !== Array.prototype[Symbol.iterator]) return rebuild;
+      const pairs: string[] = [];
+      for (const entry of value) {
+        if (!Array.isArray(entry) || entry.length !== 2 || opaque(entry[1])) return rebuild;
+        pairs.push(`[${this.spell(entry[0], depth + 2)}, ${this.spell(entry[1], depth + 2, byName)}]`);
+      }
+      return `[${pairs.join(', ')}]`;
+    }
+    if (isPlainObject(value)) {
+      if (Symbol.iterator in value) return rebuild;
+      for (const property of Object.values(Object.getOwnPropertyDescriptors(value))) {
+        if (property.enumerable && (property.get !== undefined || opaque(property.value))) return rebuild;
+      }
+    }
+    return this.spell(value, depth, byName, 'headers');
   }
 }
 

@@ -377,8 +377,8 @@ test('a body that is not JSON', async ({ request }) => {
   await (await request.get('/api/ok')).json();
 });
 
-test('a header value that is not a string', async ({ request }) => {
-  await request.get('/api/refused-options', { headers: { 'x-count': 3 as never } });
+test('a symbol as a header value', async ({ request }) => {
+  await request.get('/api/refused-options', { headers: { 'x-count': Symbol('count') as never } });
 });
 
 test('a refusal is a rejected promise and a failed step', async ({ request }) => {
@@ -439,7 +439,7 @@ test('a bigint in json', async ({ request }) => {
     });
     // V8's own message would quote the start of the body ("ok"), which can be part of a secret.
     expect(errorOf('a body that is not JSON')?.message).toBe('the response body of GET /api/ok is not valid JSON');
-    expect(errorOf('a header value that is not a string')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "x-count" must be a string' });
+    expect(errorOf('a symbol as a header value')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "x-count" has an invalid name or value' });
     expect(errorOf('a content-length header')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "content-length" is set by fetch itself; leave it out' });
     expect(errorOf('a host header')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "Host" is set by fetch itself; leave it out' });
     expect(errorOf('a header fetch sets itself')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "Sec-Fetch-Mode" is set by fetch itself; leave it out' });
@@ -555,6 +555,34 @@ test('bodies', async ({ request }) => {
     const { outcome } = await runFixture({ 'tests/api.e2e.ts': file }, { config: onApi() });
     const bodies = resultByTitle(outcome, 'bodies');
     expect(bodies.status, JSON.stringify(bodies.attempts[0]?.error)).toBe('passed');
+  });
+
+  it('sends iterable headers in order and converts each value once like Fetch', async () => {
+    const file = `import { test, expect } from 'e2e';
+
+test('header inputs', async ({ request }) => {
+  const sent = async (headers: NonNullable<Parameters<typeof request.get>[1]>['headers']) => {
+    const { rawHeaders } = await (await request.fetch('/api/raw', { headers })).json<{ rawHeaders: string[] }>();
+    return rawHeaders.flatMap((name, i) => i % 2 === 0 && name.toLowerCase() === 'x-n' ? [rawHeaders[i + 1]] : []);
+  };
+  expect(await sent(new Map([['x-n', 'm']]))).toEqual(['m']);
+  expect(await sent({ 'x-n': 1 })).toEqual(['1']);
+  expect(await sent({ 'x-n': undefined })).toEqual(['undefined']);
+  expect(await sent([['x-n', false], ['X-N', null]])).toEqual(['false, null']);
+  let reads = 0;
+  const headers = {
+    *[Symbol.iterator]() {
+      yield ['X-N', 'a'] as const;
+      yield ['x-n', { toString() { return String(++reads); } }] as const;
+    },
+  };
+  expect(await sent(headers)).toEqual(['a, 1']);
+  expect(reads).toBe(1);
+});
+`;
+    const { outcome } = await runFixture({ 'tests/api.e2e.ts': file }, { config: onApi() });
+    const result = resultByTitle(outcome, 'header inputs');
+    expect(result.status, JSON.stringify(result.attempts[0]?.error)).toBe('passed');
   });
 
   it('adds params after the query the URL has, sends repeated headers as one, and reports ok and statusText', async () => {
@@ -776,8 +804,8 @@ test('a hole in the header entries', async ({ request }) => {
   await request.get('/api/refused-shapes', { headers: [, ['x-trace', 'a']] as never });
 });
 
-test('a header entry with a value that is not a string', async ({ request }) => {
-  await request.get('/api/refused-shapes', { headers: [['x-count', 3]] as never });
+test('a header value whose conversion throws', async ({ request }) => {
+  await request.get('/api/refused-shapes', { headers: new Map([['x-count', { toString() { throw new Error('${PLACEHOLDER}'); } }]]) });
 });
 
 test('a header fetch sets itself, as an entry', async ({ request }) => {
@@ -867,7 +895,7 @@ test('a secret in a header', async ({ request }) => {
 });
 
 test('a secret in a header entry', async ({ request }) => {
-  await request.get('/api/secret-sink', { headers: [['authorization', secrets.get('TOKEN')]] as never });
+  await request.get('/api/secret-sink', { headers: new Map([['authorization', secrets.get('TOKEN')]]) as never });
 });
 
 test('a secret as the body', async ({ request }) => {
@@ -876,10 +904,10 @@ test('a secret as the body', async ({ request }) => {
 `;
     const { outcome } = await runFixture({ 'tests/api.e2e.ts': file }, { config: onApi({ secrets: { TOKEN: 'request-sink-secret' } }) });
     const errorOf = (title: string) => resultByTitle(outcome, title).attempts[0]!.error;
-    const shape = 'request: headers must be an object of header names to string values, a Headers, or an array of [name, value] entries';
+    const shape = 'request: headers must be a plain object, a Headers, or an iterable of [name, value] entries';
     expect(errorOf('a header entry that is not a pair')).toMatchObject({ code: 'INVALID_ARGUMENT', message: shape });
     expect(errorOf('a hole in the header entries')).toMatchObject({ code: 'INVALID_ARGUMENT', message: shape });
-    expect(errorOf('a header entry with a value that is not a string')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "x-count" must be a string' });
+    expect(errorOf('a header value whose conversion throws')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "x-count" has an invalid name or value' });
     expect(errorOf('a header fetch sets itself, as an entry')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "Host" is set by fetch itself; leave it out' });
     expect(errorOf('a header fetch refuses, in a Headers')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "transfer-encoding" cannot be sent with fetch; leave it out' });
     expect(errorOf('an invalid value under a second casing')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "x-trace" has an invalid name or value' });
@@ -911,9 +939,8 @@ test('a secret as the body', async ({ request }) => {
     // A handle is a plain object with a name and a purpose: unrefused, those went out as params and as headers.
     expect(errorOf('a secret as params')).toMatchObject({ code: 'POLICY_DENIED', message: 'request: params must not be a Secret' });
     expect(errorOf('a secret as headers')).toMatchObject({ code: 'POLICY_DENIED', message: 'request: headers must not be a Secret' });
-    // A header value that is a handle is a value of the wrong type, as it was before entries.
-    expect(errorOf('a secret in a header')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "authorization" must be a string' });
-    expect(errorOf('a secret in a header entry')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "authorization" must be a string' });
+    expect(errorOf('a secret in a header')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "authorization" must not be a Secret' });
+    expect(errorOf('a secret in a header entry')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "authorization" must not be a Secret' });
     expect(errorOf('a secret as the body')).toMatchObject({ code: 'POLICY_DENIED', message: 'request: body must not be a Secret' });
     expect(api.paths).not.toContain('/api/refused-shapes');
     expect(api.paths).not.toContain('/api/secret-sink');

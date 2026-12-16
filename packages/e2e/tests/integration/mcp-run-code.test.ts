@@ -565,6 +565,19 @@ return { status: created.status, ok: created.ok, statusText: created.statusText,
     expect(drafted).toMatch(/Each test body is async \(\{ screen, [^}]*\brequest\b[^}]* \}\) =>/);
   });
 
+  it('keeps undefined header values and refuses to replay an opaque iterable as empty headers', async () => {
+    const result = await runCode(`let reads = 0;
+const headers = { *[Symbol.iterator]() { reads++; yield ['x-n', 1]; } };
+await request.get('/api/flags', { headers });
+await request.get('/api/flags', { headers: { 'x-n': undefined } });
+return reads;`);
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain('Returned: 1');
+    const draft = (await call('test_lines')).text;
+    expect(draft).toContain("throw new Error('run_code passed custom headers here: build them in the test')");
+    expect(draft).toContain('headers: { "x-n": undefined }');
+  });
+
   it('fails a refused request with the code a test gets, and drafts an argument it cannot write as one that throws', async () => {
     const refused = await runCode("await request.post('/api/todos', { body: new FormData(), headers: { 'content-type': 'multipart/form-data' } });");
     expect(refused.isError).toBe(true);
