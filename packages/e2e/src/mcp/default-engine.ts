@@ -1,5 +1,5 @@
 /**
- * The engine of a session opened without a config file. `open_session`
+ * The engine of an ad-hoc session opened with `engine` without loading a config file. `open_session`
  * names it as a config would build it, a factory call written as data:
  * `{package: "@e2e-dev/mobile", options: {platform: "ios", device: {package:
  * "@e2e-dev/limrun"}}}` is `mobile({ platform: 'ios', device: limrun() })`.

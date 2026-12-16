@@ -609,8 +609,8 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
     .description(
       'Serve an MCP server over stdio for a coding agent such as Claude Code or Cursor: open_session opens a live session on one target of any config the agent names, call runs the session\'s tools (observe, tap, type, press, select, scroll, navigate, type_secret, locate, test_lines, screenshot, and the project\'s own), tools describes them, close_session ends it. Each action prints the test line that repeats it, so the agent writes a test while it walks the real app. Register it with the client, e.g. claude mcp add --scope project e2e -- npx e2e mcp.',
     )
-    .option('--config <path>', 'config file (default: the nearest e2e.config.ts, .mts, .js, or .mjs)')
-    .option('--target <name>', 'target every session opens on (default: the only target, or the one open_session names)')
+    .option('--config <path>', 'config file for config sessions (default: the nearest e2e.config.ts, .mts, .js, or .mjs)')
+    .option('--target <name>', 'target config sessions open on (default: the only target, or the one open_session names)')
     .option('--headed', 'show the UI in sessions whose open_session does not set headed, when the engine supports it')
     // Sessions were headed by default before 0.18 and took --headless. A refused flag would surface in the
     // MCP client as nothing but a failed connection, so it stays a warned no-op until the removal window.

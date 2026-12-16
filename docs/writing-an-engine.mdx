@@ -388,7 +388,7 @@ that need the handle go in `extend`'s `agentTools`.
 
 Export the engine's factory as the package's default export. Then a coding
 agent can open an [MCP session](/reference/mcp#without-a-config) on the
-engine in a directory with no config:
+engine in any directory, with or without a config:
 
 ```ts title="src/index.ts"
 export default function kiosk(options?: KioskOptions) {

@@ -649,8 +649,8 @@ bunx e2e mcp [--config <path>] [--target <name>] [--headed] [--max-sessions <n>]
 
 | Option | Description |
 | --- | --- |
-| `--config <path>` | The config every session loads unless `open_session` names one. Default: the nearest `e2e.config.ts`, `.mts`, `.js`, or `.mjs`. |
-| `--target <name>` | The target every session opens on. Default: the only target, or the one `open_session` names. |
+| `--config <path>` | The config every config session loads unless `open_session` names one (ignored by ad-hoc `engine` sessions). Default: the nearest `e2e.config.ts`, `.mts`, `.js`, or `.mjs`. |
+| `--target <name>` | The target every config session opens on (ignored by ad-hoc `engine` sessions). Default: the only target, or the one `open_session` names. |
 | `--headed` | Shows the UI in sessions whose `open_session` does not set `headed`, when the engine supports it. |
 | `--max-sessions <n>` | Sessions open at once, each with its own browser or device, 1 through 16. Default: 4. On [Bun](#bun), 1. |
 

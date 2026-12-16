@@ -28,9 +28,9 @@ export interface McpClient {
 
 export interface ServeOptions {
   readonly cwd: string;
-  /** The config every session loads unless `open_session` names one. */
+  /** The config every config session loads unless `open_session` names one; ignored by ad-hoc `engine` sessions. */
   readonly configPath?: string | undefined;
-  /** The target every session opens on; otherwise a call names one, or the only one is used. */
+  /** The target every config session opens on; otherwise a call names one, or the only one is used. Ignored by ad-hoc `engine` sessions. */
   readonly target?: string | undefined;
   /** Whether a session shows its UI when `open_session` does not set `headed`. */
   readonly headed: boolean;

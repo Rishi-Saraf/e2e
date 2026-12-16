@@ -136,7 +136,7 @@ export interface SessionHostOptions {
   readonly env: NodeJS.ProcessEnv;
   /** Whether a session shows its UI when `open_session` does not say, from `--headed`. */
   readonly headed: boolean;
-  /** The target every session opens on, from `--target`; a call may still name one. */
+  /** The target every config session opens on, from `--target`; a call may still name one. Ignored by ad-hoc `engine` sessions. */
   readonly defaultTarget?: string | undefined;
   readonly log: (level: 'info' | 'warning' | 'error', message: string) => void;
   readonly idleMs?: number | undefined;

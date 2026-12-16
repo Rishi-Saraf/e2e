@@ -47,14 +47,16 @@ bunx e2e mcp [--config <path>] [--target <name>] [--headed] [--max-sessions <n>]
 
 #### `--config`
 
-The config every session loads unless `open_session` names one. Each
+The config every config session loads unless `open_session` names one. Ad-hoc
+`engine` sessions load no config file. Each
 session loads it afresh ([Several sessions](#several-sessions)) with the
 server's environment: `process.env` in the config reads the variables the
 MCP client started `e2e mcp` with, not the agent's shell.
 
 #### `--target`
 
-The target a session opens on when `open_session` names none.
+The target a config session opens on when `open_session` names none. Ignored by
+ad-hoc `engine` sessions.
 
 - Without it and without a name, the only target is used.
 - Several targets and no name is `TARGET_REQUIRED`.

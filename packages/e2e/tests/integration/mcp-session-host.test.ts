@@ -3,7 +3,7 @@
  * engine, an idle session closes itself, the TTL ends a live session,
  * sessions open side by side up to the limit, hold their
  * engine and config until their attempt is gone, and share one app process,
- * a session opens on a named engine where the project has no config file,
+ * a session opens on a named engine without loading a config file,
  * a shutdown cancels sessions still opening and waits for them, a cancelled
  * open stops what it started, an `open_session` that fails
  * after the attempt opened tears the attempt down and leaves the host ready
