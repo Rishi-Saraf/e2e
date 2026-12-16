@@ -53,7 +53,7 @@ export interface EngineLookup {
   readonly enginesDir: string;
 }
 
-/** `~/.e2e/engines`: where an engine installed once serves every project that has no config. */
+/** `~/.e2e/engines`: where an engine installed once serves ad-hoc `engine` sessions in any directory. */
 export function userEnginesDir(): string {
   return path.join(os.homedir(), '.e2e', 'engines');
 }

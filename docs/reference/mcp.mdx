@@ -122,7 +122,7 @@ open_session {target: "web", headed: true}
 | `headed` | boolean | no | `true` shows this session's browser or simulator, `false` hides it. Without it the session follows `--headed`. |
 | `path` | string | no | Where to open instead of the app's root, such as `/settings/members`: on the app URL, or on a device under [`app.linkBase`](/reference/config#linkbase). The session opens on that page. Not with `test`. |
 | `test` | string | no | One test to run first, named like an `e2e run` positional. The session stops where the test stopped. See [Running a test](#running-a-test). |
-| `engine` | string or object | no | The session's engine in a directory with no config file, as a package name or `{package, export, options}`. See [Without a config](#without-a-config). |
+| `engine` | string or object | no | Opens an ad-hoc session on this engine without loading a config file (even when one exists), as a package name or `{package, export, options}`. Excludes `target`, `config`, and `test`. See [Without a config](#without-a-config). |
 | `app` | object | no | The app under test for an `engine` session, written as a target's [`app`](/reference/config#the-app-under-test). |
 | `attach` | string | no | ID from the pause header of a [held test](#attaching-to-a-held-test). Pass only this field. |
 
@@ -605,9 +605,11 @@ the replay cache cannot serve.
 
 ## Without a config
 
-In a directory with no config file, `open_session` needs an `engine`. The
-session has one target on that engine. Every other setting is at its
-default, so the session has no credentials, secrets, or project tools.
+Pass `engine` to `open_session` to open an ad-hoc session without loading a
+config file, whether or not an `e2e.config.ts` exists in the directory. In a
+directory with no config file, `engine` is required. The session has one target
+on that engine. Every other setting is at its default, so the session has no
+config-file credentials, secrets, or project tools.
 
 ```txt
 open_session {engine: "@e2e-dev/web", app: {url: "http://localhost:3000"}}
@@ -668,15 +670,14 @@ To pass options, or to name an export, write `engine` as an object:
 - **Tests.** `e2e run` and `open_session {test}` need a config. To keep
   the session's test lines as a test, write a config with
   [`e2e init`](/reference/cli#e2e-init).
-- **Several sessions.** Sessions opened with `engine` run side by side. A
-  session on a config doesn't open beside them and fails with
-  `CONFIG_IN_USE`.
+- **Several sessions.** Sessions opened with `engine` run side by side with
+  each other and with sessions opened from a config file.
 
 | Throws | When |
 | --- | --- |
 | `CONFIG_NOT_FOUND` | `open_session` without `engine`, and the directory has no config. |
 | `ENGINE_NOT_INSTALLED` | A package that `engine` names is in none of the three lookup places. |
-| `INVALID_ARGUMENT` | `package` is not a package name, `export` is not an export name, `engine` comes with `target`, `config`, or `test`, or the directory has a config. Also `app` without `engine`. |
+| `INVALID_ARGUMENT` | `package` is not a package name, `export` is not an export name, or `engine` comes with `target`, `config`, or `test`. Also `app` without `engine`. |
 | `INVALID_CONFIG` | The named export is not a function, a factory refused its `options`, the engine's factory returned no engine, or the engine refused `app`. For an export that is not a function, the message lists the package's functions. |
 
 ## Output
@@ -869,13 +870,14 @@ and passes its id to every `tools`, `call`, and `close_session`.
 | `SESSION_REQUIRED` | A call without `session` while several are open. The message lists the open sessions. |
 | `NO_SESSION` | A `session` id that is not open. For a session that is closing or ended, the message says why. |
 | `SESSION_OPEN` | An `open_session` past the limit, or while the server shuts down. |
-| `CONFIG_IN_USE` | An `open_session` on another config while sessions are open, or on a config beside sessions opened with `engine`. |
+| `CONFIG_IN_USE` | An `open_session` on another config file while config sessions are open. |
 | `ENGINE_IN_USE` | A second session on an engine created inside a package. |
 | `CANCELLED` | An `open_session` the client cancelled or disconnected from, or the server shut down during, once what it started has stopped. |
 
 - A session holds its slot from `open_session` until its attempt has closed,
   so sessions still booting or still closing count toward the limit.
-- Sessions open at once share one config.
+- Config sessions open at once share one config file. Ad-hoc `engine` sessions
+  load no config file and can run beside them.
 - Each session loads the config afresh, down to the files it imports by
   path, such as a base config it spreads, so each gets engine instances of
   its own. A session that runs a test loads the test files the same way. An engine created inside a package is one instance every session

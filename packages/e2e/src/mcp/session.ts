@@ -3,7 +3,7 @@
  * connection to a held test.
  *
  * Use `open_session` to start an attempt from a project config, pass an engine
- * in a project without a config, or attach to a held test. For a held test,
+ * for an ad-hoc session, or attach to a held test. For a held test,
  * requests reach the worker through the step socket.
  *
  * Use `tools` to read the catalog, `call` to run a catalog tool, and
@@ -104,9 +104,10 @@ export interface OpenSessionOptions {
   /** Where on the app's URL the session opens instead of its root, as `screen.navigate(path)` takes it. Excludes `test`. */
   readonly path?: string | undefined;
   /**
-   * The engine to open on where the project has no config file: a package
-   * whose default export is its factory (`@e2e-dev/web`), or that factory
-   * call as data (`FactoryRef`). Excludes `target`, `config`, and `test`.
+   * The engine to open an ad-hoc session on without loading a config file: a
+   * package whose default export is its factory (`@e2e-dev/web`), or that
+   * factory call as data (`FactoryRef`). Works whether or not a config file
+   * exists. Excludes `target`, `config`, and `test`.
    */
   readonly engine?: string | FactoryRef | undefined;
   /** The app of an `engine` session. */
@@ -115,9 +116,6 @@ export interface OpenSessionOptions {
 
 /** Where a session's config comes from: the project's file, or the engine package the call names. */
 type ConfigSource = { readonly file: string } | { readonly engine: EngineSession };
-
-/** What sessions opened with `engine` claim as their config: they hold no secrets, so they share it whatever the engine. */
-const ENGINE_DEFAULTS = 'engine defaults, with no config file';
 
 export interface SessionHostOptions {
   /** Supply a connector to enable attachments from the MCP server's working directory. */
@@ -130,7 +128,7 @@ export interface SessionHostOptions {
    * loaded in `graph`, where the session's test files load too.
    */
   readonly loadConfig: (configPath: string, graph: string) => Promise<LoadedConfig>;
-  /** Builds the config of a session opened with `engine`; throws where the project has a config file. */
+  /** Builds the config of an ad-hoc session opened with `engine`. */
   readonly loadEngineConfig: (session: EngineSession) => Promise<ResolvedRunConfig>;
   /** Holds what the process prints while `load` evaluates a config and registers its secrets; by default nothing is held. */
   readonly withholdOutput?: (<T>(load: () => Promise<T>) => Promise<T>) | undefined;
@@ -390,10 +388,14 @@ export class SessionHost {
     // here when installed. Without it the catalog reads the tools' Standard
     // Schemas, and only a model-backed call needs the package.
     await loadAiSdkIfInstalled();
-    // Claim the config before it evaluates so open sessions stay on one config
-    // (credentials resolve through a single process-wide registry).
+    // Claim the config before it evaluates so open config sessions stay on one
+    // config (credentials resolve through a single process-wide registry).
+    // Ad-hoc engine sessions load no config file and do not touch that registry,
+    // so they coexist cleanly with project config sessions.
     const source = this.configSource(options);
-    this.sessions.claimConfig(id, 'file' in source ? `config ${source.file}` : ENGINE_DEFAULTS);
+    if ('file' in source) {
+      this.sessions.claimConfig(id, `config ${source.file}`);
+    }
     const withhold = this.options.withholdOutput ?? ((load) => load());
     // The session's own module graph: a test it runs sees every project file as it is now.
     const graph = `mcp-${id}`;
@@ -443,7 +445,7 @@ export class SessionHost {
         signal: abort.signal,
         timeoutMs: ttlMs + CLOSE_GRACE_MS,
         processes: this.apps,
-        ...('file' in source && { services: { file: source.file, pool: this.services } }),
+        ...('file' in source ? { services: { file: source.file, pool: this.services } } : { holdSecrets: false }),
         notice: (scope, message, level = 'info') => {
           if (openingApp && scope === target.name) opened.push(message);
           this.log(level, `${scope}: ${message}`);
@@ -543,9 +545,9 @@ export class SessionHost {
   }
 
   /**
-   * The project's config file, or the engine the call names for a project
-   * without one. Naming an engine excludes what only a config file gives: a
-   * path to one, a target of it, a test it discovers.
+   * The project's config file, or the engine the call names for an ad-hoc
+   * session without one. Naming an engine excludes what only a config file
+   * gives: a path to one, a target of it, a test it discovers.
    */
   private configSource(options: OpenSessionOptions): ConfigSource {
     const { engine, app } = options;
@@ -741,9 +743,9 @@ export class SessionHost {
     return defineMcpTool({
       name: 'open_session',
       description: [
-        'Open a live session on one target of an e2e project, or on an app with no project. The reply has the session ID and its tools.',
+        'Open a live session on one target of an e2e project, or an ad-hoc session on any app by engine. The reply has the session ID and its tools.',
         "The target's config decides the engine, the app URL or pinned app, and any app command.",
-        'In a project without an e2e config file, pass engine and app: {engine: "@e2e-dev/web", app: {url: "http://localhost:3000"}}, or, for a desktop app on this computer, {engine: "@e2e-dev/desktop", app: {bundleId: "<app>"}}.',
+        'To open a session without loading a config file (even when e2e.config.ts exists), pass engine and app: {engine: "@e2e-dev/web", app: {url: "http://localhost:3000"}}, or, for a desktop app on this computer, {engine: "@e2e-dev/desktop", app: {bundleId: "<app>"}}.',
         'Pass test to run one test first; the session opens on the screen where it passed or failed, and a failure and its line lead the reply.',
         'To use a held test, pass only attach: {attach: "k3f9"}.',
       ].join(' '),
@@ -781,7 +783,7 @@ export class SessionHost {
           ])
           .optional()
           .describe(
-            'Only where the project has no config file: the engine to open on. A package name calls its default export with no options: "@e2e-dev/web". An object passes options, and an option of this same shape is called first and replaced by its result, which is how an engine gets a device or browser provider: {package: "@e2e-dev/mobile", options: {platform: "ios", device: {package: "@e2e-dev/limrun", export: "limrun", options: {region: "eu"}}}}. Excludes target, config, and test',
+            'Open an ad-hoc session on this engine without loading a config file (works whether or not e2e.config.ts exists). A package name calls its default export with no options: "@e2e-dev/web". An object passes options, and an option of this same shape is called first and replaced by its result, which is how an engine gets a device or browser provider: {package: "@e2e-dev/mobile", options: {platform: "ios", device: {package: "@e2e-dev/limrun", export: "limrun", options: {region: "eu"}}}}. Excludes target, config, and test',
           ),
         app: z
           .looseObject({

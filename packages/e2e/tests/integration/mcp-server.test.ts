@@ -442,26 +442,50 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(gone.text).toContain('the previous session ended: closed by the agent');
   });
 
-  it('opens a second session after the first closed, on an explicit config path, and names an unknown target', async () => {
+  it('opens an ad-hoc engine session beside e2e.config.ts, coexists with a config session, and still refuses config-only parameters', async () => {
     const unknown = await invoke('open_session', { target: 'nope' });
     expect(unknown.isError).toBe(true);
     expect(unknown.text).toContain('UNKNOWN_TARGET');
 
-    const named = await invoke('open_session', { engine: '@e2e-dev/web', app: { url: app.url } });
-    expect(named.isError).toBe(true);
-    expect(named.text).toContain('INVALID_ARGUMENT');
-    expect(named.text).toContain(`${path.join(project.dir, 'e2e.config.ts')} exists; leave engine out`);
+    for (const [args, key] of [
+      [{ engine: '@e2e-dev/web', config: 'e2e.config.ts' }, 'config'],
+      [{ engine: '@e2e-dev/web', target: 'web' }, 'target'],
+      [{ engine: '@e2e-dev/web', test: 'tests/a.e2e.ts' }, 'test'],
+    ] as const) {
+      const clash = await invoke('open_session', args);
+      expect(clash.isError, key).toBe(true);
+      expect(clash.text, key).toContain('INVALID_ARGUMENT');
+      expect(clash.text, key).toContain(`${key} names part of a config file`);
+    }
 
     const absent = await invoke('open_session', { config: 'missing.config.ts' });
     expect(absent.isError).toBe(true);
     expect(absent.text).toContain('CONFIG_NOT_FOUND');
     expect(absent.text).toContain(`missing.config.ts resolved against the working directory ${project.dir}`);
 
+    // An ad-hoc engine session succeeds even though e2e.config.ts exists in cwd, and coexists with a project config session.
+    const adhoc = await invoke('open_session', { engine: '@e2e-dev/web', app: { url: app.url } });
+    expect(adhoc.isError, adhoc.text).toBe(false);
+    expect(adhoc.text).toMatch(/^Session \S+ open on target "web" \(platform web, engine web [^)]+\), headless; no config file: one target on @e2e-dev\/web, every other setting at its default\./);
+    expect(adhoc.text).not.toContain('Credentials: "admin"');
+    expect(adhoc.text).not.toContain('Secrets: "apiKey"');
+    const adhocId = /^Session (\S+) open/.exec(adhoc.text)![1]!;
+
     const reopened = await invoke('open_session', { target: 'web', config: 'e2e.config.ts' });
     expect(reopened.isError, reopened.text).toBe(false);
+    expect(reopened.text).toContain('Credentials: "admin"');
     expect(reopened.text).toMatch(/\n\nScreen: revision b\d+, path \/, \d+ nodes, not listed\..*$/);
-    const closed = await invoke('close_session');
-    expect(closed.isError, closed.text).toBe(false);
+    const projectId = /^Session (\S+) open/.exec(reopened.text)![1]!;
+
+    const adhocObserved = await invoke('call', { tool: 'observe', session: adhocId });
+    expect(adhocObserved.isError, adhocObserved.text).toBe(false);
+    const projectObserved = await invoke('call', { tool: 'observe', session: projectId });
+    expect(projectObserved.isError, projectObserved.text).toBe(false);
+
+    const closedAdhoc = await invoke('close_session', { session: adhocId });
+    expect(closedAdhoc.isError, closedAdhoc.text).toBe(false);
+    const closedProject = await invoke('close_session', { session: projectId });
+    expect(closedProject.isError, closedProject.text).toBe(false);
   });
 
   it('opens on a path of the app, and writes that opening as the first test line', async () => {

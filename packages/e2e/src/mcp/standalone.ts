@@ -28,6 +28,8 @@ interface SessionOptions {
   readonly timeoutMs: number;
   readonly processes?: ProcessPool;
   readonly services?: { file: string; pool: SharedProcesses<RunServices> };
+  /** Whether to install `config` in the process-wide secret registry; default true. Ad-hoc `engine` sessions disable this so they never displace a coexisting project config's credentials. */
+  readonly holdSecrets?: boolean | undefined;
   readonly notice?: StandaloneHostOptions['notice'];
   readonly test?: StandaloneTest | undefined;
 }
@@ -196,7 +198,9 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
       },
     });
     checkAgentTools(config.agents, values);
-    releaseRegistry = holdSecretRegistry(config);
+    if (options.holdSecrets !== false) {
+      releaseRegistry = holdSecretRegistry(config);
+    }
     host = await startHost({
       config, target, headed, signal, services: values,
       ...(notice && { notice }),

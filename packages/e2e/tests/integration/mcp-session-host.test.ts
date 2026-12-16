@@ -361,19 +361,40 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await mixed.close('done');
   });
 
-  it('opens sessions on a named engine without a config file, apart from sessions on one', async () => {
+  it('opens ad-hoc engine sessions side by side with each other and with a project config session without displacing its secrets', async () => {
     const asked: EngineSession[] = [];
-    const bare = host(engines().next, { maxSessions: 3, onEngineSession: (session) => asked.push(session) });
-    const text = await bare.open({ engine: { package: '@acme/kiosk', options: { lane: 2 } }, app: FAKE_APP });
+    const mixed = host(engines().next, { maxSessions: 4, onEngineSession: (session) => asked.push(session) });
+    const text = await mixed.open({ engine: { package: '@acme/kiosk', options: { lane: 2 } }, app: FAKE_APP });
+    const firstEngine = sessionId(text);
     expect(text).toContain('), headless; no config file: one target on @acme/kiosk, every other setting at its default.');
     expect(text).toContain(`App: ${FAKE_APP.url}/`);
     expect(asked).toEqual([{ package: '@acme/kiosk', options: { lane: 2 }, app: FAKE_APP }]);
-    // Engine sessions hold no secrets, so a second one opens beside the first; a config's session does not.
-    const second = sessionId(await bare.open({ engine: '@acme/other' }));
-    await expect(bare.open({})).rejects.toMatchObject({ code: 'CONFIG_IN_USE', message: expect.stringContaining('is open on engine defaults, with no config file;') });
+
+    // A second ad-hoc engine session and a project config session both open beside the first.
+    const secondEngine = sessionId(await mixed.open({ engine: '@acme/other' }));
     expect(asked[1]).toEqual({ package: '@acme/other' });
-    await bare.close('done', second);
-    await bare.close('done');
+    const projectSession = sessionId(await mixed.open({}));
+    expect(credentials.user('admin').username).toBe('admin');
+
+    // A different config file is still refused while the project config session is open.
+    await expect(mixed.open({ config: 'other.config.ts' })).rejects.toMatchObject({
+      code: 'CONFIG_IN_USE',
+      message: expect.stringContaining(`session ${projectSession} is open on config ${path.join(dir, 'e2e.config.ts')}`),
+    });
+
+    // Opening another ad-hoc engine session after the project session does not displace the project's secret registry.
+    const thirdEngine = sessionId(await mixed.open({ engine: '@acme/desktop' }));
+    expect(credentials.user('admin').username).toBe('admin');
+
+    // Closing an ad-hoc engine session leaves the project session's credentials intact.
+    await mixed.close('done', thirdEngine);
+    await mixed.close('done', secondEngine);
+    expect(credentials.user('admin').username).toBe('admin');
+
+    // Closing the project session clears the process-wide secret registry even while an ad-hoc session remains open.
+    await mixed.close('done', projectSession);
+    expect(() => credentials.user('admin')).toThrow(/only available while the e2e runner is active/);
+    await mixed.close('done', firstEngine);
   });
 
   it.each([

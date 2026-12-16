@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadEngineConfig } from '../../src/mcp/config.ts';
 import { loadEngine } from '../../src/mcp/default-engine.ts';
 
 const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
@@ -262,5 +263,23 @@ describe('loadEngine nested export conditions', () => {
     expect(await loadEngine({ package: 'swap' }, lookup)).toMatchObject({ name: 'a' });
     writeFileSync(path.join(dir, 'package.json'), manifest('b'));
     expect(await loadEngine({ package: 'swap' }, lookup)).toMatchObject({ name: 'b' });
+  });
+});
+
+describe('loadEngineConfig', () => {
+  it('opens an ad-hoc engine config even when e2e.config.ts exists in cwd or a parent directory', async () => {
+    install(lookup.cwd, '@acme/engine', FACTORY);
+    writeFileSync(path.join(root, 'e2e.config.ts'), 'export default { targets: [] };\n');
+    writeFileSync(path.join(lookup.cwd, 'e2e.config.ts'), 'export default { targets: [] };\n');
+
+    const config = await loadEngineConfig(
+      { cwd: lookup.cwd, enginesDir: lookup.enginesDir, env: {} },
+      { package: '@acme/engine', app: { url: 'http://localhost:3000' } },
+    );
+
+    expect(config.projectRoot).toBe(path.resolve(lookup.cwd));
+    expect(config.targets).toHaveLength(1);
+    expect(config.targets[0]?.engine.name).toBe('fake');
+    expect(config.targets[0]?.app.base?.href).toBe('http://localhost:3000/');
   });
 });
