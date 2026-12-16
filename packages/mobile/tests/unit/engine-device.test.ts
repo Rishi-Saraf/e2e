@@ -928,8 +928,10 @@ describe('context device members', () => {
       expect(Date.now() - startedAt).toBeGreaterThanOrEqual(100);
       expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e11' });
     }
-    // A read leaves the budget alone: the clipboard changes no screen.
+    // Reads leave the budget alone: clipboard and isLocked change no screen.
+    h.fake.respond('command.lockScreen', () => ({ action: 'lock-screen', state: 'unlocked', message: 'Screen is unlocked' }));
     await device.clipboard();
+    expect(await device.isLocked()).toBe(false);
     const startedAt = Date.now();
     await h.handle.perform!((await observed(h, 'Submit')).ref, { kind: 'tap' }, testCall());
     expect(Date.now() - startedAt).toBeLessThan(100);

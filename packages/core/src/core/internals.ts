@@ -20,8 +20,9 @@ export class FailureWatch {
     if (progress.phase !== 'end' || progress.kind !== 'agent' || progress.status === 'passed' || this.steps === undefined) return;
     const code = progress.error?.code;
     this.failures.push({
-      from: this.steps.lastVerifiedStepIndex,
-      through: record.index,
+      lastVerifiedStepIndex: this.steps.lastVerifiedStepIndex,
+      completedAgents: this.steps.completedAgentSteps,
+      failedStepIndex: record.index,
       implicates: code === undefined || !MODEL_UNREACHABLE_CODES.has(code),
     });
   };

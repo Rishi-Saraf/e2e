@@ -143,8 +143,8 @@ export function closedWindow(screen: string): TestError {
  */
 export class OpenWindows {
   private first: string | undefined;
-  /** Whether the first window closed while another stayed open: it then names no window until the app has none and opens one. */
-  private firstClosed = false;
+  /** A listing can omit the first window while another stays open. Only the same id can bring it back. */
+  private missingFirst: string | undefined;
   /** When each open window was first listed, as a rank. */
   private readonly ranks = new Map<string, number>();
   private rank = 0;
@@ -154,14 +154,14 @@ export class OpenWindows {
   /** After a launch or a quit: the next window listed is the first. */
   reset(): void {
     this.first = undefined;
-    this.firstClosed = false;
+    this.missingFirst = undefined;
     this.ranks.clear();
   }
 
   /** The window a launch showed, which is the first whatever a listing made while the app was still opening took for it (a splash window). */
   launched(id: string): void {
     this.first = id;
-    this.firstClosed = false;
+    this.missingFirst = undefined;
   }
 
   /**
@@ -171,7 +171,7 @@ export class OpenWindows {
    */
   see(windows: readonly RawWindow[]): void {
     if (windows.every((window) => window.system === true)) {
-      if ((this.first !== undefined || this.firstClosed || this.ranks.size > 0) && !this.lock.locked()) this.reset();
+      if ((this.first !== undefined || this.ranks.size > 0) && !this.lock.locked()) this.reset();
       return;
     }
     const open = new Set(windows.map((window) => window.id));
@@ -180,16 +180,23 @@ export class OpenWindows {
     const fresh = windows.filter((window) => !this.ranks.has(window.id)).toSorted((a, b) => Number(a.id) - Number(b.id) || 0);
     for (const window of fresh) this.ranks.set(window.id, (this.rank += 1));
     if (this.first !== undefined && !open.has(this.first)) {
+      this.missingFirst = this.first;
       this.first = undefined;
-      this.firstClosed = true;
     }
-    // A window no test can name, a helper the app keeps, is not another one open beside the first: with only such left, the next
-    // window to open is the first. A locked screen lists the app's windows as unreadable, which is no proof that they closed.
-    if (this.firstClosed && !windows.some(isReadable) && !this.lock.locked()) this.firstClosed = false;
-    if (this.first === undefined && !this.firstClosed) this.first = byPreference(windows).find(isReadable)?.id;
+    if (this.missingFirst !== undefined) {
+      if (open.has(this.missingFirst) && windows.some((window) => window.id === this.missingFirst && isReadable(window))) {
+        this.first = this.missingFirst;
+        this.missingFirst = undefined;
+      } else if (!windows.some(isReadable) && !this.lock.locked()) {
+        // Only unreadable helpers remain. The next window to open is the first.
+        this.missingFirst = undefined;
+      }
+      return;
+    }
+    this.first ??= byPreference(windows).find(isReadable)?.id;
   }
 
-  /** The id of the first window; undefined once it closed, and while the app has shown none. */
+  /** The id of the first window, undefined while it is missing or the app has shown none. */
   get firstId(): string | undefined {
     return this.first;
   }
@@ -204,7 +211,7 @@ export class OpenWindows {
   resolve(screen: string | undefined, windows: readonly RawWindow[]): CallWindow {
     if (screen === undefined) return { kind: 'active' };
     if (screen === FIRST_SCREEN && this.first === undefined) {
-      if (this.firstClosed) throw closedWindow(screen);
+      if (this.missingFirst !== undefined) throw closedWindow(screen);
       return { kind: 'pendingFirst' };
     }
     const id = screen === FIRST_SCREEN ? this.first : screen;

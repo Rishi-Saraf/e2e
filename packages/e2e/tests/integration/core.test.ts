@@ -10,7 +10,8 @@ import { jsonSchema } from 'ai';
 import { z } from 'zod';
 import { launch, prepare, secrets, type Context, type Engine, type SessionEvent, type WindowContext } from '@e2e-dev/core';
 import { defineEngine, type EngineExtension } from '@e2e-dev/core/engine';
-import { launchSession } from '@e2e-dev/core/lib/run/automation-session';
+import { localArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { launchSession, type SessionOutputOptions } from '@e2e-dev/core/lib/run/automation-session';
 import { startHost } from '@e2e-dev/core/lib/run/standalone';
 import { resolveProjectConfig } from '../../src/config/project.ts';
 import { createFakeEngine, FAKE_APP, FAKE_STORAGE, type FakeEngineHandle } from '../helpers/fake-engine.ts';
@@ -163,7 +164,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const fake = createFakeEngine({ onClose: () => { throw new Error('isolation did not close'); }, platform: 'kiosk' });
     const resolved = resolveProjectConfig({ targets: [{ name: 'kiosk', engine: fake.engine, app: FAKE_APP }] }, { projectRoot: dir, env: {} });
     const worker = await startHost({ config: resolved, target: resolved.targets[0]!, headed: false, signal: new AbortController().signal });
-    const output = (id: string) => ({ testId: id, artifactsRoot: dir, segments: [id] });
+    const output = ({ id, ledger }: SessionOutputOptions) => localArtifacts(path.join(dir, id), id, ledger);
     await expect(launchSession(worker, {
       output, signal: new AbortController().signal,
       createCache: () => { throw new Error('profile rejected'); },
@@ -242,15 +243,16 @@ test('needs db', async () => {});
   it('keeps the downloads a context reported before it was disposed of, and none the engine reports after', async () => {
     const fake = createFakeEngine();
     const artifactsDir = path.join(dir, 'kept');
-    await using runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP, artifactsDir });
+    const tokens = { KEY: 'private-download-token' };
+    await using runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP, artifactsDir, secrets: tokens });
     const context = await launch(runtime);
     const sibling = await launch(runtime);
-    fake.emit(1, { type: 'download', data: new Blob(['before.txt']), suggestedFilename: 'before.txt' });
+    fake.emit(1, { type: 'download', data: new Blob([`before: ${tokens.KEY}`]), suggestedFilename: 'before.txt' });
     await sibling.dispose();
     fake.emit(1, { type: 'download', data: new Blob(['after.txt']), suggestedFilename: 'after.txt' });
     await context.dispose();
     const kept = readdirSync(artifactsDir, { recursive: true }).map(String).filter((entry) => /[\\/]downloads[\\/]/.test(entry));
-    expect(kept.map((entry) => readFileSync(path.join(artifactsDir, entry), 'utf8'))).toEqual(['before.txt']);
+    expect(kept.map((entry) => readFileSync(path.join(artifactsDir, entry), 'utf8'))).toEqual(['before: <secret:KEY>']);
   });
 
   it('hands onEvent the engine\'s notices, redacted, the app\'s events, and background failures, and ignores what it throws', async () => {

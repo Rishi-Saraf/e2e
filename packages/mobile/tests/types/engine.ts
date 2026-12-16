@@ -90,11 +90,16 @@ void ('play-pause' satisfies RemoteKey);
 
 void (true satisfies Exact<MobileContext['lock'], () => Promise<void>>);
 void (true satisfies Exact<MobileContext['unlock'], () => Promise<void>>);
+void (true satisfies Exact<MobileContext['isLocked'], () => Promise<boolean>>);
 void (true satisfies Exact<EntryContext['lock'], () => Promise<void>>);
 void (true satisfies Exact<EntryContext['unlock'], () => Promise<void>>);
+void (true satisfies Exact<EntryContext['isLocked'], () => Promise<boolean>>);
 void (true satisfies Exact<MobileFixtures['context']['lock'], () => Promise<void>>);
+void (true satisfies Exact<MobileFixtures['context']['isLocked'], () => Promise<boolean>>);
 // @ts-expect-error lock takes no duration, unlike Appium's lock(seconds): wait between lock() and unlock().
 void mobileContext.lock(5);
+// @ts-expect-error isLocked takes no arguments.
+void mobileContext.isLocked(true);
 
 void (fixtures.context.screen satisfies MobileFixtures['screen']);
 // A second context drives another free device of the target's pool.

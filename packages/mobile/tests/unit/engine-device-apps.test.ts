@@ -224,6 +224,11 @@ describe('context apps and settings', () => {
     const h = harness();
     await openHandle(h);
     h.fake.respond('command.appState', () => ({ platform: 'ios', appName: 'Settings', appBundleId: 'com.apple.Preferences' }));
+    h.fake.respond('command.lockScreen', (args) => ({
+      action: 'lock-screen',
+      state: (args as { action: string }).action === 'lock' ? 'locked' : 'unlocked',
+      message: 'done',
+    }));
     h.fake.respond('command.clipboard', (args) =>
       (args as { action: string }).action === 'read' ? { action: 'read', text: 'pasted' } : { action: 'write', textLength: 1 },
     );
@@ -248,6 +253,7 @@ describe('context apps and settings', () => {
     await device.shake();
     await device.lock();
     await device.unlock();
+    expect(await device.isLocked()).toBe(false);
     await device.alert('accept');
     await h.handle.keyboard!.dismiss!(operation());
     expect(await device.clipboard()).toBe('pasted');
@@ -272,6 +278,7 @@ describe('context apps and settings', () => {
       ['command.shake', { platform: 'ios' }],
       ['command.lockScreen', { platform: 'ios', action: 'lock' }],
       ['command.lockScreen', { platform: 'ios', action: 'unlock' }],
+      ['command.lockScreen', { platform: 'ios', action: 'status' }],
       ['command.alert', { platform: 'ios', action: 'accept' }],
       ['command.keyboard', { action: 'dismiss' }],
       ['command.clipboard', { platform: 'ios', action: 'read' }],
@@ -843,6 +850,116 @@ describe('context apps and settings', () => {
       throw new AppError('COMMAND_FAILED', 'Pixel 9 still reports the keyguard hidden', { reason: 'lock-screen-unverified', dispatched: 'unknown' });
     });
     await expect(contextFor(h).lock()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('still reports the keyguard hidden') });
+  });
+
+  it('reads the lock state through lock-screen status on Android and iOS', async () => {
+    const android = harness({ platform: 'android', device: 'emulator-5554', bundleId: 'com.example.app' });
+    await openHandle(android);
+    let state: 'locked' | 'unlocked' = 'unlocked';
+    android.fake.respond('command.lockScreen', () => ({ action: 'lock-screen', state, message: `Screen is ${state}` }));
+    const before = android.fake.calls.length;
+    await expect(contextFor(android).isLocked()).resolves.toBe(false);
+    state = 'locked';
+    await expect(contextFor(android).isLocked()).resolves.toBe(true);
+    expect(android.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
+      ['command.lockScreen', { platform: 'android', serial: 'emulator-5554', action: 'status' }],
+      ['command.lockScreen', { platform: 'android', serial: 'emulator-5554', action: 'status' }],
+    ]);
+
+    const ios = harness({ device: 'iPhone 16e' });
+    await openHandle(ios);
+    ios.fake.respond('command.lockScreen', () => ({ action: 'lock-screen', state: 'locked', message: 'Screen is locked' }));
+    const iosBefore = ios.fake.calls.length;
+    await expect(contextFor(ios).isLocked()).resolves.toBe(true);
+    expect(ios.fake.calls.slice(iosBefore).map((call) => [call.method, call.args])).toEqual([
+      ['command.lockScreen', { platform: 'ios', device: 'iPhone 16e', action: 'status' }],
+    ]);
+  });
+
+  it('maps unsupported devices and pre-0.21.47 daemons on isLocked() to UNSUPPORTED_CAPABILITY, and keeps missing sessions as INVALID_STATE', async () => {
+    const unsupportedCases = [
+      new AppError('UNSUPPORTED_OPERATION', 'Runtime operation lock-screen status is unavailable', {
+        reason: 'unsupported-device-kind',
+        hint: 'lock-screen is supported on iPhone and iPad simulators only.',
+      }),
+      // A provider daemon pinned to agent-device 0.21.43-0.21.46 accepts only lock and unlock.
+      new AppError('INVALID_ARGS', 'lock-screen requires exactly one action: lock, unlock.'),
+      // A provider daemon pinned to agent-device <=0.21.42 has no lock-screen runtime at all.
+      new AppError('COMMAND_FAILED', 'lock-screen has no runtime execution on the generic route', {
+        reason: 'generic-route-runtime-missing',
+      }),
+    ];
+    for (const error of unsupportedCases) {
+      const h = harness();
+      await openHandle(h);
+      h.fake.respond('command.lockScreen', () => {
+        throw error;
+      });
+      await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+        code: 'UNSUPPORTED_CAPABILITY',
+        message: expect.stringContaining(error.message),
+      });
+    }
+
+    const sessionCases = [
+      new AppError('SESSION_NOT_FOUND', 'No active session "e2e-ios-0". Run open with --session e2e-ios-0 first.'),
+      new AppError('INVALID_ARGS', 'lock-screen requires an active session or an explicit device selector.', {
+        reason: 'session_or_device_selector_required',
+        dispatched: 'no',
+      }),
+    ];
+    for (const error of sessionCases) {
+      const h = harness();
+      await openHandle(h);
+      h.fake.respond('command.lockScreen', () => {
+        throw error;
+      });
+      await expect(contextFor(h).isLocked()).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    }
+  });
+
+  it('keeps other INVALID_ARGS refusals on isLocked() as ENGINE_FAILURE with their hint, such as a session selector conflict', async () => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('command.lockScreen', () => {
+      throw new AppError('INVALID_ARGS', 'Session "e2e-ios-0" is already bound to iPhone 16e, but this request selected device=iPhone 17 Pro.', {
+        session: 'e2e-ios-0',
+        conflicts: ['device=iPhone 17 Pro'],
+        hint: 'To use the selected device, open it with a different --session name.',
+      });
+    });
+    await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringMatching(/already bound to iPhone 16e.*Hint: To use the selected device, open it with a different --session name\./),
+    });
+  });
+
+  it('reports unreadable or unexpected lock-screen status responses as ENGINE_FAILURE', async () => {
+    const h = harness({ platform: 'android', bundleId: 'com.example.app' });
+    await openHandle(h);
+
+    h.fake.respond('command.lockScreen', () => {
+      throw new AppError('COMMAND_FAILED', 'Unable to read the keyguard state of Pixel 9', {
+        reason: 'lock-screen-state-unreadable',
+        dispatched: 'no',
+      });
+    });
+    await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('Unable to read the keyguard state'),
+    });
+
+    h.fake.respond('command.lockScreen', () => ({ action: 'lock-screen' }));
+    await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('reported no lock state'),
+    });
+
+    h.fake.respond('command.lockScreen', () => ({ action: 'lock-screen', state: 'unknown' }));
+    await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('unexpected lock state "unknown"'),
+    });
   });
 
   it('measures toBeInViewport against the unfolded screen after fold', async () => {

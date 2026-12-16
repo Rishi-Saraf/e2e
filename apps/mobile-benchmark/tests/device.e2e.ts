@@ -128,15 +128,18 @@ test('a shake is sent without an error and leaves the screen readable', async ({
 // CI's iPhone 17 Pro simulator has an always-on display, where the unlock can
 // leave the display off, and on its iOS 26.5 runtime every later fill on that
 // simulator then fails its read-back.
-test('a lock and an unlock both complete and leave the app readable', { platforms: ['android'] }, async ({ context, screen }) => {
+test('a lock and an unlock both complete, isLocked reads each state, and the app stays readable', { platforms: ['android'] }, async ({ context, screen }) => {
   await openScenario(context, 'Sequential Onboarding');
+  expect(await context.isLocked()).toBe(false);
   try {
     await context.lock();
+    expect(await context.isLocked()).toBe(true);
   } catch (error) {
     await context.unlock().catch(() => undefined);
     throw error;
   }
   await context.unlock();
+  expect(await context.isLocked()).toBe(false);
   await expect(screen.getByTestId('email-input')).toBeVisible();
 });
 

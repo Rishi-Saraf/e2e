@@ -1,8 +1,10 @@
 /**
- * One comment per pull request, kept current: the reporter looks for the
- * comment the token's own account wrote whose first line is its marker and
- * edits it, and creates one only when none exists. The REST calls are the ones GitHub documents: read the token's
- * account, list the issue's comments, update a comment, create a comment.
+ * Pull request writes against the GitHub REST API:
+ * - Comments: one comment per pull request, kept current by finding the
+ *   token's own comment whose first line is its marker and editing it, or
+ *   creating one when none exists.
+ * - Pull request artifacts: one `embedded_html` artifact per pull request
+ *   under a stable name, created or versioned in place with a single `PUT`.
  *
  * Every request carries the reporter's abort signal. Anything GitHub answers
  * outside the protocol is an error naming itself; the runner prints one line.
@@ -10,18 +12,37 @@
 
 import { isRecord } from './json.ts';
 
-export interface PostParams {
+interface RequestParams {
   readonly fetch: typeof fetch;
   readonly signal: AbortSignal;
   /** `https://api.github.com`, or an Enterprise Server API root. */
   readonly apiUrl: string;
   readonly token: string;
+}
+
+export interface PostParams extends RequestParams {
   /** `owner/repo`. */
   readonly repository: string;
   readonly pullRequest: number;
   /** The hidden HTML comment that identifies the reporter's own comment. */
   readonly marker: string;
   readonly body: string;
+}
+
+export interface ArtifactParams extends RequestParams {
+  /** `https://github.com`, or an Enterprise Server host, for building the artifact page URL. */
+  readonly serverUrl: string;
+  /** `owner/repo`. */
+  readonly repository: string;
+  readonly pullRequest: number;
+  /** GitHub artifact type: `'embedded_html'` for HTML, `'generic'` for Markdown. */
+  readonly type: 'embedded_html' | 'generic';
+  /** The artifact's name on the pull request's Artifacts tab. */
+  readonly name: string;
+  /** Artifact body: raw HTML for `embedded_html`, or Markdown for `generic`. */
+  readonly body: string;
+  /** Full 40- or 64-character hex commit SHA to associate the artifact version with, when known. */
+  readonly commitOid?: string;
 }
 
 const PER_PAGE = 100;
@@ -35,10 +56,10 @@ const USER_AGENT = '@e2e-dev/github';
 /** What GitHub answers `GET /user` with for an installation token: `GITHUB_TOKEN` or a GitHub App's. */
 const INTEGRATION_REFUSAL = 'Resource not accessible by integration';
 
-type Method = 'GET' | 'POST' | 'PATCH';
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT';
 
 /** Sends one GitHub REST call and hands back the response as it came. */
-function send(params: PostParams, method: Method, route: string, body?: unknown): Promise<Response> {
+function send(params: RequestParams, method: Method, route: string, body?: unknown): Promise<Response> {
   return params.fetch(`${params.apiUrl}${route}`, {
     method,
     headers: {
@@ -166,4 +187,72 @@ export async function upsertComment(params: PostParams): Promise<string> {
     throw new Error('GitHub answered the comment without its html_url');
   }
   return created['html_url'];
+}
+
+/** Full Git commit OID (SHA-1 or SHA-256) accepted by GitHub's `commit_oid` field. */
+const FULL_COMMIT_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+/** Formats an optional response snippet for an error message. */
+function withDetail(message: string, detail: string): string {
+  return detail === '' ? message : `${message} (${detail})`;
+}
+
+/** The error for a failed pull request artifact write. */
+async function artifactFailure(params: ArtifactParams, response: Response, route: string): Promise<Error> {
+  if (response.status === 401) return new Error('GitHub rejected the token (GITHUB_TOKEN or GH_TOKEN)');
+  const detail = await bodyStart(response);
+  if (isRateLimited(response, detail)) {
+    return new Error(`GitHub rate limited PUT ${route}; wait for the rate-limit reset or Retry-After before rerunning the job`);
+  }
+  if (response.status === 403) {
+    return new Error(
+      withDetail(
+        `the token cannot publish pull request artifacts on ${params.repository}#${params.pullRequest}: a pull request from a fork runs with a read-only token, and the job needs \`permissions: pull-requests: write\``,
+        detail,
+      ),
+    );
+  }
+  if (response.status === 404) {
+    return new Error(
+      withDetail(
+        `could not publish pull request artifact on ${params.repository}#${params.pullRequest}: pull request artifacts may not be available on this host, or the token lacks \`permissions: pull-requests: write\``,
+        detail,
+      ),
+    );
+  }
+  if (response.status === 409) {
+    return new Error(
+      withDetail(
+        `conflict publishing pull request artifact "${params.name}" on ${params.repository}#${params.pullRequest} (for example, an artifact with this name already exists with a different type)`,
+        detail,
+      ),
+    );
+  }
+  if (response.status === 413) {
+    return new Error(
+      withDetail(
+        `pull request artifact "${params.name}" is too large for ${params.repository}#${params.pullRequest}; try htmlReport({ media: 'none' }) or omit embedded videos`,
+        detail,
+      ),
+    );
+  }
+  return unexpected(response, 'PUT', route, detail);
+}
+
+/** Creates or updates a pull request artifact by name and resolves with its page URL. */
+export async function upsertArtifact(params: ArtifactParams): Promise<string> {
+  const route = `/repos/${params.repository}/pulls/${params.pullRequest}/artifacts/${encodeURIComponent(params.name)}`;
+  const commitOid = params.commitOid !== undefined && FULL_COMMIT_OID.test(params.commitOid) ? params.commitOid.toLowerCase() : undefined;
+  const payload = {
+    type: params.type,
+    body: params.body,
+    ...(commitOid === undefined ? {} : { commit_oid: commitOid }),
+  };
+  const response = await send(params, 'PUT', route, payload);
+  if (!response.ok) throw await artifactFailure(params, response, route);
+  const created: unknown = await response.json().catch(() => undefined);
+  if (isRecord(created) && typeof created['number'] === 'number' && Number.isInteger(created['number']) && created['number'] > 0) {
+    return `${params.serverUrl}/${params.repository}/pull/${params.pullRequest}/artifacts/${created['number']}`;
+  }
+  throw new Error('GitHub answered the pull request artifact without its number');
 }

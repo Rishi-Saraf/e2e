@@ -290,6 +290,13 @@ test('named handler fails', async ({ launch }) => {
         'tests/others.e2e.ts': OTHERS,
         'tests/auth.setup.e2e.ts': SETUP,
         'tests/sloppy.e2e.ts': SLOPPY,
+        'tests/blocked-setup.e2e.ts': `import { test } from 'e2e';
+test.beforeEach(() => {
+  test.setTimeout(100);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+});
+test('blocked setup', () => test.setTimeout(10_000));
+`,
         'tests/hooks.e2e.ts': HOOKS,
         'tests/worker.e2e.ts': WORKER_FIXTURE,
         'tests/visual.e2e.ts': VISUAL,
@@ -474,6 +481,15 @@ test('named handler fails', async ({ launch }) => {
       const raised = await invoke('open_session', { test: `tests/sloppy.e2e.ts:${lineOf(SLOPPY, "test('raises its timeout'")}` });
       expect(raised.text).toMatch(/^Test "raises its timeout" .* passed/);
       await invoke('close_session');
+    });
+
+    it('keeps the timeout on a blocking beforeEach instead of entering the body', async () => {
+      const opened = await invoke('open_session', { test: 'tests/blocked-setup.e2e.ts' });
+      try {
+        expect(opened.text).toContain('TEST_TIMEOUT in beforeEach: test timed out after 100 ms in phase beforeEach');
+      } finally {
+        await invoke('close_session');
+      }
     });
 
     it('reports a beforeAll failure as the outcome, once', async () => {

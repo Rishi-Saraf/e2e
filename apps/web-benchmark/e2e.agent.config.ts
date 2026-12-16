@@ -1,5 +1,6 @@
 import type { E2EConfig } from 'e2e';
 import { github } from '@e2e-dev/github';
+import { htmlReport } from '@e2e-dev/html-reporter';
 import { gateway } from 'ai';
 import base from './e2e.config.ts';
 
@@ -25,7 +26,7 @@ export default {
   // budget is too tight for a loaded provider. Latency is not a scenario defect.
   timeout: 300_000,
   actionTimeout: 90_000,
-  reporters: ['list', github({ key: process.env.E2E_WEB_BENCHMARK_COMMENT ?? 'web agent' })],
+  reporters: ['list', github({ key: process.env.E2E_WEB_BENCHMARK_COMMENT ?? 'web agent', artifact: htmlReport() })],
   agents: {
     default: {
       model: gateway(process.env.E2E_MODEL ?? 'openai/gpt-6-luna-fast'),

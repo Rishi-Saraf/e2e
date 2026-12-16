@@ -30,6 +30,12 @@ export interface ActionsContext {
    * branch and would link every source line to the wrong revision.
    */
   readonly sha: string | undefined;
+  /**
+   * The pull request's own head commit SHA from the webhook payload, when
+   * present. Unlike `sha`, this never falls back to `GITHUB_SHA` (which on
+   * `refs/pull/N/merge` is GitHub's synthetic merge commit, not the PR head).
+   */
+  readonly pullRequestHeadSha: string | undefined;
   readonly pullRequest: number | undefined;
   /** `GITHUB_TOKEN`, or `GH_TOKEN` the way the `gh` CLI reads it. */
   readonly token: string | undefined;
@@ -124,6 +130,7 @@ export async function detectActions(deps: ActionsDeps): Promise<ActionsContext |
     workflow: required('GITHUB_WORKFLOW'),
     job: required('GITHUB_JOB'),
     sha: event === undefined ? value('GITHUB_SHA') : event.headSha,
+    pullRequestHeadSha: event?.headSha,
     pullRequest: event?.number ?? pullFromRef(value('GITHUB_REF')),
     token: value('GITHUB_TOKEN') ?? value('GH_TOKEN'),
     stepSummaryPath: value('GITHUB_STEP_SUMMARY'),

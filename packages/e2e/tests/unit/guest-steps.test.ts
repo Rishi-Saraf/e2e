@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { InfrastructureError, TestError } from '@e2e-dev/core/lib/internal/errors';
-import { createAttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { createAttemptArtifacts } from '../../src/run/artifacts.ts';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { reportProgress, type StepProgress } from '../../src/run/records.ts';
 import { gate } from '../helpers/gate.ts';
@@ -121,9 +121,14 @@ describe('the steps of a context a test drives beside its own', () => {
     await session.run('assertion', 'expect.toBeVisible', 'note', async () => undefined, { verifies: true });
     // The check is the context's second step and the attempt's fourth: everything before it is confirmed.
     expect([test.lastVerifiedStepIndex, session.lastVerifiedStepIndex]).toEqual([3, 3]);
-    // Inside one of the test's own calls, it confirms what came before that call, never the call.
-    await test.run('agent', 'agent.act', 'ask the reviewer', () => session.run('assertion', 'expect.toBeVisible', 'reply', async () => undefined, { verifies: true }));
-    expect(test.lastVerifiedStepIndex).toBe(4);
+    // The nested check passes before the enclosing action finishes.
+    const action = await test.run('agent', 'agent.act', 'ask the reviewer', async () => {
+      const step = test.trackCompletion();
+      await session.run('assertion', 'expect.toBeVisible', 'reply', async () => undefined, { verifies: true });
+      return step;
+    });
+    expect(test.lastVerifiedStepIndex).toBe(5);
+    expect(action?.firstCheck).toBeGreaterThan(test.lastVerifiedStepIndex);
   });
 
   it('cuts only its own steps when its context closes', async () => {
@@ -196,7 +201,7 @@ describe('what an attempt offers the contexts a test makes', () => {
   function context(guests: AttemptGuestSessions, name: string, key = name) {
     const seat = guests.session(made(name, key));
     const steps = seat.report.steps({ redact: (text) => text, signal: seat.signal });
-    const artifacts = seat.report.artifacts({ currentStepId: () => steps.currentStepId, ledger: () => undefined });
+    const { sink: artifacts } = seat.report.output({ id: 'guest', steps, ledger: () => undefined });
     seat.take(session().session);
     const write = (relative: string, body: string): string => {
       mkdirSync(path.dirname(path.join(artifacts.dir, relative)), { recursive: true });
@@ -285,9 +290,9 @@ describe('what an attempt offers the contexts a test makes', () => {
     const again = context(guests, 'guest', 'guest~2');
     // A name a part's file had before parts were told apart by `~`.
     const other = context(guests, 'guest-part2');
-    for (const each of [first, again, other]) each.artifacts.sink.register('video', each.write('video/video.webm', 'video'), { startedAt: '2026-01-01T00:00:00.000Z' });
-    first.artifacts.sink.register('video', first.write('video/video-part2.webm', 'video'));
-    first.artifacts.sink.link('https://videos.test/1', { mediaType: 'video/mp4', startedAt: '2026-01-01T00:00:00.000Z' });
+    for (const each of [first, again, other]) each.artifacts.register('video', each.write('video/video.webm', 'video'), { startedAt: '2026-01-01T00:00:00.000Z' });
+    first.artifacts.register('video', first.write('video/video-part2.webm', 'video'));
+    first.artifacts.link('https://videos.test/1', { mediaType: 'video/mp4', startedAt: '2026-01-01T00:00:00.000Z' });
     // Nothing is in the record while the outcome is open.
     expect(artifacts.records).toEqual([]);
     expect(await guests.settle('passed')).toEqual([]);
@@ -307,9 +312,9 @@ describe('what an attempt offers the contexts a test makes', () => {
   it('drops a context\'s video the attempt\'s outcome does not keep, and keeps a recording the test asked for by name', async () => {
     const { artifacts, guests } = attempt({ keep: 'on-failure' });
     const guest = context(guests, 'guest');
-    guest.artifacts.sink.register('video', guest.write('video/video.webm', 'video'));
-    guest.artifacts.sink.link('https://videos.test/1', { mediaType: 'video/mp4', startedAt: '2026-01-01T00:00:00.000Z' });
-    guest.artifacts.sink.register('video', guest.write('recordings/001-checkout.webm', 'span'), { recording: true });
+    guest.artifacts.register('video', guest.write('video/video.webm', 'video'));
+    guest.artifacts.link('https://videos.test/1', { mediaType: 'video/mp4', startedAt: '2026-01-01T00:00:00.000Z' });
+    guest.artifacts.register('video', guest.write('recordings/001-checkout.webm', 'span'), { recording: true });
     expect(await guests.settle('passed')).toEqual([]);
     await artifacts.settle();
     expect(artifacts.records.map((record) => [record.path?.split('/').slice(1).join('/'), record.actor])).toEqual([['contexts/guest/recordings/001-checkout.webm', 'guest']]);
@@ -323,7 +328,7 @@ describe('what an attempt offers the contexts a test makes', () => {
     await steps.run('app', 'app.open', '/', async () => undefined);
     for (const each of [guest, again]) {
       await each.steps.run('screen', 'screen.screenshot', 'cart', async () => {
-        each.steps.attachArtifact(each.artifacts.sink.register('screenshot', each.write('screenshots/001-cart.png', `png of ${each.artifacts.dir}`)));
+        each.steps.attachArtifact(each.artifacts.register('screenshot', each.write('screenshots/001-cart.png', `png of ${each.artifacts.dir}`)));
       });
     }
     expect(await guests.settle('passed')).toEqual([]);
@@ -335,7 +340,7 @@ describe('what an attempt offers the contexts a test makes', () => {
     expect(artifacts.records[0]!.sha256).not.toBe(artifacts.records[1]!.sha256);
     expect(steps.all().map((step) => step.artifacts)).toEqual([[], ['test-attempt:artifact:0'], ['test-attempt:artifact:1']]);
     // The attempt settled without it: what a context still closing produces is in no record.
-    expect(() => guest.artifacts.sink.register('screenshot', guest.write('screenshots/002-late.png', 'late'))).toThrow(expect.objectContaining({ code: 'CANCELLED' }));
+    expect(() => guest.artifacts.register('screenshot', guest.write('screenshots/002-late.png', 'late'))).toThrow(expect.objectContaining({ code: 'CANCELLED' }));
     expect(artifacts.records).toHaveLength(2);
   });
 

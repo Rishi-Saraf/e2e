@@ -10,9 +10,9 @@ import type { ResolvedTarget } from '../../config/project.ts';
 import { classifyError, ConfigurationError, errorMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { abortError, cancelledError, Deadline, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
-import { createAttemptArtifacts, writeScreenshot, type AttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { localArtifacts, writeScreenshot } from '@e2e-dev/core/lib/run/artifacts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createEngineMembers } from '@e2e-dev/core/lib/run/client';
+import { createEngineMembers, type ArtifactSink } from '@e2e-dev/core/lib/run/client';
 import { outputLayout } from '../output.ts';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
@@ -384,7 +384,7 @@ export class HeldTestTools {
       engine,
       steps: new StepRecorder(this.attemptId, { redact }),
     };
-    let screenshots: AttemptArtifacts | undefined;
+    let screenshots: ArtifactSink | undefined;
     // `run_code`'s attempt: the held test's session, with what the engine adds to `context` over it as a standalone
     // session's code gets it. Built on the first call and kept for the attachment, as a standalone session keeps its own,
     // so what a member keeps (a route the engine holds) carries from one call to the next. The
@@ -411,13 +411,9 @@ export class HeldTestTools {
       callSignal: () => budget.signal,
       /** Keeps observed pixels as an artifact of the attachment. */
       attachScreenshot: async (pixels, label) => {
-        screenshots ??= createAttemptArtifacts({
-          artifactsRoot: outputLayout(this.options.output).results,
-          segments: ['mcp', sessionId],
-          attemptId: sessionId,
-        });
+        screenshots ??= localArtifacts(path.join(outputLayout(this.options.output).results, 'mcp', sessionId), sessionId, () => undefined).sink;
         const name = await writeScreenshot(screenshots.dir, label, pixels.data);
-        const id = screenshots.sink.register('screenshot', name);
+        const id = screenshots.register('screenshot', name);
         runtime.steps.attachArtifact(id);
 
         return id;

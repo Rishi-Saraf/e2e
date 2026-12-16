@@ -3,7 +3,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { AgentError, isAgentError } from '../agent/error.ts';
 import type { ReplayHandOffReason } from '../agent/executor.ts';
-import type { CacheWrite } from '../cache/context.ts';
+import type { CacheWrite, TraceStep } from '../cache/context.ts';
 import type { TraceReplayMissReason } from '../cache/decide.ts';
 import { MAX_TRACE_DESCRIPTOR_CHARS, type RecordedModel, type DerivedReason } from '../cache/trace.ts';
 import { readRecordedModel } from '../cache/trace-fields.ts';
@@ -482,6 +482,8 @@ export interface StepGroupOptions {
 /** What the recorder keeps about one step while its body runs; dropped whole when the body ends. */
 interface ActiveStep {
   readonly record: StepRecord;
+  /** Shared with a staged recording until this step passes. */
+  completion?: TraceStep;
   /** The `test.step` the step runs inside. */
   readonly group: ActiveGroup | undefined;
   /** The `owner` that started the step, as `abandonRunning` names it. */
@@ -550,8 +552,10 @@ export class StepRecorder {
   private readonly active = new Map<string, ActiveStep>();
   /** The promises of abandoned steps, for the wait before teardown. */
   private readonly abandonedPromises: Promise<unknown>[] = [];
-  /** The index every step before which a passed verification proves, or -1 when none has passed. */
+  /** Latest verification boundary, or -1 when no check has passed. */
   private lastVerified = -1;
+  /** A failure and an action can finish in either order without another step starting between them. */
+  private completedAgents = 0;
   /** What the app logged this attempt, within `APP_LOG_LIMITS`: redacted when it arrived, and cut only to `KEPT_APP_LOG_CHARS`, so `appLog` can redact it again before its own cut. */
   private readonly logged: AppLogRecord[] = [];
   /** What `app.logs` and `app.errors` read: the console entries and errors, whole, apart from `logged`. */
@@ -661,12 +665,20 @@ export class StepRecorder {
     return this.current()?.id;
   }
 
-  /** Timeline index of the currently executing step. */
-  get currentStepIndex(): number | undefined {
-    return this.current()?.index;
+  /** A staged trace outlives the step. Until it passes, no check can confirm it. */
+  trackCompletion(): Readonly<TraceStep> | undefined {
+    const step = this.currentStep();
+    if (step === undefined) return undefined;
+    step.completion ??= { index: step.record.index, firstCheck: Infinity, completionOrder: Infinity };
+    return step.completion;
   }
 
-  /** The index every step before which a passed verification proves, or -1 when none has passed. */
+  /** Agent steps that have passed across this report's contexts. */
+  get completedAgentSteps(): number {
+    return this.report.completedAgents;
+  }
+
+  /** Latest verification boundary, or -1 when no check has passed. */
   get lastVerifiedStepIndex(): number {
     return this.report.lastVerified;
   }
@@ -685,16 +697,15 @@ export class StepRecorder {
     // The label is published, reported, and traced as is: a secret the test
     // spelled into an instruction or a locator stops here, once.
     const label = this.redact?.(rawLabel) ?? rawLabel;
-    const parent = this.current();
     // Only the test names steps, so a made context's call stands in the `test.step` the test made it in.
     const group = this.report.enclosingGroup();
     const stack = stepStack(this.projectRoot);
     // A step inside another (an `onAction` hook's) or inside an `expect.poll`
     // read or a `toPass` block is part of what holds it, so only a top-level step waits.
-    if (this.hold?.steps === true && this.holdable && parent === undefined && readSignal() === undefined) {
+    if (this.hold?.steps === true && this.holdable && this.current() === undefined && readSignal() === undefined) {
       return this.runHeld(this.hold.ask, { group, kind, api, label, stack, options, cancel: new AbortController(), promise: Promise.resolve() }, body);
     }
-    return this.start(kind, api, label, stack, body, options, parent, group);
+    return this.start(kind, api, label, stack, body, options, group);
   }
 
   /**
@@ -883,13 +894,13 @@ export class StepRecorder {
       } finally {
         this.held.delete(call);
       }
-      return this.start(call.kind, call.api, call.label, call.stack, body, call.options, undefined, call.group);
+      return this.start(call.kind, call.api, call.label, call.stack, body, call.options, call.group);
     })();
     call.promise = promise;
     return promise;
   }
 
-  /** Records the step as started now and runs its body; `parent` is the step it runs inside, if any, and `group` the `test.step`. */
+  /** Records the step as started now and runs its body inside its `test.step`, if any. */
   private start<T>(
     kind: StepKind,
     api: string,
@@ -897,15 +908,10 @@ export class StepRecorder {
     stack: string | undefined,
     body: () => Promise<T>,
     options: StepRunOptions,
-    parent: StepRecord | undefined,
     group: ActiveGroup | undefined,
   ): Promise<T> {
-    // A verification run inside another step (an `onAction` hook's) proves
-    // only what the steps before that one left, never the step still running.
-    // The same holds for a made context's check inside one of the test's own calls.
-    const verifiesBefore = (this.report === this ? undefined : this.report.current()?.index) ?? parent?.index ?? this.report.opened;
     const step = this.open(kind, api, label, stack, options, group);
-    const promise = this.execute(step, body, options, verifiesBefore);
+    const promise = this.execute(step, body, options);
     step.pending = promise;
     this.runsInside(group, promise);
     return promise;
@@ -963,7 +969,7 @@ export class StepRecorder {
     return signals.length > 1 ? AbortSignal.any(signals) : signals[0];
   }
 
-  private async execute<T>(step: ActiveStep, body: () => Promise<T>, options: StepRunOptions, verifiesBefore: number): Promise<T> {
+  private async execute<T>(step: ActiveStep, body: () => Promise<T>, options: StepRunOptions): Promise<T> {
     const { record } = step;
     const startedMs = Date.now();
     const reading = readSignal();
@@ -974,7 +980,12 @@ export class StepRecorder {
       const result = await (signal === undefined ? work : withAbort(work, signal, () => new TestError('CANCELLED', `${record.api} cancelled`)));
       if (step.abandoned) return result;
       record.durationMs = Date.now() - startedMs;
-      if (options.verifies === true) this.report.lastVerified = Math.max(this.report.lastVerified, verifiesBefore);
+      if (step.completion !== undefined) {
+        step.completion.firstCheck = this.report.opened;
+        this.report.completedAgents += 1;
+        step.completion.completionOrder = this.report.completedAgents;
+      }
+      if (options.verifies === true) this.report.lastVerified = Math.max(this.report.lastVerified, record.index);
       return result;
     } catch (thrown) {
       registerProviderKeys(process.env);

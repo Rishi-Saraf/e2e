@@ -225,7 +225,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     attempt: { ...env.environment.attempt, titlePath: test.pair.test.titlePath },
     budget, agentContext: test.pair.options.agentContext,
     ...(cache === undefined ? {} : { cache }),
-    artifacts: testArtifacts(config, test.pair, new WrittenScreenshots(env.artifactsDir), env.artifacts.sink),
+    artifacts: testArtifacts(config, test.pair, new WrittenScreenshots(env.artifacts.dir), env.artifacts),
   };
   const { fixtures: builtIns } = createFixtures({ ...environment, launch: createLaunch(environment, { ...hosting, recordings }) });
   const runErrors: RunError[] = [];
@@ -329,6 +329,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         /** Set once the body's race settled: a body cut short that runs on is no longer the test's to report. */
         let bodyOver = false;
         const enter = (next: RunPhase, owner: string): void => {
+          timeout.checkSetup();
           phase = next;
           steps.phase = next === 'beforeEach' ? 'beforeEach' : undefined;
           steps.owner = owner;
@@ -418,7 +419,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         config,
         appOrigin: target.app.base?.origin,
         appBase: target.app.base,
-        artifacts: env.artifacts.sink,
+        artifacts: env.artifacts,
         operation,
         interrupt: env.signal,
       }).catch(() => undefined);

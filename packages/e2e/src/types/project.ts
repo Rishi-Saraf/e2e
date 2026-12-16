@@ -1,8 +1,9 @@
 import type { Engine } from '@e2e-dev/core/engine';
 import type {
-  AgentsConfig, ArtifactsConfig, CacheConfig, CacheMode, CredentialConfig, PassOptions,
+  AgentsConfig, CacheConfig, CacheMode, CredentialConfig, PassOptions,
   ScreenshotOptions, SecretsConfig, AppConfig,
 } from '@e2e-dev/core/lib/types';
+import type { ArtifactsConfig } from './artifacts.ts';
 
 /**
  * The function form of `CommandConfig.env`.

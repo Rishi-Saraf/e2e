@@ -473,7 +473,7 @@ export class SessionHost {
         tools: attempt.agentRuntime.withEngineTools(resolveAgentTools(config.agent.tools, attempt.client.services, `agents.${config.agentNames[0]}`), `agents.${config.agentNames[0]}`),
         redaction: { redact: attempt.agentRuntime.redact, redactCut: attempt.agentRuntime.redactCut },
         projectRoot: config.projectRoot,
-        attemptDir: attempt.artifactsDir,
+        attemptDir: attempt.artifacts.dir,
         recorder,
         appBase: target.app.base,
         fills: sessionFills(config),
@@ -572,7 +572,7 @@ export class SessionHost {
     return new SessionRecorder({
       startVideo,
       stopVideo,
-      attemptDir: attempt.artifactsDir,
+      attemptDir: attempt.artifacts.dir,
       outDir: outputLayout(config.output).videos(id),
       // Not the attempt's signal: a session that hit its TTL still saves the recording on the way out.
       operation: (timeoutMs) => ({

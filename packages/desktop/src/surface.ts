@@ -524,10 +524,8 @@ export class DesktopSurface {
     const { pid } = this.appProcess;
     if (listed.length === 0 && pid !== undefined && (await this.appProcess.running(pid))) this.unlessLocked();
     const active = this.activeWindow(windows)?.id;
-    const screens = listed.map((window) => {
-      const location = this.locationOf(window.title);
-      return { id: window.id, title: window.title ?? '', ...(location === undefined ? {} : { location }) };
-    });
+    // URL filters read the listed location. The app and window label belongs only on observations.
+    const screens = listed.map((window) => ({ id: window.id, title: window.title ?? '' }));
     return { screens, primaryId: this.openWindows.firstId, activeId: active };
   }
 

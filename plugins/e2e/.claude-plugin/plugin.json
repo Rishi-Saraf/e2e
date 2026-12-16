@@ -1,6 +1,6 @@
 {
   "name": "e2e",
-  "version": "0.26.2",
+  "version": "0.26.3",
   "description": "Write, run and debug tests. Installs e2e@0.26.1 in Claude's plugin cache and starts its MCP server. Asks before saving a telemetry ID, installing other tools or writing config, skills, tests or reports.",
   "author": {
     "name": "e2e",
@@ -30,23 +30,20 @@
         "mcp"
       ],
       "env": {
-        "E2E_MCP_TELEMETRY": "${user_config.telemetry}"
+        "E2E_MCP_TELEMETRY": "${user_config.telemetryOptIn}"
       }
     }
   },
   "userConfig": {
-    "telemetry": {
-      "type": "string",
+    "telemetryOptIn": {
+      "type": "boolean",
       "title": "Share anonymous e2e MCP usage data?",
-      "description": "Help improve e2e by sharing usage counts and versions. Yes saves a random ID in ~/.config/e2e/telemetry.json.",
-      "options": [
-        "No",
-        "Yes"
-      ],
-      "default": "No"
+      "description": "Share usage counts and versions. Enabling this saves a random ID in ~/.config/e2e/telemetry.json.",
+      "default": false
     }
   },
   "displayName": "e2e",
+  "icon": "./.claude-plugin/icon.png",
   "documentationUrl": "https://e2e.com/docs",
   "privacyPolicyUrl": "https://e2e.com/privacy",
   "supportUrl": "https://e2e.com/contact"
