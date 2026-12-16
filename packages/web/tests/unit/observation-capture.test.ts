@@ -7,6 +7,7 @@ import { BrowserConnection } from '../../src/browser-connection.ts';
 import { captureObservation } from '../../src/observation-capture.ts';
 import { RefRegistry } from '../../src/refs.ts';
 import { call, openHandle, startWorker, type AnyWorker, playwrightOf } from '../helpers/harness.ts';
+import { blobBytes } from '../helpers/png.ts';
 
 type ReadStage = 'evaluation' | 'metadata' | 'elements' | 'element' | 'frame';
 const workers = new Set<AnyWorker>();
@@ -268,16 +269,34 @@ describe('whole observation capture ownership', () => {
     expect(fixture.navigation.listenerCount('navigated')).toBe(0);
   });
 
-  it('fails closed after three discarded artifact screenshots', async () => {
+  it('waits between raced screenshots and keeps the fourth capture when frames settle', async () => {
     const fixture = await setup();
     fixture.screenshot.mockImplementation(async () => {
-      if (fixture.screenshot.mock.calls.length <= 3) fixture.page.emit('framenavigated', fixture.page.mainFrame());
+      const attempt = fixture.screenshot.mock.calls.length;
+      if (attempt <= 3) fixture.page.emit('frameattached', fixture.page.mainFrame());
+      return Buffer.from([attempt]);
+    });
+    const pending = fixture.surface.artifacts.screenshot({}, { ...fixture.operation, timeoutMs: 1_000 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fixture.screenshot).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await blobBytes(pending)).toEqual(new Uint8Array([4]));
+    expect(fixture.screenshot).toHaveBeenCalledTimes(4);
+  });
+
+  it('returns no image when frames change until the screenshot deadline', async () => {
+    const fixture = await setup();
+    fixture.screenshot.mockImplementation(async () => {
+      fixture.page.emit('framenavigated', fixture.page.mainFrame());
       return Buffer.from([99]);
     });
-    await expect(fixture.surface.artifacts.screenshot({}, fixture.operation)).rejects.toMatchObject({
-      code: 'ENGINE_FAILURE', retryable: false,
+    const failure = expect(fixture.surface.artifacts.screenshot({}, fixture.operation)).rejects.toMatchObject({
+      code: 'OPERATION_TIMEOUT', retryable: false,
     });
-    expect(fixture.screenshot).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(fixture.operation.timeoutMs);
+    await failure;
+    expect(fixture.screenshot.mock.calls.length).toBeGreaterThan(1);
+    expect(fixture.navigation.listenerCount('navigated')).toBe(0);
   });
 
   it.each(['mask', 'screenshot'])('keeps a complete tree when optional %s capture exhausts its deadline', async (stage) => {

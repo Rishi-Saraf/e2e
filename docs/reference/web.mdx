@@ -1995,9 +1995,9 @@ fresh viewport screenshot.
   closed shadow roots included. If a frame appears, disappears, or loads
   a new document during capture, e2e discards the image. History and hash
   changes alone keep the image.
-- Fallback and saved screenshots retry within the original deadline and
-  fail after three discarded images. If the semantic tree is available,
-  e2e returns it without the discarded image.
+- Fallback and saved screenshots retry with fresh masks until the
+  original deadline. If the semantic tree is available, e2e returns it
+  without the discarded image.
 - The observation reports unavailable semantics and clears earlier node
   references.
 - Recovery requires time left in the operation budget. `act` permits it;

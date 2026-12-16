@@ -50,7 +50,7 @@ export async function captureObservation(
     // Either read can finish first. Retrying the image alone could pair two documents.
     const documents = options?.pixels === true ? watchDocuments(page, 'tree') : undefined;
     const pixelCapture = documents !== undefined
-      ? capturePixelsOnce(page, operation, semanticDeadline, capture.fullPage).catch(() => undefined)
+      ? capturePixelsOnce(page, operation, semanticDeadline, capture).catch(() => undefined)
       : Promise.resolve(undefined);
     let snapshot: EngineSnapshot;
     try {

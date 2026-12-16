@@ -6,12 +6,12 @@
  */
 
 import type { Page } from 'playwright-core';
-import { Deadline, EngineError, type EngineCall } from '@e2e-dev/core/engine';
+import { Deadline, EngineError, sleep, type EngineCall } from '@e2e-dev/core/engine';
 import { NAVIGATION_EVENT_GRACE_MS, watchDocuments } from './document-watch.ts';
 import { isClassified, isNavigationRace, isPwTimeout } from './support.ts';
 
-/** Continually changing frames must not consume a whole step recapturing discarded images. */
-const MAX_RACED_IMAGES = 3;
+/** Give frames mounting in quick succession time to settle before rebuilding the masks. */
+const FRAME_SETTLE_MS = 50;
 
 /**
  * Runs page code that may send the page to another document. When it fails
@@ -54,20 +54,19 @@ export async function readThroughNavigation<T>(
 ): Promise<T> {
   const deadline = new Deadline(operation.timeoutMs);
   const frames = options.requireStableFrames === true ? 'tree' : options.waitForMainFrameLoad === true ? 'main' : 'every';
-  let discarded = 0;
   for (;;) {
     const documents = watchDocuments(page, frames);
     try {
       const result = await read(deadline);
       if (frames !== 'tree' || !documents.replaced()) return result;
-      discarded += 1;
-      if (discarded >= MAX_RACED_IMAGES) {
-        throw new EngineError('ENGINE_FAILURE', `${label}: frames changed during ${discarded} captures`, { retryable: false });
-      }
       throw new Error(`${label}: frames changed during capture`);
     } catch (cause) {
       if (!(await replacedUnder(documents, cause, operation, deadline))) throw cause;
       const load = options.waitForMainFrameLoad === true ? await untilLoaded(page, deadline) : undefined;
+      if (frames === 'tree' && !deadline.expired()) {
+        // Leave room for another capture even on a short fallback budget.
+        await sleep(Math.min(FRAME_SETTLE_MS, Math.ceil(deadline.remaining() / 2)), operation.signal);
+      }
       if (operation.signal.aborted) throw cause;
       if (load === 'timed-out' || deadline.expired()) {
         throw new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs}ms while the page replaced its document`, { retryable: false, cause });

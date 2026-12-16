@@ -64,6 +64,12 @@ export interface PixelCapture {
   readonly maskingProven: boolean;
 }
 
+interface PixelCaptureOptions {
+  readonly fullPage?: boolean;
+  readonly scale?: ScreenshotScale;
+  readonly deviceScaleFactor?: number | undefined;
+}
+
 /**
  * Captures masked viewport pixels, or with `fullPage` the whole page's, with
  * `scroll` set to how far the page is scrolled.
@@ -77,21 +83,18 @@ export interface PixelCapture {
  * already uses, which is what lets the runner hit-test a point against the same
  * tree.
  */
-export async function capturePixels(
-  page: Page,
-  operation: EngineCall,
-  {
-    fullPage = false,
-    scale = 'css',
-    deviceScaleFactor,
-  }: { readonly fullPage?: boolean; readonly scale?: ScreenshotScale; readonly deviceScaleFactor?: number | undefined } = {},
-): Promise<PixelCapture> {
+export async function capturePixels(page: Page, operation: EngineCall, options: PixelCaptureOptions = {}): Promise<PixelCapture> {
   return readThroughNavigation(page, operation, 'screenshot', (deadline) =>
-    capturePixelsOnce(page, operation, deadline.endsAt, fullPage), { requireStableFrames: true });
+    capturePixelsOnce(page, operation, deadline.endsAt, options), { requireStableFrames: true });
 }
 
 /** The caller watches the frame tree for the entire read that will use these pixels. */
-export function capturePixelsOnce(page: Page, operation: EngineCall, deadline: number, fullPage: boolean): Promise<PixelCapture> {
+export function capturePixelsOnce(
+  page: Page,
+  operation: EngineCall,
+  deadline: number,
+  { fullPage = false, scale = 'css', deviceScaleFactor }: PixelCaptureOptions,
+): Promise<PixelCapture> {
   const scope = new CaptureScope(deadline, operation.signal);
   return scope.run(async () => {
     const masks = await scope.read(() => secureFieldMasks(page));
