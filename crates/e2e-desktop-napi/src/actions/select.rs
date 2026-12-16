@@ -557,7 +557,12 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
     if ax_role == "AXPopUpButton" {
         // A menu the user or a tap already opened on this button is the list: a press would close it. With it open, the
         // option shown is chosen from it too, so the menu does not stay open over the window.
-        let already_open = current_menu(element).map_err(|error| unread(error, "read the list's menu"))?;
+        let mut already_open = current_menu(element).map_err(|error| unread(error, "read the list's menu"))?;
+        if already_open.is_none()
+            && let Home::Window(window_id) = entry.home
+        {
+            already_open = crate::snapshot::open_popup_menu_for_control(entry.pid, window_id, element);
+        }
         if already_open.is_none() && value_text(element).as_deref() == Some(label) {
             return Ok(());
         }

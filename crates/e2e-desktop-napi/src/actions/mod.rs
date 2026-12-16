@@ -568,10 +568,16 @@ pub fn act(reference: &str, action: Action, input_id: Option<u32>, deadline: Ins
 
 fn run(reference: &str, action: Action, deadline: Instant) -> Outcome<()> {
     let entry = resolve(reference)?;
-    if let Home::Window(window_id) = entry.home
-        && matches!(action, Action::Click | Action::DoubleClick | Action::RightClick | Action::Select(_))
-    {
-        windows::record_window_action(entry.pid, window_id);
+    if let Home::Window(window_id) = entry.home {
+        match &action {
+            Action::Click | Action::DoubleClick | Action::RightClick | Action::Select(_) => {
+                windows::record_window_action(entry.pid, window_id, Some(entry.element.clone()));
+            }
+            Action::Focus | Action::Type { .. } => {
+                windows::record_window_action(entry.pid, window_id, None);
+            }
+            _ => {}
+        }
     }
     let element = &entry.element;
     match action {

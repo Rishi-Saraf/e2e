@@ -398,25 +398,28 @@ const POPUP_ACTION_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct PopupOwnership {
-    /// Menu window server id -> owning regular window server id, kept while that menu window stays on screen.
-    owners: HashMap<u32, u32>,
-    /// Most recent driver action on a regular window: `(window_id, menu_ids_open_before, timestamp)`.
-    recent_action: Option<(u32, Vec<u32>, Instant)>,
+    /// Menu window server id -> `(owning regular window server id, originating control)`, kept while that menu window
+    /// stays on screen.
+    owners: HashMap<u32, (u32, Option<Element>)>,
+    /// Most recent driver action on a regular window: `(window_id, control, menu_ids_open_before, timestamp)`.
+    recent_action: Option<(u32, Option<Element>, Vec<u32>, Instant)>,
 }
 
 impl PopupOwnership {
-    fn record_action(&mut self, window_id: u32, open_menu_ids: Vec<u32>, now: Instant) {
-        self.owners.retain(|mwid, _| open_menu_ids.contains(mwid));
-        self.recent_action = Some((window_id, open_menu_ids, now));
+    fn record_action(&mut self, window_id: u32, control: Option<Element>, open_menu_ids: Vec<u32>, now: Instant) {
+        // Bind any menus opened by the previous action before overwriting `recent_action`, so an immediate follow-up
+        // call (e.g. `tap()` then `selectOption()` without an intermediate snapshot) still sees who opened them.
+        let _ = self.resolve(&open_menu_ids, now);
+        self.recent_action = Some((window_id, control, open_menu_ids, now));
     }
 
-    fn resolve(&mut self, current_menu_ids: &[u32], now: Instant) -> HashMap<u32, u32> {
+    fn resolve(&mut self, current_menu_ids: &[u32], now: Instant) -> HashMap<u32, (u32, Option<Element>)> {
         self.owners.retain(|mwid, _| current_menu_ids.contains(mwid));
-        if let Some((window_id, pre_existing, at)) = &self.recent_action {
+        if let Some((window_id, control, pre_existing, at)) = &self.recent_action {
             if now.saturating_duration_since(*at) <= POPUP_ACTION_WINDOW {
                 for &mwid in current_menu_ids {
                     if !self.owners.contains_key(&mwid) && !pre_existing.contains(&mwid) {
-                        self.owners.insert(mwid, *window_id);
+                        self.owners.insert(mwid, (*window_id, control.clone()));
                     }
                 }
             } else {
@@ -432,17 +435,25 @@ fn popup_ownership() -> &'static Mutex<HashMap<i32, PopupOwnership>> {
     OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Records that the driver is about to send a menu-capable action to `window_id` of `pid`, so any new menu-layer
-/// window that opens immediately after is attributed to `window_id` for the menu's lifetime.
-pub fn record_window_action(pid: i32, window_id: u32) {
+/// Records that the driver is about to send an input to `window_id` of `pid` (optionally on `control`), so any new
+/// menu-layer window that opens immediately after can be tied to `window_id` and `control` for the menu's lifetime.
+pub fn record_window_action(pid: i32, window_id: u32, control: Option<Element>) {
     let open_ids: Vec<u32> = menu_windows_in(pid, &server_windows()).into_iter().map(|win| win.id).collect();
     if let Ok(mut map) = popup_ownership().lock() {
-        map.entry(pid).or_default().record_action(window_id, open_ids, Instant::now());
+        map.entry(pid).or_default().record_action(window_id, control, open_ids, Instant::now());
     }
 }
 
-/// Resolves driver-recorded owning regular window ids for the currently on-screen menu-layer windows of `pid`.
-pub fn resolve_menu_owners(pid: i32, current_menu_ids: &[u32]) -> HashMap<u32, u32> {
+/// Drops cached popup ownership state for a process that quit.
+pub fn forget_process(pid: i32) {
+    if let Ok(mut map) = popup_ownership().lock() {
+        map.remove(&pid);
+    }
+}
+
+/// Resolves driver-recorded owning regular window ids and originating controls for the currently on-screen menu-layer
+/// windows of `pid`.
+pub fn resolve_menu_owners(pid: i32, current_menu_ids: &[u32]) -> HashMap<u32, (u32, Option<Element>)> {
     if let Ok(mut map) = popup_ownership().lock() {
         if current_menu_ids.is_empty() {
             if let Some(entry) = map.get_mut(&pid) {
@@ -597,18 +608,18 @@ mod tests {
         let mut state = PopupOwnership::default();
         let t0 = Instant::now();
         // Action on Window 20 with no open menus.
-        state.record_action(20, vec![], t0);
+        state.record_action(20, None, vec![], t0);
         // New menu 101 appears -> attributed to Window 20.
         let owners = state.resolve(&[101], t0 + Duration::from_millis(50));
-        assert_eq!(owners.get(&101), Some(&20));
+        assert_eq!(owners.get(&101).map(|(wid, _)| *wid), Some(20));
         // Even after POPUP_ACTION_WINDOW elapses, menu 101 keeps its owner while on screen.
         let later = t0 + POPUP_ACTION_WINDOW + Duration::from_secs(1);
-        assert_eq!(state.resolve(&[101], later).get(&101), Some(&20));
+        assert_eq!(state.resolve(&[101], later).get(&101).map(|(wid, _)| *wid), Some(20));
         // A later action on Window 10 while menu 101 is still open does not steal menu 101.
-        state.record_action(10, vec![101], later);
+        state.record_action(10, None, vec![101], later);
         let both = state.resolve(&[101, 102], later + Duration::from_millis(50));
-        assert_eq!(both.get(&101), Some(&20));
-        assert_eq!(both.get(&102), Some(&10));
+        assert_eq!(both.get(&101).map(|(wid, _)| *wid), Some(20));
+        assert_eq!(both.get(&102).map(|(wid, _)| *wid), Some(10));
         // Once menus close, their bindings are pruned.
         assert!(state.resolve(&[], later + Duration::from_millis(100)).is_empty());
     }

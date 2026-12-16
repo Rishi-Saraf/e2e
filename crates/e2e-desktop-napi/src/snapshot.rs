@@ -1085,9 +1085,6 @@ fn detached_menu_belongs_to_window(
     if let Some(owner) = explicit_owner {
         return owner == target_id;
     }
-    if let Some(owner) = action_owner {
-        return owner == target_id;
-    }
     if let Some(menu_rect) = bounds {
         // Keep every window that intersects or borders the popup so an active owning window whose popup spills into a
         // neighboring window is never discarded in favor of the neighbor.
@@ -1095,10 +1092,17 @@ fn detached_menu_belongs_to_window(
             .iter()
             .filter_map(|(wid, rect)| (intersection_area(menu_rect, expand_rect(*rect, MENU_ANCHOR_MARGIN)) > 0.0).then_some(*wid))
             .collect();
+        // When only one window is near the popup's screen position, geometry alone establishes ownership and an earlier
+        // click or key press in a disjoint window must not override it.
         if nearby.len() == 1 {
             return nearby[0] == target_id;
         }
         if nearby.len() > 1 {
+            if let Some(action) = action_owner
+                && nearby.contains(&action)
+            {
+                return action == target_id;
+            }
             if let Some(active) = active_owner
                 && nearby.contains(&active)
             {
@@ -1107,6 +1111,9 @@ fn detached_menu_belongs_to_window(
             // Ambiguous overlapping or adjacent windows with no explicit, action, or active owner: leave unresolved.
             return false;
         }
+    }
+    if let Some(owner) = action_owner {
+        return owner == target_id;
     }
     if let Some(active) = active_owner {
         return active == target_id;
@@ -1128,9 +1135,8 @@ fn enclosing_menu(element: Element) -> Option<Element> {
 }
 
 /// Open popup `AXMenu` elements owned by `pid` that belong to `window` (`target_id`) and were attached by macOS
-/// outside `window`'s own `AXChildren` (directly under `AXApplication`, around `AXFocusedUIElement`, inside a
-/// menu-layer window, or as a standalone `NSMenu.popUp` reachable only by AX hit-testing inside its menu window).
-fn detached_open_menus(
+/// outside `window`'s own `AXChildren`, along with the driver-recorded originating control when known.
+fn detached_open_menus_with_control(
     pid: i32,
     target_id: u32,
     window: &Element,
@@ -1138,7 +1144,7 @@ fn detached_open_menus(
     focused: Option<&Element>,
     menu_windows: &[windows::MenuWindow],
     regular_windows: &[(u32, Rect)],
-) -> Vec<Element> {
+) -> Vec<(Element, Option<Element>)> {
     let app = Element::application(pid);
     let menu_ids: Vec<u32> = menu_windows.iter().map(|win| win.id).collect();
     let menu_owners = windows::resolve_menu_owners(pid, &menu_ids);
@@ -1150,9 +1156,9 @@ fn detached_open_menus(
         all_regular.push((target_id, bounds));
     }
 
-    let mut found: Vec<(Element, Option<Rect>)> = Vec::new();
-    let consider = |found: &mut Vec<(Element, Option<Rect>)>, candidate: Element, hint_menu_id: Option<u32>, hint_bounds: Option<Rect>| {
-        if found.iter().any(|(existing, _)| existing == &candidate) || is_menu_bar_menu(&candidate) {
+    let mut found: Vec<(Element, Option<Rect>, Option<Element>)> = Vec::new();
+    let consider = |found: &mut Vec<(Element, Option<Rect>, Option<Element>)>, candidate: Element, hint_menu_id: Option<u32>, hint_bounds: Option<Rect>| {
+        if found.iter().any(|(existing, _, _)| existing == &candidate) || is_menu_bar_menu(&candidate) {
             return;
         }
         if !matches!(crate::status_items::showing(&candidate), Ok(true)) {
@@ -1160,19 +1166,21 @@ fn detached_open_menus(
         }
         let explicit_owner = explicit_menu_owner(&candidate, &menu_ids);
         let bounds = menu_bounds(&candidate, hint_bounds);
-        let action_owner = hint_menu_id
-            .and_then(|id| menu_owners.get(&id).copied())
+        let owner_record = hint_menu_id
+            .and_then(|id| menu_owners.get(&id))
             .or_else(|| {
                 bounds.and_then(|rect| {
                     menu_windows
                         .iter()
                         .find(|mw| mw.bounds.is_some_and(|mw_rect| intersection_area(rect, mw_rect) > 0.0))
-                        .and_then(|mw| menu_owners.get(&mw.id).copied())
+                        .and_then(|mw| menu_owners.get(&mw.id))
                 })
             })
-            .or_else(|| (menu_windows.len() == 1).then(|| menu_owners.get(&menu_windows[0].id).copied()).flatten());
+            .or_else(|| (menu_windows.len() == 1).then(|| menu_owners.get(&menu_windows[0].id)).flatten());
+        let action_owner = owner_record.map(|(wid, _)| *wid);
+        let origin_control = owner_record.and_then(|(_, control)| control.clone());
         if detached_menu_belongs_to_window(target_id, explicit_owner, action_owner, active_owner, bounds, &all_regular) {
-            found.push((candidate, bounds));
+            found.push((candidate, bounds, origin_control));
         }
     };
 
@@ -1224,7 +1232,7 @@ fn detached_open_menus(
         if bounds.width <= 0.0 || bounds.height <= 0.0 {
             continue;
         }
-        if found.iter().any(|(_, seen)| seen.is_some_and(|rect| intersection_area(rect, bounds) > 0.0)) {
+        if found.iter().any(|(_, seen, _)| seen.is_some_and(|rect| intersection_area(rect, bounds) > 0.0)) {
             continue;
         }
         let cx = bounds.x + bounds.width * 0.5;
@@ -1238,7 +1246,22 @@ fn detached_open_menus(
             }
         }
     }
-    found.into_iter().map(|(menu, _)| menu).collect()
+    found.into_iter().map(|(menu, _, control)| (menu, control)).collect()
+}
+
+/// Open popup `AXMenu` elements owned by `pid` that belong to `window` (`target_id`) and were attached by macOS
+/// outside `window`'s own `AXChildren` (directly under `AXApplication`, around `AXFocusedUIElement`, inside a
+/// menu-layer window, or as a standalone `NSMenu.popUp` reachable only by AX hit-testing inside its menu window).
+fn detached_open_menus(
+    pid: i32,
+    target_id: u32,
+    window: &Element,
+    window_bounds: Option<Rect>,
+    focused: Option<&Element>,
+    menu_windows: &[windows::MenuWindow],
+    regular_windows: &[(u32, Rect)],
+) -> Vec<Element> {
+    detached_open_menus_with_control(pid, target_id, window, window_bounds, focused, menu_windows, regular_windows).into_iter().map(|(menu, _)| menu).collect()
 }
 
 /// The first detached on-screen popup `AXMenu` owned by `window_id` of `pid`, if any.
@@ -1251,6 +1274,20 @@ pub(crate) fn open_popup_menu(pid: i32, window_id: u32) -> Option<Element> {
     let window_bounds = window.frame().map(|(x, y, width, height)| Rect { x, y, width, height });
     let focused = Element::application(pid).element("AXFocusedUIElement");
     detached_open_menus(pid, window_id, &window, window_bounds, focused.as_ref(), &menu_windows, &regular_windows).into_iter().next()
+}
+
+/// The already-open detached popup `AXMenu` opened by `control` in `window_id` of `pid`, if any.
+pub(crate) fn open_popup_menu_for_control(pid: i32, window_id: u32, control: &Element) -> Option<Element> {
+    let (menu_windows, regular_windows) = windows::menu_windows_and_regular(pid);
+    if menu_windows.is_empty() {
+        return None;
+    }
+    let window = windows::find(pid, window_id).ok()?;
+    let window_bounds = window.frame().map(|(x, y, width, height)| Rect { x, y, width, height });
+    let focused = Element::application(pid).element("AXFocusedUIElement");
+    detached_open_menus_with_control(pid, window_id, &window, window_bounds, focused.as_ref(), &menu_windows, &regular_windows)
+        .into_iter()
+        .find_map(|(menu, origin)| (origin.as_ref() == Some(control)).then_some(menu))
 }
 
 /// Reads window `id` of a process.
@@ -1517,9 +1554,9 @@ mod tests {
         assert!(detached_menu_belongs_to_window(1, None, None, Some(1), Some(over_a), &regular));
         assert!(!detached_menu_belongs_to_window(2, None, None, Some(1), Some(over_a), &regular));
 
-        // Background click in Window B while Window A is main: menu over disjoint Window B belongs to Window B.
-        assert!(!detached_menu_belongs_to_window(1, None, None, Some(1), Some(over_b), &regular));
-        assert!(detached_menu_belongs_to_window(2, None, None, Some(1), Some(over_b), &regular));
+        // Background click or keyboard-opened popup over disjoint Window B: an earlier action in Window A never steals it.
+        assert!(!detached_menu_belongs_to_window(1, None, Some(1), Some(1), Some(over_b), &regular));
+        assert!(detached_menu_belongs_to_window(2, None, Some(1), Some(1), Some(over_b), &regular));
 
         // Overlapping windows break ties with active window; with no active/action/explicit owner, leave unresolved.
         assert!(detached_menu_belongs_to_window(1, None, None, Some(1), Some(over_a), &overlapping));
