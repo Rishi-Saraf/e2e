@@ -979,9 +979,9 @@ mod tests {
     #[test]
     fn sends_no_drag_once_the_call_was_cancelled_or_ran_out_of_time() {
         crate::runs::cancel_input(1_000_055);
-        let cancelled = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_055), later(), None).expect_err("cancelled before move");
+        let cancelled = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_055), later(), None, None).expect_err("cancelled before move");
         assert_eq!((cancelled.code, cancelled.delivery), (crate::failure::codes::TIMEOUT, crate::failure::Delivery::NotDelivered));
-        let late = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_056), Instant::now(), None).expect_err("out of time before move");
+        let late = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_056), Instant::now(), None, None).expect_err("out of time before move");
         assert_eq!((late.code, late.delivery), (crate::failure::codes::TIMEOUT, crate::failure::Delivery::NotDelivered));
     }
 

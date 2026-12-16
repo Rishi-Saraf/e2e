@@ -530,6 +530,8 @@ pub struct DragOptions {
     pub timeout_ms: f64,
     /// The window the points were taken in, which must still take the drag when it starts.
     pub target: Option<PointerTarget>,
+    /// The drag source's ref, when dragging from a control onto a point or a node without a ref.
+    pub source_ref: Option<String>,
 }
 
 /// Physical pointer drag from `(fromX, fromY)` to `(toX, toY)` on screen. `inputId` names it, so `cancelInput` stops
@@ -540,7 +542,15 @@ pub async fn drag(options: DragOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
     blocking(move || {
         let target = options.target.map(point_target).transpose()?;
-        actions::drag_at((options.from_x, options.from_y), (options.to_x, options.to_y), options.steps, options.input_id, deadline, target)?;
+        actions::drag_at(
+            (options.from_x, options.from_y),
+            (options.to_x, options.to_y),
+            options.steps,
+            options.input_id,
+            deadline,
+            target,
+            options.source_ref.as_deref(),
+        )?;
         Ok(serde_json::json!({}))
     })
     .await

@@ -137,7 +137,12 @@ pub(super) fn drag_on(entry: &Entry, target_entry: &Entry) -> Outcome<()> {
     aimed(aim_at(&target_entry.element, to.0, to.1), false, "before the move")?;
     input::drag(from, to, None, &|phase| match phase {
         crate::drag::DragPhase::Move => go("drag"),
-        crate::drag::DragPhase::Down => still_aimed(|| aim_at(&entry.element, from.0, from.1)),
+        crate::drag::DragPhase::Down => {
+            go("drag")?;
+            aimed(aim_at(&entry.element, from.0, from.1), true, "after the move")?;
+            aimed(aim_at(&target_entry.element, to.0, to.1), false, "after the move")?;
+            go("drag")
+        }
         crate::drag::DragPhase::Step(_) => go("drag"),
     })
 }
@@ -281,14 +286,32 @@ pub fn pointer_at(x: f64, y: f64, kind: &str, input_id: Option<u32>, deadline: I
 
 /// Physical pointer drag from `from` to `to` on screen, sent only while `input_id` is not cancelled and `deadline`
 /// has not passed. With `target`, the drag starts only while that window still takes input at `from` and shows at
-/// `to`. If cancelled or timed out mid-drag, `input::drag` always releases the left mouse button before returning.
-pub fn drag_at(from: (f64, f64), to: (f64, f64), steps: Option<u32>, input_id: Option<u32>, deadline: Instant, target: Option<PointTarget>) -> Outcome<()> {
+/// `to`. With `source_ref`, the start point must also land on that element rather than a child or covering control.
+/// If cancelled or timed out mid-drag, `input::drag` always releases the left mouse button before returning.
+pub fn drag_at(
+    from: (f64, f64),
+    to: (f64, f64),
+    steps: Option<u32>,
+    input_id: Option<u32>,
+    deadline: Instant,
+    target: Option<PointTarget>,
+    source_ref: Option<&str>,
+) -> Outcome<()> {
     crate::drag::validate_points(from, to)?;
     guarded(input_id, deadline, || {
-        if let Some(target) = target.as_ref() {
+        let source_entry = source_ref.map(resolve).transpose()?;
+        if let Some(source_entry) = source_entry.as_ref() {
+            enabled(&source_entry.element, deadline, "drag")?;
+        }
+        if target.is_some() || source_entry.is_some() {
             go("drag")?;
+        }
+        if let Some(target) = target.as_ref() {
             window_takes_point(target, from.0, from.1)?;
             window_on_point(target, to.0, to.1)?;
+        }
+        if let Some(source_entry) = source_entry.as_ref() {
+            aimed(aim_at(&source_entry.element, from.0, from.1), true, "before the move")?;
         }
         input::drag(from, to, steps, &|phase| match phase {
             crate::drag::DragPhase::Move => go("drag"),
@@ -296,6 +319,12 @@ pub fn drag_at(from: (f64, f64), to: (f64, f64), steps: Option<u32>, input_id: O
                 go("drag")?;
                 if let Some(target) = target.as_ref() {
                     window_takes_point(target, from.0, from.1)?;
+                    window_on_point(target, to.0, to.1)?;
+                }
+                if let Some(source_entry) = source_entry.as_ref() {
+                    aimed(aim_at(&source_entry.element, from.0, from.1), true, "after the move")?;
+                }
+                if target.is_some() || source_entry.is_some() {
                     go("drag")?;
                 }
                 Ok(())

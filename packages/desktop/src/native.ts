@@ -53,6 +53,8 @@ export interface DragOptions {
   timeoutMs: number
   /** The window the points were taken in, which must still take the drag when it starts. */
   target?: PointerTarget
+  /** The drag source's ref, when dragging from a control onto a point or a node without a ref. */
+  sourceRef?: string
 }
 
 /** Brings a window and its app forward. `inputId` names it, so `cancelInput` stops it before it changes the focus. */

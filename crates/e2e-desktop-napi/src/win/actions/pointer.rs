@@ -18,12 +18,47 @@ pub fn pointer_at(x: f64, y: f64, kind: &str, input_id: Option<u32>, deadline: I
     point(x, y, Pointer::parse(kind)?, &guard, target)
 }
 
+/// What the pointer lands on at a point relative to an element.
+#[derive(Debug, PartialEq)]
+enum Aim {
+    /// The element itself, or non-pressable content inside it.
+    Target,
+    /// A control inside the element that takes a press of its own.
+    Control,
+    /// Something outside the element.
+    Other,
+}
+
+/// The most steps a walk up from the element under the pointer takes.
+const MAX_WALK: usize = 256;
+
+/// Endpoints verified before moving the pointer and again right before pressing the left button.
+struct DragChecks<'a> {
+    source_target: Option<(&'a PointTarget, HWND)>,
+    source_element: Option<&'a Element>,
+    dest_target: Option<(&'a PointTarget, HWND)>,
+    dest_element: Option<&'a Element>,
+}
+
 /// Physical pointer drag between two points on screen. With `target`, the window the points were taken in is brought
-/// forward first, and no drag starts once another window covers either point.
-pub fn drag_at(from: (f64, f64), to: (f64, f64), steps: Option<u32>, input_id: Option<u32>, deadline: Instant, target: Option<PointTarget>) -> Outcome<()> {
+/// forward first, and no drag starts once another window covers either point. With `source_ref`, the start point must
+/// also land on that control rather than an inner pressable child or a covering element.
+pub fn drag_at(
+    from: (f64, f64),
+    to: (f64, f64),
+    steps: Option<u32>,
+    input_id: Option<u32>,
+    deadline: Instant,
+    target: Option<PointTarget>,
+    source_ref: Option<&str>,
+) -> Outcome<()> {
     crate::drag::validate_points(from, to)?;
     let guard = Guard::new(input_id, deadline);
-    let target = match target {
+    let source_entry = source_ref.map(resolve).transpose()?;
+    if let Some(source_entry) = source_entry.as_ref() {
+        require_enabled(&source_entry.element, "drag")?;
+    }
+    let window_target = match target {
         Some(target) => {
             let hwnd = window_list::find(target.pid, target.window)?;
             guard.go("drag")?;
@@ -31,12 +66,18 @@ pub fn drag_at(from: (f64, f64), to: (f64, f64), steps: Option<u32>, input_id: O
             until((Instant::now() + Duration::from_millis(500)).min(guard.deadline), || {
                 over(from.0, from.1, &target, hwnd).is_ok() && over(to.0, to.1, &target, hwnd).is_ok()
             });
-            over(to.0, to.1, &target, hwnd)?;
             Some((target, hwnd))
         }
         None => None,
     };
-    drag_points_guarded(from, to, steps, &guard, target)
+    let target_ref = window_target.as_ref().map(|(target, hwnd)| (target, *hwnd));
+    let checks = DragChecks {
+        source_target: target_ref,
+        source_element: source_entry.as_ref().map(|entry| &entry.element),
+        dest_target: target_ref,
+        dest_element: None,
+    };
+    drag_points_guarded(from, to, steps, &guard, &checks)
 }
 
 /// Drags from the center of `entry` to the center of `target_entry` with the real pointer.
@@ -46,8 +87,7 @@ pub(super) fn drag_on(entry: &Entry, target_entry: &Entry, guard: &Guard) -> Out
     let target_hwnd = window_list::find(target_entry.pid, target_entry.home.window())?;
     guard.go("drag")?;
     bring_forward(hwnd, guard)?;
-    let from =
-        bounds(&entry.element).map(|rect| rect.center()).ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "the control has no place on screen"))?;
+    let from = bounds(&entry.element).map(|rect| rect.center()).ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "the control has no place on screen"))?;
     let to = bounds(&target_entry.element)
         .map(|rect| rect.center())
         .ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "the drop target has no place on screen"))?;
@@ -56,22 +96,39 @@ pub(super) fn drag_on(entry: &Entry, target_entry: &Entry, guard: &Guard) -> Out
     until((Instant::now() + Duration::from_millis(500)).min(guard.deadline), || {
         over(from.0, from.1, &source_target, hwnd).is_ok() && over(to.0, to.1, &dest_target, target_hwnd).is_ok()
     });
-    over(to.0, to.1, &dest_target, target_hwnd)?;
-    drag_points_guarded(from, to, None, guard, Some((source_target, hwnd)))
+    let checks = DragChecks {
+        source_target: Some((&source_target, hwnd)),
+        source_element: Some(&entry.element),
+        dest_target: Some((&dest_target, target_hwnd)),
+        dest_element: Some(&target_entry.element),
+    };
+    drag_points_guarded(from, to, None, guard, &checks)
 }
 
-fn drag_points_guarded(from: (f64, f64), to: (f64, f64), steps: Option<u32>, guard: &Guard, target: Option<(PointTarget, HWND)>) -> Outcome<()> {
+/// Runs a physical drag while re-verifying source and destination windows and elements before moving and before pressing.
+fn drag_points_guarded(from: (f64, f64), to: (f64, f64), steps: Option<u32>, guard: &Guard, checks: &DragChecks<'_>) -> Outcome<()> {
+    let verify = |when: &str| -> Outcome<()> {
+        if let Some((target, hwnd)) = checks.source_target {
+            covered(from.0, from.1, Pointer::Tap, target, hwnd)?;
+        }
+        if let Some(element) = checks.source_element {
+            aimed(aim_at(element, from.0, from.1), true, when)?;
+        }
+        if let Some((target, hwnd)) = checks.dest_target {
+            over(to.0, to.1, target, hwnd)?;
+        }
+        if let Some(element) = checks.dest_element {
+            aimed(aim_at(element, to.0, to.1), false, when)?;
+        }
+        Ok(())
+    };
     input::drag(from, to, steps, &|phase| match phase {
         crate::drag::DragPhase::Move => {
-            if let Some((target, hwnd)) = &target {
-                covered(from.0, from.1, Pointer::Tap, target, *hwnd)?;
-            }
+            verify("before the move")?;
             guard.go("drag")
         }
         crate::drag::DragPhase::Down => {
-            if let Some((target, hwnd)) = &target {
-                covered(from.0, from.1, Pointer::Tap, target, *hwnd)?;
-            }
+            verify("after the move")?;
             input::cursor_at(from.0, from.1)?;
             guard.go("drag")
         }
@@ -152,12 +209,9 @@ fn over(x: f64, y: f64, target: &PointTarget, hwnd: HWND) -> Outcome<()> {
     Ok(())
 }
 
-/// Whether the element under a point may take a press of its own (`takes_press`). An element that cannot be read may be
-/// one, so it fails (`unread`), as on macOS.
-fn control_at(x: f64, y: f64) -> Outcome<bool> {
+/// Whether a UI Automation element takes a press of its own (`takes_press`).
+fn element_takes_press(element: &windows::Win32::UI::Accessibility::IUIAutomationElement) -> Outcome<bool> {
     let failed = |error: windows::core::Error| unread(error.code(), &error.message());
-    let automation = uia::automation()?;
-    let element = unsafe { automation.ElementFromPoint(POINT { x: x.round() as i32, y: y.round() as i32 }) }.map_err(failed)?;
     let offers = [
         UIA_IsInvokePatternAvailablePropertyId,
         UIA_IsTogglePatternAvailablePropertyId,
@@ -165,8 +219,73 @@ fn control_at(x: f64, y: f64) -> Outcome<bool> {
         UIA_IsExpandCollapsePatternAvailablePropertyId,
     ]
     .into_iter()
-    .map(|property| uia::current(&element, property).map(|value| value.boolean().unwrap_or(false)).map_err(failed));
-    takes_press(offers, || uia::current(&element, UIA_ControlTypePropertyId).map(|value| value.int()).map_err(failed))
+    .map(|property| uia::current(element, property).map(|value| value.boolean().unwrap_or(false)).map_err(failed));
+    takes_press(offers, || uia::current(element, UIA_ControlTypePropertyId).map(|value| value.int()).map_err(failed))
+}
+
+/// Folds the walk up from the element under the pointer: each step says whether it matches the target element, and
+/// otherwise whether it takes a press of its own.
+fn aim_along(mut walk: impl FnMut() -> Option<Outcome<(bool, bool)>>) -> Outcome<Aim> {
+    let mut control = false;
+    for _ in 0..MAX_WALK {
+        match walk() {
+            Some(Ok((true, _))) => return Ok(if control { Aim::Control } else { Aim::Target }),
+            Some(Ok((false, clicks))) => control = control || clicks,
+            Some(Err(failure)) => return Err(failure),
+            None => return Ok(Aim::Other),
+        }
+    }
+    Ok(Aim::Other)
+}
+
+/// What the pointer lands on at `(x, y)` relative to `target`, walking up the UI Automation control view.
+fn aim_at(target: &Element, x: f64, y: f64) -> Outcome<Aim> {
+    let failed = |error: windows::core::Error| unread(error.code(), &error.message());
+    let automation = uia::automation()?;
+    let walker = unsafe { automation.ControlViewWalker() }.map_err(failed)?;
+    let mut next = Some(unsafe { automation.ElementFromPoint(POINT { x: x.round() as i32, y: y.round() as i32 }) }.map_err(failed)?);
+    aim_along(|| {
+        let hit = next.take()?;
+        let same = match unsafe { automation.CompareElements(&hit, target.raw()) } {
+            Ok(same) => same.as_bool(),
+            Err(error) => return Some(Err(failed(error))),
+        };
+        if same {
+            return Some(Ok((true, false)));
+        }
+        let clicks = match element_takes_press(&hit) {
+            Ok(clicks) => clicks,
+            Err(failure) => return Some(Err(failure)),
+        };
+        next = match unsafe { walker.GetParentElement(&hit) } {
+            Ok(parent) => Some(parent),
+            Err(error) if uia::stalled(error.code()) => return Some(Err(failed(error))),
+            Err(_) => None,
+        };
+        Some(Ok((false, clicks)))
+    })
+}
+
+/// Whether a pointer drag endpoint may proceed given what `aim` found under the pointer.
+fn aimed(aim: Outcome<Aim>, clicks: bool, when: &str) -> Outcome<()> {
+    match aim {
+        Ok(Aim::Target) => Ok(()),
+        Ok(Aim::Control) if !clicks => Ok(()),
+        Ok(Aim::Control) => {
+            Err(Failure::refused(codes::ACTION_FAILED, format!("{when}, a control inside this element is under the pointer, so the drag would press it")))
+        }
+        Ok(Aim::Other) => Err(Failure::refused(codes::ACTION_FAILED, format!("{when}, another element is under the pointer, so no drag was sent there"))),
+        Err(failure) => Err(failure),
+    }
+}
+
+/// Whether the element under a point may take a press of its own (`takes_press`). An element that cannot be read may be
+/// one, so it fails (`unread`), as on macOS.
+fn control_at(x: f64, y: f64) -> Outcome<bool> {
+    let failed = |error: windows::core::Error| unread(error.code(), &error.message());
+    let automation = uia::automation()?;
+    let element = unsafe { automation.ElementFromPoint(POINT { x: x.round() as i32, y: y.round() as i32 }) }.map_err(failed)?;
+    element_takes_press(&element)
 }
 
 /// Whether an element takes a press of its own: it offers one of the patterns `offers` reads in turn (Invoke, Toggle,
@@ -213,7 +332,7 @@ const PRESSED_TYPES: [UIA_CONTROLTYPE_ID; 13] = [
 
 #[cfg(test)]
 mod tests {
-    use super::{content_free, takes_press, unread};
+    use super::{Aim, aim_along, aimed, content_free, takes_press, unread};
     use crate::failure::{Delivery, Failure, Outcome, codes};
     use windows::Win32::Foundation::E_FAIL;
     use windows::Win32::UI::Accessibility::{
@@ -267,5 +386,25 @@ mod tests {
         let failed = unread(E_FAIL, "Unspecified error");
         assert_eq!((failed.code, failed.delivery), (codes::ACTION_FAILED, Delivery::NotDelivered));
         assert!(failed.message.ends_with("Unspecified error"));
+    }
+
+    #[test]
+    fn tells_target_inner_control_and_covering_element_apart_along_the_walk() {
+        let mut steps = vec![Ok((false, false)), Ok((true, false))].into_iter();
+        assert_eq!(aim_along(|| steps.next()).unwrap(), Aim::Target);
+
+        let mut steps = vec![Ok((false, true)), Ok((true, false))].into_iter();
+        assert_eq!(aim_along(|| steps.next()).unwrap(), Aim::Control);
+
+        let mut steps = vec![Ok((false, false)), Ok((false, true))].into_iter();
+        assert_eq!(aim_along(|| steps.next()).unwrap(), Aim::Other);
+
+        assert!(aimed(Ok(Aim::Target), true, "before the move").is_ok());
+        assert!(aimed(Ok(Aim::Control), false, "before the move").is_ok());
+        let inner = aimed(Ok(Aim::Control), true, "after the move").expect_err("inner control refused on drag start");
+        assert_eq!((inner.code, inner.delivery), (codes::ACTION_FAILED, Delivery::NotDelivered));
+        assert!(inner.message.contains("control inside this element"));
+        let other = aimed(Ok(Aim::Other), false, "after the move").expect_err("covering element refused");
+        assert_eq!((other.code, other.delivery), (codes::ACTION_FAILED, Delivery::NotDelivered));
     }
 }

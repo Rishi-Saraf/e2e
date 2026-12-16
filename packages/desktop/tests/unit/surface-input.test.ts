@@ -957,6 +957,54 @@ describe('DesktopSurface: drag', () => {
     expect(inputs(blocked.fake)).toEqual([]);
   });
 
+  it('keeps source hit-testing when a referenced source is dragged onto a target without a ref', async () => {
+    const placed = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 0, y: 0, width: 300, height: 200 } }]);
+    const coveredRow = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        {
+          role: 'row',
+          name: 'Task 1',
+          ref_id: '@s:e1',
+          available_actions: ['Select'],
+          bounds: { x: 10, y: 10, width: 80, height: 40 },
+          children: [{ role: 'button', name: 'Open', ref_id: '@s:e2', available_actions: ['Click'], bounds: { x: 30, y: 20, width: 40, height: 20 } }],
+        },
+        { role: 'group', name: 'Done', bounds: { x: 150, y: 10, width: 80, height: 40 } },
+      ],
+    });
+    const blocked = await launched({ snapshot: [coveredRow], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [row, done] = (await blocked.surface.observe(operation(), undefined)).root.children!;
+    await expect(blocked.surface.perform(row!.ref, { kind: 'dragTo', target: done!.ref }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/button is at the center of node/),
+    });
+    expect(inputs(blocked.fake)).toEqual([]);
+
+    const clearRow = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        { role: 'row', name: 'Task 1', ref_id: '@s:e1', available_actions: ['Select'], bounds: { x: 10, y: 10, width: 80, height: 40 } },
+        { role: 'group', name: 'Done', bounds: { x: 150, y: 10, width: 80, height: 40 } },
+      ],
+    });
+    const open = await launched({ snapshot: [clearRow], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [openRow, openDone] = (await open.surface.observe(operation(), undefined)).root.children!;
+    await open.surface.perform(openRow!.ref, { kind: 'dragTo', target: openDone!.ref }, operation());
+    expect(inputs(open.fake)).toEqual(['focusWindow', 'drag']);
+    expect(last(open.fake, 'drag')).toMatchObject({
+      fromX: 50,
+      fromY: 30,
+      toX: 190,
+      toY: 30,
+      sourceRef: '@s:e1',
+      target: { pid: open.fake.pid, windowId: 'w-mine', sheet: false },
+    });
+    expect((last(open.fake, 'drag') as { target?: { content?: boolean } }).target?.content).toBeUndefined();
+  });
+
   it('drags between two viewport points in the raised window, validates bounds, and cancels on abort', async () => {
     const at = (x: number) => windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x, y: 200, width: 400, height: 300 } }]);
     const { surface, fake } = await launched({ listWindows: [at(100), at(100), at(500)] }, { observe: false, options: { physicalInput: true } });
