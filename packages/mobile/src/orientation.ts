@@ -5,7 +5,7 @@
  * `android:screenOrientation` (`fullSensor`, `sensor`, `sensorLandscape`, or
  * `sensorPortrait`), Android's `DisplayRotation` follows the sensor and ignores
  * `settings put system user_rotation` unless WindowManager's
- * `fixed-to-user-rotation` mode is enabled (Android 11+, API 30+).
+ * `fixed-to-user-rotation` mode is enabled (Android 12+, API 31+).
  *
  * Before rotating a local Android device, this module inspects
  * `dumpsys window displays` for `mLastOrientation`, checks whether it matches
@@ -25,7 +25,7 @@ const execFileAsync = promisify(execFile);
 /** Timeout for local `adb shell` probes and `wm` toggles so a stuck adb never stalls a step. */
 const ADB_SHELL_TIMEOUT_MS = 5_000;
 
-/** Modes accepted and reported by `adb shell wm fixed-to-user-rotation` on Android 11+ (API 30+). */
+/** Modes accepted and reported by `adb shell wm fixed-to-user-rotation` on Android 12+ (API 31+). */
 export type FixedToUserRotationMode = 'default' | 'disabled' | 'enabled' | 'enabled_if_no_auto_rotation';
 
 /** Runs one `adb -s <serial> shell <...args>` command and returns its stdout. */
@@ -238,7 +238,7 @@ export function enrichAndroidOrientationError(
   if (context.sensorOrientation !== undefined) {
     explanation = context.fixedToUserRotationActive
       ? `The foreground Android activity uses screenOrientation="${context.sensorOrientation}", which follows the device sensor and still ignored user_rotation for ${orientation} even with wm fixed-to-user-rotation enabled.`
-      : `The foreground Android activity uses screenOrientation="${context.sensorOrientation}", which follows the device sensor and ignores user_rotation for ${orientation} unless wm fixed-to-user-rotation enabled is set (Android 11+).`;
+      : `The foreground Android activity uses screenOrientation="${context.sensorOrientation}", which follows the device sensor and ignores user_rotation for ${orientation} unless wm fixed-to-user-rotation enabled is set (Android 12+).`;
   } else if (!context.localAdbAvailable) {
     explanation =
       `On a remote or leased Android device, e2e cannot inspect or toggle wm fixed-to-user-rotation over local adb; a foreground activity with a sensor-driven screenOrientation (such as "fullSensor") ignores user_rotation for ${orientation}.`;
