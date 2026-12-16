@@ -266,6 +266,18 @@ fn discover_with<T>(
     check_trusted().map(|()| None)
 }
 
+/// Translates an AX error on a bar attribute or its child list without re-checking Accessibility trust on every
+/// ordinary absence (`AX_NO_VALUE` / `AX_ATTRIBUTE_UNSUPPORTED`): `discover_with` checks `still_trusted` once on
+/// every `None` exit, while `AX_API_DISABLED` fails immediately.
+fn bar_error<T>(error: AXError) -> Outcome<OwnBar<T>> {
+    match error {
+        ax::AX_INVALID_ELEMENT => Ok(OwnBar::Gone),
+        ax::AX_CANNOT_COMPLETE => Err(unresponsive("the app did not answer in time")),
+        ax::AX_API_DISABLED => still_trusted("the status items").map(|()| OwnBar::Absent),
+        _ => Ok(OwnBar::Absent),
+    }
+}
+
 /// Reads the raw children of the app's own `AXExtrasMenuBar` without querying any individual child's attributes.
 fn read_own_extras(app: &Element, deadline: Instant) -> Outcome<OwnBar<Vec<Element>>> {
     match app.attribute("AXExtrasMenuBar") {
@@ -275,12 +287,10 @@ fn read_own_extras(app: &Element, deadline: Instant) -> Outcome<OwnBar<Vec<Eleme
             }
             match children(&bar) {
                 Ok(items) => Ok(OwnBar::Items(items)),
-                Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
-                Err(error) => answered(error).map(|()| OwnBar::Absent),
+                Err(error) => bar_error(error),
             }
         }
-        Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
-        Err(error) => answered(error).map(|()| OwnBar::Absent),
+        Err(error) => bar_error(error),
         Ok(_) => Ok(OwnBar::Absent),
     }
 }
@@ -294,12 +304,10 @@ fn read_menu_bar_extras(app: &Element, deadline: Instant) -> Outcome<OwnBar<Scan
             }
             match children(&bar) {
                 Ok(raw) => Ok(OwnBar::Items(collect_menu_bar_extras(raw, || Instant::now() >= deadline, role_and_subrole, children))),
-                Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
-                Err(error) => answered(error).map(|()| OwnBar::Absent),
+                Err(error) => bar_error(error),
             }
         }
-        Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
-        Err(error) => answered(error).map(|()| OwnBar::Absent),
+        Err(error) => bar_error(error),
         Ok(_) => Ok(OwnBar::Absent),
     }
 }
@@ -470,11 +478,11 @@ fn hosted_in_menu_bar_agent(pid: i32, deadline: Instant) -> Outcome<(Option<i32>
                 lost = true;
                 continue;
             }
-            Err(error) => {
-                answered(error)?;
+            Err(ax::AX_API_DISABLED) => {
+                still_trusted("the status items")?;
                 continue;
             }
-            Ok(_) => continue,
+            Err(_) | Ok(_) => continue,
         };
         if Instant::now() >= deadline {
             timed_out = true;
@@ -486,10 +494,11 @@ fn hosted_in_menu_bar_agent(pid: i32, deadline: Instant) -> Outcome<(Option<i32>
                 lost = true;
                 continue;
             }
-            Err(error) => {
-                answered(error)?;
+            Err(ax::AX_API_DISABLED) => {
+                still_trusted("the status items")?;
                 continue;
             }
+            Err(_) => continue,
         };
         let scan = collect_hosted_items(raw, || Instant::now() >= deadline, |child| hosted_for(child, pid, agent_pid, deadline));
         timed_out |= scan.timed_out;
@@ -578,16 +587,6 @@ fn host_owner_matches<T>(
 /// Retryable failure when the app or its menu bar host did not answer in time.
 fn unresponsive(message: &str) -> Failure {
     Failure::refused(codes::APP_UNRESPONSIVE, message).with_details(serde_json::json!({ "retryable": true }))
-}
-
-/// `Ok` for a failed read that is the element's own answer (the app has no such element, or it is gone); the failure
-/// of one the app did not answer in time.
-fn answered(error: AXError) -> Outcome<()> {
-    if error != ax::AX_CANNOT_COMPLETE {
-        // Without the Accessibility permission every read fails like an element that is not there.
-        return still_trusted("the status items");
-    }
-    Err(unresponsive("the app did not answer in time"))
 }
 
 /// Whether a failed read of a status item's menu leaves a hole in the read. A menu the app did not answer about is not
