@@ -354,7 +354,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const first = sessionId(await mixed.open({}));
     await expect(mixed.open({ config: 'other.config.ts' })).rejects.toMatchObject({
       code: 'CONFIG_IN_USE',
-      message: `session ${first} is open on config ${path.join(dir, 'e2e.config.ts')}; sessions open at once share one config, because credentials and secrets resolve process-wide; open this one the same way, or close every session on it first`,
+      message: `session ${first} is open on config ${path.join(dir, 'e2e.config.ts')}; config sessions open at once share one config file, because credentials and secrets resolve process-wide; open this one the same way, or close every session on it first`,
     });
     await mixed.close('done');
     expect(await mixed.open({ config: 'other.config.ts' })).toContain(`config ${path.join(dir, 'other.config.ts')}`);

@@ -88,7 +88,7 @@ export class SessionRegistry<S extends NamedSession> {
       const [holderId, entry] = holder;
       throw new ConfigurationError(
         'CONFIG_IN_USE',
-        `session ${holderId} is open on ${entry.config}; sessions open at once share one config, because credentials and secrets resolve process-wide; open this one the same way, or close every session on it first`,
+        `session ${holderId} is open on ${entry.config}; config sessions open at once share one config file, because credentials and secrets resolve process-wide; open this one the same way, or close every session on it first`,
       );
     }
     this.require(id).config = config;
