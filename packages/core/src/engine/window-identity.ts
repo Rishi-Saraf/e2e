@@ -109,36 +109,33 @@ export class WindowStore {
 
   /** A queued open can expose its replacement before either operation replies. */
   async changeApp(operation: EngineCall, change: 'open' | 'restart' | 'close', run: () => Promise<void>): Promise<void> {
-    if (change === 'close') return this.replace(operation, change, run);
-    this.closedThrough = 0;
-    this.opening++;
-    try {
-      if (change === 'restart') await this.replace(operation, change, run);
-      else await run();
-    } finally {
-      this.opening--;
-      this.completedOpens++;
-    }
-  }
-
-  /** Only windows known at the start of a replacement are certain to belong to the old app. */
-  private async replace(operation: EngineCall, change: 'restart' | 'close', run: () => Promise<void>): Promise<void> {
     const completed = this.completedOpens;
-    const previous = [...this.memories.keys()];
+    // Only windows known before a replacement are certainly part of the old app.
+    const previous = change === 'open' ? [] : [...this.memories.keys()];
+    if (change !== 'close') {
+      this.closedThrough = 0;
+      this.opening++;
+    }
     const inFlight = this.pending.size !== 0;
     const before = this.issued;
     const startedMs = Date.now();
     try {
       await run();
     } catch (error) {
-      // Navigation can fail after the old tabs closed. Confirm what survived
-      // and let any pending discoveries check again when they arrive.
+      // A failed navigation can discard a provisional tab or replace the old
+      // ones. Confirm what survived, including discoveries still in flight.
       this.observedThrough = this.issued;
       if (inFlight || before !== this.issued || previous.some((id) => id !== ACTIVE_SCREEN && id !== FIRST_SCREEN)) {
         this.reconcile(operation, startedMs);
       }
       throw error;
+    } finally {
+      if (change !== 'close') {
+        this.opening--;
+        this.completedOpens++;
+      }
     }
+    if (change === 'open') return;
     // Without an overlapping open, close, reset and storage restore leave the app closed.
     if (change === 'close' && this.opening === 0 && this.completedOpens === completed) return this.clear();
     this.retire(previous);

@@ -587,6 +587,39 @@ it.each(['closed', 'open'])('tracks whether the window is %s when newScreen sett
   else expect(ref.deref()).toBe((await context.screens())[1]);
 });
 
+it.each(['app.open', 'screen.navigate'])('releases only the provisional screen discarded when %s fails', async (route) => {
+  const navigating = gate();
+  const resume = gate();
+  let discarded = false;
+  const fake = createFakeEngine({
+    screens: {},
+    navigation: true,
+    async onNavigate() {
+      navigating.open();
+      await resume.promise;
+      discarded = true;
+      throw new EngineError('ENGINE_FAILURE', 'navigation failed', { retryable: false });
+    },
+  });
+  const windows = fake.screens!;
+  windows.relist((open) => discarded ? open.filter((screen) => screen.title !== 'Main') : open);
+  const { fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  await context.screen.close();
+  const opening = route === 'app.open' ? context.app.open() : context.screen.navigate('/next');
+  await navigating.promise;
+  windows.add('Survivor');
+  const first = async (title: string) => new WeakRef((await context.screens({ title }))[0]!);
+  const provisional = await first('Main');
+  const survivor = await first('Survivor');
+  resume.open();
+  await expect(opening).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('navigation failed') });
+  await collect();
+  expect(provisional.deref()).toBeUndefined();
+  expect(survivor.deref()).toBeDefined();
+  expect(survivor.deref()).toBe((await context.screens({ title: 'Survivor' }))[0]);
+});
+
 it.each(['before', 'after'])('keeps the restart error when navigation fails %s the old tabs close', async (when) => {
   let builds = 0;
   let closed = false;
