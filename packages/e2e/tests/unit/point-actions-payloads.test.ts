@@ -296,6 +296,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
 
   it('keeps waiting for a delayed canvas redraw after an untouched point-tool refusal omitted pixels', async () => {
     let tappedAt: number | undefined;
+    let observedRedrawn = false;
     const engine = defineEngine({
       name: 'canvas-delay-stub',
       version: '1.0.0',
@@ -309,6 +310,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
         },
         observe: async (options) => {
           const redrawn = tappedAt !== undefined && Date.now() - tappedAt >= 300;
+          if (redrawn && options?.pixels === true) observedRedrawn = true;
           return snapshot([], options?.pixels === true ? { pixels: redrawn ? FRAME_B : FRAME_A, maskedRegionCount: 0 } : {});
         },
       }),
@@ -329,6 +331,47 @@ describe('desktop-style point actions and screenshot payloads', () => {
     expect(loopCalls[1]!.lastToolResult).not.toContain('"type":"file"');
     // Call 1 (`tap_at`) must still wait out the 300 ms canvas redraw instead of short-circuiting on FRAME_A.
     expect(loopCalls[2]!.lastToolResult).toContain('"type":"file"');
-    expect(loopCalls[2]!.lastToolResult).toContain('the screenshot changed');
+    expect(loopCalls[2]!.lastToolResult).toContain('no prior screenshot baseline was available to compare against');
+    expect(observedRedrawn).toBe(true);
+  });
+
+  it('rejects a same-turn no-op verdict when the app repainted independently during a pixel-omitting refusal', async () => {
+    let frame = FRAME_A;
+    let sawRefusalObserve = false;
+    const engine = defineEngine({
+      name: 'independent-repaint-stub',
+      version: '1.0.0',
+      platform: 'macos',
+      start: startWith({
+        actions: { kinds: ['tap', 'selectOption'] },
+        perform: async () => undefined,
+        pointerActions: { kinds: ['tap'] },
+        performAt: async () => undefined,
+        observe: async (options) => {
+          if (sawRefusalObserve) frame = FRAME_B;
+          if (options?.pixels === false) sawRefusalObserve = true;
+          return snapshot(SCREEN_NODES, options?.pixels === true ? { pixels: frame, maskedRegionCount: 0 } : {});
+        },
+      }),
+    });
+
+    const model = installFakeLoopModel((call) => {
+      const n = call.toolResults.length;
+      if (n === 0) return [{ toolName: 'screenshot', input: {} }];
+      if (n === 1) return [{ toolName: 'select_at', input: { x: 300, y: 300, value: 'Fast' } }];
+      if (n === 2) {
+        return [
+          { toolName: 'tap_at', input: { x: 350, y: 350 } },
+          { toolName: 'complete_step', input: { status: 'passed', summary: 'claimed no-op changed canvas' } },
+        ];
+      }
+      return [{ toolName: 'complete_step', input: { status: 'failed', summary: 'no-op was rejected' } }];
+    });
+
+    const { fixtures, session } = await attemptFixtures(engine, { config: { agents: { default: { model } } } });
+    await expect(fixtures.agent.act('independent repaint during refusal')).rejects.toThrow();
+    await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
+
+    expect(loopCalls[3]!.lastToolResult).toContain('Rejected: tap_at had no visible effect in this turn');
   });
 });

@@ -276,7 +276,7 @@ describe('ScreenPresenter', () => {
     expect(later).toContain('a drawn change needs a screenshot to see');
   });
 
-  it('invalidates the screenshot comparison baseline after an action omits pixels, and keeps it on pre-dispatch refusals', () => {
+  it('invalidates the screenshot comparison baseline whenever an observation omits pixels', () => {
     const shot = (byte: number) => ({ data: new Uint8Array([byte]), mediaType: 'image/png' as const, width: 1, height: 1, scale: 1, maskedRegionCount: 0 });
     const textOf = (output: ReturnType<ScreenPresenter['present']>) => (typeof output === 'string' ? output : output.text);
 
@@ -308,13 +308,13 @@ describe('ScreenPresenter', () => {
     expect(uncomparedNoExpect).toContain('no prior screenshot baseline was available to compare against');
     expect(reportsNoEffect(uncomparedNoExpect)).toBe(false);
 
-    // A pre-dispatch refusal (preservePixelBaseline: true) keeps frame A as the baseline for the next action.
+    // Even a pixel-omitting refusal clears the digest so an independent repaint during the refusal cannot credit a later no-op.
     const refused = new ScreenPresenter();
     refused.open(screen('b1', HOME, { pixels: shot(1) }));
-    refused.present(screen('b2', HOME), { lead: 'select_at (10, 10) failed: nothing listed.', preservePixelBaseline: true });
-    const moved = textOf(refused.present(screen('b3', HOME, { pixels: shot(2) }), { lead: 'Tapped (300, 300).', expectChange: true }));
-    expect(moved).toContain('listed nodes unchanged; the screenshot changed');
-    expect(reportsNoEffect(moved)).toBe(false);
+    refused.present(screen('b2', HOME), { lead: 'select_at (10, 10) failed: nothing listed.' });
+    const afterRefusal = textOf(refused.present(screen('b3', HOME, { pixels: shot(2) }), { lead: 'Tapped (300, 300).', expectChange: true }));
+    expect(afterRefusal).not.toContain('the screenshot changed');
+    expect(reportsNoEffect(afterRefusal)).toBe(true);
   });
 
   it('ignores focus moving, which every action does, when deciding what changed', () => {

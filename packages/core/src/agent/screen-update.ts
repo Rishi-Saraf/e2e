@@ -82,12 +82,6 @@ export interface ScreenUpdateOptions {
    * for a plain look, which acted on nothing.
    */
   readonly keyboardNote?: boolean | undefined;
-  /**
-   * Keep the previous screenshot digest when this observation carries no
-   * pixels. Use only for a refusal that did not touch the app, so the next
-   * screenshot can still compare against the frame taken before the refusal.
-   */
-  readonly preservePixelBaseline?: boolean | undefined;
 }
 
 /** The screenshot the model holds newest, and the viewport it was taken of. */
@@ -318,7 +312,7 @@ export class ScreenPresenter {
    * model is told only that no listed node changed.
    */
   present(observation: ExecutorObservation, options: ScreenUpdateOptions = {}): ScreenOutput {
-    const compared = this.attach(observation, options.preservePixelBaseline === true);
+    const compared = this.attach(observation);
     const pixels = compared === 'none' && this.pixelsDenied ? 'unavailable' : compared;
     const text = this.render(
       observation,
@@ -335,15 +329,15 @@ export class ScreenPresenter {
    * Records that a screenshot is going to the model; from here on the step is
    * in pixel mode. Returns what it says against the screenshot the model
    * held, which is how an unchanged tree is kept from being read as no effect.
-   * When an observation omits pixels after an action that may have mutated the
-   * app, clears the stored digest so a later screenshot is never compared
-   * against a stale pre-action frame.
+   * When any observation omits pixels, clears the stored digest so a later
+   * screenshot is never compared against an older frame (even if the app
+   * repainted independently during a pixel-less look or refusal).
    */
-  private attach(observation: ExecutorObservation, preserveBaseline = false): PixelEvidence {
+  private attach(observation: ExecutorObservation): PixelEvidence {
     // Masking can be proven again on the next screen; an engine without capture never captures.
     if (observation.pixelsWithheld === 'UNSUPPORTED_CAPABILITY') this.pixelsDenied = true;
     if (observation.pixels === undefined) {
-      if (!preserveBaseline) this.screenshotDigest = undefined;
+      this.screenshotDigest = undefined;
       return 'none';
     }
     const digest = pixelDigest(observation.pixels.data);
