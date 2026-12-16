@@ -1550,6 +1550,10 @@ export interface EngineScreens {
   The screen `open` returns is never the first.
 - The harness retries `list` while it throws a retryable error and the
   call's budget lasts, such as when a window closes under the read.
+- When the harness does not know which screens remain open, it can call
+  `screens.list` in the background with the remaining timeout and no
+  `screenId`. This read can overlap the next call. If the read fails,
+  the harness leaves cleanup for a later listing.
 
 | Throws | When |
 | --- | --- |
