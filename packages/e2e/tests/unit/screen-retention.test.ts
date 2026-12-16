@@ -109,6 +109,42 @@ it.each(['switchTab', 'closeTab'] as const)('releases a missing screen when the 
   expect(popup.deref()).toBeUndefined();
 });
 
+it.each(['screen', 'agent'])('confirms whether the tab closed when %s reports a close error', async (route) => {
+  const fake = createFakeEngine({ screens: { open: true } });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  let discarded = false;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async close(target, call) {
+        if (discarded) await hooks.close(target, call);
+        throw new EngineError('ENGINE_FAILURE', 'close failed', { retryable: false });
+      },
+    };
+  };
+  const { fixtures, session } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext;
+  windows.add('Popup');
+  const close = async () => {
+    const tab = (await context.screens())[1]!;
+    const closing = route === 'screen' ? tab.close() : session.app.closeTab(1, { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'agent' });
+    // screen.close() already treats a confirmed closure as success.
+    if (discarded && route === 'screen') await closing;
+    else await expect(closing).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('close failed') });
+    return new WeakRef(tab);
+  };
+  const live = await close();
+  await collect();
+  expect(live.deref()).toBeDefined();
+  discarded = true;
+  const closed = await close();
+  expect(closed.deref()).toBe(live.deref());
+  await collect();
+  expect(closed.deref()).toBeUndefined();
+});
+
 it.each(['primary close', 'restart', 'reset', 'storage'])('releases windows on %s without waiting for another listing', async (route) => {
   const fake = createFakeEngine({ screens: { open: true }, navigation: true, storage: true });
   const { fixtures, session } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
@@ -585,6 +621,55 @@ it.each(['closed', 'open'])('tracks whether the window is %s when newScreen sett
   await collect();
   if (state === 'closed') expect(ref.deref()).toBeUndefined();
   else expect(ref.deref()).toBe((await context.screens())[1]);
+});
+
+it.each(['before', 'after'])('releases a provisional newScreen listed %s its creation rejects', async (delivery) => {
+  const created = gate();
+  const reject = gate();
+  const captured = gate();
+  const deliver = gate();
+  const fake = createFakeEngine({ screens: { open: true } });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async open(call) {
+        const { id } = await hooks.open!(call);
+        created.open();
+        await reject.promise;
+        await hooks.close!({ id }, call);
+        throw new EngineError('ENGINE_FAILURE', 'tab preparation failed', { retryable: false });
+      },
+      async list(call) {
+        const result = await hooks.list(call);
+        if (result.screens.length === 2) {
+          captured.open();
+          await deliver.promise;
+        }
+        return result;
+      },
+    };
+  };
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext & { newScreen(): Promise<WindowScreen> };
+  const opening = context.newScreen();
+  await created.promise;
+  const listing = context.screens().then(([main, tab]) => [new WeakRef(main!), new WeakRef(tab!)] as const);
+  await captured.promise;
+  if (delivery === 'before') {
+    deliver.open();
+    await listing;
+  }
+  reject.open();
+  await expect(opening).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('tab preparation failed') });
+  deliver.open();
+  const [main, tab] = await listing;
+  await collect();
+  expect(tab.deref()).toBeUndefined();
+  expect(main.deref()).toBeDefined();
+  expect(main.deref()).toBe((await context.screens())[0]);
 });
 
 it.each(['app.open', 'screen.navigate'])('releases only the provisional screen discarded when %s fails', async (route) => {

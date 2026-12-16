@@ -75,7 +75,13 @@ export class WindowStore {
   async close(id: string, operation: EngineCall, run: () => Promise<void>): Promise<void> {
     const primary = this.primary;
     const startedMs = Date.now();
-    await run();
+    try {
+      await run();
+    } catch (error) {
+      // screen.close() confirms closure itself. The agent closes by index without a second listing.
+      if (operation.origin === 'agent') this.checkAfterFailure(operation, startedMs);
+      throw error;
+    }
     this.forget(id);
     if (id !== FIRST_SCREEN) return;
     // A restart can finish between the close's status read and its reply.
@@ -85,7 +91,7 @@ export class WindowStore {
   }
 
   /** A delayed listing or open cannot undo an acknowledged close. */
-  forget(id: string): void {
+  private forget(id: string): void {
     for (const closed of this.pending) closed.add(id);
     this.memories.delete(id);
     if (this.primary === id) this.primary = undefined;
@@ -122,11 +128,8 @@ export class WindowStore {
     try {
       await run();
     } catch (error) {
-      // A failed navigation can discard a provisional tab or replace the old
-      // ones. Confirm what survived, including discoveries still in flight.
-      this.observedThrough = this.issued;
       if (inFlight || before !== this.issued || previous.some((id) => id !== ACTIVE_SCREEN && id !== FIRST_SCREEN)) {
-        this.reconcile(operation, startedMs);
+        this.checkAfterFailure(operation, startedMs);
       }
       throw error;
     } finally {
@@ -151,6 +154,7 @@ export class WindowStore {
 
   /** Opening can overlap a restart or a listing that has already seen the new window close. */
   async open(operation: EngineCall, create: () => Promise<EngineScreen>): Promise<EngineScreen> {
+    const inFlight = this.pending.size !== 0;
     const sequence = ++this.issued;
     const closed = new Set<string>();
     this.pending.add(closed);
@@ -159,6 +163,9 @@ export class WindowStore {
       const opened = this.identify(await create(), closed, sequence);
       if (sequence <= this.observedThrough && sequence > this.closedThrough && !closed.has(opened.id)) this.reconcile(operation, startedMs);
       return opened;
+    } catch (error) {
+      if (inFlight || sequence !== this.issued) this.checkAfterFailure(operation, startedMs);
+      throw error;
     } finally {
       this.pending.delete(closed);
     }
@@ -203,6 +210,12 @@ export class WindowStore {
     } finally {
       this.pending.delete(closed);
     }
+  }
+
+  /** A failed operation can discard a provisional tab, even one a pending listing has yet to deliver. */
+  private checkAfterFailure(operation: EngineCall, startedMs: number): void {
+    this.observedThrough = this.issued;
+    this.reconcile(operation, startedMs);
   }
 
   /** A delayed read can capture either side of a restart. Confirm ambiguous discoveries without blocking the caller. */

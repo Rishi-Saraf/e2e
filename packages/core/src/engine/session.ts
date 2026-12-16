@@ -370,6 +370,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const windows = new WindowStore(listScreensRaw, checkScreen);
   const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus);
   const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close);
+  /** A close by index and one by id retire the same physical window. */
+  const closeScreen = (id: string, call: EngineCall) => windows.close(id, call, () => closeScreenRaw(call, { id }));
   const openScreenRaw = guard('opening a screen', (h) => h.screens, (screens) => screens.open);
   const screenTitle = guard('screen title', (h) => h.screens, (screens) => screens.title, { bound: true });
   const locateRaw = guard('locators (screen)', onHandle, (h) => h.locate);
@@ -434,8 +436,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       if (listed.length <= 1) throw new TestError('ACTION_FAILED', 'the last open tab cannot be closed');
       const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
       if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} are open`);
-      await closeScreenRaw(leftSince(operation, startedMs), { id: screen.id });
-      windows.forget(screen.id);
+      await closeScreen(screen.id, leftSince(operation, startedMs));
     })();
     // A close that gave up in the queue still holds the next one behind those ahead of it.
     tabCloses = Promise.allSettled([ahead, turn]).then(() => undefined);
@@ -834,7 +835,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       },
       list: listWindows,
       focus: (id, operation) => focusScreenRaw(operation, { id }),
-      close: (id, operation) => windows.close(id, operation, () => closeScreenRaw(operation, { id })),
+      close: closeScreen,
       open: (operation) => windows.open(operation, () => openScreenRaw(operation)),
       get hasUrl() {
         return handle?.screens?.url !== undefined;
