@@ -97,8 +97,8 @@ pub(crate) fn run_drag(
     proceed(DragPhase::Move)?;
     emit_move(from)?;
     proceed(DragPhase::Down).map_err(Failure::delivered)?;
-    emit_down(from).map_err(Failure::delivered)?;
     let _pressed = crate::runs::PressedGuard::enter();
+    emit_down(from).map_err(Failure::delivered)?;
     let mut last = from;
     for (index, point) in drag_points(from, to, steps).into_iter().enumerate() {
         let step = (index + 1) as u32;

@@ -113,16 +113,16 @@ pub(super) fn drag_on(entry: &Entry, target_entry: &Entry, guard: &Guard) -> Out
 fn drag_points_guarded(from: (f64, f64), to: (f64, f64), steps: Option<u32>, guard: &Guard, checks: &DragChecks<'_>) -> Outcome<()> {
     let verify = |when: &str| -> Outcome<()> {
         if let Some((target, hwnd)) = checks.source_target {
-            covered(from.0, from.1, Pointer::Tap, target, hwnd)?;
+            covered(from.0, from.1, Pointer::Tap, target, hwnd, "drag")?;
         }
         if let Some(element) = checks.source_element {
-            aimed(aim_at(element, from.0, from.1), true, when)?;
+            aimed(aim_at(element, from.0, from.1, "drag"), true, when)?;
         }
         if let Some((target, hwnd)) = checks.dest_target {
             over(to.0, to.1, target, hwnd)?;
         }
         if let Some(element) = checks.dest_element {
-            aimed(aim_at(element, to.0, to.1), false, when)?;
+            aimed(aim_at(element, to.0, to.1, "drag"), false, when)?;
         }
         Ok(())
     };
@@ -158,7 +158,7 @@ fn point(x: f64, y: f64, kind: Pointer, guard: &Guard, target: Option<PointTarge
     // click that fails after it fails as delivered.
     let still = || -> Outcome<()> {
         if let Some((target, hwnd)) = &target {
-            covered(x, y, kind, target, *hwnd)?;
+            covered(x, y, kind, target, *hwnd, "click")?;
         }
         guard.go("point")
     };
@@ -166,7 +166,7 @@ fn point(x: f64, y: f64, kind: Pointer, guard: &Guard, target: Option<PointTarge
     input::move_to(x, y)?;
     let ready = || -> Outcome<()> {
         if let Some((target, hwnd)) = &target {
-            covered(x, y, kind, target, *hwnd)?;
+            covered(x, y, kind, target, *hwnd, "click")?;
         }
         input::cursor_at(x, y)?;
         guard.go("point")
@@ -176,10 +176,10 @@ fn point(x: f64, y: f64, kind: Pointer, guard: &Guard, target: Option<PointTarge
 
 /// Fails, sending nothing, unless the window under a point is the target's (`over`); and, for a point on content with no
 /// ref, unless no control is under it, read or not.
-fn covered(x: f64, y: f64, kind: Pointer, target: &PointTarget, hwnd: HWND) -> Outcome<()> {
+fn covered(x: f64, y: f64, kind: Pointer, target: &PointTarget, hwnd: HWND, what: &str) -> Outcome<()> {
     // UI Automation can wait on the app, so the window under the point is read after it.
     if target.content && kind != Pointer::Hover {
-        content_free(control_at(x, y))?;
+        content_free(control_at(x, y, what))?;
     }
     over(x, y, target, hwnd)
 }
@@ -214,8 +214,8 @@ fn over(x: f64, y: f64, target: &PointTarget, hwnd: HWND) -> Outcome<()> {
 }
 
 /// Whether a UI Automation element takes a press of its own (`takes_press`).
-fn element_takes_press(element: &windows::Win32::UI::Accessibility::IUIAutomationElement) -> Outcome<bool> {
-    let failed = |error: windows::core::Error| unread(error.code(), &error.message());
+fn element_takes_press(element: &windows::Win32::UI::Accessibility::IUIAutomationElement, what: &str) -> Outcome<bool> {
+    let failed = |error: windows::core::Error| unread(error.code(), &error.message(), what);
     let offers = [
         UIA_IsInvokePatternAvailablePropertyId,
         UIA_IsTogglePatternAvailablePropertyId,
@@ -243,8 +243,8 @@ fn aim_along(mut walk: impl FnMut() -> Option<Outcome<(bool, bool)>>) -> Outcome
 }
 
 /// What the pointer lands on at `(x, y)` relative to `target`, walking up the UI Automation control view.
-fn aim_at(target: &Element, x: f64, y: f64) -> Outcome<Aim> {
-    let failed = |error: windows::core::Error| unread(error.code(), &error.message());
+fn aim_at(target: &Element, x: f64, y: f64, what: &str) -> Outcome<Aim> {
+    let failed = |error: windows::core::Error| unread(error.code(), &error.message(), what);
     let automation = uia::automation()?;
     let walker = unsafe { automation.ControlViewWalker() }.map_err(failed)?;
     let mut next = Some(unsafe { automation.ElementFromPoint(POINT { x: x.round() as i32, y: y.round() as i32 }) }.map_err(failed)?);
@@ -257,7 +257,7 @@ fn aim_at(target: &Element, x: f64, y: f64) -> Outcome<Aim> {
         if same {
             return Some(Ok((true, false)));
         }
-        let clicks = match element_takes_press(&hit) {
+        let clicks = match element_takes_press(&hit, what) {
             Ok(clicks) => clicks,
             Err(failure) => return Some(Err(failure)),
         };
@@ -285,11 +285,11 @@ fn aimed(aim: Outcome<Aim>, clicks: bool, when: &str) -> Outcome<()> {
 
 /// Whether the element under a point may take a press of its own (`takes_press`). An element that cannot be read may be
 /// one, so it fails (`unread`), as on macOS.
-fn control_at(x: f64, y: f64) -> Outcome<bool> {
-    let failed = |error: windows::core::Error| unread(error.code(), &error.message());
+fn control_at(x: f64, y: f64, what: &str) -> Outcome<bool> {
+    let failed = |error: windows::core::Error| unread(error.code(), &error.message(), what);
     let automation = uia::automation()?;
     let element = unsafe { automation.ElementFromPoint(POINT { x: x.round() as i32, y: y.round() as i32 }) }.map_err(failed)?;
-    element_takes_press(&element)
+    element_takes_press(&element, what)
 }
 
 /// Whether an element takes a press of its own: it offers one of the patterns `offers` reads in turn (Invoke, Toggle,
@@ -309,11 +309,11 @@ fn takes_press(offers: impl IntoIterator<Item = Outcome<bool>>, control_type: im
 
 /// The refusal for an element under the point that could not be read: retryable `APP_UNRESPONSIVE` when the app did
 /// not answer in time, else `ACTION_FAILED`. Nothing was sent either way.
-fn unread(code: windows::core::HRESULT, message: &str) -> Failure {
+fn unread(code: windows::core::HRESULT, message: &str, what: &str) -> Failure {
     if uia::stalled(code) {
-        hang::unresponsive("the app did not answer what is under the point, so no click was sent")
+        hang::unresponsive(format!("the app did not answer what is under the point, so no {what} was sent"))
     } else {
-        Failure::refused(codes::ACTION_FAILED, format!("what is under the point could not be read, so no click was sent: {message}"))
+        Failure::refused(codes::ACTION_FAILED, format!("what is under the point could not be read, so no {what} was sent: {message}"))
     }
 }
 
@@ -384,11 +384,12 @@ mod tests {
 
     #[test]
     fn reads_a_stalled_read_as_a_retryable_unresponsive_app() {
-        let stalled = unread(crate::win::uia::UIA_E_TIMEOUT, "timed out");
+        let stalled = unread(crate::win::uia::UIA_E_TIMEOUT, "timed out", "click");
         assert_eq!((stalled.code, stalled.delivery), (codes::APP_UNRESPONSIVE, Delivery::NotDelivered));
         assert_eq!(stalled.details, Some(serde_json::json!({ "retryable": true })));
-        let failed = unread(E_FAIL, "Unspecified error");
+        let failed = unread(E_FAIL, "Unspecified error", "drag");
         assert_eq!((failed.code, failed.delivery), (codes::ACTION_FAILED, Delivery::NotDelivered));
+        assert!(failed.message.contains("no drag was sent"));
         assert!(failed.message.ends_with("Unspecified error"));
     }
 

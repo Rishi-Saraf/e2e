@@ -457,7 +457,7 @@ pub fn drag(from: (f64, f64), to: (f64, f64), steps: Option<u32>, proceed: &dyn 
         |at, _prev| {
             move_to(at.0, at.1)?;
             sleep(Duration::from_millis(15));
-            Ok(())
+            cursor_at(at.0, at.1)
         },
         |_at| {
             send(&[mouse(MOUSEEVENTF_LEFTUP)])?;
