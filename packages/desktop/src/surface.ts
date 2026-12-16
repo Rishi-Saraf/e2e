@@ -1468,12 +1468,21 @@ export class DesktopSurface {
     this.unlessLocked();
     const pid = this.appProcess.pid;
     if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
+    const requireSameApp = async (): Promise<void> => {
+      await this.requireRunning();
+      if (this.handle !== owner) {
+        throw invalidState('app.menu.click: the context that asked for the click closed before the click went to the driver; nothing was sent');
+      }
+      if (this.appProcess.pid !== pid) {
+        throw invalidState('app.menu.click: the app closed or restarted before the click went to the driver; nothing was sent');
+      }
+    };
     await pressMenuPath({
       deadline: waitDeadline(operation.timeoutMs),
       signal: operation.signal,
       path: menuPath,
       readLevel: async (labels) => {
-        await this.requireRunning();
+        await requireSameApp();
         this.unlessLocked();
         return await this.read((driver, timeoutMs) => driver.menuLevel({ pid, path: [...labels], timeoutMs }), {
           label: 'app.menu.click',
@@ -1486,10 +1495,8 @@ export class DesktopSurface {
         });
       },
       click: async (labels, titles) => {
-        await this.requireRunning();
-        if (this.handle !== owner) {
-          throw invalidState('app.menu.click: the context that asked for the click closed before the click went to the driver; nothing was sent');
-        }
+        await requireSameApp();
+        this.unlessLocked();
         const inputId = this.requireDriver().inputId();
         await this.input((driver, timeoutMs) => driver.menuClick({ pid, path: labels, titles, inputId, timeoutMs }), {
           label: 'app.menu.click',

@@ -13,7 +13,7 @@ import { defineDesktop } from '../../src/engine.ts';
 import type { DesktopExtension } from '../../src/fixtures.ts';
 import { menuItems, pressMenuPath } from '../../src/menu.ts';
 import { resolveOptions, type DesktopPlatform } from '../../src/options.ts';
-import { fakeDriver, failure, killSpawned, slowly, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
+import { fakeDriver, failure, killSpawned, slowly, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
 
 const BAR: readonly RawMenuItem[] = [
   {
@@ -107,6 +107,7 @@ async function openDesktop({
   signal = new AbortController().signal,
   origin = 'test',
   settle = false,
+  attach = false,
 }: {
   readonly scenario?: Scenario;
   readonly platform?: DesktopPlatform;
@@ -115,9 +116,10 @@ async function openDesktop({
   readonly signal?: AbortSignal;
   readonly origin?: EngineCall['origin'];
   readonly settle?: number | false;
+  readonly attach?: boolean;
 } = {}) {
   const fake: FakeDriver = fakeDriver(scenario);
-  const engine = defineDesktop(resolveOptions({ settle }), platform, () => fake);
+  const engine = defineDesktop(resolveOptions({ settle, attach }), platform, () => fake);
   const runtime = await engine.start!({
     app: { declared: { bundleId: 'com.apple.calculator' } },
     projectRoot: process.cwd(),
@@ -556,5 +558,87 @@ describe('app.menu.click()', () => {
     });
     expect(fake.of('menuClick')).toHaveLength(1);
     release();
+  });
+
+  it('refuses to dispatch menuClick if the screen locks during the final level read', async () => {
+    const read = menuLevels([BAR]);
+    const { fake, menu } = await openDesktop({
+      scenario: {
+        menuLevel: [
+          (driver, args) => {
+            const answer = typeof read === 'function' ? read(driver, args) : read;
+            const { path } = args[0] as { readonly path: readonly string[] };
+            if (path.length === 1) driver.locked = true;
+            return answer;
+          },
+        ],
+        menuClick: [{ ok: true, data: {} }],
+      },
+    });
+    await expect(menu.click(['File', 'Autosave'])).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('locked'),
+    });
+    expect(fake.of('menuClick')).toHaveLength(0);
+  });
+
+  it('refuses to send a pending click after app.close() or when attach switches to another copy', async () => {
+    // 1. app.close() during an in-flight menuLevel read.
+    let releaseClose!: () => void;
+    const heldClose = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    const closeRead = menuLevels([BAR]);
+    const closing = await openDesktop({
+      scenario: {
+        menuLevel: [
+          (driver, args) => {
+            const answer = typeof closeRead === 'function' ? closeRead(driver, args) : closeRead;
+            const { path } = args[0] as { readonly path: readonly string[] };
+            return path.length === 1 ? { ...answer, until: heldClose } : answer;
+          },
+        ],
+        menuClick: [{ ok: true, data: {} }],
+      },
+    });
+    const pendingClose = closing.menu.click(['File', 'Autosave']);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await closing.handle.closeApp!({ signal: new AbortController().signal, timeoutMs: 2_000, origin: 'test' });
+    releaseClose();
+    await expect(pendingClose).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(closing.fake.of('menuClick')).toHaveLength(0);
+
+    // 2. attach: true switches to a second copy via app.open({ restart: true }) during an in-flight read.
+    const firstPid = standIn();
+    const secondPid = standIn();
+    let releaseAttach!: () => void;
+    const heldAttach = new Promise<void>((resolve) => {
+      releaseAttach = resolve;
+    });
+    const attachRead = menuLevels([BAR]);
+    const attached = await openDesktop({
+      attach: true,
+      scenario: {
+        runningCopies: [
+          { ok: true, data: [{ pid: firstPid, app: 'Calculator', bundle_id: 'com.apple.calculator', active: true }] },
+          { ok: true, data: [{ pid: secondPid, app: 'Calculator', bundle_id: 'com.apple.calculator', active: true }] },
+        ],
+        listWindows: [{ ok: true, data: [{ id: 'w1', title: 'Calculator', is_focused: true, visible: true, accessible: true }] }],
+        menuLevel: [
+          (driver, args) => {
+            const answer = typeof attachRead === 'function' ? attachRead(driver, args) : attachRead;
+            const { path } = args[0] as { readonly path: readonly string[] };
+            return path.length === 1 ? { ...answer, until: heldAttach } : answer;
+          },
+        ],
+        menuClick: [{ ok: true, data: {} }],
+      },
+    });
+    const pendingAttach = attached.menu.click(['File', 'Autosave']);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await attached.handle.openApp!({ restart: true }, { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' });
+    releaseAttach();
+    await expect(pendingAttach).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(attached.fake.of('menuClick')).toHaveLength(0);
   });
 });
