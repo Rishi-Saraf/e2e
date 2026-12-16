@@ -8,7 +8,7 @@
  */
 
 import { constants, existsSync } from 'node:fs';
-import { access, mkdtemp, open as openFile, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { mkdtemp, open as openFile, opendir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -162,13 +162,24 @@ function optionLabel(option: SelectOption): string {
 }
 
 /**
- * Anchors a declared `app.openFiles` entry against `projectRoot` without
- * lexically collapsing `..` segments, so the OS resolves symlinks before
- * parent traversal (e.g. `fixtures/current/../doc.txt`).
+ * Anchors a declared `app.openFiles` entry against `projectRoot`. On POSIX,
+ * avoids lexically collapsing `..` segments so the OS resolves symlinks before
+ * parent traversal (e.g. `fixtures/current/../doc.txt`). On Windows, uses
+ * Win32 path resolution against `projectRoot` and refuses drive-relative paths
+ * targeting a different drive.
  */
 function anchorOpenFile(projectRoot: string, entry: string): string {
-  if (path.isAbsolute(entry)) return entry;
-  const base = projectRoot.endsWith(path.sep) || projectRoot.endsWith('/') ? projectRoot : `${projectRoot}${path.sep}`;
+  if (process.platform === 'win32') {
+    if (/^[a-zA-Z]:(?![\\/])/.test(entry)) {
+      const rootDrive = /^[a-zA-Z]:/.exec(projectRoot)?.[0]?.toLowerCase();
+      if (rootDrive !== entry.slice(0, 2).toLowerCase()) {
+        throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${entry} is drive-relative to another drive; use an absolute path`, { retryable: false });
+      }
+    }
+    return path.win32.resolve(projectRoot, entry);
+  }
+  if (path.posix.isAbsolute(entry)) return entry;
+  const base = projectRoot.endsWith('/') ? projectRoot : `${projectRoot}/`;
   return `${base}${entry}`;
 }
 
@@ -192,7 +203,9 @@ async function resolveOpenFile(projectRoot: string, entry: string): Promise<stri
         const handle = await openFile(resolved, constants.O_RDONLY);
         await handle.close();
       } else {
-        await access(resolved, constants.R_OK);
+        // Opening the directory checks Windows ACL directory-listing access.
+        const dir = await opendir(resolved);
+        await dir.close();
       }
     } else {
       // `O_NONBLOCK` prevents blocking indefinitely on a FIFO before checking the opened descriptor's type.

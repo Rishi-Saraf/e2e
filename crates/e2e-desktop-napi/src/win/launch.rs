@@ -171,6 +171,9 @@ fn validate_open_files(open_files: &[String]) -> Outcome<()> {
         if metadata.is_file() {
             std::fs::File::open(path)
                 .map_err(|error| Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}")))?;
+        } else {
+            std::fs::read_dir(path)
+                .map_err(|error| Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}")))?;
         }
     }
     Ok(())
@@ -347,6 +350,7 @@ mod tests {
         }
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         assert!(validate_open_files(&[manifest.to_string_lossy().into_owned()]).is_ok());
+        assert!(validate_open_files(&[env!("CARGO_MANIFEST_DIR").to_owned()]).is_ok());
     }
 
     #[test]
