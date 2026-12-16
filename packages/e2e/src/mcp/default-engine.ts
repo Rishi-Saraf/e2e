@@ -64,8 +64,8 @@ export function userEnginesDir(): string {
  * `lookup.enginesDir`. An engine that brings its own copy of e2e is fine:
  * the engine is checked by shape, not by identity.
  */
-export async function loadEngine(ref: FactoryRef, lookup: EngineLookup): Promise<Engine> {
-  const engine = await callFactory(ref, lookup, 'engine');
+export async function loadEngine(ref: FactoryRef, lookup: EngineLookup, caller = 'open_session'): Promise<Engine> {
+  const engine = await callFactory(ref, lookup, 'engine', caller);
   if (!isEngine(engine)) {
     throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} did not return an engine; it must return an Engine with name, version, and platform`);
   }
@@ -77,21 +77,21 @@ export async function loadEngine(ref: FactoryRef, lookup: EngineLookup): Promise
  * them made first. `role` is where the call stands: the `engine` itself, or
  * an `option` value read as a call by its shape.
  */
-async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine' | 'option'): Promise<unknown> {
+async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine' | 'option', caller: string): Promise<unknown> {
   // A builtin's name resolves to itself, which a file URL would then read as a path in the project.
   if (!PACKAGE.test(ref.package) || isBuiltin(ref.package)) {
-    throw new ConfigurationError('INVALID_ARGUMENT', `open_session: engine names an installed package such as "@e2e-dev/web", got ${JSON.stringify(ref.package)}`);
+    throw new ConfigurationError('INVALID_ARGUMENT', `${caller}: engine names an installed package such as "@e2e-dev/web", got ${JSON.stringify(ref.package)}`);
   }
   const name = ref.export ?? 'default';
   if (!EXPORT_NAME.test(name)) {
-    throw new ConfigurationError('INVALID_ARGUMENT', `open_session: export names one export of ${ref.package}, got ${JSON.stringify(name)}`);
+    throw new ConfigurationError('INVALID_ARGUMENT', `${caller}: export names one export of ${ref.package}, got ${JSON.stringify(name)}`);
   }
-  const { entry, sharedPackage } = resolveEntry(ref.package, lookup, role);
+  const { entry, sharedPackage } = resolveEntry(ref.package, lookup, role, caller);
   let exports: Record<string, unknown>;
   try {
     exports = (await import(entry)) as Record<string, unknown>;
   } catch (cause) {
-    const refresh = sharedPackage === undefined ? '' : `\nRefresh the shared installation with \`${installCommand(lookup.enginesDir, sharedPackage)}\`. Then restart e2e mcp and call open_session again.`;
+    const refresh = sharedPackage === undefined ? '' : `\nRefresh the shared installation with \`${installCommand(lookup.enginesDir, sharedPackage)}\`. Then restart e2e mcp and call ${caller} again.`;
     throw new ConfigurationError('INVALID_CONFIG', `package ${ref.package} (${entry}) failed to load: ${errorMessage(cause)}${refresh}`, { cause });
   }
   const factory = exports[name];
@@ -104,7 +104,7 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
     );
   }
   // The options object is the factory's argument, never a call itself, whatever its keys.
-  const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup);
+  const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup, caller);
   try {
     return await (factory as (options: unknown) => unknown)(options);
   } catch (cause) {
@@ -115,20 +115,20 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
 }
 
 /** `value` with every factory call in it made: objects and arrays are walked, anything else is passed as it is. */
-async function resolveOptions(value: unknown, lookup: EngineLookup): Promise<unknown> {
+async function resolveOptions(value: unknown, lookup: EngineLookup, caller: string): Promise<unknown> {
   if (Array.isArray(value)) {
     const items: unknown[] = [];
-    for (const item of value) items.push(await resolveOptions(item, lookup));
+    for (const item of value) items.push(await resolveOptions(item, lookup, caller));
     return items;
   }
   if (typeof value !== 'object' || value === null) return value;
-  return isFactoryRef(value) ? callFactory(value, lookup, 'option') : resolveEntries(value, lookup);
+  return isFactoryRef(value) ? callFactory(value, lookup, 'option', caller) : resolveEntries(value, lookup, caller);
 }
 
 /** A copy of `value` with each of its values resolved. */
-async function resolveEntries(value: object, lookup: EngineLookup): Promise<Record<string, unknown>> {
+async function resolveEntries(value: object, lookup: EngineLookup, caller: string): Promise<Record<string, unknown>> {
   const entries: [string, unknown][] = [];
-  for (const [key, item] of Object.entries(value)) entries.push([key, await resolveOptions(item, lookup)]);
+  for (const [key, item] of Object.entries(value)) entries.push([key, await resolveOptions(item, lookup, caller)]);
   // Not assignment: a `__proto__` key from JSON stays an own property instead of becoming the object's prototype.
   return Object.fromEntries(entries);
 }
@@ -153,7 +153,7 @@ function describe(ref: FactoryRef): string {
  * Resolve the entry from the first installation and identify shared packages.
  * An entry resolution error ends the lookup.
  */
-function resolveEntry(name: string, lookup: EngineLookup, role: 'engine' | 'option'): { entry: string; sharedPackage: string | undefined } {
+function resolveEntry(name: string, lookup: EngineLookup, role: 'engine' | 'option', caller: string): { entry: string; sharedPackage: string | undefined } {
   const [first = '', second = ''] = name.split('/');
   const installable = name.startsWith('@') ? `${first}/${second}` : first;
   for (const root of [lookup.cwd, path.dirname(fileURLToPath(import.meta.url)), lookup.enginesDir]) {
@@ -176,7 +176,7 @@ function resolveEntry(name: string, lookup: EngineLookup, role: 'engine' | 'opti
   const read = role === 'engine' ? '' : `an option value with only package, export, and options keys is read as a factory call, and `;
   throw new ConfigurationError(
     'ENGINE_NOT_INSTALLED',
-    `${read}package ${name} is not installed in ${lookup.cwd}, beside e2e, or in ${lookup.enginesDir}. Install it once for every project with \`${installCommand(lookup.enginesDir, installable)}\`. Then call open_session again. If you cannot run it, for example without network access, ask the user to run it`,
+    `${read}package ${name} is not installed in ${lookup.cwd}, beside e2e, or in ${lookup.enginesDir}. Install it once for every project with \`${installCommand(lookup.enginesDir, installable)}\`. Then call ${caller} again. If you cannot run it, for example without network access, ask the user to run it`,
   );
 }
 

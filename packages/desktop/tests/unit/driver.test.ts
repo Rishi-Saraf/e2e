@@ -122,6 +122,7 @@ const NATIVE_FUNCTIONS = [
   'launch',
   'runningCopies',
   'reopen',
+  'listApps',
   'listWindows',
   'snapshot',
   'statusItems',

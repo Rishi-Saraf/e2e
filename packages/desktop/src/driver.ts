@@ -118,6 +118,15 @@ export interface Pressed {
   readonly copied?: string;
 }
 
+/** An installed or running app on this machine, as `listApps` answers. */
+export interface RawApp {
+  readonly bundleId: string;
+  readonly name: string;
+  readonly localizedName?: string;
+  readonly appPath: string;
+  readonly running: boolean;
+}
+
 /** A copy of an app that runs now, as `runningCopies` answers: one a session may attach to. */
 export interface RunningCopy {
   readonly pid: number;

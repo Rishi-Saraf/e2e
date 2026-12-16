@@ -210,10 +210,14 @@ export default {
   macOS, or an `.exe` on Windows, relative to the project root. Config load
   takes either; when the worker starts, the engine refuses the other OS's.
 - [`app.bundleId`](/reference/config#bundleid) names an installed app. On
-  macOS that's its bundle id or name, such as `com.apple.calculator`. On
-  Windows it's an executable's name, with or without `.exe`, such as
-  `mspaint`: the engine looks it up in the registry's App Paths, then on the
-  `PATH` the app gets.
+  macOS that's its bundle id, English display or bundle name, or localized
+  display name, such as `com.apple.calculator`, `Calculator`, or `계산기`
+  (matched case-insensitively with Unicode NFC normalization; near misses
+  suggest up to five close matches). Over [`e2e mcp`](/reference/mcp#list_apps),
+  `list_apps {engine: "@e2e-dev/desktop"}` lists installed and running apps
+  with their localized names and bundle IDs. On Windows it's an executable's
+  name, with or without `.exe`, such as `mspaint`: the engine looks it up in
+  the registry's App Paths, then on the `PATH` the app gets.
 - With both, the `appPath` build is launched, and `bundleId` must name it:
   its bundle id on macOS, its file name on Windows, in any case.
 - On Windows, a launcher that starts the app and exits works. Every 50 ms the

@@ -1,5 +1,5 @@
 // Written by `node scripts/native/build-native.ts desktop --types` from crates/e2e-desktop-napi. Do not edit.
-import type { Envelope, Launched, Pressed, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from './driver.ts';
+import type { Envelope, Launched, Pressed, RawApp, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from './driver.ts';
 import type { RawSnapshot } from './nodes.ts';
 
 /** One action on the element a ref names. */
@@ -67,6 +67,9 @@ export interface LaunchOptions {
   /** Names the launch, so `cancelInput` can stop it before it starts the app. */
   inputId?: number
 }
+
+/** Installed and running desktop apps on this machine. */
+export declare function listApps(): Promise<Envelope<readonly RawApp[]>>
 
 /** The windows of a process. */
 export declare function listWindows(pid: number): Promise<Envelope<readonly RawWindow[]>>

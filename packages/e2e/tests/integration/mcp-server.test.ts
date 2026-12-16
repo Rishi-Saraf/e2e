@@ -1,6 +1,6 @@
 /**
  * `e2e mcp` end to end: the built CLI serving a fixture project over stdio to
- * a real MCP client. The server's tool list is four tools; everything the
+ * a real MCP client. The server's tool list is five tools; everything the
  * session can do is a catalog behind `call`. Covers the catalog, a live
  * session driven through `call`, argument validation, the secret and pixel
  * invariants, a second session open beside the first, a second session after
@@ -198,17 +198,20 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     await app?.close();
   });
 
-  it('serves four fixed tools and the guide resources', async () => {
+  it('serves five fixed tools and the guide resources', async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(['open_session', 'tools', 'call', 'close_session']);
+    expect(tools.map((tool) => tool.name)).toEqual(['open_session', 'list_apps', 'tools', 'call', 'close_session']);
     const callTool = tools.find((tool) => tool.name === 'call')!;
     expect(callTool.description).toContain('call {tool: "tap", args: {target: "n42"}, session: "<id>"}');
     expect(callTool.inputSchema).toMatchObject({ type: 'object', required: ['tool'] });
     expect(tools.find((tool) => tool.name === 'tools')?.annotations).toMatchObject({ readOnlyHint: true });
-    // Only `tools` stays closed-world: open_session, call, and close_session (via teardown hooks and provider release) reach the app; an omitted hint would mean true.
-    expect(Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations?.openWorldHint]))).toEqual({ open_session: true, tools: false, call: true, close_session: true });
+    expect(tools.find((tool) => tool.name === 'list_apps')?.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+    expect(tools.find((tool) => tool.name === 'list_apps')?.inputSchema).toMatchObject({ type: 'object', required: ['engine'] });
+    // Only `list_apps` and `tools` stay closed-world: open_session, call, and close_session (via teardown hooks and provider release) reach the app; an omitted hint would mean true.
+    expect(Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations?.openWorldHint]))).toEqual({ open_session: true, list_apps: false, tools: false, call: true, close_session: true });
     expect(tools.find((tool) => tool.name === 'open_session')?.inputSchema).toMatchObject({ properties: { target: {}, config: {}, headed: { type: 'boolean' } } });
     expect(client.getInstructions()).toContain('call {tool, args} runs one of those tools');
+    expect(client.getInstructions()).toContain('list_apps {engine: "@e2e-dev/desktop"}');
     expect(client.getInstructions()).toContain('Several sessions can be open at once');
     expect(client.getInstructions()).toContain('Before you write or edit a test, read the e2e skill: the resource e2e://guide, or .agents/skills/e2e/SKILL.md.');
 
@@ -232,6 +235,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     // the refusal names the tool and the key, and no session opened.
     for (const [name, args, key] of [
       ['open_session', { headless: true }, 'headless'],
+      ['list_apps', { engine: '@e2e-dev/web', bogus: true }, 'bogus'],
       ['tools', { all: true }, 'all'],
       ['close_session', { force: true }, 'force'],
     ] as const) {
@@ -700,6 +704,59 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       expect(nested.isError).toBe(true);
       expect(nested.text).toContain('INVALID_CONFIG');
       expect(nested.text).toContain('app.launchArguments');
+    } finally {
+      await other.close();
+      bare.cleanup();
+    }
+  });
+
+  it('discovers installed and running apps through list_apps without opening a session', async () => {
+    const unsupported = await invoke('list_apps', { engine: '@e2e-dev/web' });
+    expect(unsupported.isError).toBe(true);
+    expect(unsupported.text).toContain('UNSUPPORTED_CAPABILITY');
+    expect(unsupported.text).toContain('does not support listing apps');
+
+    const bare = createProject({
+      'node_modules/discover-engine/package.json': JSON.stringify({ name: 'discover-engine', version: '0.0.0', type: 'module', exports: './index.js' }),
+      'node_modules/discover-engine/index.js': `export default () => ({
+        name: 'discover',
+        version: '1.0.0',
+        platform: 'macos',
+        listApps: async () => [
+          { bundleId: 'com.apple.finder', name: 'Finder', appPath: '/System/Library/CoreServices/Finder.app', running: true },
+          { bundleId: 'com.apple.calculator', name: 'Calculator', localizedName: '계산기', appPath: '/System/Applications/Calculator.app', running: false },
+          { bundleId: 'com.apple.systempreferences', name: 'System Settings', localizedName: '시스템 설정', appPath: '/System/Applications/System Settings.app', running: true },
+        ],
+      });\n`,
+    });
+    const other = new Client({ name: 'e2e-mcp-list-apps-test', version: '0.0.0' });
+    await other.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, 'mcp'], cwd: bare.dir, env: { ...(process.env as Record<string, string>), CI: '' }, stderr: 'ignore' }));
+    const listApps = async (args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> => {
+      const result = (await other.callTool({ name: 'list_apps', arguments: args }, { timeout: 60_000 })) as { content: { text?: string }[]; isError?: boolean };
+      return { text: result.content.map((part) => part.text ?? '').join('\n'), isError: result.isError === true };
+    };
+    try {
+      const all = await listApps({ engine: 'discover-engine' });
+      expect(all.isError, all.text).toBe(false);
+      expect(all.text).toContain('3 apps on discover, 2 running.');
+      expect(all.text).toContain('- Finder (com.apple.finder) [running]');
+      expect(all.text).toContain('- 계산기 / Calculator (com.apple.calculator)');
+      expect(all.text).toContain('- 시스템 설정 / System Settings (com.apple.systempreferences) [running]');
+
+      const filtered = await listApps({ engine: 'discover-engine', query: '\u1100\u1168\u1109\u1161\u11AB' });
+      expect(filtered.isError, filtered.text).toBe(false);
+      expect(filtered.text).toContain('- 계산기 / Calculator (com.apple.calculator)');
+      expect(filtered.text).not.toContain('Finder');
+
+      const running = await listApps({ engine: 'discover-engine', runningOnly: true });
+      expect(running.isError, running.text).toBe(false);
+      expect(running.text).toContain('2 apps on discover (running only).');
+      expect(running.text).not.toContain('Calculator');
+
+      const missing = await listApps({ engine: '@e2e-dev/absent' });
+      expect(missing.isError).toBe(true);
+      expect(missing.text).toContain('ENGINE_NOT_INSTALLED');
+      expect(missing.text).toContain('call list_apps again');
     } finally {
       await other.close();
       bare.cleanup();

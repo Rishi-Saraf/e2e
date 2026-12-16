@@ -1,7 +1,7 @@
 /**
  * The `e2e mcp` server: a live session on the app for a coding agent, with
  * the skill as resources, served over one stdio transport. The tool list is
- * four tools and never changes. The session's own vocabulary is a catalog
+ * five tools and never changes. The session's own vocabulary is a catalog
  * behind `call`, so it follows the config the agent opens rather than the
  * config the server started next to. Streams are injected, so the CLI hands
  * it the process's and a test hands it pipes.
@@ -14,7 +14,7 @@ import { readSkillOverview } from '../cli/skill.ts';
 import { errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { loadEngineConfig, loadProjectConfig, locateProjectConfig } from './config.ts';
-import { userEnginesDir } from './default-engine.ts';
+import { loadEngine, userEnginesDir } from './default-engine.ts';
 import type { McpOutput } from './output.ts';
 import { READ_WRITING_GUIDE, SessionHost } from './session.ts';
 import { connectHeldTest } from './step-attachment.ts';
@@ -52,7 +52,7 @@ export interface ServeOptions {
 }
 
 const INSTRUCTIONS = `e2e is a local-first end-to-end test runner. This server drives an app live: an e2e project's app (its e2e.config.ts), or, with no project, the app open_session names by engine.
-To use a desktop app on this computer for the user (open it, click, type, read a result), no project is needed: open_session {engine: "@e2e-dev/desktop", app: {bundleId: "<app>"}}. The session reads the app's controls as text, so it needs no screenshot, and in most apps it works in the background, leaving the user's pointer and keyboard free.
+To use a desktop app on this computer for the user (open it, click, type, read a result), no project is needed: list_apps {engine: "@e2e-dev/desktop"} lists installed and running apps with their bundle IDs, and open_session {engine: "@e2e-dev/desktop", app: {bundleId: "<app>"}} drives one. The session reads the app's controls as text, so it needs no screenshot, and in most apps it works in the background, leaving the user's pointer and keyboard free.
 open_session returns a session ID and the session's tools. call {tool, args} runs one of those tools; call {tool: "observe"} lists the screen. close_session when done.
 Several sessions can be open at once, so each parallel agent can open its own browser or device. Pass the session ID from open_session to tools, call, and close_session.
 ${READ_WRITING_GUIDE} When you write one, write it (tests/*.e2e.ts) while you walk the flow, adding each step to the file as you take it, and run it with npx e2e run tests/x.e2e.ts. To fix a failing test, open_session {test: "tests/x.e2e.ts:12"} runs it in a session and stops on the screen where it failed. Resource e2e://guide holds the guide.`;
@@ -78,6 +78,7 @@ export async function serveMcp(options: ServeOptions): Promise<number> {
     locateConfig: (configPath) => locateProjectConfig({ cwd: options.cwd, configPath: configPath ?? options.configPath }),
     loadConfig: (configPath, graph) => loadProjectConfig(configPath, options.env, graph),
     loadEngineConfig: (session) => loadEngineConfig({ cwd: options.cwd, configPath: options.configPath, env: options.env, enginesDir: userEnginesDir() }, session),
+    loadEngine: (ref) => loadEngine(ref, { cwd: options.cwd, enginesDir: userEnginesDir() }, 'list_apps'),
     withholdOutput: output === undefined ? undefined : (load) => output.withholdDuring(load),
     env: options.env,
     headed: options.headed,

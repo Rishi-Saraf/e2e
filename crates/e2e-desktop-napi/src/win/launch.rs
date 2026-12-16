@@ -33,6 +33,11 @@ pub fn reopen(_pid: i32, _started: Option<u64>, _input_id: Option<u32>, _deadlin
     Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "reopening a running copy of an app is not supported on Windows"))
 }
 
+/// Lists installed and running apps on this machine. Not on Windows yet.
+pub fn list_apps() -> Outcome<Vec<serde_json::Value>> {
+    Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "listing installed apps is supported on macOS only"))
+}
+
 /// What `launch` was asked to start.
 pub struct LaunchRequest {
     /// An `.exe` path, launched as it is.

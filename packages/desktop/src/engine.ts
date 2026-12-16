@@ -19,7 +19,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { validateDesktopApp } from './app.ts';
 import type { AppOpenOptions } from '@e2e-dev/core';
-import { loadNativeDriver, type DesktopDriver } from './driver.ts';
+import { call as callDriver, loadNativeDriver, translate, type DesktopDriver } from './driver.ts';
 import type { DesktopExtension } from './fixtures.ts';
 import { hostPlatform, requireSupportedOS, resolveOptions, unsupportedPlatform, type DesktopOptions, type DesktopPlatform, type ResolvedDesktopOptions } from './options.ts';
 import { DesktopSurface } from './surface.ts';
@@ -37,6 +37,9 @@ const ACTIONS: readonly LocatorActionKind[] = ['tap', 'secondaryTap', 'fill', 'c
 /** What physical input adds: a double click and the pointer over a control, which need the real pointer, and taps at a point. */
 const PHYSICAL_ACTIONS: readonly LocatorActionKind[] = [...ACTIONS, 'doubleTap', 'hover'];
 const PHYSICAL_POINTER_ACTIONS: readonly PointerActionKind[] = ['tap', 'doubleTap', 'secondaryTap', 'hover'];
+
+/** Time budget for discovering installed and running desktop apps via the native driver. */
+const LIST_APPS_TIMEOUT_MS = 15_000;
 
 /** One desktop context. Its operations fail with `INVALID_STATE` after disposal. */
 export type DesktopHandle = EngineSessionHandle<DesktopExtension>;
@@ -74,6 +77,25 @@ export function defineDesktop(
       checkHost && hostPlatform() === undefined
         ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }]
         : await new DesktopSurface(resolved, platform, loadDriver).doctor(doctorOptions),
+    listApps: async ({ signal }) => {
+      if (checkHost) requireSupportedOS();
+      const driver = loadDriver();
+      const apps = await callDriver(() => driver.listApps(), {
+        label: 'listApps',
+        input: false,
+        signal,
+        timeoutMs: LIST_APPS_TIMEOUT_MS,
+      }).catch((cause: unknown) => {
+        throw translate(cause, 'listApps', false);
+      });
+      return apps.map((app) => ({
+        bundleId: app.bundleId,
+        name: app.name,
+        ...(app.localizedName === undefined ? {} : { localizedName: app.localizedName }),
+        appPath: app.appPath,
+        running: app.running,
+      }));
+    },
     async provision({ demand }) {
       if (checkHost) requireSupportedOS();
       // A missing driver should fail preflight before any app starts.

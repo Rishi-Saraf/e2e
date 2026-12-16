@@ -83,9 +83,11 @@ import type {
   Engine,
   EngineApp,
   EngineCall,
+  EngineDiscoveredApp,
   EngineDisposeOptions,
   EngineEvent,
   EngineExtension,
+  EngineListAppsOptions,
   EngineObserveOptions,
   EngineLaunchOptions,
   EngineSessionHandle,
@@ -249,6 +251,14 @@ disposeOptions.timeoutMs satisfies number | undefined;
 ({ name: 'toy', version: '1.0.0', platform: 'web', start: toyStart }) satisfies ToyEngine;
 // An engine without start opens handles that declare nothing, for tests that drive no UI.
 ({ name: 'toy', version: '1.0.0', platform: 'web' }) satisfies ToyEngine;
+// An engine may implement read-only app discovery without starting a session.
+({
+  name: 'toy', version: '1.0.0', platform: 'macos',
+  listApps: async ({ signal }: EngineListAppsOptions): Promise<readonly EngineDiscoveredApp[]> => {
+    void signal;
+    return [{ bundleId: 'com.apple.calculator', name: 'Calculator', localizedName: '계산기', appPath: '/System/Applications/Calculator.app', running: false }];
+  },
+}) satisfies ToyEngine;
 // @ts-expect-error there is no attempt lifecycle: open begins a handle and its dispose ends it
 ({ name: 'toy', version: '1.0.0', platform: 'web', start: toyStart, async endAttempt() {} }) satisfies ToyEngine;
 // Every operation is a member of the handle open returns, and takes its call last.

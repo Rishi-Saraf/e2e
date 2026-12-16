@@ -12,6 +12,8 @@
 #[cfg(target_os = "macos")]
 mod actions;
 #[cfg(target_os = "macos")]
+mod apps;
+#[cfg(target_os = "macos")]
 mod ax;
 #[cfg(target_os = "macos")]
 mod clipboard;
@@ -202,6 +204,12 @@ pub struct RunningOptions {
 #[napi(ts_return_type = "Promise<Envelope<readonly RunningCopy[]>>")]
 pub async fn running_copies(options: RunningOptions) -> Value {
     blocking(move || data(launch::running(options.path.as_deref(), options.bundle_id.as_deref())?)).await
+}
+
+/// Installed and running desktop apps on this machine.
+#[napi(ts_return_type = "Promise<Envelope<readonly RawApp[]>>")]
+pub async fn list_apps() -> Value {
+    blocking(move || data(launch::list_apps()?)).await
 }
 
 /// Sends a running app that shows no window the reopen event, as a click on its Dock icon does, without bringing it

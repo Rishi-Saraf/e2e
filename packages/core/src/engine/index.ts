@@ -153,6 +153,11 @@ export interface EngineDefinition<Resource, Platform extends string, Options ext
    * as one failed check of the target.
    */
   doctor?(options: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]>;
+  /**
+   * Read-only discovery of installed or running apps this engine can drive,
+   * called without starting a session (for example, by MCP `list_apps`).
+   */
+  listApps?(options: EngineListAppsOptions): Promise<readonly EngineDiscoveredApp[]>;
 
   /** Effective non-secret settings that distinguish replays, including factory defaults. Omit for the default profile. */
   replayProfile?(overrides?: Options): object | undefined;
@@ -408,6 +413,26 @@ export interface EngineDoctorCheck {
   readonly status: 'pass' | 'warn' | 'fail' | 'skip';
   /** One line: what was found and, unless it passed, what to do. */
   readonly message?: string;
+}
+
+/** Handed to `listApps` when a caller discovers apps before opening a session. */
+export interface EngineListAppsOptions {
+  /** Aborts when the discovery request is cancelled or times out. */
+  readonly signal: AbortSignal;
+}
+
+/** One installed or running app reported by an engine's `listApps` hook. */
+export interface EngineDiscoveredApp {
+  /** App identifier accepted by `app.bundleId` (for example, a macOS bundle ID). */
+  readonly bundleId: string;
+  /** Canonical display name of the app (for example, `Calculator`). */
+  readonly name: string;
+  /** Localized display name for the host locale when different from `name` (for example, `계산기`). */
+  readonly localizedName?: string;
+  /** Path to the app bundle or executable on disk, when known. */
+  readonly appPath?: string;
+  /** Whether at least one copy of the app is currently running. */
+  readonly running: boolean;
 }
 
 // =====================================================================

@@ -3,9 +3,10 @@
 //! caller names, and never this process's environment, so the run's secrets
 //! stay behind.
 
+use crate::apps::{self, DiscoveredApp};
 use crate::failure::{Failure, Outcome, codes};
 use objc2::rc::Retained;
-use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 use objc2_foundation::{NSDictionary, NSString, NSURL};
 use serde::Serialize;
 use std::io::Read;
@@ -67,42 +68,13 @@ pub struct Launched {
     pub running_before: Vec<i32>,
 }
 
-/// The folders an app named by its name is looked for in, in order.
-fn app_folders() -> Vec<String> {
-    let mut folders =
-        vec!["/Applications".to_owned(), "/Applications/Utilities".to_owned(), "/System/Applications".to_owned(), "/System/Applications/Utilities".to_owned()];
-    if let Ok(home) = std::env::var("HOME") {
-        folders.push(format!("{home}/Applications"));
-    }
-    folders
-}
-
-/// The bundle of an installed app: by bundle id first, then by name in the usual folders, in any case, then by name
-/// through LaunchServices.
-fn installed(target: &str) -> Option<Retained<NSURL>> {
-    let workspace = NSWorkspace::sharedWorkspace();
-    if let Some(url) = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(target)) {
-        return Some(url);
-    }
-    let wanted = format!("{}.app", target.trim_end_matches(".app")).to_lowercase();
-    for folder in app_folders() {
-        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name == wanted {
-                return Some(NSURL::fileURLWithPath(&NSString::from_str(&entry.path().to_string_lossy())));
-            }
-        }
-    }
-    // An app LaunchServices knows by name anywhere else, such as a build in a project's directory or a subfolder of
-    // Applications. Deprecated for `URLForApplicationWithBundleIdentifier`, which takes no name.
-    #[allow(deprecated)]
-    let path = workspace.fullPathForApplication(&NSString::from_str(target))?;
-    Some(NSURL::fileURLWithPath(&path))
+/// Lists installed and running desktop apps on this Mac.
+pub fn list_apps() -> Outcome<Vec<DiscoveredApp>> {
+    apps::list_apps()
 }
 
 /// The bundle a launch or a look for running copies means, and its bundle id: a `.app` path as it is, else an installed
-/// app by bundle id or name.
+/// app by bundle id, English name, or localized display name.
 fn resolve(path: Option<&str>, target: Option<&str>) -> Outcome<(String, String)> {
     let url = match (path, target) {
         (Some(path), _) => {
@@ -111,9 +83,7 @@ fn resolve(path: Option<&str>, target: Option<&str>) -> Outcome<(String, String)
             }
             NSURL::fileURLWithPath(&NSString::from_str(path))
         }
-        (None, Some(target)) => {
-            installed(target).ok_or_else(|| Failure::refused(codes::APP_NOT_FOUND, format!("no installed app has the name or bundle id \"{target}\"")))?
-        }
+        (None, Some(target)) => apps::resolve_installed(target)?,
         (None, None) => return Err(Failure::refused(codes::INVALID_ARGS, "a launch needs a bundle path or a bundle id")),
     };
     let bundle = url.path().map(|path| path.to_string()).ok_or_else(|| Failure::refused(codes::APP_NOT_FOUND, "the app has no path on disk"))?;

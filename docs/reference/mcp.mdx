@@ -81,6 +81,7 @@ e2e mcp --max-sessions 8 # default: 4
 | Tool | Description |
 | --- | --- |
 | [`open_session`](#open_session) | Opens a session |
+| [`list_apps`](#list_apps) | Lists installed and running apps for an engine |
 | [`tools`](#tools-2) | Lists the catalog or one tool |
 | [`call`](#call) | Runs one catalog tool |
 | [`close_session`](#close_session) | Ends the session and its engine |
@@ -125,6 +126,28 @@ open_session {target: "web", headed: true}
 | `engine` | string or object | no | The session's engine in a directory with no config file, as a package name or `{package, export, options}`. See [Without a config](#without-a-config). |
 | `app` | object | no | The app under test for an `engine` session, written as a target's [`app`](/reference/config#the-app-under-test). |
 | `attach` | string | no | ID from the pause header of a [held test](#attaching-to-a-held-test). Pass only this field. |
+
+#### `list_apps`
+
+Read-only discovery of installed and currently running apps that an engine can
+drive, without opening a session or launching any app. Returns each app's
+display name, localized name when different, bundle ID, and `[running]` marker
+so you know when to pass `options: {attach: true}` to `open_session`.
+
+```txt
+list_apps {engine: "@e2e-dev/desktop", query: "계산기"}
+```
+
+| Input | Type | Required | Does |
+| --- | --- | --- | --- |
+| `engine` | string or object | yes | The engine package to query, or `{package, export, options}`, resolved the same way as `open_session`. |
+| `query` | string | no | Case-insensitive, NFC-normalized substring filter matched against app name, localized name, and bundle ID. |
+| `runningOnly` | boolean | no | When `true`, returns only currently running apps. |
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The engine does not implement `listApps` (for example `@e2e-dev/web`, or `@e2e-dev/desktop` on Windows). |
+| `ENGINE_NOT_INSTALLED` | The engine package is not installed in the project, beside `e2e`, or in `~/.e2e/engines`. |
 
 #### `tools`
 
