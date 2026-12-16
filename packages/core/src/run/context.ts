@@ -185,9 +185,13 @@ function matches(screen: EngineScreen, match: ScreenMatcher | undefined): boolea
   return matchesTitle(screen.title, match?.title) && matchesLocation(screen.location, match?.url);
 }
 
-/** Whether `screen` matches `match` with an exact verbatim title string (and URL, if any). */
-function matchesExactTitle(screen: EngineScreen, match: ScreenMatcher): boolean {
-  return typeof match.title === 'string' && screen.title === match.title && matchesLocation(screen.location, match.url);
+/** Whether `screen` matches `match` verbatim against its raw title (and URL, if any). */
+function matchesRawTitle(screen: EngineScreen, match: ScreenMatcher): boolean {
+  const wanted = match.title;
+  if (wanted === undefined || screen.title === undefined) return false;
+  const titleMatches =
+    typeof wanted === 'string' ? screen.title === wanted : testPattern(wanted.source, wanted.flags, screen.title);
+  return titleMatches && matchesLocation(screen.location, match.url);
 }
 
 function checkMatcher(api: string, match: ScreenMatcher | undefined): void {
@@ -335,7 +339,7 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
           });
           const found =
             match !== undefined
-              ? (listed?.screens.find((each) => matchesExactTitle(each, match)) ?? listed?.screens.find(wanted))
+              ? (listed?.screens.find((each) => matchesRawTitle(each, match)) ?? listed?.screens.find(wanted))
               : listed?.screens.find(wanted);
           if (found !== undefined) return screenOf(found);
           last = listed?.screens ?? last;

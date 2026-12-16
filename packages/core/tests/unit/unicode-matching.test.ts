@@ -238,17 +238,26 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     expect(await context.waitForScreen({ title: new RegExp(`^${APPLE_ACCOUNT_NFD_NBSP}$`, 'u') })).toBe(apple);
   });
 
-  it('prefers an exact verbatim title match in waitForScreen when whitespace-equivalent windows are open', async () => {
+  it('prefers an exact verbatim title match in waitForScreen for strings and RegExps when normalized-equivalent windows are open', async () => {
     const screens: EngineScreen[] = [
-      { id: 'w1', title: 'Quarterly  Report' },
-      { id: 'w2', title: 'Quarterly Report' },
-      { id: 'w3', title: 'Report  Q1 ' },
+      { id: 'w1', title: 'Quarterly  Report', location: 'https://example.test/double' },
+      { id: 'w2', title: 'Quarterly\u00A0Report', location: 'https://example.test/nbsp' },
+      { id: 'w3', title: 'Quarterly Report', location: 'https://example.test/exact' },
+      { id: 'w4', title: 'Report  Q1 ', location: 'https://example.test/q1' },
     ];
     const engine = windowedEngine(screens, []);
     await using context = await launch(engine);
 
-    const exact = await context.waitForScreen({ title: 'Quarterly Report' });
-    expect(await exact.title()).toBe('Quarterly Report');
+    const exactString = await context.waitForScreen({ title: 'Quarterly Report' });
+    expect(await exactString.title()).toBe('Quarterly Report');
+
+    const exactRegexp = await context.waitForScreen({ title: /^Quarterly Report$/u });
+    expect(await exactRegexp.title()).toBe('Quarterly Report');
+
+    // URL filter still constrains the verbatim pass so a non-matching URL falls back to the matching normalized window.
+    const urlFiltered = await context.waitForScreen({ title: /^Quarterly Report$/u, url: /\/nbsp$/ });
+    expect(await urlFiltered.title()).toBe('Quarterly\u00A0Report');
+
     expect(await context.screens({ title: /  Q1 $/ })).toHaveLength(1);
   });
 });
