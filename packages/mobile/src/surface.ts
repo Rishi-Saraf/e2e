@@ -1064,6 +1064,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * parent gone) closes the kept session after all.
    */
   async dispose({ signal, timeoutMs, reuseSignal }: EngineDisposeOptions): Promise<void> {
+    // Revoke queued app operations before cleanup yields. Already dispatched hooks drain below.
+    const handle = this.handle;
+    this.handle = undefined;
     // The last chance to put back a locale a failed restore left set: the
     // next worker on this device would start in it. Half the budget, so the
     // session still gets time to close. A replacement worker cannot take the
@@ -1089,7 +1092,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     const client = this.client;
     const recording = this.recording;
-    const handle = this.handle;
     const keepSession =
       restoreFailure === undefined &&
       scrubError === undefined &&
@@ -1101,7 +1103,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.bound = undefined;
     this.driving = undefined;
     this.stateLifecycle.detach();
-    this.handle = undefined;
     this.generation = new Map();
     this.located.clear();
     this.appIdentity = undefined;
