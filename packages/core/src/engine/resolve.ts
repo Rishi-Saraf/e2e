@@ -55,12 +55,12 @@ export interface ResolveExpressionOptions {
   readonly offTree?: (node: SemanticNode) => boolean;
   /**
    * Returns the labels for a node, or `undefined` when it has none. On the
-   * web, those labels come from `aria-label`, each `aria-labelledby` target,
-   * and each associated `<label>`. When set, a `label` query matches those
-   * labels instead of `name`, so a button named by its own text doesn't
-   * match, and returns every match instead of only the innermost one. When
-   * omitted, a `label` query matches `name`, which on a device or desktop
-   * app is the accessibility label.
+   * web, those labels are the text of each resolved `aria-labelledby` target
+   * (or `aria-label` when none resolves) and each associated `<label>`. When
+   * set, a `label` query matches those labels instead of `name`, so a button
+   * named by its own text doesn't match, and returns every match instead of
+   * only the innermost one. When omitted, a `label` query matches `name`,
+   * which on a device or desktop app is the accessibility label.
    */
   readonly labels?: (node: SemanticNode) => readonly string[] | undefined;
 }

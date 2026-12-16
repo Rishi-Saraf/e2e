@@ -671,16 +671,16 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     for (const id of ids.split(/\s+/)) {
       const target = referencedElementOf(el, id);
       if (target === null) continue;
-      contributions.push(
-        contentNameOf(target, styleOf(target), {
-          inReference: true,
-          hiddenAllowed: isReferenceHidden(target),
-          // A role has one name, but overlapping label targets must each supply their full text.
-          visited: walk.accessible ? walk.visited : new Set(walk.visited),
-          accessible: walk.accessible,
-          fromContent: false,
-        }),
-      );
+      const text = contentNameOf(target, styleOf(target), {
+        inReference: true,
+        hiddenAllowed: isReferenceHidden(target),
+        // A role has one name, but overlapping label targets must each supply their full text.
+        visited: walk.accessible ? walk.visited : new Set(walk.visited),
+        accessible: walk.accessible,
+        fromContent: false,
+      });
+      // Label text skips images inside a target, but an image target is read by its alt.
+      contributions.push(!walk.accessible && text === '' ? (altOf(target) ?? '') : text);
     }
     // A resolved but empty label suppresses fallback for getByLabel. Role names still fall back.
     if (contributions.length === 0 || (walk.accessible && contributions.join(' ') === '')) return null;
@@ -808,7 +808,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const ariaLabel = el.getAttribute('aria-label');
       if (ariaLabel !== null && ariaLabel.trim() !== '') return ariaLabel.trim();
     }
-    const alternative = altOf(el) ?? svgTitleOf(el);
+    // Label text is what a target shows, as Playwright reads it: an image inside it adds no text.
+    const alternative = (readingLabelText ? null : altOf(el)) ?? svgTitleOf(el);
     if (alternative !== null) return alternative;
     if (NAME_OPAQUE_TAGS.has(el.tagName)) return '';
     if (walk.fromContent && !addsContentToName(el)) return excludedDescendantNameOf(el, walk);
@@ -990,7 +991,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const ariaLabel = el.getAttribute('aria-label')?.trim();
       if (ariaLabel) labels.push(ariaLabel);
     }
-    for (const label of associatedLabels(el)) labels.push(nameTextOf(label, false));
+    // A wrapping label reads a button's or output's text, as Playwright does. An input, select or
+    // textarea shows no text there, only its own ARIA name, which never labels it.
+    const named = NAME_OPAQUE_TAGS.has(el.tagName) ? el : undefined;
+    for (const label of associatedLabels(el)) labels.push(nameTextOf(label, false, named));
     const shown = labels.map(withoutGlyphs).filter((label) => label !== '');
     return shown.length === 0 ? null : shown;
   };
