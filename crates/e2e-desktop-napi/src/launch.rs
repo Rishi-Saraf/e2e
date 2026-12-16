@@ -215,9 +215,9 @@ fn hidden_by(signature: &str) -> bool {
     })
 }
 
-/// Validates `open_files` and canonicalizes each path on disk: an absolute POSIX path starting with `/` ensures
-/// `/usr/bin/open` treats each entry as a local file rather than a flag or URL, and grants sandboxed apps a
-/// security-scoped extension for the real path.
+/// Validates `open_files`, canonicalizes each path on disk, and checks read access: an absolute POSIX path starting
+/// with `/` ensures `/usr/bin/open` treats each entry as a local file rather than a flag or URL, and grants sandboxed
+/// apps a security-scoped extension for the real path.
 fn validate_open_files(open_files: &[String]) -> Outcome<Vec<String>> {
     let mut validated = Vec::with_capacity(open_files.len());
     for (index, file) in open_files.iter().enumerate() {
@@ -227,11 +227,14 @@ fn validate_open_files(open_files: &[String]) -> Outcome<Vec<String>> {
         if file.contains('\0') {
             return Err(Failure::refused(codes::INVALID_ARGS, format!("open_files item {index} holds a NUL character")));
         }
-        let path = Path::new(file);
-        if !path.exists() {
-            return Err(Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" does not exist")));
-        }
-        let resolved = std::fs::canonicalize(path)
+        let resolved = std::fs::canonicalize(Path::new(file)).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" does not exist"))
+            } else {
+                Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}"))
+            }
+        })?;
+        std::fs::File::open(&resolved)
             .map_err(|error| Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}")))?;
         validated.push(resolved.to_string_lossy().into_owned());
     }
@@ -542,5 +545,24 @@ mod tests {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let resolved = validate_open_files(&[manifest.to_string_lossy().into_owned()]).unwrap();
         assert_eq!(resolved, vec![std::fs::canonicalize(&manifest).unwrap().to_string_lossy().into_owned()]);
+        // Readable directories (such as macOS document packages or folders) are accepted.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(validate_open_files(&[dir.to_string_lossy().into_owned()]).is_ok());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let scratch = std::env::temp_dir().join(format!("e2e-open-files-unreadable-{}", std::process::id()));
+            std::fs::write(&scratch, b"blocked").unwrap();
+            std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let result = validate_open_files(&[scratch.to_string_lossy().into_owned()]);
+            let _ = std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o600));
+            let _ = std::fs::remove_file(&scratch);
+            if unsafe { libc::geteuid() } != 0 {
+                let error = result.expect_err("unreadable file should be refused");
+                assert_eq!(error.code, codes::INVALID_ARGS);
+                assert!(error.message.contains("cannot be accessed"), "unexpected message: {}", error.message);
+            }
+        }
     }
 }

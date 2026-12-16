@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { alive, failure, fakeDriver, runningCopy, slowly, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver } from '../helpers/fake-driver.ts';
@@ -44,6 +44,59 @@ describe('DesktopSurface: launching', () => {
     expect(failed).toContainEqual({ id: 'open-files', status: 'fail', message: expect.stringContaining('missing.png') });
     const passed = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.Preview', openFiles: ['present.png'] } }, signal });
     expect(passed).toContainEqual({ id: 'open-files', status: 'pass', message: '1 file to open on launch' });
+  });
+
+  it('preserves symlink parent traversal when resolving app.openFiles for launch and doctor', async () => {
+    const directory = scratchDir();
+    const releaseCurrent = path.join(directory, 'assets', 'release', 'current');
+    const doc = path.join(directory, 'assets', 'release', 'document.txt');
+    const linkDir = path.join(directory, 'fixtures');
+    const link = path.join(linkDir, 'current');
+    mkdirSync(releaseCurrent, { recursive: true });
+    mkdirSync(linkDir, { recursive: true });
+    writeFileSync(doc, 'hello');
+    symlinkSync(releaseCurrent, link, 'dir');
+
+    const relativeEntry = 'fixtures/current/../document.txt';
+    const absoluteEntry = `${link}${path.sep}..${path.sep}document.txt`;
+    const { surface, fake } = await launched(
+      {},
+      { projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: [relativeEntry, absoluteEntry] }, observe: false },
+    );
+    expect(last<{ openFiles?: string[] }>(fake, 'launch')?.openFiles).toEqual([realpathSync(doc), realpathSync(doc)]);
+    const checked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: [relativeEntry, absoluteEntry] } }, signal });
+    expect(checked).toContainEqual({ id: 'open-files', status: 'pass', message: '2 files to open on launch' });
+  });
+
+  it('fails before launching and in doctor when an app.openFiles entry is unreadable or in an inaccessible directory', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const directory = scratchDir();
+    const blocked = path.join(directory, 'blocked.txt');
+    const lockedDir = path.join(directory, 'locked');
+    const hidden = path.join(lockedDir, 'doc.txt');
+    mkdirSync(lockedDir, { recursive: true });
+    writeFileSync(blocked, 'secret');
+    writeFileSync(hidden, 'hidden');
+    chmodSync(blocked, 0o000);
+    chmodSync(lockedDir, 0o000);
+    try {
+      const { surface, fake } = await startedSurface({}, { projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: ['blocked.txt'] } });
+      await expect(surface.openApp(operation(), true)).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        message: expect.stringMatching(/blocked\.txt cannot be accessed/),
+      });
+      expect(fake.of('launch')).toEqual([]);
+
+      const doctorBlocked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['blocked.txt'] } }, signal });
+      expect(doctorBlocked).toContainEqual({ id: 'open-files', status: 'fail', message: expect.stringMatching(/blocked\.txt cannot be accessed/) });
+
+      const doctorLocked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['locked/doc.txt'] } }, signal });
+      expect(doctorLocked).toContainEqual({ id: 'open-files', status: 'fail', message: expect.stringMatching(/doc\.txt cannot be accessed/) });
+      expect(doctorLocked.find((check) => check.id === 'open-files')?.message).not.toContain('does not exist');
+    } finally {
+      chmodSync(blocked, 0o600);
+      chmodSync(lockedDir, 0o700);
+    }
   });
 
   it('launches the app by id in the background, and reads only the windows of the process it launched', async () => {

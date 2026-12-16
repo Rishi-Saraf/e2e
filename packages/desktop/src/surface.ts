@@ -7,8 +7,8 @@
  * `physicalInput`.
  */
 
-import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
+import { access, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -159,6 +159,37 @@ function optionLabel(option: SelectOption): string {
   if (option.label !== undefined) return option.label;
   if (option.value !== undefined) return option.value;
   throw unsupported('a desktop list selects an option by its label; select by { index } is not supported');
+}
+
+/**
+ * Anchors a declared `app.openFiles` entry against `projectRoot` without
+ * lexically collapsing `..` segments, so the OS resolves symlinks before
+ * parent traversal (e.g. `fixtures/current/../doc.txt`).
+ */
+function anchorOpenFile(projectRoot: string, entry: string): string {
+  if (path.isAbsolute(entry)) return entry;
+  const base = projectRoot.endsWith(path.sep) || projectRoot.endsWith('/') || projectRoot.endsWith('\\') ? projectRoot : `${projectRoot}${path.sep}`;
+  return `${base}${entry}`;
+}
+
+/**
+ * Resolves one `app.openFiles` entry on disk and verifies it is readable.
+ * Fails with `ENGINE_FAILURE`, distinguishing missing paths from unreadable
+ * or inaccessible ones.
+ */
+async function resolveOpenFile(projectRoot: string, entry: string): Promise<string> {
+  const target = anchorOpenFile(projectRoot, entry);
+  try {
+    const resolved = await realpath(target);
+    await access(resolved, constants.R_OK);
+    return resolved;
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') {
+      throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} does not exist`, { retryable: false, cause });
+    }
+    throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} cannot be accessed: ${(cause as Error).message}`, { retryable: false, cause });
+  }
 }
 
 export class DesktopSurface {
@@ -361,12 +392,22 @@ export class DesktopSurface {
       checks.push('problem' in checked ? { id: 'app-path', status: 'fail', message: checked.problem } : { id: 'app-path', status: 'pass', message: bundle });
     }
     if (app.openFiles !== undefined && app.openFiles.length > 0) {
-      const missing = app.openFiles.map((entry) => path.resolve(info.projectRoot, entry)).filter((resolved) => !existsSync(resolved));
-      checks.push(
-        missing.length === 0
-          ? { id: 'open-files', status: 'pass', message: `${app.openFiles.length} ${app.openFiles.length === 1 ? 'file' : 'files'} to open on launch` }
-          : { id: 'open-files', status: 'fail', message: `app.openFiles path ${missing.join(', ')} does not exist` },
-      );
+      const problems: string[] = [];
+      for (const entry of app.openFiles) {
+        if (info.signal.aborted) break;
+        try {
+          await resolveOpenFile(info.projectRoot, entry);
+        } catch (cause) {
+          problems.push((cause as Error).message);
+        }
+      }
+      if (!info.signal.aborted) {
+        checks.push(
+          problems.length === 0
+            ? { id: 'open-files', status: 'pass', message: `${app.openFiles.length} ${app.openFiles.length === 1 ? 'file' : 'files'} to open on launch` }
+            : { id: 'open-files', status: 'fail', message: problems.join('; ') },
+        );
+      }
     }
     return checks;
   }
@@ -435,23 +476,14 @@ export class DesktopSurface {
 
   /**
    * Resolves `app.openFiles` against `projectRoot` and verifies each entry
-   * exists on disk before launching the app.
+   * exists and is readable on disk before launching the app.
    */
   private async resolveOpenFiles(): Promise<readonly string[]> {
     const declared = this.app.openFiles;
     if (declared === undefined || declared.length === 0) return [];
     const resolved: string[] = [];
     for (const entry of declared) {
-      const target = path.resolve(this.projectRoot, entry);
-      try {
-        resolved.push(await realpath(target));
-      } catch (cause) {
-        const code = (cause as NodeJS.ErrnoException).code;
-        if (code === 'ENOENT') {
-          throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} does not exist`, { retryable: false, cause });
-        }
-        throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} cannot be accessed: ${(cause as Error).message}`, { retryable: false, cause });
-      }
+      resolved.push(await resolveOpenFile(this.projectRoot, entry));
     }
     return resolved;
   }

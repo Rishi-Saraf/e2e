@@ -148,7 +148,7 @@ fn command_line(executable: &Path, arguments: &[String], open_files: &[String]) 
         .join(" ")
 }
 
-/// Validates `open_files`: each entry must be a non-empty path without NUL bytes that exists on disk.
+/// Validates `open_files`: each entry must be a non-empty path without NUL bytes that exists and is readable on disk.
 fn validate_open_files(open_files: &[String]) -> Outcome<()> {
     for (index, file) in open_files.iter().enumerate() {
         if file.is_empty() || file.trim().is_empty() {
@@ -157,8 +157,17 @@ fn validate_open_files(open_files: &[String]) -> Outcome<()> {
         if file.contains('\0') {
             return Err(Failure::refused(codes::INVALID_ARGS, format!("open_files item {index} holds a NUL character")));
         }
-        if !Path::new(file).exists() {
-            return Err(Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" does not exist")));
+        let path = Path::new(file);
+        let metadata = std::fs::metadata(path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" does not exist"))
+            } else {
+                Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}"))
+            }
+        })?;
+        if metadata.is_file() {
+            std::fs::File::open(path)
+                .map_err(|error| Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}")))?;
         }
     }
     Ok(())
