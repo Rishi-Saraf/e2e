@@ -164,7 +164,7 @@ The default timeout of one operation, in milliseconds. Without it:
 | An agent step | 120000, or the call's own `timeout` |
 
 `timeout` sets the first three rows. Pass an integer from 1 to 2,147,483,647 milliseconds. There is no context deadline.
-Core stops waiting at the operation timeout even if the engine ignores cancellation.
+Core stops waiting shortly after the operation timeout even if the engine ignores cancellation.
 An action already sent to the app can still take effect.
 
 <a id="onevent" />

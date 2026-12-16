@@ -430,7 +430,7 @@ describe('HandleSession pending error events', () => {
       }),
     });
     fail = opened.fail;
-    await expect(opened.session.app.reset({ ...OP, signal: caller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(opened.session.app.reset({ ...OP, signal: caller.signal })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
     await expect(opened.session.settle(OP)).rejects.toBe(broke);
     const abandoned: EngineCall = { ...OP, signal: AbortSignal.abort() };
     const steps: EngineStepFactory = (_options, run) => (...args) => run(abandoned, ...args);
@@ -597,6 +597,16 @@ describe('HandleSession.captureState', () => {
     rmSync(file);
     expect(await state.data.text()).toBe('cookies');
     expect(state).toMatchObject({ expiresAt: '2030-01-01T00:00:00Z', data: expect.objectContaining({ type: 'application/octet-stream' }) });
+  });
+
+  it('times out a storage blob whose read never settles', async () => {
+    class StuckBlob extends Blob {
+      override arrayBuffer(): Promise<ArrayBuffer> {
+        return new Promise(() => undefined);
+      }
+    }
+    const session = await openOver({ storage: { get: async () => ({ data: new StuckBlob(['cookies']) }), set: noop } });
+    await expect(session.captureState!({ ...OP, timeoutMs: 20 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
 });
 

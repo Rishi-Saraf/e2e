@@ -46,7 +46,7 @@ import { FIRST_SCREEN, type EngineCall, type LocatorAction } from './contract.ts
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreenSteps } from './results.ts';
 import { acceptLogEvent, appLogEntry, logEventEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell, type LogEvent } from './session-routes.ts';
-import { engineCall, raceAbort } from './timing.ts';
+import { engineCall, raceAbort, settleCall, translateCallFailure } from './timing.ts';
 import {
   EngineError,
   type GrammarVerb,
@@ -269,6 +269,18 @@ function fileLabel(label: string | undefined, fallback: string): string {
 /** The key of what a session remembers for the calls that name no screen; no screen id is empty. */
 const ACTIVE_SCREEN = '';
 
+/** How one guarded engine operation runs. */
+interface GuardOptions<R> {
+  /** Whether a pending error fails the call first; diagnostic calls and cleanup leave it. */
+  readonly steps?: boolean;
+  /** Materializes the result inside the call's budget. */
+  readonly read?: (result: R) => Promise<R>;
+  /** Whether the call can send input, so an engine abandoned past its budget may have reached the app. */
+  readonly mutates?: boolean;
+  /** Sees each engine call as it starts, which outlives a caller that stopped waiting. */
+  readonly track?: (work: Promise<unknown>) => void;
+}
+
 /**
  * Builds one session over a handle the engine opens on a runtime. One adapter
  * per handle; revisions are minted per adapter, so refs can never leak
@@ -336,6 +348,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    * Read each operation once and call it on its original receiver. A getter
    * may return a different method on a second read, or none at all.
    * Bound the signal to the operation budget and normalize engine failures.
+   * An engine that ignores its aborted signal past the settle grace is
+   * abandoned; a mutation it abandons may have reached the app.
    * Steps throw a pending error first. Diagnostic calls and cleanup leave it.
    */
   const guard =
@@ -343,7 +357,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       what: string,
       receiver: (current: EngineSessionHandle) => Owner | undefined,
       member: (owner: Owner) => ((...args: [...A, EngineCall]) => Promise<R>) | undefined,
-      { steps = true, read }: { steps?: boolean; read?: (result: R) => Promise<R> } = {},
+      { steps = true, read, mutates = false, track }: GuardOptions<R> = {},
     ) =>
     async (operation: SessionCall, ...args: A): Promise<R> => {
       const owner = receiver(requireHandle());
@@ -354,9 +368,16 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       if (step) pending.throwFirst();
       const { call, done } = engineCall(operation);
       try {
-        const run = () => Reflect.apply(invoke, owner, [...args, call]);
-        const result = await raceAbort(run, call.signal, what);
-        return read === undefined ? result : await read(result);
+        const run = async (): Promise<R> => {
+          const result = await Reflect.apply(invoke, owner, [...args, call]);
+          return read === undefined ? result : await read(result);
+        };
+        const work = (): Promise<R> => {
+          const started = run();
+          track?.(started);
+          return started;
+        };
+        return await settleCall(work, call.signal, what, mutates ? (aborted) => translateCallFailure(aborted, what, true) : undefined);
       } catch (cause) {
         if (step) pending.throwOver(cause, operation.signal);
         return normalize(cause, what);
@@ -397,14 +418,22 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const onHandle = (current: EngineSessionHandle) => current;
   const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list);
   const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus);
-  const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close);
+  /** Engine closes still running, even ones whose caller stopped waiting. */
+  const screenCloses = new Set<Promise<unknown>>();
+  const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close, {
+    track: (closing) => {
+      screenCloses.add(closing);
+      const drop = () => screenCloses.delete(closing);
+      closing.then(drop, drop);
+    },
+  });
   const openScreenRaw = guard('opening a screen', (h) => h.screens, (screens) => screens.open);
   const screenTitle = guard('screen title', (h) => h.screens, (screens) => screens.title);
   const locateRaw = guard('locators (screen)', onHandle, (h) => h.locate);
   const observeRaw = guard('observation', onHandle, (h) => h.observe);
   const viewportIntersectionRaw = guard('viewport geometry (toBeInViewport)', onHandle, (h) => h.measureViewportIntersection);
-  const performRaw = guard('actions', onHandle, (h) => h.perform);
-  const performAtRaw = guard('point actions', onHandle, (h) => h.performAt);
+  const performRaw = guard('actions', onHandle, (h) => h.perform, { mutates: true });
+  const performAtRaw = guard('point actions', onHandle, (h) => h.performAt, { mutates: true });
   const screenshotRaw = guard('screenshots', (h) => h.artifacts, (artifacts) => artifacts.screenshot);
   const navigateRaw = guard('navigation', onHandle, (h) => h.navigate);
   // Read into memory inside the call: a Blob backed by the engine's file would fail to read once the handle is disposed.
@@ -412,8 +441,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     read: (state) => inMemory(checkStorage(state, engine.name)),
   });
   const storageSetRaw = guard('storage restore', (h) => h.storage, (storage) => storage.set);
-  const typeRaw = guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.type);
-  const pressRaw = guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.press);
+  const typeRaw = guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.type, { mutates: true });
+  const pressRaw = guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.press, { mutates: true });
   const startVideoRaw = guard('video recording', (h) => h.artifacts, (artifacts) => artifacts.startVideo);
   // Never a step: a pending failure never costs the recording (`throwPending`).
   const stopVideoRaw = guard('video recording', (h) => h.artifacts, (artifacts) => artifacts.stopVideo, { steps: false });
@@ -452,8 +481,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const { call, done } = engineCall(operation);
       try {
         // Past its budget the queued close times out, as the engine call it never made would have.
+        // Wait for closes the engine is still running too, even ones whose caller gave up on them.
         const { signal } = call;
-        await withAbort(ahead, signal, () => (signal.reason instanceof EngineError ? signal.reason : new EngineError('CANCELLED', 'closing a tab cancelled', { retryable: false })));
+        await withAbort(ahead.then(() => Promise.allSettled(screenCloses)), signal, () => (signal.reason instanceof EngineError ? signal.reason : new EngineError('CANCELLED', 'closing a tab cancelled', { retryable: false })));
       } finally {
         done();
       }

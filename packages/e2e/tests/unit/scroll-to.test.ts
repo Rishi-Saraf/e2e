@@ -152,7 +152,8 @@ describe('scrollTo', () => {
   it.each(['OPERATION_TIMEOUT', 'ACTION_MAY_HAVE_COMMITTED'] as const)(
     'says the edge was not reached when the engine reports its cut budget as %s',
     async (code) => {
-      const perform = async (): Promise<void> => {
+      const perform = async (_action: LocatorAction, operation: EngineCall): Promise<void> => {
+        await new Promise((resolve) => setTimeout(resolve, operation.timeoutMs + 20));
         throw new EngineError(code, 'still moving', { retryable: false });
       };
       const { screen } = await feedScreen({ perform, timeoutMs: 50 });

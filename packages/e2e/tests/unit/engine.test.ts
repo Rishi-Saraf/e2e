@@ -1,6 +1,7 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import {
   defineEngine,
+  EngineError,
   LOCATOR_ACTION_KINDS,
   parseKey,
   type Engine,
@@ -268,20 +269,59 @@ describe('createHandleSession', () => {
     ]);
   });
 
-  it('times out engine calls that ignore their signal', async () => {
+  it('times out engine calls that ignore their signal, and says input may have reached the app', async () => {
     const hang = () => new Promise<never>(() => undefined);
     const session = await sessionOver({
       actions: { kinds: ['tap'] }, perform: hang, observe: hang, locate: hang, navigate: hang,
       keyboard: { type: hang, press: hang },
     });
     const operation = { ...OP, timeoutMs: 20 };
+    const timedOut = { code: 'OPERATION_TIMEOUT', retryable: false };
+    const uncertain = { code: 'ACTION_MAY_HAVE_COMMITTED', retryable: false };
     await Promise.all([
-      session.perform({ id: 'n1', revision: 'b1' }, { kind: 'tap' }, operation),
-      session.observe(operation),
-      session.locateNodes(ROWS, operation),
-      session.app.navigate('/example', operation),
-      session.keyboard.press('Enter', operation),
-    ].map((call) => expect(call).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', retryable: false })));
+      expect(session.perform({ id: 'n1', revision: 'b1' }, { kind: 'tap' }, operation)).rejects.toMatchObject(uncertain),
+      expect(session.keyboard.press('Enter', operation)).rejects.toMatchObject(uncertain),
+      expect(session.observe(operation)).rejects.toMatchObject(timedOut),
+      expect(session.locateNodes(ROWS, operation)).rejects.toMatchObject(timedOut),
+      expect(session.app.navigate('/example', operation)).rejects.toMatchObject(timedOut),
+    ]);
+  });
+
+  it('gives an engine that observes its aborted signal time to report its own outcome', async () => {
+    const perform = (_ref: unknown, _action: unknown, call: EngineCall) => new Promise<never>((_, reject) => {
+      call.signal.addEventListener('abort', () => {
+        setTimeout(() => reject(new EngineError('ACTION_MAY_HAVE_COMMITTED', 'focus moved before the time ran out', { retryable: false })), 50);
+      });
+    });
+    const session = await sessionOver({ actions: { kinds: ['tap'] }, perform });
+    await expect(session.perform({ id: 'n1', revision: 'b1' }, { kind: 'tap' }, { ...OP, timeoutMs: 20 })).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      message: 'focus moved before the time ran out',
+    });
+  });
+
+  it('holds the next tab close until a close whose caller timed out finishes in the engine', async () => {
+    const open = [{ id: 's1', title: 'One' }, { id: 's2', title: 'Two' }];
+    const closed: string[] = [];
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const session = await sessionOver(observingHandle({
+        screens: {
+          list: async () => ({ screens: open.filter((screen) => !closed.includes(screen.id)) }),
+          focus: async () => undefined,
+          close: async ({ id }) => {
+            await held;
+            closed.push(id);
+          },
+        },
+      }));
+    await expect(session.app.closeTab(1, { ...OP, timeoutMs: 20 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    const second = session.app.closeTab(0, OP);
+    // Long enough for a close that did not wait to list two tabs and close the other.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await expect(second).rejects.toMatchObject({ code: 'ACTION_FAILED', message: 'the last open tab cannot be closed' });
+    expect(closed).toEqual(['s2']);
   });
 
   it('closes tabs one at a time, so two closes at once leave one tab open', async () => {
@@ -488,7 +528,8 @@ describe("a handle's facts", () => {
   it('give up on a handle whose info() ignores its budget, and the open still succeeds', async () => {
     vi.useFakeTimers();
     const opening = sessionOver({ info: () => new Promise<never>(() => undefined) });
-    await vi.advanceTimersByTimeAsync(5_000);
+    // The 5 s budget, then the grace an aborted call gets to settle.
+    await vi.advanceTimersByTimeAsync(5_500);
     const session = await opening;
     expect(session.environment.read((text) => text)).toBeUndefined();
     await session.close(OP);

@@ -251,7 +251,7 @@ export function isTimeoutReason(reason: unknown): boolean;
 
 | Field | Description |
 | --- | --- |
-| `signal` | Aborts when the call's budget runs out, and when the attempt, or the hook running the call, is cancelled. On a timeout its `reason` is an `OPERATION_TIMEOUT` `EngineError`, which `isTimeoutReason` recognizes from any copy of the contract. Tell the two apart, and still throw `ACTION_MAY_HAVE_COMMITTED` when input was already dispatched. |
+| `signal` | Aborts when the call's budget runs out, and when the attempt, or the hook running the call, is cancelled. On a timeout its `reason` is an `OPERATION_TIMEOUT` `EngineError`, which `isTimeoutReason` recognizes from any copy of the contract. Tell the two apart, and still throw `ACTION_MAY_HAVE_COMMITTED` when input was already dispatched. Settle within 500 ms of the abort: core then stops waiting, and an action or key press it abandons fails as `ACTION_MAY_HAVE_COMMITTED`. |
 | `timeoutMs` | The budget left when the call starts, as a hint for APIs that take a millisecond timeout. A waiting call's last locate or read can get more than its deadline leaves: as long as the slowest one it has seen. Always finite, at most 2147483647 ms. |
 | `origin` | `'test'` for a test's own deterministic step, `'agent'` for the agent acting on a screen it observed. A deterministic step verifies its outcome with `expect`, so an engine may act as soon as the target holds still. An agent reads the screen right after acting, so an engine may wait for the transition to end first. |
 | `screenId` | The [screen](#screens) the call reads or acts on: an id `screens.list` gave, or `FIRST_SCREEN`. Omitted, the call goes to the focused screen. Only a handle that declares `screens` receives one. |

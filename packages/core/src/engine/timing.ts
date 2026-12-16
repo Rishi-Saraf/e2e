@@ -34,6 +34,46 @@ export async function raceAbort<T>(work: Promise<T> | (() => Promise<T>), signal
   }
 }
 
+/** How long a call whose signal aborted still waits for its engine to settle on its own. */
+const SETTLE_GRACE_MS = 500;
+
+/**
+ * Dispatches `work` and waits for it to settle. Once `signal` aborts, the
+ * work gets `SETTLE_GRACE_MS` to settle with its own outcome, such as
+ * `ACTION_MAY_HAVE_COMMITTED` or a partial result, before the wait ends with
+ * `hung` applied to what `callAborted` names. A cancellation the work throws
+ * after the abort stands for the abort, as in `raceAbort`.
+ */
+export async function settleCall<T>(
+  work: () => Promise<T>,
+  signal: AbortSignal,
+  label: string,
+  hung: (aborted: EngineError) => Error = (aborted) => aborted,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let listener: (() => void) | undefined;
+  try {
+    const started = work();
+    const abandoned = new Promise<never>((_, reject) => {
+      // Not unref'd: a standalone program awaiting a hung engine may have no other active handles.
+      const expire = () => {
+        timer = setTimeout(() => reject(hung(callAborted(signal, label))), SETTLE_GRACE_MS);
+      };
+      if (signal.aborted) expire();
+      else {
+        listener = expire;
+        signal.addEventListener('abort', listener, { once: true });
+      }
+    });
+    return await Promise.race([started, abandoned]);
+  } catch (cause) {
+    throw abortedCause(cause, signal, () => callAborted(signal, label));
+  } finally {
+    clearTimeout(timer);
+    if (listener !== undefined) signal.removeEventListener('abort', listener);
+  }
+}
+
 /** Whether `cause` is a cancellation: a `CANCELLED` runner error, or engine error from any copy of the contract. */
 function isCancellation(cause: unknown): boolean {
   return (isE2EError(cause) && cause.code === 'CANCELLED') || asEngineError(cause)?.code === 'CANCELLED';
