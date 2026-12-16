@@ -818,6 +818,38 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await coded.close('done');
   });
 
+  it("describes custom engine app.menu functions by shape and omits macOS-only menu hints on Windows", async () => {
+    const customMenu = createFakeEngine({
+      extend: () => () => ({
+        app: {
+          menu: async () => ['File'],
+        },
+      }),
+    });
+    const customHost = host(() => customMenu);
+    const customOpened = await customHost.open({});
+    expect(customOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\(\);/m);
+    expect(customOpened).not.toContain('menu.items()');
+    await customHost.close('done');
+
+    const windowsDesktop = createFakeEngine({
+      platform: 'windows',
+      extend: () => () => ({
+        app: {
+          menu: {
+            items: async () => [],
+            click: async () => undefined,
+          },
+        },
+      }),
+    });
+    const windowsHost = host(() => windowsDesktop);
+    const windowsOpened = await windowsHost.open({});
+    expect(windowsOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\);/m);
+    expect(windowsOpened).not.toContain('menu.items()');
+    await windowsHost.close('done');
+  });
+
   it('answers UNKNOWN_TOOL for a name every object inherits', async () => {
     const signal = new AbortController().signal;
     const sessions = host(engines().next);
