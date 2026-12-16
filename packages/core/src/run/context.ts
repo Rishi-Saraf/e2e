@@ -317,13 +317,13 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
           const before = new Set(initial.screens.map((each) => each.id));
           if (deadline.expired()) throw initialTimeout();
           // The trigger can outlive the wait. Release the abort listener even if it never settles.
-          const triggerTimeout = (cause?: unknown) =>
-            new TestError('ACTION_FAILED', 'context.waitForScreen: the trigger did not finish in time; give the action a shorter timeout to see its own error first', cause === undefined ? {} : { cause });
           const expired = new AbortController();
-          await withScopedBudget(deadline.remaining(), engine.signal, () => {
+          // A blocking trigger can settle past the deadline before the timer gets a turn.
+          const triggerTimeout = (cause?: unknown) => {
             expired.abort();
-            return triggerTimeout();
-          }, async (signal) => {
+            return new TestError('ACTION_FAILED', 'context.waitForScreen: the trigger did not finish in time; give the action a shorter timeout to see its own error first', cause === undefined ? {} : { cause });
+          };
+          await withScopedBudget(deadline.remaining(), engine.signal, triggerTimeout, async (signal) => {
             try {
               await withAbort(() => inScreenTrigger(expired.signal, what), signal, cancelledError);
             } catch (cause) {

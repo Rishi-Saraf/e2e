@@ -184,7 +184,9 @@ export function retry(
       }
     } catch (error) {
       const deadline = currentDeadline();
-      if (deadline !== own && deadline.expired() && phaseSignal?.aborted === true && last !== undefined) {
+      // Phase cleanup gives unfinished work an expired budget. Only a real
+      // attempt deadline should add the last failed sample to the report.
+      if (deadline !== own && budget?.clock.expired() === true && phaseSignal?.aborted === true && last !== undefined) {
         context?.recordSecondaryError(assertionFailure(deadline, end?.deadline === deadline ? end.at : Date.now()));
       }
       throw error;

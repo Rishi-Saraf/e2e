@@ -999,8 +999,9 @@ while the poll still runs, the poll is cancelled and the phase fails with
 have passed. A body that threw keeps its own error and records this one
 under `secondaryErrors`, and a suite hook reports it as `HOOK_FAILED`.
 
-If `context.waitForScreen()` times out, a poll started by its trigger is
-cancelled at the end of the phase. No missing-await error is reported.
+If `context.waitForScreen()` times out while its trigger is still running,
+a poll started by that trigger is cancelled at the end of the phase. No
+missing-await error is reported.
 </Note>
 
 A poll never fails a later test: a poll started by work its phase left

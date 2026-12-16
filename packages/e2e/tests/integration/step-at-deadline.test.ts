@@ -179,6 +179,46 @@ test('check the trigger', async ({ context, screen }) => {
     }
   });
 
+  it.each(['resolve', 'reject'])('keeps ownership when a parallel trigger branch can %s after blocking past the deadline', async (settlement) => {
+    const fake = createFakeEngine({ screens: {}, locate: unanswered });
+    const { outcome, project } = await runProject({ 'tests/parallel.e2e.ts': `import { expect, test } from 'e2e';
+
+for (const name of ['caught', 'uncaught']) {
+  test(name, async ({ context, screen }) => {
+    try {
+      await context.waitForScreen(async () => {
+        const tap = screen.getByRole('button', 'Pay').tap({ timeout: 5000 });
+        const poll = expect.poll(() => false, { timeout: 5000 }).toBe(true);
+        const sibling = Promise.resolve().then(() => {
+          const start = Date.now();
+          while (Date.now() - start < 250) {}
+          if ('${settlement}' === 'reject') throw new Error('late failure');
+        });
+        if ('${settlement}' === 'reject') await Promise.all([tap, poll, sibling]);
+        else await Promise.race([tap, poll, sibling]);
+      }, { timeout: 100 });
+    } catch (error) {
+      if (name === 'uncaught' || error.code !== 'ACTION_FAILED' || !error.message.includes('trigger did not finish')) throw error;
+    }
+  });
+}
+` }, { config: engineConfig(fake.engine, { retries: 0 }) });
+    try {
+      const caught = resultByTitle(outcome, 'caught').attempts[0]!;
+      expect(caught.status).toBe('passed');
+      expect(caught.secondaryErrors).toEqual([]);
+      expect(caught.steps.map((step) => [step.api, step.status])).toEqual([
+        ['context.waitForScreen', 'failed'],
+        ['locator.tap', 'cancelled'],
+      ]);
+      const uncaught = resultByTitle(outcome, 'uncaught').attempts[0]!;
+      expect(uncaught.error?.code).toBe('ACTION_FAILED');
+      expect(uncaught.secondaryErrors).toEqual([]);
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('cancels a timed-out trigger at phase end and still names unrelated missing awaits', async () => {
     const fake = createFakeEngine({ screens: {}, locate: unanswered });
     const { outcome, project } = await runProject({ 'tests/trigger.e2e.ts': `import { test, expect } from 'e2e';
@@ -209,6 +249,7 @@ for (const name of ['caught', 'uncaught', 'unrelated', 'poll', 'group']) {
       expect(attempt('uncaught').secondaryErrors).toEqual([]);
       expect(attempt('unrelated').error).toMatchObject({ code: 'STEP_NOT_AWAITED', message: expect.stringMatching(/locator\.waitFor.*Forgotten/) });
       expect(attempt('poll').status).toBe('passed');
+      expect(attempt('poll').secondaryErrors).toEqual([]);
       expect(attempt('group').status).toBe('passed');
     } finally {
       project.cleanup();
