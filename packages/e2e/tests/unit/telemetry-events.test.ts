@@ -603,8 +603,9 @@ describe('the MCP session event', () => {
   });
 
   it("counts the session's own tools under their names", () => {
-    const calls = new Map([['locate', 2], ['run_code', 3], ['test_lines', 1], ['start_recording', 1], ['stop_recording', 1]]);
+    const calls = new Map([['activate', 1], ['locate', 2], ['run_code', 3], ['test_lines', 1], ['start_recording', 1], ['stop_recording', 1]]);
     expect(mcpSessionEvent(summary({ toolCalls: calls, projectToolCalls: 0 }), undefined).properties['calls']).toEqual({
+      activate: 1,
       locate: 2,
       run_code: 3,
       test_lines: 1,

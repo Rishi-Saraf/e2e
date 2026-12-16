@@ -167,6 +167,83 @@ describe('invokeTool', () => {
     expect(catalogTool(catalog, '__proto__')).toBeUndefined();
   });
 
+  it('omits locate, test_lines, and per-action locator probes when testLines is false', async () => {
+    const { context: base } = fakeExecutorContext();
+    const observation = { revision: 'b1', text: '#n4 button "Save"', truncated: false, viewport: { width: 800, height: 600 } };
+    const context = {
+      ...base,
+      observe: async () => observation,
+      actions: { ...base.actions, tap: async () => undefined },
+    };
+    const readAllNow = vi.fn(async () => []);
+    const { tools } = createSessionCatalog({
+      context,
+      screen: new ScreenPresenter(),
+      locator: { readAllNow, operation: () => ({ signal: extra.signal, timeoutMs: 5_000, origin: 'test' }) } as never,
+      session: { artifacts: {} } as never,
+      tools: {},
+      redaction: { redact: (text) => text, redactCut: (text) => text },
+      projectRoot: '/project',
+      recorder: undefined,
+      testLines: false,
+      warn: () => undefined,
+    });
+    expect(tools['locate']).toBeUndefined();
+    expect(tools['test_lines']).toBeUndefined();
+    expect(tools['activate']).toBeUndefined();
+    const tapped = await invokeTool('tap', tools['tap']!, { target: 'n4' }, extra);
+    const text = tapped.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+    expect(text).toContain('Tapped #n4.');
+    expect(text).not.toContain('Test line:');
+    expect(text).not.toContain('No test line:');
+    expect(readAllNow).not.toHaveBeenCalled();
+  });
+
+  it('exposes activate when the session has addressable windows and focuses the active one in the foreground', async () => {
+    const { context: base } = fakeExecutorContext();
+    const observation = { revision: 'b1', text: '#n1 window "Inspector"', truncated: false, viewport: { width: 800, height: 600 } };
+    const context = { ...base, observe: async () => observation };
+    const focused: { id: string; foreground?: boolean }[] = [];
+    let screens = [{ id: 'w-1', title: 'Notes' }, { id: 'w-2', title: 'Inspector' }];
+    let activeId: string | undefined = 'w-2';
+    const { tools, readOnly } = createSessionCatalog({
+      context,
+      screen: new ScreenPresenter(),
+      locator: {
+        readAllNow: async () => [],
+        operation: () => ({ signal: extra.signal, timeoutMs: 5_000, origin: 'test' }),
+      },
+      session: {
+        artifacts: {},
+        windows: {
+          addressable: true,
+          list: async () => ({ screens, primaryId: screens[0]?.id, activeId }),
+          focus: async (id, _op, opts) => {
+            focused.push({ id, ...(opts?.foreground === undefined ? {} : { foreground: opts.foreground }) });
+          },
+        },
+      },
+      tools: {},
+      redaction: { redact: (text) => text, redactCut: (text) => text },
+      projectRoot: '/project',
+      recorder: undefined,
+      warn: () => undefined,
+    });
+    expect(tools['activate']).toBeDefined();
+    expect(readOnly.has('activate')).toBe(false);
+    const result = await invokeTool('activate', tools['activate']!, {}, extra);
+    const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+    expect(focused).toEqual([{ id: 'w-2', foreground: true }]);
+    expect(text).toMatch(/^Activated window "Inspector"\./);
+
+    screens = [];
+    activeId = undefined;
+    await expect(invokeTool('activate', tools['activate']!, {}, extra)).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: 'no open window to activate',
+    });
+  });
+
   it('lets a tool failure propagate with its code, for the host to render', async () => {
     const failing: ToolSet[string] = {
       description: 'Capture a fresh observation.',

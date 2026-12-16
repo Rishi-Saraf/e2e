@@ -41,6 +41,7 @@ import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 import type { EngineSession, LoadedConfig } from './config.ts';
 import type { FactoryRef } from './default-engine.ts';
 import { SessionRecorder } from '../session-tools/recording.ts';
+import { formatEngineOptionHints, translateEngineOptionHints } from './option-hints.ts';
 import { SessionRegistry } from './sessions.ts';
 import { describeTestOutcome } from './test-outcome.ts';
 import { SessionUsage, type McpSessionSummary, type SessionEndedBy } from './usage.ts';
@@ -64,6 +65,10 @@ interface LiveSession {
   readonly target: ResolvedTarget;
   /** Where the session's config came from, as the opening summary says it. */
   readonly origin: string;
+  /** The engine ref of an ad-hoc `engine` session, for translating config-syntax option hints in errors. */
+  readonly engineRef: FactoryRef | undefined;
+  /** Whether the session records and prints per-action test lines and test-authoring hints. */
+  readonly testLines: boolean;
   readonly headed: boolean;
   readonly owner: StandaloneSession;
   readonly commands: ReturnType<typeof openInteractiveSession>;
@@ -111,6 +116,8 @@ export interface OpenSessionOptions {
   readonly engine?: string | FactoryRef | undefined;
   /** The app of an `engine` session. */
   readonly app?: EngineSession['app'];
+  /** Whether to record and print test lines after each action; default true for config-file sessions, false for ad-hoc `engine` sessions. */
+  readonly testLines?: boolean | undefined;
 }
 
 /** Where a session's config comes from: the project's file, or the engine package the call names. */
@@ -192,10 +199,10 @@ export class SessionHost {
    * client that cancels it, or disconnects, aborts the open and what it started.
    */
   open(options: OpenSessionOptions, signal?: AbortSignal): Promise<string> {
-    const { attach, target, config, test, engine, app } = options;
+    const { attach, target, config, test, engine, app, testLines } = options;
     const headed = attach === undefined ? options.headed ?? this.options.headed : false;
     const usage = new SessionUsage(this.sessions.liveCount, headed, attach !== undefined);
-    const clash = attach === undefined ? undefined : Object.entries({ target, config, test, engine, app, path: options.path, headed: options.headed })
+    const clash = attach === undefined ? undefined : Object.entries({ target, config, test, engine, app, path: options.path, headed: options.headed, testLines })
       .find(([, value]) => value !== undefined)?.[0];
 
     const opening = clash === undefined
@@ -318,18 +325,20 @@ export class SessionHost {
       throw error;
     }
     const redact = live.owner.automation.agentRuntime.redact;
+    const finish = (result: McpToolResult): McpToolResult =>
+      redactResult(translateResult(result, live.engineRef, live.target.engine.name), redact);
     return this.run(live, name, () => invokeTool(name, tool, args, extra)).then(
       (result) => {
         if (!isGrammarVerb(name)) {
           // A grammar action's failure, and run_code's, was counted with its code as it happened; a project tool's result carries none.
           if (result.isError === true && name !== 'run_code') live.usage.failed(undefined);
-          return redactResult(result, redact);
+          return finish(result);
         }
-        return redactResult(actionResult(name, result), redact);
+        return finish(actionResult(name, result));
       },
       (cause: unknown) => {
         live.usage.failed(classifyError(cause).code);
-        return redactResult(errorResult(cause), redact);
+        return finish(errorResult(cause));
       },
     );
   }
@@ -393,12 +402,18 @@ export class SessionHost {
     // Claim the config before it evaluates so open sessions stay on one config
     // (credentials resolve through a single process-wide registry).
     const source = this.configSource(options);
+    const engineRef = 'engine' in source ? source.engine : undefined;
+    const testLines = options.testLines ?? 'file' in source;
     this.sessions.claimConfig(id, 'file' in source ? `config ${source.file}` : ENGINE_DEFAULTS);
     const withhold = this.options.withholdOutput ?? ((load) => load());
     // The session's own module graph: a test it runs sees every project file as it is now.
     const graph = `mcp-${id}`;
     const loaded = await withhold(async () => {
-      const fresh = 'file' in source ? await this.options.loadConfig(source.file, graph) : await this.options.loadEngineConfig(source.engine);
+      const fresh = 'file' in source
+        ? await this.options.loadConfig(source.file, graph)
+        : await this.options.loadEngineConfig(source.engine).catch((cause: unknown) => {
+            throw translateEngineOptionHints(cause, source.engine);
+          });
       // Known to the process before anything can fail with one, so an open
       // failure and what the config printed while it loaded are redacted
       // like any other text; a session registers them only once its engine
@@ -481,6 +496,7 @@ export class SessionHost {
         fills: sessionFills(config),
         testRan: test === undefined ? undefined : testLocation(test.pair.test),
         hasAgent: config.agent.model !== undefined || config.agent.executor !== undefined,
+        testLines,
         locator: LocatorEngine.create({
           session: attempt.session,
           budget: attempt.budget,
@@ -501,7 +517,11 @@ export class SessionHost {
         origin:
           'file' in source
             ? `config ${source.file}, read with the e2e mcp server's environment, not your shell's.`
-            : `no config file: one target on ${source.engine.package}, every other setting at its default. e2e run and open_session {test} need an e2e.config.ts (npx e2e init writes one).`,
+            : testLines
+              ? `no config file: one target on ${source.engine.package}, every other setting at its default. e2e run and open_session {test} need an e2e.config.ts (npx e2e init writes one).`
+              : `no config file: one target on ${source.engine.package}, every other setting at its default.`,
+        engineRef,
+        testLines,
         headed,
         owner,
         commands,
@@ -538,7 +558,7 @@ export class SessionHost {
         this.log('warning', `cleanup after a failed open: ${error.code}: ${error.message}`);
       }
 
-      throw cause;
+      throw engineRef === undefined ? cause : translateEngineOptionHints(cause, engineRef, target.engine.name);
     }
   }
 
@@ -659,7 +679,7 @@ export class SessionHost {
         }
         return `Opening ${shown} failed: ${scrub(errorMessage(cause), 'navigation failed')}\nUse navigate once the app is reachable.`;
       }
-      live.catalog.lines.opened(path);
+      if (live.testLines) live.catalog.lines.opened(path);
     } else {
       let opened: boolean;
       setOpening(true);
@@ -679,7 +699,7 @@ export class SessionHost {
         return `No screen to show: target "${live.target.name}" has no app.url and its engine launches no pinned app, so nothing is open yet.`;
       }
       live.openedApp = true;
-      live.catalog.lines.opened(canNavigate ? base : undefined);
+      if (live.testLines) live.catalog.lines.opened(canNavigate ? base : undefined);
     }
     const observation = await live.commands.run('observe', () => live.catalog.context.observe());
     return firstScreenLine(live.screen, observation);
@@ -688,6 +708,7 @@ export class SessionHost {
   /** The summary, the catalog, and the line that names the screen, after how the session's test ran when it ran one. */
   private openingText(live: LiveSession, config: ResolvedConfig, screen: string, outcome: string | undefined): string {
     const engine = live.target.engine;
+    const lean = !live.testLines;
     const lines = [
       ...(outcome === undefined ? [] : [outcome, '']),
       `Session ${live.id} open on target "${live.target.name}" (platform ${live.target.platform}, engine ${engine.name} ${engine.version}), ${live.headed ? 'headed' : 'headless'}; ${live.origin}`,
@@ -708,12 +729,19 @@ export class SessionHost {
     );
     const runCode = live.catalog.tools['run_code'];
     if (runCode !== undefined) {
-      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi({ attempt: () => live.owner.automation }).map((line) => `  ${line}`));
+      const summary = lean
+        ? "JavaScript with loops, variables, and return values. Use it to read, compute, and act in one call. A read's value shows in the result unless the code returns or logs. Its API:"
+        : "JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:";
+      lines.push(`- ${toolSignature('run_code', runCode)}: ${summary}`, ...runCodeApi({ attempt: () => live.owner.automation }, { lean }).map((line) => `  ${line}`));
     }
-    lines.push(
-      'Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Every action prints the test line that repeats it. Call close_session when you are done.',
-      READ_WRITING_GUIDE,
-    );
+    if (lean) {
+      lines.push('Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Call close_session when you are done.');
+    } else {
+      lines.push(
+        'Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Every action prints the test line that repeats it. Call close_session when you are done.',
+        READ_WRITING_GUIDE,
+      );
+    }
     return `${lines.join('\n')}\n\n${screen}`;
   }
 
@@ -793,6 +821,10 @@ export class SessionHost {
           .describe(
             "With engine: the app under test, with any key of a config target's app, such as launchArguments, permissions, or command. @e2e-dev/web needs url; @e2e-dev/mobile and @e2e-dev/desktop need bundleId or appPath",
           ),
+        testLines: z
+          .boolean()
+          .optional()
+          .describe('Record and print the test line after each action, and expose locate and test_lines; default true for config-file sessions, false for ad-hoc engine sessions'),
       }).strict(),
       readOnly: false,
       openWorld: true,
@@ -848,6 +880,17 @@ export class SessionHost {
       call: async (args) => textResult(await this.close('closed by the agent', args.session)),
     });
   }
+}
+
+/** Translates config-syntax engine option hints in error results of ad-hoc `engine` sessions. */
+function translateResult(result: McpToolResult, ref: FactoryRef | undefined, engineName: string): McpToolResult {
+  if (ref === undefined || result.isError !== true) return result;
+  return {
+    ...result,
+    content: result.content.map((part) =>
+      part.type === 'text' ? { type: 'text', text: formatEngineOptionHints(part.text, ref, engineName) } : part,
+    ),
+  };
 }
 
 /** Selects the named target, or the only one the config declares. */

@@ -85,8 +85,8 @@ export function createFakeScreens(options: {
           activeId: listed.find((screen) => screen.focused)?.id,
         };
       },
-      async focus({ id }, call) {
-        options.record(`screens.focus(${id})`, handle, call);
+      async focus({ id, foreground }, call) {
+        options.record(`screens.focus(${id}${foreground === true ? ', foreground' : ''})`, handle, call);
         active = held(id).id;
       },
       async close({ id }, call) {

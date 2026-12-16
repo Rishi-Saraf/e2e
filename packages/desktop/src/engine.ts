@@ -141,7 +141,7 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     // No `open`: only the app opens a window.
     screens: {
       list: async (call) => held.value.screens(call),
-      focus: async ({ id }, call) => held.value.activateScreen(id, call),
+      focus: async ({ id, foreground }, call) => held.value.activateScreen(id, call, { foreground: foreground === true }),
       close: async ({ id }, call) => held.value.closeScreen(id, call),
     },
     extend: () => ({

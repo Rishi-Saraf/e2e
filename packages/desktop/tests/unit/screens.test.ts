@@ -350,7 +350,15 @@ describe('DesktopSurface: screens', () => {
     expect(read(fake)).toBe('102');
     await surface.activateScreen(FIRST_SCREEN, operation());
     expect(await active(surface)).toBe('101');
+    expect(fake.of('focusWindow')).toHaveLength(0);
     await expect(surface.activateScreen('404', operation())).rejects.toMatchObject({ code: 'ACTION_FAILED', message: 'the screen has closed; context.screens() lists the open ones' });
+  });
+
+  it('brings the window and app to the front when activateScreen asks for foreground', async () => {
+    const { surface, fake } = await launched([MAIN, PANEL]);
+    await surface.activateScreen('102', operation(), { foreground: true });
+    expect(fake.of('focusWindow').map((call) => call.args)).toEqual([[fake.pid, '102']]);
+    expect(await active(surface)).toBe('102');
   });
 
   it('closes a screen by id or as FIRST_SCREEN, and fails for one that is not open', async () => {

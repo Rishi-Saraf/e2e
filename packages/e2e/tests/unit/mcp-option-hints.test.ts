@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import { EngineError } from '@e2e-dev/core/engine';
+import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { formatEngineOptionHints, translateEngineOptionHints } from '../../src/mcp/option-hints.ts';
+
+describe('formatEngineOptionHints', () => {
+  const desktop = { package: '@e2e-dev/desktop' } as const;
+
+  it('translates boolean, numeric, and string factory option hints to valid open_session JSON', () => {
+    const attach = formatEngineOptionHints(
+      'quit the running copy first, or drive it with desktop({ attach: true }): otherwise the engine drives only a copy it launched',
+      desktop,
+      'desktop',
+    );
+    expect(attach).toBe(
+      'quit the running copy first, or drive it with {"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}: otherwise the engine drives only a copy it launched',
+    );
+    const json = /\{.*\}/.exec(attach)![0];
+    expect(JSON.parse(json)).toEqual({ engine: { package: '@e2e-dev/desktop', options: { attach: true } } });
+
+    const quoted = formatEngineOptionHints(
+      "pass desktop({ snapshot: 'interactive', maxDepth: 40, settle: false })",
+      desktop,
+    );
+    expect(quoted).toBe(
+      'pass {"engine": {"package": "@e2e-dev/desktop", "options": {"snapshot": "interactive", "maxDepth": 40, "settle": false}}}',
+    );
+    expect(JSON.parse(/\{.*\}/.exec(quoted)![0])).toEqual({
+      engine: { package: '@e2e-dev/desktop', options: { snapshot: 'interactive', maxDepth: 40, settle: false } },
+    });
+  });
+
+  it('translates shorthand keys and nested objects', () => {
+    const maxDepth = formatEngineOptionHints(
+      'it is deeper than the 25 levels a snapshot reads, which desktop({ maxDepth }) raises',
+      desktop,
+      'desktop',
+    );
+    expect(maxDepth).toBe(
+      'it is deeper than the 25 levels a snapshot reads, which {"engine": {"package": "@e2e-dev/desktop", "options": {"maxDepth": <value>}}} raises',
+    );
+
+    const nested = formatEngineOptionHints(
+      'web({ connect: { cdpEndpoint } }) requires a resolver',
+      { package: '@e2e-dev/web' },
+      'web',
+    );
+    expect(nested).toBe(
+      '{"engine": {"package": "@e2e-dev/web", "options": {"connect": {"cdpEndpoint": <value>}}}} requires a resolver',
+    );
+  });
+
+  it('preserves explicit export names and translates multiple hints in one message', () => {
+    const text = formatEngineOptionHints(
+      'set web({ webMcp: true }) or web({ chromiumSandbox: false })',
+      { package: '@e2e-dev/testmu/web', export: 'web' },
+      'web',
+    );
+    expect(text).toBe(
+      'set {"engine": {"package": "@e2e-dev/testmu/web", "export": "web", "options": {"webMcp": true}}} or {"engine": {"package": "@e2e-dev/testmu/web", "export": "web", "options": {"chromiumSandbox": false}}}',
+    );
+  });
+
+  it('leaves unrelated calls, member accesses, empty objects, and unparseable values untouched', () => {
+    expect(formatEngineOptionHints('other({ attach: true })', desktop, 'desktop')).toBe('other({ attach: true })');
+    expect(formatEngineOptionHints('config.desktop({ attach: true })', desktop, 'desktop')).toBe('config.desktop({ attach: true })');
+    expect(formatEngineOptionHints('desktop({})', desktop, 'desktop')).toBe('desktop({})');
+    expect(formatEngineOptionHints('desktop({ fn: () => 1 })', desktop, 'desktop')).toBe('desktop({ fn: () => 1 })');
+  });
+});
+
+describe('translateEngineOptionHints', () => {
+  it('preserves category, code, and retryability when translating an error', () => {
+    const original = new EngineError(
+      'NOT_ACTIONABLE',
+      'Select All sent to an app in the background selects nothing; use fill(), or set desktop({ physicalInput: true })',
+      { retryable: false },
+    );
+    const translated = translateEngineOptionHints(original, { package: '@e2e-dev/desktop' }, 'desktop');
+    expect(translated).toMatchObject({
+      category: 'test',
+      code: 'ACTION_FAILED',
+      retryable: false,
+      message: 'Select All sent to an app in the background selects nothing; use fill(), or set {"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}',
+    });
+  });
+
+  it('returns the original error untouched when no option hint matches', () => {
+    const original = new ConfigurationError('INVALID_CONFIG', 'missing bundleId');
+    expect(translateEngineOptionHints(original, { package: '@e2e-dev/desktop' }, 'desktop')).toBe(original);
+  });
+});

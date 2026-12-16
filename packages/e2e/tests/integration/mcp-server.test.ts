@@ -280,6 +280,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       'press_at',
       'select_at',
       'type_secret',
+      'activate',
       'locate',
       'run_code',
       'test_lines',
@@ -294,7 +295,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
 
     const listed = await invoke('tools');
     expect(listed.isError, listed.text).toBe(false);
-    expect(listed.text).toContain(`Session ${sessionId} on target "web": 32 tools.`);
+    expect(listed.text).toContain(`Session ${sessionId} on target "web": 33 tools.`);
     expect(catalogNames(listed.text).toSorted()).toEqual(catalogNames(opened.text).toSorted());
     expect(opened.text).toMatch(/\n- Single actions, each on a node id \(target\) or a point of the latest screenshot \(x, y\); tools lists what each does: tap \{target, modifiers\?\}; double_tap /);
     expect(opened.text).not.toContain('- tap {');
@@ -644,6 +645,10 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       const opened = await open({ engine: '@e2e-dev/web', app: { url: app.url } });
       expect(opened.isError, opened.text).toBe(false);
       expect(opened.text).toMatch(/^Session \S+ open on target "web" \(platform web, engine web [^)]+\), headless; no config file: one target on @e2e-dev\/web, every other setting at its default\./);
+      expect(opened.text).not.toContain('npx e2e init');
+      expect(opened.text).not.toContain('e2e://guide');
+      expect(opened.text).toContain('- activate:');
+      expect(opened.text).not.toContain('- test_lines');
       expect(opened.text).toMatch(/\n\nScreen: revision b\d+, path \/, \d+ nodes, not listed\..*$/);
       const closed = (await other.callTool({ name: 'close_session', arguments: {} })) as { isError?: boolean };
       expect(closed.isError).not.toBe(true);

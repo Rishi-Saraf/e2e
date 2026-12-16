@@ -222,7 +222,7 @@ export interface SessionWindows {
   readonly opens: boolean;
   /** The open screens, the first one (`primaryId`) at the front, the rest in the engine's order. */
   list(operation: SessionCall): Promise<EngineScreenList>;
-  focus(id: string, operation: EngineCall): Promise<void>;
+  focus(id: string, operation: EngineCall, options?: { readonly foreground?: boolean }): Promise<void>;
   close(id: string, operation: EngineCall): Promise<void>;
   open(operation: EngineCall): Promise<EngineScreen>;
   readonly hasUrl: boolean;

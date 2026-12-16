@@ -542,9 +542,16 @@ export class DesktopSurface {
     return { screens, primaryId: this.openWindows.firstId, activeId: active };
   }
 
-  /** `screens.activate`: `activateWindow` on the window a screen id names. */
-  async activateScreen(screen: string, operation: EngineCall): Promise<void> {
-    await this.activateWindow(await this.openScreen(screen, operation), operation);
+  /** `screens.activate`: `activateWindow` on the window a screen id names; with `foreground`, also brings the window and the app to the front. */
+  async activateScreen(screen: string, context: EngineCall, options?: { readonly foreground?: boolean }): Promise<void> {
+    const operation = withDeadline(context);
+    const id = await this.openScreen(screen, operation);
+    if (options?.foreground === true) {
+      const pid = this.appProcess.pid;
+      if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
+      await this.raise(pid, id, operation);
+    }
+    await this.activateWindow(id, operation);
   }
 
   /** `screens.close`: `closeWindow` on the window a screen id names. */
@@ -1416,6 +1423,15 @@ export class DesktopSurface {
     } catch (cause) {
       if (cause instanceof DriverFailure && cause.notDelivered && cause.details.cause === 'exact_window_focus_unconfirmed') {
         throw notActionable(`${label}: the window is not the app's key window, so a key sent to the app would land in another; nothing was sent`);
+      }
+      if (cause instanceof DriverFailure && cause.notDelivered && cause.details.cause === 'menu_item_disabled_in_background') {
+        const menuItem = Array.isArray(cause.details.menuItem)
+          ? cause.details.menuItem.filter((item): item is string => typeof item === 'string').join(' › ')
+          : '';
+        const item = menuItem === '' ? "the shortcut's menu item" : `the shortcut's menu item "${menuItem}"`;
+        throw notActionable(
+          `${label}: ${item} is disabled while the app is in the background, so the key would do nothing; nothing was sent. Bring the app to the front (activate the window, or open it headed / with desktop({ physicalInput: true })) and press again`,
+        );
       }
       throw translate(cause, label, true);
     }

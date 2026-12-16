@@ -860,7 +860,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         return handle?.screens?.open !== undefined;
       },
       list: listWindows,
-      focus: (id, operation) => focusScreenRaw(operation, { id }),
+      focus: (id, operation, focusOptions) => focusScreenRaw(operation, { id, ...(focusOptions?.foreground === true ? { foreground: true } : {}) }),
       async close(id, operation) {
         await closeScreenRaw(operation, { id });
         memories.delete(id);

@@ -653,6 +653,23 @@ describe('DesktopSurface: typing', () => {
     expect(opened.fake.of('cancelInput').map((entry) => entry.args)).toEqual([[inputId]]);
   });
 
+  it('mentions activating the window when a background menu shortcut is disabled', async () => {
+    const { surface } = await launched({
+      press: [
+        failure(
+          'ACTION_FAILED',
+          'not_delivered',
+          'the shortcut\'s menu item "Edit › Bold" is disabled while the app is in the background',
+          { cause: 'menu_item_disabled_in_background', menuItem: ['Edit', 'Bold'] },
+        ),
+      ],
+    });
+    await expect(surface.pressKey('ControlOrMeta+b', operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/menu item "Edit › Bold" is disabled while the app is in the background.*activate the window.*desktop\(\{ physicalInput: true \}\)/),
+    });
+  });
+
   it('cancels no input when the call answers in time', async () => {
     const { surface, fake } = await launched({});
     await surface.typeText('ada', { replace: false }, operation());

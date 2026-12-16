@@ -376,6 +376,132 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await bare.close('done');
   });
 
+  it('keeps ad-hoc engine sessions lean without test-authoring noise or per-action locator probes, with testLines opt-in', async () => {
+    const fakes = engines({ scene: () => [{ id: 'save', role: 'button', name: 'Save' }] });
+    const bare = host(fakes.next);
+    const signal = new AbortController().signal;
+    const opened = await bare.open({ engine: '@e2e-dev/desktop', app: FAKE_APP });
+    const id = sessionId(opened);
+    try {
+      expect(opened).not.toContain('npx e2e init');
+      expect(opened).not.toContain('e2e://guide');
+      expect(opened).not.toContain('Every action prints the test line');
+      expect(opened).not.toContain('- locate ');
+      expect(opened).not.toContain('- test_lines');
+      expect(opened).not.toContain('expect(locator):');
+      expect(opened).not.toContain('services: the config');
+      expect(opened).not.toContain('Secrets: fill(');
+
+      const observed = await bare.call(id, 'observe', {}, { signal });
+      const observeText = observed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      const saveId = /#(n\d+) button "Save"/.exec(observeText)?.[1] ?? /#(\S+) button "Save"/.exec(observeText)![1]!;
+      const locatesBefore = fakes.made[0]!.operations.filter((op) => op.method === 'locate').length;
+      const tapped = await bare.call(id, 'tap', { target: saveId }, { signal });
+      const tapText = tapped.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(tapped.isError).not.toBe(true);
+      expect(tapText).toContain(`Tapped #${saveId}.`);
+      expect(tapText).not.toContain('Test line:');
+      expect(tapText).not.toContain('No test line:');
+      // No live locator probe ran for test-line generation.
+      expect(fakes.made[0]!.operations.filter((op) => op.method === 'locate')).toHaveLength(locatesBefore);
+    } finally {
+      await bare.close('done', id);
+    }
+
+    // Opting into testLines restores locate, test_lines, and per-action test lines.
+    const opted = await bare.open({ engine: '@e2e-dev/desktop', app: FAKE_APP, testLines: true });
+    const optedId = sessionId(opted);
+    try {
+      expect(opted).toContain('- locate ');
+      expect(opted).toContain('- test_lines');
+      expect(opted).toContain('e2e://guide');
+      const observed = await bare.call(optedId, 'observe', {}, { signal });
+      const observeText = observed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      const saveId = /#(\S+) button "Save"/.exec(observeText)![1]!;
+      const tapped = await bare.call(optedId, 'tap', { target: saveId }, { signal });
+      const tapText = tapped.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(tapText).toContain('Test line: await screen.getByRole("button", "Save").tap();');
+    } finally {
+      await bare.close('done', optedId);
+    }
+  });
+
+  it('exposes activate when the engine has screens and brings the active window to the front', async () => {
+    const fake = createFakeEngine({ screens: { open: false } });
+    const sessions = host(() => fake);
+    const signal = new AbortController().signal;
+    const opened = await sessions.open({ engine: '@e2e-dev/desktop', app: FAKE_APP });
+    const id = sessionId(opened);
+    try {
+      expect(opened).toContain('- activate: Bring the active window');
+      const activated = await sessions.call(id, 'activate', {}, { signal });
+      const text = activated.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(activated.isError).not.toBe(true);
+      expect(text).toMatch(/^Activated window "Main"\./);
+      expect(fake.operations.map((op) => op.method)).toContain('screens.focus(screen-1, foreground)');
+    } finally {
+      await sessions.close('done', id);
+    }
+
+    // An engine with no screens capability does not list activate.
+    const plain = host(engines().next);
+    const plainOpened = await plain.open({ engine: '@e2e-dev/mobile', app: FAKE_APP });
+    expect(plainOpened).not.toContain('- activate:');
+    await plain.close('done');
+  });
+
+  it('translates factory config-syntax option hints to open_session JSON in ad-hoc engine errors only', async () => {
+    const signal = new AbortController().signal;
+    // Open-time failure in an ad-hoc session translates desktop({ attach: true }) to JSON.
+    const openFail = host(
+      engines({
+        onStart: () => {
+          throw new Error('quit the running copy first, or drive it with desktop({ attach: true })');
+        },
+      }).next,
+    );
+    await expect(openFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP })).rejects.toThrow(
+      'quit the running copy first, or drive it with {"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}',
+    );
+    // The same error on a config-file session keeps TypeScript config syntax.
+    await expect(openFail.open({})).rejects.toThrow('drive it with desktop({ attach: true })');
+
+    // Call-time action failure in an ad-hoc session translates desktop({ physicalInput: true }) to JSON.
+    const callFail = host(
+      engines({
+        scene: () => [{ id: 'note', role: 'textbox', name: 'Note' }],
+        perform: () => {
+          throw new Error('Bring the app to the front (activate the window, or open it headed / with desktop({ physicalInput: true })) and press again');
+        },
+      }).next,
+    );
+    const adHocId = sessionId(await callFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP }));
+    try {
+      const obs = await callFail.call(adHocId, 'observe', {}, { signal });
+      const noteId = /#(\S+) textbox "Note"/.exec(obs.content.map((part) => ('text' in part ? part.text : '')).join('\n'))![1]!;
+      const failed = await callFail.call(adHocId, 'tap', { target: noteId }, { signal });
+      const text = failed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(failed.isError).toBe(true);
+      expect(text).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}');
+      expect(text).not.toContain('desktop({ physicalInput: true })');
+    } finally {
+      await callFail.close('done', adHocId);
+    }
+
+    // Call-time action failure in a config-file session keeps TypeScript config syntax.
+    const configId = sessionId(await callFail.open({}));
+    try {
+      const obs = await callFail.call(configId, 'observe', {}, { signal });
+      const noteId = /#(\S+) textbox "Note"/.exec(obs.content.map((part) => ('text' in part ? part.text : '')).join('\n'))![1]!;
+      const failed = await callFail.call(configId, 'tap', { target: noteId }, { signal });
+      const text = failed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(failed.isError).toBe(true);
+      expect(text).toContain('desktop({ physicalInput: true })');
+    } finally {
+      await callFail.close('done', configId);
+    }
+  });
+
   it.each([
     [{ engine: '@acme/kiosk', target: 'kiosk' }, 'target names part of a config file'],
     [{ engine: '@acme/kiosk', config: 'e2e.config.ts' }, 'config names part of a config file'],
