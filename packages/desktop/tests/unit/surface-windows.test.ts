@@ -3,8 +3,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveOptions } from '../../src/options.ts';
 import { DesktopSurface } from '../../src/surface.ts';
-import { fakeDriver } from '../helpers/fake-driver.ts';
-import { cleanUp, last, launched, operation, scratchDir, signal, startedSurface } from '../helpers/surface.ts';
+import { failure, fakeDriver, spawnApp, standIn } from '../helpers/fake-driver.ts';
+import { cleanUp, last, launched, ok, operation, scratchDir, signal, startedSurface } from '../helpers/surface.ts';
 
 afterEach(cleanUp);
 
@@ -57,5 +57,35 @@ describe('DesktopSurface on Windows', () => {
     const surface = new DesktopSurface(resolveOptions({}), 'windows', () => fakeDriver());
     const checks = await surface.doctor({ projectRoot: process.cwd(), app: { declared: { bundleId: 'notepad' } }, signal });
     expect(checks.map((check) => check.id)).toEqual(['desktop-driver']);
+  });
+
+  it('omits macOS-only attach advice from Windows hand-off diagnostics', async () => {
+    const directory = scratchDir();
+    const doc = path.join(directory, 'note.txt');
+    writeFileSync(doc, 'hello');
+    const running = standIn();
+
+    const { surface: unclaimed } = await startedSurface(
+      { launch: [failure('TIMEOUT', 'delivered_unverified', "notepad.exe was opened, but no new process carries this launch's token", { kind: 'unclaimed', running_before: [running] })] },
+      { platform: 'windows', env: windowsEnv, projectRoot: directory, app: { bundleId: 'notepad', openFiles: ['note.txt'] } },
+    );
+    const unclaimedError = await unclaimed.openApp(operation(), true).then(
+      () => undefined,
+      (cause: unknown) => cause as Error,
+    );
+    expect(unclaimedError).toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(unclaimedError?.message).toContain('quit the running copy first: otherwise the engine drives only a copy it launched');
+    expect(unclaimedError?.message).not.toContain('desktop({ attach: true })');
+
+    const exitError = await launched(
+      { launch: [spawnApp({ exits: true, runningBefore: [running] })], listWindows: [ok([])] },
+      { platform: 'windows', env: windowsEnv, projectRoot: directory, app: { bundleId: 'notepad', openFiles: ['note.txt'] }, observe: false },
+    ).then(
+      () => undefined,
+      (cause: unknown) => cause as Error,
+    );
+    expect(exitError).toMatchObject({ code: 'ENGINE_FAILURE' });
+    expect(exitError?.message).toContain('quit the running copy first: otherwise the engine drives only a copy it launched');
+    expect(exitError?.message).not.toContain('desktop({ attach: true })');
   });
 });

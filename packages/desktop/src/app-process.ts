@@ -183,7 +183,7 @@ export class AppProcess {
       if (started !== undefined && !(cause instanceof DriverFailure && cause.notDelivered)) {
         this.pending = { target: target.label, token, settled: started.then((answer: Envelope<Launched>) => (answer.ok ? answer.data : answer.error.disposition?.delivery === 'not_delivered' ? 'not_started' : undefined), () => undefined) };
       }
-      throw this.launchFailure(cause, target, spec.arguments.length > 0, spec.openFiles.length > 0);
+      throw this.launchFailure(cause, target, spec.arguments.length > 0, spec.openFiles.length > 0, spec.macos);
     }
     this.appName = launched.app === '' ? target.label : launched.app;
     this.pid = launched.pid;
@@ -234,14 +234,14 @@ export class AppProcess {
     return copy;
   }
 
-  /** The engine error for a failed launch, naming what to fix where the driver says what went wrong; `launchArguments` and `openFiles` say whether the target declared either. */
-  private launchFailure(cause: unknown, target: LaunchTarget, launchArguments: boolean, openFiles = false): Error {
+  /** The engine error for a failed launch, naming what to fix where the driver says what went wrong; `launchArguments` and `openFiles` say whether the target declared either, and `attachable` whether the platform supports `desktop({ attach: true })`. */
+  private launchFailure(cause: unknown, target: LaunchTarget, launchArguments: boolean, openFiles = false, attachable = true): Error {
     if (cause instanceof DriverFailure && cause.notDelivered) {
       if (cause.code === 'APP_NOT_FOUND') return new EngineError('ENGINE_FAILURE', `${cause.message}; check the target's app.bundleId or app.appPath`, { retryable: false, cause });
       if (cause.details.kind === 'not_started') return new EngineError('ENGINE_FAILURE', `launch ${target.label}: ${cause.message}${secondCopyClause('; ', cause.runningBefore, launchArguments, openFiles)}`, { retryable: false, cause });
     }
     if (cause instanceof DriverFailure && cause.details.kind === 'unclaimed') {
-      return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${cause.message}, so none can be shown to be its own; the end of the attempt looks for it again${handOffClause('; ', cause.runningBefore, launchArguments, openFiles)}`, { retryable: false, cause });
+      return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${cause.message}, so none can be shown to be its own; the end of the attempt looks for it again${handOffClause('; ', cause.runningBefore, launchArguments, openFiles, attachable)}`, { retryable: false, cause });
     }
     return translate(cause, `launch ${target.label}`, true);
   }

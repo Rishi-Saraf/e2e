@@ -56,6 +56,9 @@ describe('handOffClause', () => {
     expect(handOffClause(': ', [standIn()], true)).toMatch(/remove the target's launchArguments.*drive it with desktop\(\{ attach: true \}\)/);
     expect(handOffClause(': ', [standIn()], false, true)).toMatch(/remove the target's openFiles.*drive it with desktop\(\{ attach: true \}\)/);
     expect(handOffClause(': ', [standIn()], true, true)).toMatch(/remove the target's launchArguments and openFiles.*drive it with desktop\(\{ attach: true \}\)/);
+    const windows = handOffClause(': ', [standIn()], true, true, false);
+    expect(windows).toContain('quit the running copy first: otherwise the engine drives only a copy it launched');
+    expect(windows).not.toContain('desktop({ attach: true })');
   });
 });
 

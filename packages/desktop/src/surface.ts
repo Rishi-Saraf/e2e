@@ -8,7 +8,7 @@
  */
 
 import { constants, existsSync } from 'node:fs';
-import { access, mkdtemp, open, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { access, mkdtemp, open as openFile, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -189,14 +189,14 @@ async function resolveOpenFile(projectRoot: string, entry: string): Promise<stri
       }
       if (info.isFile()) {
         // On Windows `access(R_OK)` ignores ACLs; opening a read handle checks real read access.
-        const handle = await open(resolved, constants.O_RDONLY);
+        const handle = await openFile(resolved, constants.O_RDONLY);
         await handle.close();
       } else {
         await access(resolved, constants.R_OK);
       }
     } else {
       // `O_NONBLOCK` prevents blocking indefinitely on a FIFO before checking the opened descriptor's type.
-      const handle = await open(resolved, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+      const handle = await openFile(resolved, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
       try {
         const info = await handle.stat();
         if (!info.isFile() && !info.isDirectory()) {
@@ -514,6 +514,7 @@ export class DesktopSurface {
       runningBefore: launched.running_before ?? [],
       launchArguments: launchArgs.length > 0,
       openFiles: hasOpenFiles,
+      attachable: this.platform === 'macos',
     });
   }
 
@@ -603,7 +604,7 @@ export class DesktopSurface {
   private async waitReadable(
     operation: EngineCall,
     label: string,
-    opened: { readonly attached: boolean; readonly runningBefore: readonly number[]; readonly launchArguments?: boolean; readonly openFiles?: boolean },
+    opened: { readonly attached: boolean; readonly runningBefore: readonly number[]; readonly launchArguments?: boolean; readonly openFiles?: boolean; readonly attachable?: boolean },
   ): Promise<void> {
     let shown: string | undefined;
     await windowReadable(operation, {

@@ -26,6 +26,8 @@ export interface LaunchedApp {
   readonly launchArguments?: boolean;
   /** Whether the target declared `app.openFiles`. */
   readonly openFiles?: boolean;
+  /** Whether the platform supports `desktop({ attach: true })` (macOS only). */
+  readonly attachable?: boolean;
   /** One read of the app's windows, with `timeoutMs` shared by its calls. */
   read(timeoutMs: number): Promise<WindowsRead>;
   /** The screen of a read; throws the retryable `NODE_STALE` of one that found windows and could read none, and `lockedScreen` on a locked screen. */
@@ -127,7 +129,7 @@ export async function windowReadable(operation: EngineCall, launched: LaunchedAp
     if (await launched.exited()) {
       const quit = launched.attached
         ? `${app} quit while the session attached to it`
-        : `${app} quit right after it launched, before it showed a window${handOffClause(': ', launched.runningBefore, launched.launchArguments, launched.openFiles)}`;
+        : `${app} quit right after it launched, before it showed a window${handOffClause(': ', launched.runningBefore, launched.launchArguments, launched.openFiles, launched.attachable)}`;
       throw new EngineError('ENGINE_FAILURE', quit, { retryable: false });
     }
     // Only once the copy still runs: one that quit during the read lists no window too, and is no empty screen.
