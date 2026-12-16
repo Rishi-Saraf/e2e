@@ -475,7 +475,7 @@ export function grammarTools(
           ? acting({ done: 'Typed into the focused field.', attempt: 'type into the focused field' }, () =>
               context.actions.typeText(value, { replace: replace === true }),
             )
-          : acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, { id }, value, `#${id}`, replace));
+          : acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, screen, { id }, value, `#${id}`, replace));
       },
     });
   }
@@ -734,6 +734,7 @@ export function grammarTools(
  */
 async function typeIntoNode(
   context: ActionContext,
+  screen: ScreenPresenter,
   target: { readonly id: string },
   value: string,
   label: string,
@@ -748,6 +749,8 @@ async function typeIntoNode(
     }
     await context.actions.tap(target);
     await context.actions.typeText(value, { replace: false });
+    const line = screen.listedLine(target.id);
+    if (line !== undefined && !LISTED_INPUT_ROLE.test(line)) return keyboardOnlyOutcome(label);
     return undefined;
   }
   try {
@@ -758,6 +761,14 @@ async function typeIntoNode(
   }
   await context.actions.tap(target);
   await context.actions.typeText(value, { replace: false });
+  return keyboardOnlyOutcome(label);
+}
+
+/** Rendered node line for an input role whose typed text appears in the semantic tree. */
+const LISTED_INPUT_ROLE = /^#\S+\s+(?:textbox|searchbox|combobox|spinbutton)(?:\s|$)/;
+
+/** Outcome reported when typing went through the keyboard into a listed node whose text the tree does not show. */
+function keyboardOnlyOutcome(label: string): ActionOutcome {
   return {
     lead: `${label} ${TYPED_THROUGH_KEYBOARD}. The tree does not list this node's text, so an unchanged listing says nothing about the typing: verify it through the app's reaction or a screenshot.`,
     expectChange: false,
@@ -947,7 +958,7 @@ function createPointTools(
           const replace = (rest as { replace?: boolean }).replace;
           const found = await focusAt(point, px, py, 'type_at');
           if (found.kind === 'control') {
-            const note = await typeIntoNode(context, found.control, value, found.summary, replace);
+            const note = await typeIntoNode(context, screen, found.control, value, found.summary, replace);
             if (note !== undefined) return note;
           } else {
             await context.actions.typeText(value, { replace: replace === true });

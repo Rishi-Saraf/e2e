@@ -183,6 +183,11 @@ export class ScreenPresenter {
     return this.screenshot;
   }
 
+  /** The rendered line the newest shown screen listed for `id`, or undefined when none was shown. */
+  listedLine(id: string): string | undefined {
+    return this.shown?.byId.get(id.replace(/^#/, ''));
+  }
+
   /** What the tabs and location say changed since the last screen sent, for a screen with no tree to compare. */
   private movedSinceSeen(observation: ExecutorObservation): string {
     if (this.seen === undefined) return '';

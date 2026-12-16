@@ -10,7 +10,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
 import type { ActionContext, ExecutorActions, ExecutorObserveOptions, ExecutorVerb } from '../../src/agent/executor.ts';
 import { isFailedResult } from '../../src/agent/loop-guards.ts';
-import { grammarTools } from '../../src/agent/primitives.ts';
+import { grammarTools, typedThroughKeyboard } from '../../src/agent/primitives.ts';
+import { reportsNoEffect } from '../../src/agent/screen-update.ts';
 import { TestError } from '../../src/internal/errors.ts';
 
 const CALL_OPTIONS = { toolCallId: 'type-test', messages: [], context: undefined };
@@ -66,7 +67,7 @@ function makeContext(options: {
   };
   const observe = async (asked: ExecutorObserveOptions = {}) => ({
     revision: '1',
-    text: '#n772 textbox "Document"',
+    text: '#n772 textbox "Document"\n#n1 application "Pad"',
     truncated: false,
     viewport: { width: 800, height: 600 },
     ...(asked.pixels === true
@@ -174,6 +175,24 @@ describe('grammar type tool replace contract', () => {
       ['typeText', 'a', { replace: false }],
       ['tap', { id: 'n1' }],
       ['typeText', 'b', { replace: false }],
+    ]);
+  });
+
+  it('preserves keyboard-only outcome for listed non-input targets when replace: false is passed', async () => {
+    const { context, calls } = makeContext();
+    const tools = grammarTools(context);
+    await tools['observe']!.execute!({}, CALL_OPTIONS);
+    const padResult = textOf(await tools['type']!.execute!({ target: 'n1', value: 'X', replace: false }, CALL_OPTIONS));
+    const inputResult = textOf(await tools['type']!.execute!({ target: 'n772', value: 'X', replace: false }, CALL_OPTIONS));
+    expect(typedThroughKeyboard(padResult)).toBe(true);
+    expect(reportsNoEffect(padResult)).toBe(false);
+    expect(typedThroughKeyboard(inputResult)).toBe(false);
+    expect(reportsNoEffect(inputResult)).toBe(true);
+    expect(calls).toEqual([
+      ['tap', { id: 'n1' }],
+      ['typeText', 'X', { replace: false }],
+      ['tap', { id: 'n772' }],
+      ['typeText', 'X', { replace: false }],
     ]);
   });
 
