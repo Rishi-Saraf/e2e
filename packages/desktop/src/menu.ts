@@ -131,8 +131,8 @@ export async function pressMenuPath({ deadline, signal, path, readLevel, click }
           reason = cause.message;
           return false;
         }
-        // A read that ran out of budget at the wait's end reports the last reason rather than a bare timeout.
-        if (cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT' && deadline.remaining() <= 0) return false;
+        // A read that timed out (either the driver's shorter read margin or the wait's end) retries while budget remains and preserves the last observed reason at timeout.
+        if (cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') return false;
         throw cause;
       }
       if (match.kind === 'ambiguous') throw new TestError('INVALID_ARGUMENT', `app.menu.click: ${match.reason}`);

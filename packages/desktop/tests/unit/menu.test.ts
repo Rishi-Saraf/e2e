@@ -705,4 +705,35 @@ describe('app.menu.click()', () => {
       expect(fake.of('menuClick')).toHaveLength(0);
     }
   });
+
+  it('retries when a menuLevel read hits its shorter native TIMEOUT while click budget remains', async () => {
+    const enabledSave: readonly RawMenuItem[] = BAR.map((item) =>
+      item.title !== 'File' || item.submenu === undefined
+        ? item
+        : { ...item, submenu: item.submenu.map((child) => (child.title === 'Save' ? { ...child, enabled: true } : child)) },
+    );
+    const trees = [BAR, enabledSave];
+    let phase = 0;
+    const { fake, menu } = await openDesktop({
+      scenario: {
+        menuLevel: [
+          (_driver, args) => {
+            const { path } = args[0] as { readonly path: readonly string[] };
+            if (path.length === 0) phase += 1;
+            // Poll 1: BAR (Save disabled). Poll 2: driver read TIMEOUT. Poll 3: enabledSave.
+            if (phase === 2) return failure('TIMEOUT', 'not_delivered', 'read a menu timed out');
+            const tree = phase === 1 ? trees[0]! : trees[1]!;
+            const level = levelOf(tree, path);
+            if (level === undefined) return failure('ELEMENT_NOT_FOUND', 'not_delivered', `no menu at ${path.join(' > ')}`);
+            return { ok: true, data: level };
+          },
+        ],
+        menuClick: [{ ok: true, data: {} }],
+      },
+      timeoutMs: 1_000,
+    });
+    await menu.click(['File', 'Save']);
+    expect(fake.of('menuClick')).toHaveLength(1);
+    expect(fake.of('menuClick')[0]?.args[0]).toMatchObject({ path: ['File', 'Save'] });
+  });
 });
