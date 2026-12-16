@@ -287,6 +287,71 @@ describe('point action screenshot payloads', () => {
     expect(isScreenOutput(failedSwipe)).toBe(true);
     expect(swipePixels.at(-1)).toBe(true);
   });
+
+  it('attaches a fresh PNG and updates the baseline when keyboard validation or refusal fails after a completed focus tap', async () => {
+    let frame = 1;
+    const { context, pixelRequests } = makeContext({
+      frame: () => frame,
+      actions: {
+        tapAt: async (point) => {
+          if (point.x === 300) frame = 2;
+          return { point, summary: `Tapped the point (${String(point.x)}, ${String(point.y)}).` };
+        },
+        pressKey: async (key) => {
+          if (key === 'NotAKey') throw new TestError('INVALID_ARGUMENT', 'press key "NotAKey" is not a key');
+          throw new TestError('UNSUPPORTED_CAPABILITY', `cannot send key "${key}"`);
+        },
+      },
+    });
+    const tools = grammarTools(context);
+    await tools['screenshot']!.execute!({}, CALL_OPTIONS);
+
+    // Focus tap repaints frame 1 -> 2, then pressKey fails with INVALID_ARGUMENT.
+    const invalidPress = await tools['press_at']!.execute!({ x: 300, y: 300, key: 'NotAKey' }, CALL_OPTIONS);
+    expect(isScreenOutput(invalidPress)).toBe(true);
+    expect(pixelRequests.at(-1)).toBe(true);
+    if (isScreenOutput(invalidPress)) expect(invalidPress.text).toContain('the screenshot changed');
+
+    // A subsequent no-op tap sees frame 2 === frame 2 and reports no change instead of crediting the earlier focus tap.
+    const noOp = await tools['tap_at']!.execute!({ x: 350, y: 350 }, CALL_OPTIONS);
+    expect(isScreenOutput(noOp)).toBe(true);
+    if (isScreenOutput(noOp)) {
+      expect(noOp.text).not.toContain('the screenshot changed');
+      expect(noOp.text).toContain('The screen did not change');
+    }
+
+    // Same for UNSUPPORTED_CAPABILITY on pressKey after a focus tap.
+    frame = 3;
+    const unsupportedPress = await tools['press_at']!.execute!({ x: 300, y: 300, key: '+' }, CALL_OPTIONS);
+    expect(isScreenOutput(unsupportedPress)).toBe(true);
+    expect(pixelRequests.at(-1)).toBe(true);
+
+    // Listed-node keyboard fallback: tap completes, then typeText fails with UNSUPPORTED_CAPABILITY.
+    let fallbackFrame = 1;
+    const { context: fbContext, pixelRequests: fbPixels } = makeContext({
+      frame: () => fallbackFrame,
+      actions: {
+        hitTest: async (point) => ({ point, control: { id: 'n2' }, summary: '#n2 button "Pad", the control at (50, 50)' }),
+        type: async () => {
+          throw new TestError('ACTION_FAILED', 'fill failed', {
+            cause: new EngineError('NOT_ACTIONABLE', 'node is not an input', { retryable: false }),
+          });
+        },
+        tap: async () => {
+          fallbackFrame = 2;
+        },
+        typeText: async () => {
+          throw new TestError('UNSUPPORTED_CAPABILITY', 'keyboard input refused');
+        },
+      },
+    });
+    const fbTools = grammarTools(fbContext);
+    await fbTools['screenshot']!.execute!({}, CALL_OPTIONS);
+    const failedFallback = await fbTools['type_at']!.execute!({ x: 50, y: 50, value: 'yo' }, CALL_OPTIONS);
+    expect(isScreenOutput(failedFallback)).toBe(true);
+    expect(fbPixels.at(-1)).toBe(true);
+    if (isScreenOutput(failedFallback)) expect(failedFallback.text).toContain('the screenshot changed');
+  });
 });
 
 describe('HandleSession pointerActionHint', () => {

@@ -246,4 +246,51 @@ describe('desktop-style point actions and screenshot payloads', () => {
     // The same-turn verdict on turn 2 must be rejected because the earlier listed action invalidated the pixel baseline.
     expect(loopCalls[3]!.lastToolResult).toContain('Rejected: tap_at had no visible effect in this turn');
   });
+
+  it('rejects a same-turn no-op verdict after press_at repaints on focus tap and then rejects an invalid key', async () => {
+    let frame = FRAME_A;
+    const engine = defineEngine({
+      name: 'focus-refusal-stub',
+      version: '1.0.0',
+      platform: 'macos',
+      start: startWith({
+        actions: { kinds: ['tap'] },
+        perform: async () => undefined,
+        pointerActions: { kinds: ['tap'] },
+        performAt: async (point) => {
+          // Focus tap at (300, 300) repaints the canvas; later tap at (350, 350) is a no-op.
+          if (point.x === 300) frame = FRAME_B;
+        },
+        keyboard: {
+          type: async () => undefined,
+          press: async () => undefined,
+        },
+        observe: async (options) =>
+          snapshot(SCREEN_NODES, options?.pixels === true ? { pixels: frame, maskedRegionCount: 0 } : {}),
+      }),
+    });
+
+    const model = installFakeLoopModel((call) => {
+      const n = call.toolResults.length;
+      if (n === 0) return [{ toolName: 'screenshot', input: {} }];
+      if (n === 1) return [{ toolName: 'press_at', input: { x: 300, y: 300, key: 'NotAKey' } }];
+      if (n === 2) {
+        return [
+          { toolName: 'tap_at', input: { x: 350, y: 350 } },
+          { toolName: 'complete_step', input: { status: 'passed', summary: 'claimed no-op changed canvas' } },
+        ];
+      }
+      return [{ toolName: 'complete_step', input: { status: 'failed', summary: 'no-op was rejected' } }];
+    });
+
+    const { fixtures, session } = await attemptFixtures(engine, { config: { agents: { default: { model } } } });
+    await expect(fixtures.agent.act('focus tap then invalid key then no-op')).rejects.toThrow();
+    await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
+
+    // Call 1 (`press_at`) dispatched the focus tap, so its failure result must attach the updated PNG.
+    expect(loopCalls[2]!.lastToolResult).toContain('"type":"file"');
+    expect(loopCalls[2]!.lastToolResult).toContain('the screenshot changed');
+    // Call 2 (`tap_at` no-op + same-turn verdict) must be rejected instead of inheriting the focus tap's repaint.
+    expect(loopCalls[3]!.lastToolResult).toContain('Rejected: tap_at had no visible effect in this turn');
+  });
 });
