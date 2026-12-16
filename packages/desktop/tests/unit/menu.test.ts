@@ -132,7 +132,7 @@ async function openDesktop({
   if (openApp) await handle.openApp!(undefined, { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' });
   const { step, recorded } = makeSteps(timeoutMs, signal, origin);
   const extension = handle.extend!(step, {} as Screen);
-  return { fake, runtime, handle, menu: extension.app.menu, recorded };
+  return { fake, runtime, handle, extension, menu: extension.app.menu, recorded };
 }
 
 describe('menuItems', () => {
@@ -198,7 +198,8 @@ describe('app.menu.items()', () => {
   });
 
   it('fails with UNSUPPORTED_CAPABILITY on Windows without calling the driver', async () => {
-    const { fake, menu } = await openDesktop({ platform: 'windows', openApp: false });
+    const { fake, extension, menu } = await openDesktop({ platform: 'windows', openApp: false });
+    expect(Object.keys(extension.app)).not.toContain('menu');
     await expect(menu.items()).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
       message: expect.stringContaining('macOS only'),
