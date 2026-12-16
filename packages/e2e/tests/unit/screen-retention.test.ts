@@ -93,6 +93,21 @@ it('releases discarded screens without changing the identity of a screen the cal
   expect(discarded.filter((ref) => ref.deref() !== undefined)).toHaveLength(0);
 });
 
+it('releases a missing window with an empty id independently of the active screen', async () => {
+  const fake = createFakeEngine({ screens: { open: true } });
+  const windows = fake.screens!;
+  windows.add('Popup');
+  windows.relist((open) => open.map((screen) => screen.title === 'Popup' ? { ...screen, id: '' } : screen));
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext;
+  const main = (await context.screens({ title: 'Main' }))[0]!;
+  const popup = new WeakRef((await context.screens({ title: 'Popup' }))[0]!);
+  windows.relist((open) => open.filter((screen) => screen.title !== 'Popup'));
+  expect((await context.screens())[0]).toBe(main);
+  await collect();
+  expect(popup.deref()).toBeUndefined();
+});
+
 it.each(['switchTab', 'closeTab'] as const)('releases a missing screen when the agent lists windows for %s in engine order', async (method) => {
   const fake = createFakeEngine({ screens: { open: true } });
   const windows = fake.screens!;
@@ -1263,6 +1278,8 @@ it.each([
 it.each([
   ['app.open', 'sequential'],
   ['screen.navigate', 'sequential'],
+  ['app.open', 'after close, before open reply'],
+  ['screen.navigate', 'after close, before open reply'],
   ['app.open', 'queued'],
   ['screen.navigate', 'queued'],
   ['app.open', 'during navigation'],
@@ -1279,6 +1296,7 @@ it.each([
   const closed = gate();
   const acknowledge = gate();
   const delayed = timing === 'before close reply' || timing === 'after close reply' || timing === 'before either reply';
+  const reopening = timing === 'after close, before open reply';
   const opening = gate();
   const create = gate();
   const visible = gate();
@@ -1334,7 +1352,7 @@ it.each([
     const close = session.app.close(operation);
     await closing.promise;
     if (!delayed) acknowledge.open();
-    if (timing === 'sequential') {
+    if (timing === 'sequential' || reopening) {
       releaseClose.open();
       await close;
     }
@@ -1345,7 +1363,7 @@ it.each([
     if (!delayed) await close;
     create.open();
     await visible.promise;
-    if (timing !== 'during navigation' && timing !== 'before either reply') {
+    if (!reopening && timing !== 'during navigation' && timing !== 'before either reply') {
       finish.open();
       await open;
     }

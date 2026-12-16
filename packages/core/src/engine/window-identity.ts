@@ -17,8 +17,9 @@ export function windowIdentity(listed: EngineScreen): object {
   return identities.get(listed) ?? listed;
 }
 
-/** Calls that name no screen keep their own refs. No screen id is empty. */
-const ACTIVE_SCREEN = '';
+/** An engine can use the empty string as a window id, so unbound calls need a separate key. */
+const ACTIVE_SCREEN = Symbol('active screen');
+type ScreenKey = string | typeof ACTIVE_SCREEN;
 
 interface ScreenMemory {
   readonly identity: object;
@@ -37,7 +38,7 @@ export class WindowStore {
   private readonly readScreens: ReadScreens;
   private readonly listForCleanup: ReadScreens;
   private readonly checkScreen: (screen: EngineScreen) => EngineScreen;
-  private readonly memories = new Map<string, ScreenMemory>();
+  private readonly memories = new Map<ScreenKey, ScreenMemory>();
   // Each in-flight call remembers just the closes it could have missed.
   private readonly pending = new Set<Set<string>>();
   private issued = 0;
@@ -65,7 +66,7 @@ export class WindowStore {
   }
 
   /** Only the first observation creates an identity. */
-  private remember(id: string): ScreenMemory {
+  private remember(id: ScreenKey): ScreenMemory {
     let held = this.memories.get(id);
     if (held === undefined) {
       // Discovery can happen at any point before delivery. Only a read started
@@ -104,7 +105,7 @@ export class WindowStore {
   }
 
   /** Keep the stable root refs of the pinned and active aliases across app lifecycles. */
-  private retire(ids: Iterable<string>): void {
+  private retire(ids: Iterable<ScreenKey>): void {
     this.latest = this.issued;
     this.observedThrough = this.issued;
     this.refresh?.abort();
