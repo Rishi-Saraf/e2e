@@ -54,6 +54,8 @@ export interface SessionCatalog {
   readonly context: ActionContext;
   /** The test lines the session's actions printed and `run_code` passed. */
   readonly lines: SessionTestLines;
+  /** Ways to send Enter, checked before a terminal submission edits the field. */
+  readonly press: { readonly node: boolean; readonly keyboard: boolean };
 }
 
 export interface CatalogOptions {
@@ -132,7 +134,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
       savedImage = shot;
     });
   }
-  const recording = options.recorder === undefined ? {} : recordingTools(options.recorder);
+  const recording = options.recorder === undefined ? {} : recordingTools(options.recorder, options.terminal);
   const builtIn: ToolSet = {
     observe: fullObserveTool(context, screen),
     ...lines.wrap(verbs),
@@ -170,7 +172,8 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
       } as ToolSet[string];
     }
   }
-  return { tools, readOnly, project: new Set(Object.keys(project)), context, lines };
+  const press = { node: context.target.verbs.has('press'), keyboard: context.target.verbs.has('pressKey') };
+  return { tools, readOnly, project: new Set(Object.keys(project)), context, lines, press };
 }
 
 /** Use the spelling checked on disk, including when a path passes through a symlink. */

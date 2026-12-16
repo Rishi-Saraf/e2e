@@ -45,6 +45,7 @@ export const AttachReply = z.discriminatedUnion('type', [
       engine: z.object({ name: z.string(), version: z.string() }),
       headed: z.boolean(),
       projectTools: z.array(z.string()).readonly(),
+      press: z.object({ node: z.boolean(), keyboard: z.boolean() }).optional(),
       summary: z.string(),
       catalog: z.array(z.string()).readonly(),
       observation: z.string(),
@@ -74,6 +75,7 @@ export const AttachReply = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('detached'),
     recording: z.string().optional(),
+    failure: z.object({ category: errorCategory, code: z.string() }).optional(),
   }),
   z.object({ type: z.literal('ended'), reason: z.string() }),
   z.object({ type: z.literal('recording'), text: z.string().optional() }),
@@ -92,6 +94,9 @@ type AttachmentResult = Omit<Extract<AttachReply, { type: 'result' }>['result'],
 /** The summary, catalog, and the line naming the first screen for a new attachment. */
 export type HeldTestOpening = Extract<AttachReply, { type: 'opening' }>['opening'];
 
+/** Detach keeps the worker's redacted recording summary and any failure together. */
+export type AttachmentClosure = Omit<Extract<AttachReply, { type: 'detached' }>, 'type'>;
+
 /** One connection to a held attempt. */
 export type HeldTestAttachment = {
   readonly opening: HeldTestOpening;
@@ -106,7 +111,7 @@ export type HeldTestAttachment = {
   call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<AttachmentResult>;
 
   /** Ends the attachment and reports where its recording was saved. */
-  detach(): Promise<string | undefined>;
+  detach(onFailure?: (failure: NonNullable<AttachmentClosure['failure']>) => void): Promise<string | undefined>;
 };
 
 export const NO_HELD_TEST = 'No test in this directory is held. Add screen.pause() to a test and run it, or start e2e run <files> --step.';

@@ -118,6 +118,9 @@ describe.runIf(bun !== undefined && (supported || Boolean(process.env['E2E_BUN']
     const git = entries.map((entry) => path.join(entry, 'git')).find((file) => existsSync(file));
     if (git !== undefined) symlinkSync(git, path.join(bin, 'git'));
     env = { ...process.env, PATH: [bin, ...entries.filter((entry) => !existsSync(path.join(entry, 'node')))].join(path.delimiter) };
+    // pnpm run advertises the parent Node binary to Bun even after it is off PATH.
+    delete env['NODE'];
+    delete env['npm_node_execpath'];
   });
 
   afterEach(() => {
@@ -189,8 +192,8 @@ for (const title of ['one', 'two', 'three']) {
     expect(shebang).toBe('#!/usr/bin/env node');
     writeFiles(dir, { 'node_modules/.bin/e2e': `${shebang}\nimport ${JSON.stringify(pathToFileURL(CLI).href)};\n` });
     chmodSync(path.join(dir, 'node_modules', '.bin', 'e2e'), 0o755);
-    const { code, stdout } = await runBun(['run', 'e2e', 'run', '--no-cache', 'tests/runtime.e2e.ts']);
-    expect(stdout).toContain('1 passed');
+    const { code, stdout, stderr } = await runBun(['run', 'e2e', 'run', '--no-cache', 'tests/runtime.e2e.ts']);
+    expect(stdout, stderr).toContain('1 passed');
     expect(code).toBe(0);
   });
 

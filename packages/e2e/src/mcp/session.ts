@@ -227,6 +227,11 @@ export class SessionHost {
     return this.openWithInfo(options, signal).then((reply) => reply.text);
   }
 
+  /** Route an id to this host even when it is closing or just ended. */
+  sessionState(id: string) {
+    return this.sessions.stateOf(id);
+  }
+
   /** Only fully opened sessions can receive calls. */
   list(): SessionInfo[] {
     return this.sessions.live().map(sessionInfo);
@@ -288,18 +293,22 @@ export class SessionHost {
 
   /** Detaches from the test or closes the standalone attempt. Returns a summary. */
   private async teardown(live: Session, reason: string, endedBy: SessionEndedBy): Promise<SessionClosure> {
+    const failures: Pick<E2EError, 'code' | 'category'>[] = [];
     if (live.kind === 'attached') {
-      const recording = await live.attachment.detach().finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
+      const recording = await live.attachment.detach((failure) => failures.push(failure))
+        .finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
       const summary = `Session ${live.id} closed (${reason}).`;
 
-      return { text: processSecrets.redact(recording === undefined ? summary : `${summary}\n${recording}`), failures: [] };
+      return {
+        text: processSecrets.redact(recording === undefined ? summary : `${summary}\n${recording}`),
+        failures,
+      };
     }
 
     if (live.idleTimer !== undefined) clearTimeout(live.idleTimer);
 
     let saved: string | undefined;
     let ended: unknown;
-    const failures: Pick<E2EError, 'code' | 'category'>[] = [];
     let cleanupErrors;
     try {
       await live.commands.close();
@@ -324,6 +333,12 @@ export class SessionHost {
     }
     // Redacted here, not only at the tool boundary: closeAll writes it to stderr.
     return { text: processSecrets.redact(lines.join('\n')), failures };
+  }
+
+  /** How this target accepts a key, without parsing the rendered tool help. */
+  pressSupport(session: string | undefined) {
+    const live = this.sessions.resolve(session);
+    return live.kind === 'attached' ? live.attachment.opening.press : live.catalog.press;
   }
 
   /** The session's catalog, or one tool's full contract. */
@@ -496,7 +511,7 @@ export class SessionHost {
       throw new ConfigurationError('INVALID_ARGUMENT', `${this.openCommand}: test leaves the session on the screen where the test stopped, so path has nothing to open; pass one or the other`);
     }
     const positional = options.test;
-    const test = positional === undefined ? undefined : await prepare(() => selectStandaloneTest(config, target, positional, graph));
+    const test = positional === undefined ? undefined : await prepare(() => selectStandaloneTest(config, target, positional, graph, this.terminal ? opening : undefined));
     const ttlMs = this.options.ttlMs ?? SESSION_TTL_MS;
     const abort = new AbortController();
     // Until the session is live, the request and the server's shutdown can abort the open.
@@ -649,7 +664,7 @@ export class SessionHost {
 
   /** Closes a live session that ended without a close_session: its deadline expired, or it sat idle. */
   private endOnItsOwn(live: Session, why: string, endedBy: SessionEndedBy): void {
-    if (!this.sessions.isLive(live.id)) return;
+    if (this.sessions.stateOf(live.id) !== 'live') return;
     this.log('warning', `session ${live.id} ended: ${why}`);
     this.close(why, live.id, endedBy).catch((cause: unknown) => this.log('error', `closing session ${live.id} failed: ${errorMessage(cause)}`));
   }

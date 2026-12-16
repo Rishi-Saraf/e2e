@@ -31,7 +31,7 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
   const endpoint = newEndpoint(at, version);
   let pending = 0;
   let stopping = false;
-  let opened = false;
+  let awaitingOpen = true;
   const host = projectSessionHost({
     version, cwd: process.cwd(), ...project, env: process.env, headed: false, maxSessions: limit,
     // The server inherits no terminal. Project stdout and stderr never share a stream with a reply.
@@ -65,7 +65,7 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
       socket.resume();
       pending++;
       admitted = true;
-      if (request.action === 'open') opened = true;
+      if (request.action === 'open' || (request.action === 'close' && request.all)) awaitingOpen = false;
       const reply = await commands.dispatch(request, signal);
       if (signal.aborted && request.action === 'open' && reply.ok && reply.sessionId !== undefined) {
         await host.close('the opening command disconnected', reply.sessionId);
@@ -101,7 +101,7 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
 
   /** The last command and the host's own session deadline both reach this point. */
   function finishIfEmpty(): void {
-    if (opened && pending === 0 && !host.isOpen) stop(0);
+    if (!awaitingOpen && pending === 0 && !host.isOpen) stop(0);
   }
 
   try {
@@ -121,7 +121,7 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
   }
 
   const grace = setTimeout(() => {
-    opened = true;
+    awaitingOpen = false;
     finishIfEmpty();
   }, SESSION_STARTUP_MS);
   server.on('error', () => stop(1));

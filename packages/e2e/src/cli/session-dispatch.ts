@@ -3,11 +3,11 @@ import { ConfigurationError, exitCodeForCategory } from '@e2e-dev/core/lib/inter
 import { OperationQueue } from '@e2e-dev/core/lib/internal/operation-queue';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import { onBun } from '../internal/runtime.ts';
-import { shellArgument } from './shell-argument.ts';
+import { rerunCommand } from './shell-argument.ts';
 import type { SessionHost } from '../mcp/session.ts';
 import type { SessionInfo, SessionReply, SessionRequest } from './session-wire.ts';
 
-type TerminalHost = Pick<SessionHost, 'openWithInfo' | 'list' | 'call' | 'catalog' | 'close' | 'closeAll'>;
+type TerminalHost = Pick<SessionHost, 'openWithInfo' | 'list' | 'sessionState' | 'pressSupport' | 'call' | 'catalog' | 'close' | 'closeAll'>;
 
 /** One project host owns the names. A name never replaces a session's identity. */
 export class SessionCommands {
@@ -24,7 +24,8 @@ export class SessionCommands {
       if (!live.some((session) => session.sessionId === id)) this.queues.delete(id);
     }
     for (const [name, id] of this.names) {
-      if (!live.some((session) => session.sessionId === id)) this.names.delete(name);
+      const state = this.host.sessionState(id);
+      if (state === undefined || state === 'ended') this.names.delete(name);
     }
     return live.map((session) => {
       if (!this.queues.has(session.sessionId)) this.queues.set(session.sessionId, new OperationQueue());
@@ -53,11 +54,12 @@ export class SessionCommands {
       // Keep a caller's config spelling for the hint only. The host reloads its pinned path.
       const opened = await this.host.openWithInfo(options, signal, {
         attachCwd: request.attachCwd,
-        rerun: (test, target) => [
-          'e2e session open',
-          ...(request.rerunConfig === undefined ? [] : ['--config', shellArgument(request.rerunConfig)]),
-          '--target', shellArgument(target), '--test', shellArgument(test),
-        ].join(' '),
+        rerun: (test, target) => rerunCommand([
+          'e2e', 'session', 'open',
+          ...(name === undefined ? [] : [`--session=${name}`]),
+          ...(request.rerunConfig === undefined ? [] : ['--config', request.rerunConfig]),
+          '--target', target, '--test', test,
+        ]),
       });
       if (name !== undefined) this.names.set(name, opened.sessionId);
       return { ...opened, ok: true, text: redactError(opened.text), ...(name === undefined ? {} : { name: redactError(name) }) };
@@ -68,8 +70,18 @@ export class SessionCommands {
 
   /** Keep classified failures separate from text. The text can contain a re-observation after a failed action. */
   private async call(session: string | undefined, request: Extract<SessionRequest, { action: 'call' }>, signal: AbortSignal): Promise<SessionReply> {
+    const calls = [request.call];
+    if (request.submit) {
+      const support = this.host.pressSupport(session);
+      const target = request.call.args['target'];
+      // A node fill need not move focus. A keyboard fallback could submit a different field.
+      if (target === undefined ? !support?.keyboard : !support?.node) {
+        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'this engine cannot send Enter to that input. Omit --submit to type without pressing Enter.');
+      }
+      calls.push({ tool: 'press', args: target === undefined ? { key: 'Enter' } : { key: 'Enter', target } });
+    }
     const output: string[] = [];
-    for (const { tool, args } of request.calls) {
+    for (const { tool, args } of calls) {
       let failure: { code: string; exitCode: number } | undefined;
       const result = await this.host.call(session, tool, args, { signal }, (code, category) => {
         failure = { code: redactError(code), exitCode: exitCodeForCategory(category) };
@@ -96,6 +108,11 @@ export class SessionCommands {
 
   /** A project-wide close drains this host, including any opens still provisioning an app. */
   async dispatch(request: SessionRequest, signal: AbortSignal): Promise<SessionReply> {
+    if (request.action === 'list' && request.lookup !== undefined) {
+      return this.host.sessionState(request.lookup) === undefined
+        ? { ok: true, text: '' }
+        : { ok: true, text: '', sessionId: request.lookup };
+    }
     const sessions = this.list();
     if (request.action === 'list') return { ok: true, sessions, text: '' };
     if (request.action === 'open') return this.open(request, signal);

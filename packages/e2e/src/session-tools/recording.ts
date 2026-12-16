@@ -70,10 +70,12 @@ export class SessionRecorder {
   }
 
   /** Starts a recording; a recording already running is reported, not restarted. */
-  start(name: string | undefined): Promise<string> {
+  start(name: string | undefined, terminal = false): Promise<string> {
+    const stop = terminal ? 'video-stop' : 'stop_recording';
+    const close = terminal ? 'close' : 'close_session';
     return this.serial(async () => {
       if (this.active !== undefined) {
-        return `${describe(this.active)} is already running since ${this.active.startedAt.toISOString()}; stop_recording ends it.`;
+        return `${describe(this.active)} is already running since ${this.active.startedAt.toISOString()}; ${stop} ends it.`;
       }
 
       this.options.beforeStart?.();
@@ -88,7 +90,7 @@ export class SessionRecorder {
       }
       this.count += 1;
       this.active = { index: this.count, name, startedAt: new Date() };
-      return `${describe(this.active)} started. Act as usual; stop_recording saves the video, and close_session saves one still running.`;
+      return `${describe(this.active)} started. Act as usual; ${stop} saves the video, and ${close} saves one still running.`;
     });
   }
 
@@ -193,11 +195,11 @@ function describe(recording: { readonly index: number; readonly name: string | u
 export type RecordingControls = Pick<SessionRecorder, 'start' | 'stop'>;
 
 /** The session's `start_recording` and `stop_recording` tools. */
-export function recordingTools(recorder: RecordingControls): ToolSet {
+export function recordingTools(recorder: RecordingControls, terminal = false): ToolSet {
   return {
     start_recording: {
       description:
-        'Start recording a video of the app, for a person to watch: a demo for a pull request, or evidence of a bug. Everything on screen until stop_recording is in it, unmasked. One recording at a time; start and stop as many as you need.',
+        `Start recording a video of the app, for a person to watch: a demo for a pull request, or evidence of a bug. Everything on screen until ${terminal ? 'video-stop' : 'stop_recording'} is in it, unmasked. One recording at a time; start and stop as many as you need.`,
       inputSchema: z.object({
         name: z
           .string()
@@ -206,7 +208,7 @@ export function recordingTools(recorder: RecordingControls): ToolSet {
           .optional()
           .describe('Short name for the file, e.g. "checkout-flow"'),
       }).strict(),
-      execute: async (args: { name?: string | undefined }) => recorder.start(args.name),
+      execute: async (args: { name?: string | undefined }) => recorder.start(args.name, terminal),
     },
     stop_recording: {
       description:
@@ -214,7 +216,7 @@ export function recordingTools(recorder: RecordingControls): ToolSet {
       inputSchema: z.object({}).strict(),
       execute: async () => {
         const recording = await recorder.stop();
-        return recording === undefined ? 'Nothing is recording; start_recording starts a recording.' : describeRecording(recording);
+        return recording === undefined ? `Nothing is recording; ${terminal ? 'video-start' : 'start_recording'} starts a recording.` : describeRecording(recording);
       },
     },
   };

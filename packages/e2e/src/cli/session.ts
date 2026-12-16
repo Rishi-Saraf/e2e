@@ -157,11 +157,7 @@ function requestFor(command: string, args: string[], flags: Flags): SessionReque
     case 'tools': request = { action: command, session, tool: args[0] }; break;
     case 'close':
     case 'close-all': request = { action: 'close', session, all }; break;
-    default: {
-      const calls = [invocation(command, args, flags)];
-      if (flags.submit) calls.push({ tool: 'press', args: { key: 'Enter', target: calls[0]!.args['target'] } });
-      request = { action: 'call', session, calls };
-    }
+    default: request = { action: 'call', session, call: invocation(command, args, flags), submit: flags.submit };
   }
   const parsed = SessionRequest.safeParse(request);
   if (!parsed.success) invalid('invalid session arguments; see e2e session --help');

@@ -120,9 +120,9 @@ export class SessionRegistry<S extends NamedSession> {
     this.require(session.id).phase = { phase: 'live', session };
   }
 
-  /** Whether `id` names a live session. */
-  isLive(id: string): boolean {
-    return this.entries.get(id)?.phase.phase === 'live';
+  /** A closing id still owns its slot. Keep recently ended ids for diagnostics. */
+  stateOf(id: string): Phase<S>['phase'] | 'ended' | undefined {
+    return this.entries.get(id)?.phase.phase ?? (this.ended.has(id) ? 'ended' : undefined);
   }
 
   /** The session a call names, or the only live one when it names none. */

@@ -298,9 +298,10 @@ describe('screen.pause() without a terminal', () => {
       expect(requests).toEqual(['hello']);
 
       const { connectHeldTest } = (await import(builtAttachment)) as typeof import('../../src/mcp/step-attachment.ts');
-      const mcp = await connectHeldTest(dir, '1.0.0', 'fixture', uuidv7(), AbortSignal.timeout(10_000), () => {});
+      const connection = connectHeldTest(dir, '1.0.0', 'fixture', uuidv7(), AbortSignal.timeout(10_000), () => {});
+      await expect(connection).resolves.toHaveProperty('opening.observation', 'Waiting');
+      const mcp = await connection;
       try {
-        expect(mcp.opening.observation).toBe('Waiting');
         const result = await mcp.call('unknown_tool', {});
         expect(result).toMatchObject({ isError: true, errorCode: 'UNKNOWN_TOOL' });
         expect(result.errorCategory).toBeUndefined();
@@ -333,6 +334,41 @@ describe('screen.pause() without a terminal', () => {
     }
     expect(e2e(dir, ['run', '--step', 'next']).stdout).toContain('The run has ended.');
     expect(await run.exited).toBe(0);
+  }, 90_000);
+
+  it.each([true, false])('reports an attached recording on close and close-all (save fails: %s)', async (fail) => {
+    const config = `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+const { engine } = createFakeEngine({
+  video: true,
+  scene: () => [{ id: 'draft', role: 'textbox', name: 'Draft' }],
+  onStopVideo() { ${fail ? 'throw new Error("could not finalize video");' : ''} },
+});
+export default { targets: [{ name: 'fake', engine, app: FAKE_APP }] };`;
+    const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE }, config);
+    const run = await pausedRun(dir);
+    const id = printedPauseId(run.stdout());
+    const session = (...args: string[]) => e2e(dir, ['session', ...args]);
+    try {
+      for (const command of ['close', 'close-all']) {
+        expect(session('open', '--attach', id).exitCode).toBe(0);
+        expect(session('fill', 'draft', 'hello', '--submit').stdout).toContain('Pressed Enter on #draft');
+        const started = session('video-start', 'demo');
+        expect(started.exitCode, started.stderr).toBe(0);
+        const closed = session(command, '--json');
+        expect(closed.exitCode, closed.stdout).toBe(fail ? 3 : 0);
+        expect(JSON.parse(closed.stdout)).toMatchObject(fail
+          ? { ok: false, code: 'ENGINE_FAILURE', exitCode: 3, text: expect.stringContaining('could not finalize video') }
+          : { ok: true, text: expect.stringContaining('1-demo.webm') });
+        expect(JSON.parse(session('list', '--json').stdout).sessions).toEqual([]);
+        expect(started.stdout).toContain('video-stop');
+        expect(started.stdout).toContain('close');
+        expect(started.stdout).not.toContain('close_session');
+      }
+    } finally {
+      session('close-all');
+      e2e(dir, ['run', '--step', 'next']);
+    }
+    expect(await run.exited).toBe(fail ? 3 : 0);
   }, 90_000);
 
   it('lets a CLI session use --config to select a host for attachment without loading its config', async () => {

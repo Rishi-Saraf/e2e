@@ -89,6 +89,6 @@ function nextSteps(test: StandaloneTest, outcome: StandaloneTestOutcome, termina
   // A file that declares one test names it whatever lines an edit adds above it.
   const alone = test.file.tests.filter((each) => each.kind === 'test').length === 1;
   const rerun = alone ? test.pair.test.file : testLocation(test.pair.test);
-  if (terminal !== undefined) return `The session is on the screen where the test stopped. ${teardown} To rerun it, close the session and run ${terminal(rerun, test.pair.target.name)}.`;
+  if (terminal !== undefined) return `The session is on the screen where the test stopped. ${teardown} To rerun it, close the session and ${terminal(rerun, test.pair.target.name)}.`;
   return `The session is on the screen where the test stopped: observe and locate from here, and act out the test's next lines to check them too, then fix the test file. ${teardown} To run the fixed test from the start, close_session, then open_session {test: "${rerun}"}.`;
 }

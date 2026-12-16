@@ -668,7 +668,10 @@ Run `lines` to print the test steps the session could reproduce.
   to pick another file, and `--target <name>` when your config has multiple
   targets. Add `--headed` to show the app where supported. Open a page with
   `--path <path>` or a positional path, or start where a test stops with
-  `--test <file:line>`.
+  `--test <file:line>`. After you cancel an open, a test file can keep loading.
+  Until the import finishes, another open with `--test` reports `RUNNER_BUSY`.
+  You can still use other sessions. Wait for the import to finish or run
+  `e2e session close-all` to stop this host.
 - Without a config, name the engine directly, as in
   `e2e session open --engine @e2e-dev/web --url https://example.com`.
   `--engine` also accepts the [factory JSON](/reference/mcp#without-a-config).
@@ -696,7 +699,10 @@ Run `lines` to print the test steps the session could reproduce.
   per project. Run `close --all` or
   `close-all` to close this project's sessions. Close all sessions before
   changing the environment or the limit. If cleanup fails, `close` and
-  `close-all` report the failures and exit with a nonzero status. `close-all`
+  `close-all` report the failures and exit with a nonzero status. Cleanup
+  failures include failing to save a running video when you detach. If you
+  close a session by name or id during cleanup, `close` waits for the same
+  result. `close-all`
   finishes cleanup for every session and returns the highest applicable
   [exit code](/reference/errors). Standalone sessions expire after 30
   minutes idle or 4 hours total.
@@ -713,8 +719,11 @@ Run `lines` to print the test steps the session could reproduce.
   tool has already run and `call` exits with `UNSUPPORTED_CAPABILITY`.
   Use `e2e mcp` to see the images.
 - Run `e2e session --help` to see shortcuts. Pass `--submit` with `fill` or
-  `type` to press Enter afterwards. The `type` and `press` shortcuts use the
-  keyboard. If your engine needs a node id, use `fill n3 "Buy milk"` or
+  `type` to press Enter afterwards. `fill --submit` requires an engine that can
+  send Enter to the specified field. `type --submit` uses the
+  keyboard. The command fails before typing if the engine lacks the required
+  action. The `type` and `press` shortcuts use the keyboard. If your engine
+  needs a node id, use `fill n3 "Buy milk"` or
   `call press '{"target":"n3","key":"Enter"}'`. Tabs count from 1.
 - Run `screenshot [path]`, `screenshot --filename <path>`, or
   `call screenshot --out <path>` to save a masked PNG in the project.
@@ -732,8 +741,8 @@ Run `lines` to print the test steps the session could reproduce.
   output before the provider returns them. A loop that never yields can
   keep every session on the host from responding, even to `close`.
 - Pass `--json` to write a result with `ok` and `text` to stdout. The
-  reply sets `schemaVersion` to `terminal-session-1`. The schema ships
-  in `e2e/schema/terminal-session-v1.schema.json`. Open results
+  reply sets `schemaVersion` to `terminal-session-1`. The `e2e` package ships
+  the schema as `schema/terminal-session-v1.schema.json`. Open results
   include `sessionId`, list results include `sessions`, and failed requests
   include `code` and `exitCode`. Without `--json`, failures go to stderr.
   Argument parsing errors exit with code 2.

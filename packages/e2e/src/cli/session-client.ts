@@ -56,13 +56,13 @@ function listing(sessions: SessionInfo[], empty = EMPTY_PROJECT): SessionReply {
 }
 
 /** Discovery is best effort. A different project's stopped or busy host cannot hide live sessions. */
-async function discover(address: SessionAddress, signal: AbortSignal): Promise<SessionInfo[]> {
+async function discover(address: SessionAddress, signal: AbortSignal, id?: string): Promise<Extract<SessionReply, { ok: true }> | undefined> {
   try {
-    const reply = await ask(address, { action: 'list' }, signal, true);
-    return reply?.ok ? reply.sessions ?? [] : [];
+    const reply = await ask(address, { action: 'list', lookup: id }, signal, true);
+    return reply?.ok ? reply : undefined;
   } catch {
     signal.throwIfAborted();
-    return [];
+    return undefined;
   }
 }
 
@@ -73,7 +73,7 @@ async function list(config: string | undefined, all: boolean, signal: AbortSigna
     return reply === undefined || reply.ok ? listing(reply?.sessions ?? []) : reply;
   }
   const sessions: SessionInfo[] = [];
-  for (const address of allAddresses()) sessions.push(...await discover(address, signal));
+  for (const address of allAddresses()) sessions.push(...((await discover(address, signal))?.sessions ?? []));
   return listing(sessions, 'No sessions open.');
 }
 
@@ -85,10 +85,11 @@ async function findById(id: string, signal: AbortSignal): Promise<SessionAddress
   } catch {
     // A config is optional when the user supplied a session id.
   }
-  const matches = (session: SessionInfo): boolean => session.sessionId === id;
-  if (local && (await discover(local, signal)).some(matches)) return local;
+  // The public list omits closing sessions. Their ids can still join cleanup.
+  const matches = async (address: SessionAddress): Promise<boolean> => (await discover(address, signal, id))?.sessionId === id;
+  if (local && await matches(local)) return local;
   for (const address of allAddresses()) {
-    if (address.id !== local?.id && (await discover(address, signal)).some(matches)) return address;
+    if (address.id !== local?.id && await matches(address)) return address;
   }
   return undefined;
 }

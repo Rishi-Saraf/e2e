@@ -95,9 +95,12 @@ export class HeldTestTools {
         case 'detach':
           if (this.attachment?.id === request.attachmentId) {
             const saved = await this.end(new ConfigurationError('NO_SESSION', 'the attachment was detached'));
-            const recording = saved?.text;
+            if (saved !== undefined && 'error' in saved) {
+              const { category, code } = classifyError(saved.error);
+              return { kind: 'detach', recording: saved.text, failure: { category, code: redact(code) } };
+            }
 
-            return recording === undefined ? { kind: 'detach' } : { kind: 'detach', recording };
+            return { kind: 'detach', recording: saved?.text };
           }
 
           return { kind: 'detach' };
@@ -200,6 +203,7 @@ export class HeldTestTools {
           },
           headed: this.options.headed,
           projectTools: [...catalog.project].map(redact),
+          ...(terminal ? { press: catalog.press } : {}),
           summary: redact(summary),
           catalog: Object.entries(catalog.tools).map(([name, tool]) =>
             catalogLine(name, tool, catalog.readOnly.has(name), redact),

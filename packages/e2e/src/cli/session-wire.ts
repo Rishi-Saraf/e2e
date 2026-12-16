@@ -19,9 +19,9 @@ export const SessionRequest = z.discriminatedUnion('action', [
     rerunConfig: name.optional(),
     maxSessions: z.number().int().min(SESSION_BOUNDS.min).max(SESSION_BOUNDS.max).optional(),
   }),
-  z.strictObject({ action: z.literal('list') }),
+  z.strictObject({ action: z.literal('list'), lookup: z.uuidv7().optional() }),
   z.strictObject({ action: z.literal('tools'), ...selector, tool: name.optional() }),
-  z.strictObject({ action: z.literal('call'), ...selector, calls: z.array(invocation).min(1).max(2) }),
+  z.strictObject({ action: z.literal('call'), ...selector, call: invocation, submit: z.boolean().optional() }),
   z.strictObject({ action: z.literal('close'), ...selector, all: z.boolean().optional() }),
 ]);
 export type SessionRequest = z.infer<typeof SessionRequest>;

@@ -16,7 +16,7 @@ import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import type { AttemptRecord, ResultRecord, RunError, SerialAttemptRecord, SerialGroupRecord, SerialMemberRecord, WireResultRecord } from '../records.ts';
 import type { SerialAttemptStart } from '../serial.ts';
 import type { McpToolResult } from '../../session-tools/tools.ts';
-import type { HeldTestOpening } from '../step-attachment-wire.ts';
+import type { AttachmentClosure, HeldTestOpening } from '../step-attachment-wire.ts';
 import type { StepHold } from '../step-hold.ts';
 import type { StepProgress } from '../records.ts';
 import type { HostAllocation, HostAvailability } from '@e2e-dev/core/lib/run/reservations';
@@ -364,7 +364,7 @@ export type StepAttachmentResponse =
   | { readonly kind: 'attach'; readonly opening: HeldTestOpening }
   | { readonly kind: 'detail'; readonly text: string }
   | { readonly kind: 'call'; readonly result: McpToolResult; readonly failure: Pick<SerializedError, 'code' | 'category'> | undefined }
-  | { readonly kind: 'detach'; readonly recording?: string }
+  | ({ readonly kind: 'detach' } & AttachmentClosure)
   | { readonly kind: 'error'; readonly error: Pick<SerializedError, 'category' | 'code' | 'message'> };
 
 type StepAttachmentReplyMessage = {

@@ -3,7 +3,7 @@ import { classifyError, ConfigurationError, E2EError, errorMessage } from '@e2e-
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { errorResult } from '../session-tools/tools.ts';
-import type { HeldTestAttachment } from './step-attachment-wire.ts';
+import type { AttachmentClosure, HeldTestAttachment } from './step-attachment-wire.ts';
 import type { UnitRunner } from './unit-runner.ts';
 import type { StepAttachmentRequest, StepAttachmentResponse, StepHoldMessage, WorkerToMain } from './worker/protocol.ts';
 
@@ -13,7 +13,7 @@ type HeldAttemptState = {
   readonly attemptId: string;
   readonly attachId: string;
   labels: StepHoldMessage['attachmentLabels'];
-  attachment: ((reason: string, releasing?: boolean) => Promise<string | undefined>) | undefined;
+  attachment: ((reason: string, releasing?: boolean) => Promise<AttachmentClosure>) | undefined;
 };
 
 type PendingAttachmentReply = {
@@ -132,16 +132,16 @@ export class StepAttachmentRelay {
     const { signal } = controller;
     const ended = new AbortController();
     const attachmentId = uuidv7();
-    let closing: Promise<string | undefined> | undefined;
+    let closing: Promise<AttachmentClosure> | undefined;
 
     /** Cancels calls and asks the worker to save the recording. */
-    const end = (reason: string, releasing = false): Promise<string | undefined> => {
+    const end = (reason: string, releasing = false): Promise<AttachmentClosure> => {
       if (closing === undefined) {
         controller.abort(new ConfigurationError('NO_SESSION', reason));
         closing = this.requestAttachment(worker, uuidv7(), { kind: 'detach', attachmentId }).then(
-          ({ recording }) => {
+          ({ recording, failure }) => {
             ended.abort(new ConfigurationError('NO_SESSION', reason));
-            return recording;
+            return { recording, failure };
           },
           (cause: unknown) => {
             ended.abort(new ConfigurationError('NO_SESSION', `${reason}\n${errorMessage(cause)}`));
@@ -207,7 +207,11 @@ export class StepAttachmentRelay {
             return { ...errorResult(cause), errorCode: code, errorCategory: category };
           }
         },
-        detach: () => end('the attachment was detached'),
+        detach: async (onFailure) => {
+          const { recording, failure } = await end('the attachment was detached');
+          if (failure !== undefined) onFailure?.(failure);
+          return recording;
+        },
       };
     } catch (cause) {
       if (openingSignal?.aborted === true && !signal.aborted) {

@@ -1,10 +1,11 @@
 import net from 'node:net';
-import { ConfigurationError, E2EError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError, E2EError } from '@e2e-dev/core/lib/internal/errors';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import {
   ATTACH_PROTOCOL,
   AttachReply,
+  type AttachmentClosure,
   type AttachRequest,
   type HeldTestAttachment,
   type HeldTestOpening,
@@ -52,7 +53,11 @@ export async function connectHeldTest(
       signal: client.signal,
       detail: (name) => client.detail(name),
       call: (name, args, requestSignal) => client.call(name, args, requestSignal),
-      detach: () => client.detach(),
+      detach: async (onFailure) => {
+        const { recording, failure } = await client.detach();
+        if (failure !== undefined) onFailure?.(failure);
+        return recording;
+      },
     };
   } finally {
     signal.removeEventListener('abort', cancel);
@@ -66,8 +71,8 @@ class AttachmentClient {
   private opening: PendingReply<HeldTestOpening> | undefined;
   private readonly pending = new Map<string, PendingReply<RequestReply>>();
   private phase: 'hello' | 'opening' | 'open' = 'hello';
-  private detachPromise: Promise<string | undefined> | undefined;
-  private detachReply: ((recording?: string) => void) | undefined;
+  private detachPromise: Promise<AttachmentClosure> | undefined;
+  private detachReply: ((reply: AttachmentClosure) => void) | undefined;
 
   readonly opened = new Promise<HeldTestOpening>((resolve, reject) => {
     this.opening = { resolve, reject };
@@ -111,8 +116,11 @@ class AttachmentClient {
     this.attachmentEnd.abort(reason);
     this.opening?.reject(reason);
     this.opening = undefined;
-    this.detachReply?.();
-    this.detachReply = undefined;
+    if (this.detachReply !== undefined) {
+      const { category, code, message } = classifyError(reason);
+      this.detachReply({ recording: message, failure: { category, code } });
+      this.detachReply = undefined;
+    }
 
     for (const request of this.pending.values()) {
       request.reject(reason);
@@ -149,13 +157,13 @@ class AttachmentClient {
   }
 
   /** Waits for detach to finish so an immediate reattach can claim the attempt. */
-  detach(): Promise<string | undefined> {
+  detach(): Promise<AttachmentClosure> {
     if (this.detachPromise === undefined) {
       if (this.signal.aborted) {
-        return Promise.resolve(undefined);
+        return Promise.resolve({});
       }
 
-      this.detachPromise = new Promise<string | undefined>((resolve) => {
+      this.detachPromise = new Promise<AttachmentClosure>((resolve) => {
         this.detachReply = resolve;
         this.socket.write(`${JSON.stringify({ type: 'detach' } satisfies AttachRequest)}\n`);
       });
@@ -201,7 +209,7 @@ class AttachmentClient {
     }
 
     if (reply?.type === 'ended') {
-      this.detachReply?.(reply.reason);
+      this.detachReply?.({ recording: reply.reason });
       this.detachReply = undefined;
       this.end(new ConfigurationError('NO_SESSION', reply.reason), true);
     } else if (this.phase === 'opening' && reply?.type === 'opening') {
@@ -211,7 +219,7 @@ class AttachmentClient {
     } else if (this.phase === 'open' && (reply?.type === 'detail' || reply?.type === 'result')) {
       this.pending.get(reply.requestId)?.resolve(reply);
     } else if (this.detachReply !== undefined && reply?.type === 'detached') {
-      this.detachReply(reply.recording);
+      this.detachReply(reply);
       this.detachReply = undefined;
       this.end(new ConfigurationError('NO_SESSION', 'the attachment was detached'));
     } else {

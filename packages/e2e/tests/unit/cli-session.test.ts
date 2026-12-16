@@ -2,13 +2,14 @@
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { exchange, readRequest, sendReply } from '../../src/cli/session-channel.ts';
 import { newEndpoint, type Endpoint } from '../../src/cli/session-endpoint.ts';
 import { SessionCommands } from '../../src/cli/session-dispatch.ts';
 import { SessionRequest } from '../../src/cli/session-wire.ts';
+import { rerunCommand } from '../../src/cli/shell-argument.ts';
 import { beginList } from '../helpers/session-peer.ts';
 
 /** A unique private socket or named pipe. Nothing in the real project registry is touched. */
@@ -27,6 +28,16 @@ async function withPeer(accept: (socket: Socket, at: Endpoint) => void, run: (at
 }
 
 describe('terminal session commands', () => {
+  it('quotes rerun arguments literally for PowerShell on Windows', () => {
+    const platform = vi.spyOn(os, 'platform').mockReturnValue('win32');
+    try {
+      const args = ['e2e', 'session', 'open', '--config', "Sam's $cfg.ts", '--target', 'desk', '--test', 'tests/it’s $draft.e2e.ts'];
+      expect(rerunCommand(args)).toBe("use PowerShell to run e2e session open --config 'Sam''s $cfg.ts' --target desk --test 'tests/it’’s $draft.e2e.ts'");
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it('keeps submit together on one session while another session runs independently', async () => {
     let signalStart!: () => void;
     let finishTyping!: () => void;
@@ -34,6 +45,8 @@ describe('terminal session commands', () => {
     const release = new Promise<void>((resolve) => { finishTyping = resolve; });
     const order: string[] = [];
     const commands = new SessionCommands({
+      sessionState: () => 'live',
+      pressSupport: () => ({ node: true, keyboard: true }),
       list: () => ['one', 'two'].map((sessionId) => ({ sessionId, kind: 'standalone', target: 'web', platform: 'web', headed: false })),
       call: async (id, tool) => {
         order.push(`${id} ${tool}`);
@@ -48,10 +61,10 @@ describe('terminal session commands', () => {
       close: async () => '',
       closeAll: async () => undefined,
     }, 2);
-    const send = (session: string, ...tools: string[]) => commands.dispatch({
-      action: 'call', session, calls: tools.map((tool) => ({ tool, args: {} })),
+    const send = (session: string, tool: string, submit = false) => commands.dispatch({
+      action: 'call', session, call: { tool, args: {} }, submit,
     }, new AbortController().signal);
-    const submit = send('one', 'type', 'press');
+    const submit = send('one', 'type', true);
     await started;
     const competing = send('one', 'tap');
     await send('two', 'tap');
@@ -64,7 +77,7 @@ describe('terminal session commands', () => {
 describe('terminal session transport', () => {
   it('delivers a multi-chunk request and reply intact', async () => {
     const text = '👩🏽‍💻'.repeat(16_384);
-    const request = SessionRequest.parse({ action: 'call', calls: [{ tool: 'type', args: { value: text } }] });
+    const request = SessionRequest.parse({ action: 'call', call: { tool: 'type', args: { value: text } } });
     let received: unknown;
     await withPeer((socket, at) => {
       void readRequest(socket, at).then((result) => {
@@ -108,7 +121,7 @@ describe('terminal session transport', () => {
     await withPeer((socket, at) => {
       void readRequest(socket, at).then(() => { received++; socket.end(); });
     }, async (at) => {
-      await expect(exchange(at, { action: 'call', calls: [{ tool: 'press', args: { key: 'Enter' } }] }, new AbortController().signal))
+      await expect(exchange(at, { action: 'call', call: { tool: 'press', args: { key: 'Enter' } } }, new AbortController().signal))
         .rejects.toMatchObject({ code: 'SESSION_CLOSED' });
     });
     expect(received).toBe(1);

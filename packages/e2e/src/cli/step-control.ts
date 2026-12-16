@@ -28,7 +28,7 @@ import { writeTerminal } from '../run/process-output.ts';
 import type { RunOptions, RunOutcome } from '../run/runner.ts';
 import type { OutputStream, RunnerOutput } from '../run/process-output.ts';
 import type { BeforeStep, HeldStep, StepHoldContext, StepPrompt } from '../run/step-hold.ts';
-import type { AttachReply, HeldTestAttachment } from '../run/step-attachment-wire.ts';
+import type { AttachmentClosure, AttachReply, HeldTestAttachment } from '../run/step-attachment-wire.ts';
 import { parseLine, readSocketLines, stepAddress, type StepAction, type StepAddress } from '../run/step-socket.ts';
 import type { Keyboard } from './keyboard.ts';
 import type { SignalLadder } from './signals.ts';
@@ -307,8 +307,9 @@ function attachmentConnection(client: net.Socket, options: AttachmentSocketOptio
           const attached = requireAttachment();
           detachRequested = true;
 
-          const recording = await attached.detach();
-          closeWithReply({ type: 'detached', recording });
+          let failure: AttachmentClosure['failure'];
+          const recording = await attached.detach((error) => { failure = error; });
+          closeWithReply({ type: 'detached', recording, failure });
           return;
         }
 

@@ -27,7 +27,7 @@ import {
 import { lateExpectedFailureError, type ExpectedFailureInfo } from '../internal/expected-failure.ts';
 import { attemptStep, isRuntimeSkip, type CaughtRuntimeSkip } from '../internal/skip.ts';
 import { settleExpectedFailure } from './expected-failure.ts';
-import { Deadline, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
+import { cancelledError, Deadline, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { AttemptTimeout } from './attempt-timeout.ts';
 import { classifyAttemptStatus, createTestScopes } from './execute.ts';
@@ -62,8 +62,30 @@ function oneAtATime(): <T>(work: () => Promise<T>) => Promise<T> {
  * nobody handled is charged to the turn it lands in.
  */
 const takeTurn = oneAtATime();
-/** Collection takes one slot per process too (`collectModule`), and a file's top-level await can yield it. */
-const collectAlone = oneAtATime();
+
+/** A cancelled import still owns the process-wide collector until its top-level await settles. */
+let collectionTurn: Promise<'settled' | 'cancelled'> | undefined;
+
+/** Serialize imports. Wake queued opens on cancellation without giving the collector to two files. */
+async function collectAlone<T>(load: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  for (let turn = collectionTurn; turn !== undefined; turn = collectionTurn) {
+    const state = await (signal === undefined ? turn : withAbort(turn, signal, cancelledError));
+    if (state === 'cancelled') {
+      throw new ConfigurationError('RUNNER_BUSY', 'a cancelled test import is still running. Wait for it to finish or run e2e session close-all before retrying --test.');
+    }
+  }
+  if (signal?.aborted) throw cancelledError();
+  const pending = load();
+  const settled = pending.then(() => undefined, () => undefined);
+  collectionTurn = signal === undefined
+    ? settled.then(() => 'settled')
+    : withAbort(settled, signal, cancelledError).then(() => 'settled', () => 'cancelled');
+  try {
+    return await pending;
+  } finally {
+    collectionTurn = undefined;
+  }
+}
 
 /** The test `open_session {test}` runs, as `e2e run`'s collection and selection found it on the session's target. */
 export interface StandaloneTest {
@@ -90,8 +112,9 @@ export async function selectStandaloneTest(
   target: ResolvedTarget,
   positional: string,
   graph: string | undefined,
+  signal?: AbortSignal,
 ): Promise<StandaloneTest> {
-  const collection = await collectAlone(() => collect(config, [positional], graph));
+  const collection = await collectAlone(() => collect(config, [positional], graph), signal);
   const { pairs } = select(collection, config, { targetIds: [target.name] }, { noTestsHint: 'name a test file the config finds, alone when it holds one test, or with :line on the line its test( call is on, not a line inside the test' });
   // A serial group's other members run beside a selected one; only what the positional named counts.
   const runnable = pairs.filter((pair) => pair.disposition === 'run' && pair.test.kind === 'test' && pair.test.selected);

@@ -916,8 +916,21 @@ describe('the app log', () => {
   });
 
   it('keeps the browser\'s own lines for the trace alone, and tells a dialog as a system line', async () => {
-    const { entries, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Broken</title><img src="http://127.0.0.1:9/missing.png"><script>setTimeout(() => alert("Heads up"), 50)</script>'));`);
+    const { entries, windows, launch } = appWith(`app.whenReady().then(() => {
+      const server = require('node:http').createServer((request, response) => {
+        if (request.url === '/missing.png') return response.writeHead(404).end();
+        response.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>Broken</title><body></body>');
+      });
+      server.listen(0, '127.0.0.1', () => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/'));
+    });`);
     await launch();
+    // Ask for a missing resource once the browser log listener is attached.
+    await windows.require().page.evaluateInPage(`() => {
+      const image = document.createElement('img');
+      image.onerror = () => alert('Heads up');
+      image.src = '/missing.png';
+      document.body.append(image);
+    }`, undefined);
     await expect.poll(() => entries.map((entry) => [entry.type, entry.type === 'system' ? undefined : entry.traceOnly, entry.text?.split(':')[0]])).toEqual(
       expect.arrayContaining([
         ['console', true, 'Failed to load resource'],
