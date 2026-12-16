@@ -172,6 +172,16 @@ function nthNamedKey(childKey: string): string | undefined {
   }
 }
 
+/** Whether a child identity suffix was synthesized by look-alike disambiguation. */
+function isDisambiguatedKey(childKey: string): boolean {
+  return (
+    childKey.startsWith('["nth",') ||
+    childKey.startsWith('["content",') ||
+    childKey.startsWith('["landmarks",') ||
+    childKey.startsWith('["content-sig",')
+  );
+}
+
 export class DesktopSurface {
   private driver: DesktopDriver | undefined;
   private app: DesktopApp = {};
@@ -620,7 +630,7 @@ export class DesktopSurface {
    * read, or the status items. An identity of that scope a complete snapshot
    * no longer has is retired: a control that went, or now has a look-alike
    * sibling, never passes its id on to another. A snapshot cut short retires
-   * the identities it saw a look-alike take, stale count-keyed identities
+   * the identities it saw a look-alike take, absent disambiguated identities
    * under completely enumerated parents, and unreachable descendants of
    * retired parents. Another scope's identities
    * stay, so its controls keep their ids when it is read again. A snapshot
@@ -633,6 +643,7 @@ export class DesktopSurface {
     // An interactive read prunes the tree, a whole one does not: each keeps its own identities, so one never retires the other's ids.
     const prefix = `${scope}|${options.interactive ? 'i' : 'w'}|`;
     const used = new Set<string>();
+    const present = new Set<string>();
     const shared = new Set<string>();
     const sharedNthGroups = new Set<string>();
     const completeParents = new Set<string>();
@@ -642,6 +653,7 @@ export class DesktopSurface {
         if (identity === undefined) return this.idFor(undefined);
         const scoped = `${prefix}${identity}`;
         used.add(scoped);
+        present.add(scoped);
         return this.idFor(scoped);
       },
       {
@@ -653,11 +665,14 @@ export class DesktopSurface {
         onCompleteParent: (prior) => {
           completeParents.add(prior);
         },
+        onPriorSeen: (identity) => {
+          present.add(`${prefix}${identity}`);
+        },
         priorIdOf: (identity) => this.ids.get(`${prefix}${identity}`),
       },
     );
     // A read that ran out of time saw only part of the window: what it did not reach may still be there, so only
-    // identities it saw a twin take, stale count-keyed identities under completely enumerated parents, and
+    // identities it saw a twin take, absent disambiguated identities under completely enumerated parents, and
     // unreachable descendants of retired parents retire.
     const partial = raw.complete === false || raw.truncated === true;
     const retired = (identity: string): boolean => {
@@ -665,17 +680,17 @@ export class DesktopSurface {
       const slash = identity.indexOf('/', prefix.length);
       if (slash === -1) return false;
       const childKey = identity.slice(slash + 1);
-      if (!childKey.startsWith('["nth",')) return false;
+      if (!isDisambiguatedKey(childKey)) return false;
       const parentId = identity.slice(prefix.length, slash);
       if (completeParents.has(parentId)) return true;
-      if (sharedNthGroups.size === 0) return false;
+      if (sharedNthGroups.size === 0 || !childKey.startsWith('["nth",')) return false;
       const groupKey = nthNamedKey(childKey);
       return groupKey !== undefined && sharedNthGroups.has(`${parentId}/${groupKey}`);
     };
     const retiredIds: string[] = [];
     for (const [identity, mintedId] of this.ids) {
-      if (!identity.startsWith(prefix) || used.has(identity)) continue;
-      if (!partial || retired(identity)) {
+      if (!identity.startsWith(prefix)) continue;
+      if (partial ? !present.has(identity) && retired(identity) : !used.has(identity)) {
         this.ids.delete(identity);
         if (partial) retiredIds.push(mintedId);
       }

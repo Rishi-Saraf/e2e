@@ -522,7 +522,12 @@ describe('DesktopSurface: reading', () => {
   });
 
   it('retires old count-keyed look-alike ids when the sibling count changes, even across a partial read (growth, shrink to 1, and shrink to 0)', async () => {
-    const marker = (ref: string, index: number) => ({ role: 'unknown', ref_id: ref, bounds: { x: 20 * (index + 1), y: 10, width: 8, height: 10 } });
+    const marker = (ref: string, index: number) => ({
+      role: 'unknown',
+      ref_id: ref,
+      available_actions: ['ScrollTo'],
+      bounds: { x: 20 * (index + 1), y: 10, width: 8, height: 10 },
+    });
     const read = (count: number, complete = true) =>
       screen('w-mine', { name: 'Ruler', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: Array.from({ length: count }, (_, index) => marker(`@s:e${index}`, index)) }, { complete });
     const markerIds = (root: SemanticNode) => (root.children ?? []).map((node) => node.ref.id);
@@ -535,7 +540,33 @@ describe('DesktopSurface: reading', () => {
     }
   });
 
-  it('sweeps unreachable descendant identities when a parent identity retires during repeated partial reads', async () => {
+  it('keeps unchanged count-keyed leaves across a partial read that truncated an ancestor', async () => {
+    const marker = (snap: string, index: number) => ({
+      role: 'unknown',
+      ref_id: `@${snap}:m${index}`,
+      available_actions: ['ScrollTo'],
+      bounds: { x: 20 * (index + 1), y: 10, width: 8, height: 10 },
+    });
+    const read = (snap: string, rootCut: boolean) =>
+      screen(
+        'w-mine',
+        {
+          name: 'Doc',
+          bounds: { x: 0, y: 0, width: 300, height: 300 },
+          ...(rootCut ? { subtree_truncated: true } : {}),
+          children: [{ role: 'group', name: 'Ruler', children: [marker(snap, 0), marker(snap, 1), marker(snap, 2)] }],
+        },
+        rootCut ? { complete: false, truncated: true } : {},
+      );
+    const { surface } = await launched({ snapshot: [read('s0', false), read('s1', false), read('s2', true), read('s3', false)] }, { observe: false });
+    const markerIds = (root: SemanticNode) => (root.children?.[0]?.children ?? []).map((node) => node.ref.id);
+    const first = markerIds((await surface.observe(operation(), undefined)).root);
+    await surface.observe(operation(), undefined);
+    const after = markerIds((await surface.observe(operation(), undefined)).root);
+    expect(after).toEqual(first);
+  });
+
+  it('retires absent disambiguated card ids on partial reads and keeps DesktopSurface.ids bounded as titles rotate', async () => {
     const card = (snap: string, title: string, ref: string) => ({
       role: 'group',
       name: 'Card',
@@ -546,15 +577,39 @@ describe('DesktopSurface: reading', () => {
         { role: 'button', name: 'Open', ref_id: `@${snap}:b-${ref}`, available_actions: ['Click'], bounds: { x: 120, y: 15, width: 50, height: 24 } },
       ],
     });
-    const pair = (snap: string) => screen('w-mine', { name: 'Cards', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: [card(snap, 'A', '1'), card(snap, 'B', '2')] }, { complete: false });
-    const twin = (snap: string) => screen('w-mine', { name: 'Cards', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: [card(snap, 'A', '1'), card(snap, 'A', '2')] }, { complete: false });
-    const snapshots = [pair('s0')];
-    for (let index = 1; index <= 20; index += 1) snapshots.push(index % 2 === 1 ? pair(`s${index}`) : twin(`s${index}`));
-    const { surface } = await launched({ snapshot: snapshots }, { observe: false });
-    const ids = (surface as unknown as { ids: Map<string, string> }).ids;
-    for (let index = 0; index < 20; index += 1) await surface.observe(operation(), undefined);
-    // Only the surviving B card and its two children remain after the final twin read retires A and cascades to A's children.
-    expect(ids.size).toBeLessThanOrEqual(6);
+    const read = (snap: string, a: string, b: string, complete: boolean, truncatedSibling = false) =>
+      screen(
+        'w-mine',
+        {
+          name: 'Cards',
+          bounds: { x: 0, y: 0, width: 300, height: 300 },
+          children: [
+            card(snap, a, '1'),
+            card(snap, b, '2'),
+            ...(truncatedSibling ? [{ role: 'list', name: 'Other', subtree_truncated: true, children: [] }] : []),
+          ],
+        },
+        { complete },
+      );
+    // [A, B] -> [C, B] (partial, complete parent) -> [new A, B]: old A's Open id must retire rather than resurrect for new A.
+    const { surface: lifecycle } = await launched(
+      { snapshot: [read('s0', 'A', 'B', true), read('s1', 'A', 'B', true), read('s2', 'C', 'B', false), read('s3', 'A', 'B', true)] },
+      { observe: false },
+    );
+    const openId = (root: SemanticNode, title: string) =>
+      root.children?.find((node) => node.children?.[0]?.text === title)?.children?.find((node) => node.name === 'Open')?.ref.id;
+    const before = await lifecycle.observe(operation(), undefined);
+    await lifecycle.observe(operation(), undefined);
+    const after = await lifecycle.observe(operation(), undefined);
+    expect(openId(after.root, 'B')).toBe(openId(before.root, 'B'));
+    expect(openId(after.root, 'A')).not.toBe(openId(before.root, 'A'));
+    // Rotating card titles across 40 partial reads beside an unrelated truncated list keeps ids bounded.
+    const snapshots = [read('r0', 'Item 0', 'Fixed', false, true)];
+    for (let index = 1; index <= 40; index += 1) snapshots.push(read(`r${index}`, `Item ${index}`, 'Fixed', false, true));
+    const { surface: bounded } = await launched({ snapshot: snapshots }, { observe: false });
+    const ids = (bounded as unknown as { ids: Map<string, string> }).ids;
+    for (let index = 0; index < 40; index += 1) await bounded.observe(operation(), undefined);
+    expect(ids.size).toBeLessThanOrEqual(8);
   });
 
   it('routes actions to the right interactive card after reorder and never redirects after same-count replacement', async () => {
@@ -613,7 +668,7 @@ describe('DesktopSurface: reading', () => {
             available_actions: ['Scroll'],
             scroll_axes: ['vertical'],
             children: [
-              ...Array.from({ length: 15 }, (_, index) => ({ role: 'unknown', ref_id: `@${snap}:m${index}` })),
+              ...Array.from({ length: 15 }, (_, index) => ({ role: 'unknown', ref_id: `@${snap}:m${index}`, available_actions: ['ScrollTo'] })),
               { role: 'textfield', name: 'Body', ref_id: `@${snap}:body`, value, available_actions: ['SetValue', 'TypeText'] },
             ],
           },

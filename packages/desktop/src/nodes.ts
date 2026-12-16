@@ -576,6 +576,7 @@ export interface ProjectOptions {
   readonly origin?: Rect;
   readonly onLookAlike?: (identity: string, nthGroup?: string) => void;
   readonly onCompleteParent?: (prior: string) => void;
+  readonly onPriorSeen?: (identity: string) => void;
   readonly priorIdOf?: (identity: string) => string | undefined;
 }
 
@@ -624,6 +625,7 @@ export function projectSnapshot(
     origin,
     onLookAlike,
     onCompleteParent,
+    onPriorSeen,
     priorIdOf,
   }: ProjectOptions = {},
 ): ProjectedScreen {
@@ -856,6 +858,7 @@ export function projectSnapshot(
       const childKeyed = keyed && identity !== undefined;
       const childStable = stable && intrinsic && identity !== undefined;
       const childId = idFor(childKeyed ? `${id}/${identity}` : undefined);
+      if (!childKeyed && prior !== undefined && !cut && seen !== undefined) onPriorSeen?.(`${prior}/${seen}`);
       const childPrior = childKeyed ? childId : prior !== undefined && seen !== undefined ? priorIdOf?.(`${prior}/${seen}`) : undefined;
       return project(child, childId, childKeyed, childStable, `${likeness}/${plainCount || 1}`, states.hidden === true ? (scrolledOut ? 'scrolled' : 'other') : (underHidden.get(child) ?? false), childPrior);
     });
