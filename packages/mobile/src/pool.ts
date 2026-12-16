@@ -209,16 +209,15 @@ class BootedDevices implements LocalSource {
     const own = new Set(Array.from({ length: info.slots }, (_, slot) => this.session(info.runId, slot, info.targetName)));
     const held = booted.filter((device) => device.claimedBy !== undefined && !own.has(device.claimedBy));
     const free = booted.filter((device) => !held.includes(device));
-    const chosen = free.slice(0, info.slots);
     const heldBy = held.map((device) => `${formatListedDevice(device)} by session "${device.claimedBy}"`).join(', ');
-    if (chosen.length === 0 && held.length > 0) {
+    if (free.length === 0 && held.length > 0) {
       throw new EngineError(
         'ENGINE_FAILURE',
         `every booted ${this.platform} device is held by another agent-device session (${heldBy}); boot another one, close a holding session, or name the device in the target's \`device\` option`,
         { retryable: false },
       );
     }
-    if (chosen.length === 0) {
+    if (free.length === 0) {
       info.log(`no booted ${this.platform} device; agent-device boots a shut-down one (iPhone over iPad over Apple TV on iOS, phone or tablet over TV on Android, then newest OS, then name)`);
       return [{}];
     }
@@ -230,8 +229,11 @@ class BootedDevices implements LocalSource {
         `${eligible.length} free booted ${this.platform} device(s) match, but this target only needs ${info.slots} worker slot(s) (${devices}); in CI, set \`device\` on the target or pass \`--device\` (\`E2E_DEVICE\`) to choose one`,
       );
     }
+    // Keep `free` when every free booted device is reserved so `place()` refuses rather than cold-booting another device.
+    const available = eligible.length > 0 ? eligible : free;
+    const chosen = available.slice(0, info.slots);
     const skipped = held.length === 0 ? '' : `, skipping ${held.length} held by another agent-device session (${heldBy})`;
-    const others = free.slice(chosen.length);
+    const others = available.slice(chosen.length);
     const extra = others.length === 0
       ? ''
       : ` (other free booted device(s): ${others.map(formatListedDevice).join(', ')}; set \`device\` or pass \`--device\` to choose one)`;

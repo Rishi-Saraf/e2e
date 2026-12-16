@@ -271,10 +271,16 @@ describe('prepare', () => {
     expect(driven((await allSlots.prepare({ demand: 2 })).resources)).toEqual(['U-17E', 'U-17P']);
     await disposeHarnesses();
 
-    // Reserved devices are excluded from the CI ambiguity count, so one eligible device still provisions.
+    // Reserved devices are excluded from the CI ambiguity count and selection notice, so one eligible device still provisions cleanly.
     const oneReserved = harness({ device: undefined });
     oneReserved.fake.respond('devices.list', () => [booted('U-17E', 'iPhone 17e'), booted('U-17P', 'iPhone 17 Pro')]);
-    expect(driven((await oneReserved.prepare({ demand: 1, reservedResources: ['U-17E'] })).resources)).toEqual(['U-17P']);
+    const oneReservedLines: string[] = [];
+    expect(
+      driven(
+        (await oneReserved.prepare({ demand: 1, reservedResources: ['U-17E'], onEvent: (event) => oneReservedLines.push(event.message) })).resources,
+      ),
+    ).toEqual(['U-17P']);
+    expect(oneReservedLines[0]).toBe('2 booted ios device(s); driving 1: iPhone 17 Pro (U-17P)');
     await disposeHarnesses();
 
     // If every free booted device is reserved, keep the refusal instead of cold-booting a shut-down device.
