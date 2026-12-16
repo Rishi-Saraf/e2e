@@ -314,10 +314,12 @@ export interface ExecutorActions {
   /**
    * Types into whatever holds focus, with no node resolved: the path for a
    * field the tree does not list (drawn on a canvas, flattened out of a
-   * platform's accessibility tree) after a `tapAt` gave it focus. Inserts at
-   * the caret; `replace` clears the field first. Fails with `ACTION_FAILED`
-   * when nothing that accepts text has focus, never typing into the void.
-   * Needs the engine's `keyboard` capability (`typeText` in `target.verbs`).
+   * platform's accessibility tree) after a `tapAt` gave it focus, or for a
+   * desktop window with no focused control. Inserts at the caret; `replace`
+   * clears the field first. Fails with `ACTION_FAILED` when nothing that
+   * accepts the keys has focus (`replace: true` always requires an editable
+   * field). Needs the engine's `keyboard` capability (`typeText` in
+   * `target.verbs`).
    */
   typeText(value: string, options?: { readonly replace?: boolean }): Promise<void>;
   /** Sends one key to whatever holds focus (`pressKey` in `target.verbs`). */

@@ -232,7 +232,7 @@ makes: `keydown`, `keypress`, `input`, and `keyup` per character in a
 browser, the device keyboard on a device. Setting the value without
 keystrokes doesn't comply.
 
-- Throw `NOT_ACTIONABLE` when no editable control has focus.
+- Throw `NOT_ACTIONABLE` when nothing that accepts the keys has focus (an engine may require an editable field; `replace: true` always does).
 - Leave out `dismiss` on platforms without an on-screen keyboard.
 - `locator.pressSequentially` uses the same hook after a `focus` action.
 

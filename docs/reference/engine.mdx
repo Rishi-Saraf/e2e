@@ -431,7 +431,7 @@ the harness tapped first, or the model said the field already has it.
 
 | Member | Description |
 | --- | --- |
-| `type` | Types `options.text` into the focused field as a person typing would, through the platform's keyboard path. Where the platform has key events, the app must receive them: setting the value without keystrokes is not compliant, since `locator.pressSequentially` and the agent's `type` rely on the app reacting as it does to a user. With `replace`, clear the field first. |
+| `type` | Types `options.text` through the platform's keyboard path into the focused control (or directly into the key window when no control reports focus, on engines that support it). Where the platform has key events, the app must receive them: setting the value without keystrokes is not compliant, since `locator.pressSequentially` and the agent's `type` rely on the app reacting as it does to a user. With `replace`, clear the focused editable field first. |
 | `press` | Sends one key of the [key grammar](#keys), with `modifiers` held, to whatever holds focus. The harness has already validated the key's shape. |
 | `dismiss` | Hides an on-screen keyboard. Leave it undefined on a platform without one. |
 

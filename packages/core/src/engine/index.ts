@@ -757,9 +757,11 @@ export interface EnginePressOptions {
  */
 export interface EngineKeyboard {
   /**
-   * Types into the focused field through the platform's keyboard path, so
+   * Types into whatever holds focus (or the key window when no control reports
+   * focus, on engines that support it) through the platform's keyboard path, so
    * the app receives the key events a person's typing makes. Throw
-   * `NOT_ACTIONABLE` when nothing that accepts text has focus.
+   * `NOT_ACTIONABLE` when nothing that accepts the keys has focus (`replace:
+   * true` always requires an editable field).
    */
   type(options: EngineTypeOptions, call: EngineCall): Promise<void>;
   /** Sends one key, with optional held modifiers, to whatever holds focus. */
