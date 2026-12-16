@@ -1554,7 +1554,7 @@ export interface EngineScreens {
 
 | Throws | When |
 | --- | --- |
-| `ACTION_FAILED` | A call names a screen that is not open. Never read another screen in its place. From the harness: `switch_tab` or `close_tab` with an index that has no open tab, or `close_tab` on the last open tab. |
+| `ACTION_FAILED` | A call names a screen that is not open. Never read another screen in its place. Throw `closedScreenError(screenId)` from `@e2e-dev/core/engine` before dispatching when a named screen has closed while another remains open so interactive `e2e mcp` `run_code` can safely fall back to the active screen. From the harness: `switch_tab` or `close_tab` with an index that has no open tab, or `close_tab` on the last open tab. |
 | `ENGINE_FAILURE` | From the harness: `list` or `open` returned a screen whose `id` is `first`. |
 | `ENGINE_FAILURE` | From the harness, as the handle opens: `screens` without `observe`. |
 

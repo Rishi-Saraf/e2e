@@ -17,6 +17,7 @@ import { launchSession, type AutomationSession } from '@e2e-dev/core/lib/run/aut
 import { startHost, type StandaloneHost } from '@e2e-dev/core/lib/run/standalone';
 import { openInteractiveSession } from '../../src/agent/interactive-session.ts';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
+import { HeldTestTools } from '../../src/run/worker/held-test-tools.ts';
 import { createSessionCatalog } from '../../src/session-tools/catalog.ts';
 import { runCodeSession } from '../../src/session-tools/run-code.ts';
 import { invokeTool, sessionScreen } from '../../src/session-tools/tools.ts';
@@ -242,7 +243,7 @@ function createStartupWindowEngine() {
               return {
                 screen: (_shown, step) => ({
                   customTitle: step({ name: 'screen.customTitle', kind: 'resource' }, async (call) => resolveWindow(call.screenId).title),
-                  spoofedMutation: step({ name: 'screen.spoofedMutation', kind: 'action' }, async () => {
+                  spoofedMutation: step({ name: 'screen.spoofedMutation', kind: 'resource' }, async () => {
                     spoofedRuns += 1;
                     throw new TestError('ACTION_FAILED', 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones');
                   }),
@@ -281,6 +282,7 @@ function createStartupWindowEngine() {
 
 interface Harness {
   readonly attempt: AutomationSession;
+  readonly target: ReturnType<typeof resolveConfig>['targets'][number];
   readonly host: StandaloneHost;
   readonly commands: ReturnType<typeof openInteractiveSession>;
   readonly callTool: (name: string, args?: Record<string, unknown>) => Promise<{ readonly text: string; readonly failed: boolean }>;
@@ -366,7 +368,7 @@ async function openHarness(
   };
   cleanups.push(cleanup);
 
-  return { attempt, host, commands, callTool, runCode: invokeRunCode, testLines, cleanup };
+  return { attempt, target, host, commands, callTool, runCode: invokeRunCode, testLines, cleanup };
 }
 
 describe('run_code startup-window replacement fallback', () => {
@@ -742,5 +744,66 @@ return await next.title();
     const fallbackNote = ' // the first screen closed; in a test take the new screen with context.waitForScreen() or context.screens()';
     expect(drafted).toContain(`await expect.poll(() => screen.title()).toBe('Untitled'); // the function brings none of the variables run_code declared: declare the ones it uses${fallbackNote}`);
     expect(drafted).toContain(`const waitForScreen1 = await context.waitForScreen(async () => {\n  await screen.keyboard.press('ControlOrMeta+n');\n}); // the function brings none of the variables run_code declared: declare the ones it uses${fallbackNote}`);
+  });
+
+  it('falls back in held-test attached run_code sessions while keeping the held test fixture pinned', async () => {
+    const fake = createStartupWindowEngine();
+    const { attempt, target } = await openHarness(fake.engine);
+    const outputDir = mkdtempSync(path.join(tmpdir(), 'e2e-held-fallback-'));
+    cleanups.push(async () => rmSync(outputDir, { recursive: true, force: true }));
+
+    const tools = new HeldTestTools({
+      output: outputDir,
+      runtime: attempt.agentRuntime,
+      runId: attempt.runId,
+      target,
+      headed: false,
+      runRecordsVideo: false,
+      notice: undefined,
+      services: {},
+    });
+
+    const attachmentId = 'req-attach';
+    const attached = await tools.request(attachmentId, { kind: 'attach', holdId: 'hold-1', attachId: 'att-1', sessionId: 'sess-1' });
+    expect(attached.kind).toBe('attach');
+
+    fake.replaceStartupWithDocument('Untitled');
+
+    // Held test's own screen fixture remains strictly pinned to FIRST_SCREEN.
+    await expect(attempt.client.screen.getByRole('textbox').count()).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringMatching(/the first screen, the one `screen` stays on, has closed/),
+    });
+
+    // Attached run_code falls back to the active replacement window and annotates drafted test_lines.
+    const ran = await tools.request('req-run', {
+      kind: 'call',
+      attachmentId,
+      name: 'run_code',
+      args: {
+        code: "await screen.keyboard.type('Attached edit'); return { title: await screen.title(), custom: await screen.customTitle() };",
+      },
+    });
+    expect(ran.kind).toBe('call');
+    if (ran.kind !== 'call') return;
+    const runText = ran.result.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
+    expect(ran.result.isError === true, runText).toBe(false);
+    expect(runText).toContain('Returned: {"title":"Untitled","custom":"Untitled"}');
+    expect(fake.open[0]?.text).toBe('Attached edit');
+
+    const lines = await tools.request('req-lines', {
+      kind: 'call',
+      attachmentId,
+      name: 'test_lines',
+      args: {},
+    });
+    expect(lines.kind).toBe('call');
+    if (lines.kind !== 'call') return;
+    const linesText = lines.result.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
+    expect(linesText).toContain(
+      "await screen.keyboard.type('Attached edit'); // the first screen closed; in a test take the new screen with context.waitForScreen() or context.screens()",
+    );
+
+    await tools.request('req-detach', { kind: 'detach', attachmentId });
   });
 });

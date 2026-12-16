@@ -308,7 +308,8 @@ Test lines: 2, 1 failed.
   test's. One exception: while the first screen is open, `screen` stays pinned
   to it (even if a popup takes focus), but if the first screen closes while
   another window remains open, `run_code` reads and actions on `screen` that
-  would fail with `ACTION_FAILED` fall back to the active open window so
+  the engine refuses with `closedScreenError(FIRST_SCREEN)` (used by the
+  built-in windowed engines) fall back to the active open window so
   startup-dialog replacements stay usable. Window-identity checks and history
   (`screen.isClosed()`, `screen.isActive()`, `screen.close()`,
   `screen.activate()`, `screen.logs`, `screen.errors`) stay on the first
