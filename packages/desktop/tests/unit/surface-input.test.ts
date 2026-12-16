@@ -1220,6 +1220,7 @@ describe('DesktopSurface: mouse', () => {
     expect(replaced.fake.of('mouseUp')).toHaveLength(1);
 
     // 3. After restart fails to release a held button, subsequent physical input retries cleanup first (and refuses if still stuck).
+    const drainGate = new Promise<void>(() => {});
     const stuck = await launched(
       {
         listWindows: [win()],
@@ -1228,6 +1229,8 @@ describe('DesktopSurface: mouse', () => {
           failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
           failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
           failure('ACTION_FAILED', 'not_delivered', 'still locked'),
+          { ok: true, data: { released: 0 }, until: drainGate },
+          { ok: true, data: { released: 0 }, sleepMs: 100 },
           ok({ released: 1 }),
         ],
       },
@@ -1241,8 +1244,18 @@ describe('DesktopSurface: mouse', () => {
       code: 'NOT_ACTIONABLE',
       message: expect.stringMatching(/could not be released/),
     });
+    // 5th attempt cancelled mid-drain -> surfaces CANCELLED instead of NOT_ACTIONABLE.
+    const cancel = new AbortController();
+    const cancelledDrain = stuck.surface.performAt({ x: 50, y: 50 }, { kind: 'tap' }, { ...operation(), signal: cancel.signal });
+    while (stuck.fake.of('releasePointer').length < 5) await new Promise((resolve) => setTimeout(resolve, 5));
+    cancel.abort('user cancelled');
+    await expect(cancelledDrain).rejects.toMatchObject({ code: 'CANCELLED' });
+    // 6th attempt times out mid-drain -> surfaces OPERATION_TIMEOUT instead of NOT_ACTIONABLE.
+    await expect(stuck.surface.performAt({ x: 50, y: 50 }, { kind: 'tap' }, { ...operation(), timeoutMs: 15 })).rejects.toMatchObject({
+      code: 'OPERATION_TIMEOUT',
+    });
     expect(stuck.fake.of('pointer')).toHaveLength(0);
-    // 5th attempt succeeds -> tapAt now runs cleanly.
+    // 7th attempt succeeds -> tapAt now runs cleanly.
     await stuck.surface.performAt({ x: 50, y: 50 }, { kind: 'tap' }, operation());
     expect(stuck.fake.of('pointer')).toHaveLength(1);
   });

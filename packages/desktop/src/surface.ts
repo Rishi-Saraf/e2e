@@ -374,17 +374,22 @@ export class DesktopSurface {
     if (this.pendingHeldHolders.size === 0) return;
     const driver = this.driver;
     if (driver === undefined) return;
+    if (signal.aborted) throw abortError(signal, 'release held mouse buttons');
+    if (timeoutMs <= 0) throw new EngineError('OPERATION_TIMEOUT', 'release held mouse buttons timed out', { retryable: false });
     const deadline = Date.now() + Math.min(timeoutMs, 5_000);
     for (const id of Array.from(this.pendingHeldHolders)) {
+      if (signal.aborted) throw abortError(signal, 'release held mouse buttons');
       const remaining = deadline - Date.now();
-      if (remaining <= 0 || signal.aborted) break;
+      if (remaining <= 0) break;
       try {
         await call(() => driver.releasePointer(id), { label: 'release held mouse buttons', input: false, signal, timeoutMs: remaining });
         this.pendingHeldHolders.delete(id);
-      } catch {
+      } catch (cause) {
+        if (cause instanceof EngineError && (cause.code === 'CANCELLED' || cause.code === 'OPERATION_TIMEOUT')) throw cause;
         // Keep `id` in `pendingHeldHolders` so the refusal below reports it and later cleanup retries it.
       }
     }
+    if (signal.aborted) throw abortError(signal, 'release held mouse buttons');
     if (this.pendingHeldHolders.size > 0) {
       throw notActionable('a previously held mouse button could not be released yet; retry screen.mouse.up() or check desktop input permissions');
     }
