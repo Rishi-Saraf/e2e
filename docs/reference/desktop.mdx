@@ -696,10 +696,12 @@ which holds more than the accessibility tree.
   page whose script keeps the renderer busy. A native dialog the app shows
   before its first page reads whole. If the app doesn't build the tree,
   every read of it is partial.
-- A window that holds more than one page, such as an Electron window with
-  several `WebContentsView`s or a browser with DevTools docked, reads whole
-  once one page is in. A second page whose renderer is still busy is missing
-  from that read, which doesn't say so.
+- In a browser window, each tab of a split view is a page of its own: one
+  whose renderer is still busy makes the read partial. An Electron window
+  with several `WebContentsView`s, or a browser tab with DevTools docked,
+  reads whole once one page is in: a second page whose renderer is still
+  busy is missing from that read, which doesn't say so, and isn't masked in
+  screenshots.
 - An unnamed wrapper element, such as a `<div>` with no role or name, doesn't
   count toward [`maxDepth`](#maxdepth) and is never a control, even when
   Chromium says it takes a click.

@@ -281,9 +281,11 @@ fn unreadable(previous: Option<State>, kind: Option<Kind>) -> (Option<State>, Pr
     (previous, Prepared { readiness: Readiness::Unreadable, building_until: None, page_host: kind.and_then(page_host), empty_groups })
 }
 
-/// The class of the view a window of a Chromium app holds its page in. Every window of an Electron app is a web page's
-/// (its native dialogs are AppKit's, with no class list), and a browser window holds its tab's page in its contents
-/// container; a browser's other windows (a bubble, the task manager) hold none.
+/// The class of the view a window of a Chromium app holds its pages in. A browser window holds a tab's page in its
+/// contents container, one per tab of a split view, and its other windows (a bubble, the task manager) hold none. Every
+/// window of an Electron app is a web page's (its native dialogs are AppKit's, with no class list): its root view holds
+/// them all. A `WebContentsView`'s own view cannot be told from an empty one, which an app can keep beside its page
+/// (VS Code does), so it is not one.
 fn page_host(kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Electron => Some("RootView"),

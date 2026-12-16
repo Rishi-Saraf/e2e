@@ -178,9 +178,9 @@ pub(crate) struct Walk {
     building_until: Option<Instant>,
     /// How many web pages the read met.
     pages: usize,
-    /// The class of the view a window of a Chromium app holds its page in (`renderer::Prepared::page_host`).
+    /// The class of the view a window of a Chromium app holds each page in (`renderer::Prepared::page_host`).
     page_host: Option<&'static str>,
-    /// Whether the read met that view.
+    /// Whether the read met such a view.
     hosts_page: bool,
     /// Whether the app's Chromium marks an empty element `AXEmptyGroup` (`renderer::Prepared::empty_groups`), so a
     /// childless group with no subrole in a page is a frame whose page is not connected yet.
@@ -768,17 +768,20 @@ impl Walk {
         if role == "webarea" {
             self.pages += 1;
         }
+        let pages_before = self.pages;
         // Only the few views of the window's own frame are asked: a page's elements list their CSS classes there.
-        if !at.web
-            && !self.hosts_page
+        let hosts = if !at.web
             && role == "group"
             && let Some(host) = self.page_host
         {
-            match holds_class(element, host) {
-                Ok(hosts) => self.hosts_page = hosts,
-                Err(_) => self.lose(),
-            }
-        }
+            holds_class(element, host).unwrap_or_else(|_| {
+                self.lose();
+                false
+            })
+        } else {
+            false
+        };
+        self.hosts_page |= hosts;
         if role == "scrollbar" {
             // A scroll bar's arrows and page areas are its parts, not controls of their own.
         } else if undrawn_row(&read.ax_role, node.states.contains(&"offscreen"), || element.count("AXVisibleChildren")) {
@@ -846,6 +849,13 @@ impl Walk {
             self.defer(&mut node, child_level, child_at, inner, listed, pending);
             if at.web && self.empty_groups && unconnected_frame(&read.ax_role, read.subrole.as_deref(), count) {
                 node.states.push("unconnected");
+            }
+            // A view a page goes in, read whole with no page in it: that page's renderer has not published it yet, as
+            // while a script keeps it busy, and what it shows is in no read. A browser window holds one per tab of a
+            // split view.
+            if hosts && self.pages == pages_before && !node.subtree_truncated {
+                node.states.push("unconnected");
+                self.lose();
             }
             // Chromium builds a page's tree a moment after it was switched on: a page with nothing in it yet is not one
             // with nothing on it.
