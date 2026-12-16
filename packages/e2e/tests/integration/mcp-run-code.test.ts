@@ -525,6 +525,10 @@ return { array: Array.isArray(items), texts: await Promise.all(items.map((item) 
     }
     const hoisted = await runCode('var request; return typeof request;');
     expect(hoisted.text).toContain('Returned: "undefined"');
+    // The code declared request twice itself, so the hint that the fixture already has the name would mislead.
+    const twice = await runCode('const request = 1; const request = 2;');
+    expect(twice.text).toContain("Identifier 'request' has already been declared");
+    expect(twice.text).not.toContain('in scope already');
     const fixture = await runCode("return (await request.get('/api/flags')).status;");
     expect(fixture.text).toContain('Returned: 200');
   });
