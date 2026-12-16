@@ -2,4 +2,4 @@
 '@e2e-dev/desktop': patch
 ---
 
-Read macOS Control Center menu bar status items (Control Center, Wi-Fi, Battery, Clock, Sound, etc.) from `AXMenuBar` (`AXMenuExtra`) and `com.apple.MenuBarAgent`'s hosted `AXExtrasMenuBar` without misclassifying regular apps' main menus.
+Fix reading macOS menu bar status items for non-Dock system agents such as Control Center (`com.apple.controlcenter` with `attach: true`), which previously returned no status items.
