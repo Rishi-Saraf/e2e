@@ -1,7 +1,16 @@
 ---
-'@e2e-dev/dom': patch
-'@e2e-dev/web': patch
-'@e2e-dev/electron': patch
+'@e2e-dev/dom': minor
+'@e2e-dev/web': minor
+'@e2e-dev/electron': minor
 ---
 
-Fix `getByLabel()` matching both a control and a widget that references it through `aria-labelledby`. When a reference resolves, queries match its text and stop matching the widget's own `aria-label`. An empty reference no longer supplies its `title` as label text. Exact queries still match associated native labels, and a wrapping `<label>` now matches an input, select or textarea that has its own ARIA label.
+**Breaking:** Change `getByLabel()` to match the text that `aria-labelledby` references when any ID resolves. It stops matching the element's own `aria-label` and a referenced element's `title`. Exact queries still match native labels, including wrapping labels for inputs, selects and textareas with their own ARIA labels.
+
+#### Migration
+
+If a listbox with `aria-label="Terminal font"` references a button that displays `JetBrains Mono`, query the button's text to find the listbox.
+
+```diff
+- screen.getByLabel('Terminal font')
++ screen.getByLabel('JetBrains Mono')
+```
