@@ -885,6 +885,34 @@ describe('e2e explore without a config', () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it('keeps INIT_CWD for explore when a workspace child already has an e2e.config.ts or ambiguous configs', async () => {
+    terminal(true);
+    const sub = path.join(dir, 'e2e');
+    mkdirSync(sub);
+    writeFileSync(
+      path.join(sub, 'e2e.config.ts'),
+      `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'local', engine: defineEngine({ name: 'stub', version: '1.0.0', platform: 'test', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`,
+    );
+    vi.stubEnv('npm_command', 'exec');
+    vi.stubEnv('INIT_CWD', sub);
+    try {
+      await invoke('explore');
+      expect(initMock).not.toHaveBeenCalled();
+      expect(written(stderrSpy)).toContain('MODEL_UNAVAILABLE');
+      expect(written(stderrSpy)).not.toContain('CONFIG_NOT_FOUND');
+
+      stderrSpy.mockClear();
+      process.exitCode = undefined;
+      writeFileSync(path.join(sub, 'e2e.config.mts'), 'export default { targets: [] };\n');
+      await invoke('explore');
+      expect(initMock).not.toHaveBeenCalled();
+      expect(written(stderrSpy)).toContain('CONFIG_AMBIGUOUS');
+      expect(written(stderrSpy)).not.toContain('CONFIG_NOT_FOUND');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('e2e --version and --help', () => {

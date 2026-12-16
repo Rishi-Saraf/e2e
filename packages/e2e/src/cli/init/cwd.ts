@@ -15,7 +15,11 @@ import path from 'node:path';
  * `INIT_CWD` values pointed at `cwd`.
  */
 export function resolveInitBaseDir(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
-  if (env['npm_command'] !== 'exec' && env['npm_lifecycle_event'] !== 'npx') return cwd;
+  const npmCommand = env['npm_command'];
+  const invokedByExec = npmCommand !== undefined && npmCommand !== ''
+    ? npmCommand === 'exec'
+    : env['npm_lifecycle_event'] === 'npx';
+  if (!invokedByExec) return cwd;
   const initCwd = env['INIT_CWD'];
   if (initCwd === undefined || initCwd === '' || !path.isAbsolute(initCwd)) return cwd;
   try {

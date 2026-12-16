@@ -51,6 +51,7 @@ describe('resolveInitBaseDir', () => {
 
   it.each([
     ['npm run', { npm_command: 'run-script', npm_lifecycle_event: 'init' }],
+    ['npm run npx script', { npm_command: 'run-script', npm_lifecycle_event: 'npx' }],
     ['pnpm test', { npm_lifecycle_event: 'test' }],
     ['no npm env', {}],
   ])('stays in cwd when not invoked through npx or npm exec (%s)', (_label, env) => {

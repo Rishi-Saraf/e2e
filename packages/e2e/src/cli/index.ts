@@ -433,9 +433,9 @@ async function initBeforeExplore(telemetry: Telemetry, command: Command): Promis
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return { proceed: true };
   const cwd = resolveInitBaseDir(process.cwd());
   try {
-    if (discoverConfig(cwd).configPath !== undefined) return { proceed: true };
+    if (discoverConfig(cwd).configPath !== undefined) return { proceed: true, cwd };
   } catch {
-    return { proceed: true };
+    return { proceed: true, cwd };
   }
   // The invocation as typed, goal and flags included, for the line that tells the user what to run next.
   const continueWith = ['e2e', ...(command.parent?.args ?? [command.name()])];
