@@ -1039,6 +1039,18 @@ await context.setOrientation('landscape-left');
 
 - `'portrait'`, `'portrait-upside-down'`, `'landscape-left'`, or
   `'landscape-right'`.
+- On Android, an activity whose `android:screenOrientation` follows the sensor
+  (`fullSensor`, `sensor`, `sensorLandscape` for landscape orientations, or
+  `sensorPortrait` for portrait orientations) ignores `user_rotation` by
+  default. On a local Android 11 or newer device, e2e enables
+  `wm fixed-to-user-rotation` automatically before rotating such an activity,
+  and restores the previous mode when the attempt ends.
+- Activities that lock orientation to one axis (such as `portrait`,
+  `landscape`, or `nosensor`) are not overridden.
+
+| Throws | When |
+| --- | --- |
+| `ENGINE_FAILURE` | The device ignores `user_rotation` and does not rotate in time, for example on Android older than 11 or on a remote or leased Android device where a sensor-driven activity cannot be overridden over local `adb`. The error names the detected `screenOrientation` when available. |
 
 #### `fold`
 

@@ -1,0 +1,206 @@
+/**
+ * Android `DisplayRotation` workaround for `context.setOrientation`.
+ *
+ * When the foreground Android activity declares a sensor-driven
+ * `android:screenOrientation` (`fullSensor`, `sensor`, `sensorLandscape`, or
+ * `sensorPortrait`), Android's `DisplayRotation` follows the sensor and ignores
+ * `settings put system user_rotation` unless WindowManager's
+ * `fixed-to-user-rotation` mode is enabled (Android 11+, API 30+).
+ *
+ * Before rotating a local Android device, this module inspects
+ * `dumpsys window displays` for `mLastOrientation`, checks whether it matches
+ * the requested orientation, and enables `wm fixed-to-user-rotation` while
+ * remembering the prior mode so the surface restores it on close and dispose.
+ */
+
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { EngineError } from '@e2e-dev/core/engine';
+import type { DeviceOrientation } from './device.ts';
+
+const execFileAsync = promisify(execFile);
+
+/** Timeout for local `adb shell` probes and `wm` toggles so a stuck adb never stalls a step. */
+const ADB_SHELL_TIMEOUT_MS = 5_000;
+
+/** Modes accepted and reported by `adb shell wm fixed-to-user-rotation` on Android 11+ (API 30+). */
+export type FixedToUserRotationMode = 'default' | 'disabled' | 'enabled' | 'enabled_if_no_auto_rotation';
+
+/** Runs one `adb -s <serial> shell <...args>` command and returns its stdout. */
+export type AdbShellRunner = (serial: string, args: readonly string[], signal: AbortSignal) => Promise<string>;
+
+/** Android `ActivityInfo.SCREEN_ORIENTATION_*` constants that follow the device sensor instead of `user_rotation`. */
+type SensorOrientationName = 'sensor' | 'sensorLandscape' | 'sensorPortrait' | 'fullSensor';
+
+const SENSOR_ORIENTATIONS: ReadonlyMap<number, SensorOrientationName> = new Map([
+  [4, 'sensor'],
+  [6, 'sensorLandscape'],
+  [7, 'sensorPortrait'],
+  [10, 'fullSensor'],
+]);
+
+const FIXED_TO_USER_ROTATION_MODES: ReadonlySet<string> = new Set<FixedToUserRotationMode>([
+  'default',
+  'disabled',
+  'enabled',
+  'enabled_if_no_auto_rotation',
+]);
+
+/** Display rotation state parsed from `adb shell dumpsys window displays`. */
+interface DisplayRotationState {
+  readonly lastOrientation: number | undefined;
+  readonly fixedToUserRotation: boolean | undefined;
+}
+
+/** Result of preparing a local Android device before `client.command.orientation`. */
+interface PreparedAndroidOrientation {
+  /** Sensor-driven `screenOrientation` detected for the requested orientation, if any. */
+  readonly sensorOrientation: SensorOrientationName | undefined;
+  /** Prior `wm fixed-to-user-rotation` mode to restore when this call switched it to `'enabled'`. */
+  readonly previousMode: FixedToUserRotationMode | undefined;
+  /** Whether `wm fixed-to-user-rotation` is active (already active or enabled by this call). */
+  readonly fixedToUserRotationActive: boolean;
+}
+
+/** Runs `adb -s <serial> shell ...args` directly via `execFile` without invoking a host shell. */
+export async function runAdbShell(serial: string, args: readonly string[], signal: AbortSignal): Promise<string> {
+  const { stdout } = await execFileAsync('adb', ['-s', serial, 'shell', ...args], {
+    signal,
+    timeout: ADB_SHELL_TIMEOUT_MS,
+    encoding: 'utf8',
+  });
+  return stdout;
+}
+
+/** Parses `mLastOrientation` and `mFixedToUserRotation` from `dumpsys window displays`. */
+function parseDisplayRotation(output: string): DisplayRotationState {
+  const orientationMatch = /\bmLastOrientation=(-?\d+)\b/.exec(output);
+  const fixedMatch = /\bmFixedToUserRotation=(true|false)\b/.exec(output);
+  return {
+    lastOrientation: orientationMatch === null ? undefined : Number(orientationMatch[1]),
+    fixedToUserRotation: fixedMatch === null ? undefined : fixedMatch[1] === 'true',
+  };
+}
+
+/**
+ * Returns the sensor-driven `screenOrientation` name when `lastOrientation`
+ * follows the device sensor for `requested`, or `undefined` when the activity
+ * is not sensor-driven or constrains rotation to the opposite axis.
+ */
+function sensorOrientationFor(lastOrientation: number | undefined, requested: DeviceOrientation): SensorOrientationName | undefined {
+  if (lastOrientation === undefined) return undefined;
+  const name = SENSOR_ORIENTATIONS.get(lastOrientation);
+  if (name === undefined) return undefined;
+  if (name === 'sensor' || name === 'fullSensor') return name;
+  const landscape = requested === 'landscape-left' || requested === 'landscape-right';
+  if (name === 'sensorLandscape') return landscape ? name : undefined;
+  return landscape ? undefined : name;
+}
+
+/** Parses the mode printed by `adb shell wm fixed-to-user-rotation`, or `undefined` when unrecognized. */
+function parseFixedToUserRotationMode(output: string): FixedToUserRotationMode | undefined {
+  const trimmed = output.trim();
+  return FIXED_TO_USER_ROTATION_MODES.has(trimmed) ? (trimmed as FixedToUserRotationMode) : undefined;
+}
+
+/** True when an Android `wm` shell command reported an error on stdout despite exiting 0. */
+function reportsShellError(output: string): boolean {
+  return /^\s*error\b/i.test(output);
+}
+
+/**
+ * Inspects a local Android device before `context.setOrientation` and enables
+ * `wm fixed-to-user-rotation` when the foreground activity is sensor-driven for
+ * `orientation`. Never throws: missing `adb` or unsupported `wm` commands fall
+ * through cleanly while keeping any detected `sensorOrientation` for error
+ * enrichment.
+ */
+export async function prepareAndroidOrientation(
+  serial: string,
+  orientation: DeviceOrientation,
+  adbShell: AdbShellRunner,
+  signal: AbortSignal,
+  trackEnable?: (pending: Promise<FixedToUserRotationMode>) => void,
+): Promise<PreparedAndroidOrientation> {
+  let state: DisplayRotationState;
+  try {
+    state = parseDisplayRotation(await adbShell(serial, ['dumpsys', 'window', 'displays'], signal));
+  } catch {
+    return { sensorOrientation: undefined, previousMode: undefined, fixedToUserRotationActive: false };
+  }
+  const sensorOrientation = sensorOrientationFor(state.lastOrientation, orientation);
+  if (sensorOrientation === undefined) {
+    return { sensorOrientation: undefined, previousMode: undefined, fixedToUserRotationActive: state.fixedToUserRotation === true };
+  }
+  if (state.fixedToUserRotation === true) {
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true };
+  }
+  let currentMode: FixedToUserRotationMode | undefined;
+  try {
+    currentMode = parseFixedToUserRotationMode(await adbShell(serial, ['wm', 'fixed-to-user-rotation'], signal));
+  } catch {
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false };
+  }
+  if (currentMode === undefined) {
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false };
+  }
+  if (currentMode === 'enabled') {
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true };
+  }
+  try {
+    const enabling = (async (): Promise<FixedToUserRotationMode> => {
+      const output = await adbShell(serial, ['wm', 'fixed-to-user-rotation', 'enabled'], signal);
+      if (reportsShellError(output)) throw new Error(output.trim());
+      return currentMode;
+    })();
+    trackEnable?.(enabling);
+    await enabling;
+    return { sensorOrientation, previousMode: currentMode, fixedToUserRotationActive: true };
+  } catch {
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false };
+  }
+}
+
+/** Restores `wm fixed-to-user-rotation` on a local Android device to `mode`. */
+export async function restoreFixedToUserRotation(
+  serial: string,
+  mode: FixedToUserRotationMode,
+  adbShell: AdbShellRunner,
+  signal: AbortSignal,
+): Promise<void> {
+  const output = await adbShell(serial, ['wm', 'fixed-to-user-rotation', mode], signal);
+  if (reportsShellError(output)) throw new Error(output.trim());
+}
+
+/**
+ * Enriches an Android `context.setOrientation` failure whose message says the
+ * orientation did not take effect when a sensor-driven activity was detected
+ * (or local `adb` was unavailable on a remote or leased device), keeping the
+ * original diagnostic message and cause.
+ */
+export function enrichAndroidOrientationError(
+  error: unknown,
+  orientation: DeviceOrientation,
+  context: {
+    readonly sensorOrientation: SensorOrientationName | undefined;
+    readonly fixedToUserRotationActive: boolean;
+    readonly localAdbAvailable: boolean;
+  },
+): unknown {
+  if (!(error instanceof EngineError) || error.code !== 'ENGINE_FAILURE') return error;
+  if (!/\bdid not take effect\b/i.test(error.message)) return error;
+  let explanation: string | undefined;
+  if (context.sensorOrientation !== undefined) {
+    explanation = context.fixedToUserRotationActive
+      ? `The foreground Android activity uses screenOrientation="${context.sensorOrientation}", which follows the device sensor and still ignored user_rotation for ${orientation} even with wm fixed-to-user-rotation enabled.`
+      : `The foreground Android activity uses screenOrientation="${context.sensorOrientation}", which follows the device sensor and ignores user_rotation for ${orientation} unless wm fixed-to-user-rotation enabled is set (Android 11+).`;
+  } else if (!context.localAdbAvailable) {
+    explanation =
+      `On a remote or leased Android device, e2e cannot inspect or toggle wm fixed-to-user-rotation over local adb; a foreground activity with a sensor-driven screenOrientation (such as "fullSensor") ignores user_rotation for ${orientation}.`;
+  }
+  if (explanation === undefined) return error;
+  return new EngineError('ENGINE_FAILURE', `${error.message} ${explanation}`, {
+    retryable: error.retryable,
+    cause: error.cause ?? error,
+  });
+}

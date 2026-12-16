@@ -105,7 +105,14 @@ export interface MobileContextMembers {
    * change the locale of, is `UNSUPPORTED_CAPABILITY`.
    */
   setLocale(locale: string): Promise<void>;
-  /** Rotates the device. */
+  /**
+   * Rotates the device. On a local Android 11 or newer device, when the
+   * foreground activity declares a sensor-driven `android:screenOrientation`
+   * (`fullSensor`, `sensor`, `sensorLandscape` for landscape orientations, or
+   * `sensorPortrait` for portrait orientations), enables
+   * `wm fixed-to-user-rotation` before rotating and restores the prior mode
+   * when the attempt ends.
+   */
   setOrientation(orientation: DeviceOrientation): Promise<void>;
   /**
    * Puts a foldable simulator or emulator in a hinge pose. On the iPhone Duo
@@ -344,7 +351,7 @@ export function contextMembers(held: RevocableHandle<AgentDeviceSurface>, step: 
       await held.value.setLocale(locale, call.signal);
     }, (locale) => (typeof locale === 'string' ? locale : typeof locale)),
     setOrientation: resource('setOrientation', async (call, orientation: DeviceOrientation) => {
-      await held.value.screenCommand('context.setOrientation', (client) => client.command.orientation({ ...held.value.selection(), orientation }), call.signal);
+      await held.value.setOrientation(orientation, call.signal);
     }, (orientation) => orientation),
     fold: resource('fold', async (call, pose: FoldPose) => {
       await held.value.fold(pose, call.signal);

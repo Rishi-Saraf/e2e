@@ -28,6 +28,7 @@ import type { MobileContextMembers } from '../../src/device.ts';
 import type { AgentDeviceSurface } from '../../src/surface.ts';
 import type { ResolvedLaunchArguments } from '../../src/launch-arguments.ts';
 import { obj } from '../../src/objects.ts';
+import type { AdbShellRunner } from '../../src/orientation.ts';
 import type { MobileKeyboard, MobileNavigateOptions } from '../../src/fixtures.ts';
 import { surfaceOf, type MobileHandle } from '../../src/handle.ts';
 import { MobileWorkerScope, type MobileRuntime } from '../../src/worker.ts';
@@ -101,6 +102,7 @@ export type HarnessOptions = Partial<MobileOptions> & {
   readonly launchArguments?: ResolvedLaunchArguments | undefined;
   readonly permissions?: LaunchPermissions | undefined;
   readonly linkBase?: string | undefined;
+  readonly adbShell?: AdbShellRunner | undefined;
 };
 
 /** What `prepare` would bind for the first worker slot, without its inventory: the first device the `device` option names. */
@@ -145,12 +147,17 @@ export function harness(options: HarnessOptions = {}, pinned = true): Harness {
   const sessions: string[] = [];
   const connections: (DeviceConnection | undefined)[] = [];
   const events: EngineEvent[] = [];
-  const { bundleId, appPath, launchArguments, permissions, linkBase, ...engineOptions } = options;
-  const runtime = mobileRuntime({ platform: 'ios', ...engineOptions }, (session, connection) => {
-    sessions.push(session);
-    connections.push(connection);
-    return fake.client;
-  });
+  const { bundleId, appPath, launchArguments, permissions, linkBase, adbShell, ...engineOptions } = options;
+  const runtime = mobileRuntime(
+    { platform: 'ios', ...engineOptions },
+    (session, connection) => {
+      sessions.push(session);
+      connections.push(connection);
+      return fake.client;
+    },
+    undefined,
+    adbShell,
+  );
   const engine = buildEngine(runtime);
   const app: EngineApp = { declared: obj({ bundleId: bundleId ?? (pinned ? 'Settings' : undefined), appPath, launchArguments, permissions, linkBase }) };
   let worker: EngineRuntime<MobileExtension> | undefined;

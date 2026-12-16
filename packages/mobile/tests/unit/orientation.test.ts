@@ -1,0 +1,356 @@
+/** Android sensor-driven `context.setOrientation` handling: `wm fixed-to-user-rotation` toggle, restore, and error enrichment. */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from 'agent-device';
+import type { DeviceOrientation } from '../../src/device.ts';
+import type { AdbShellRunner, FixedToUserRotationMode } from '../../src/orientation.ts';
+import { cleanup, harness, openHandle, recordedExtensions } from '../helpers/harness.ts';
+
+const SERIAL = 'emulator-5554';
+
+const BOOTED_ANDROID = {
+  platform: 'android',
+  id: SERIAL,
+  device: 'Pixel 9',
+  booted: true,
+};
+
+function dumpsysDisplays(lastOrientation: number, fixedToUserRotation?: boolean): string {
+  return [
+    'WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)',
+    '  Display: mDisplayId=0 (organized)',
+    '    DisplayRotation',
+    `      mLastOrientation=${lastOrientation}`,
+    ...(fixedToUserRotation === undefined ? [] : [`      mFixedToUserRotation=${String(fixedToUserRotation)}`]),
+  ].join('\n');
+}
+
+function didNotTakeEffectError(orientation: DeviceOrientation): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    `orientation ${orientation} did not take effect: the display still reports rotation 0 after 15000ms`,
+    { hint: 'The foreground app may pin its orientation, or the device may ignore user_rotation.' },
+  );
+}
+
+interface AdbCall {
+  readonly serial: string;
+  readonly args: readonly string[];
+}
+
+function scriptedAdb(handler: (serial: string, args: readonly string[], signal: AbortSignal) => string | Promise<string>): {
+  readonly calls: AdbCall[];
+  readonly runner: AdbShellRunner;
+} {
+  const calls: AdbCall[] = [];
+  const runner: AdbShellRunner = async (serial, args, signal) => {
+    calls.push({ serial, args: [...args] });
+    return handler(serial, args, signal);
+  };
+  return { calls, runner };
+}
+
+describe('Android sensor-driven setOrientation', () => {
+  const { contextFor } = recordedExtensions();
+  const originalDaemonUrl = process.env['AGENT_DEVICE_DAEMON_BASE_URL'];
+
+  afterEach(() => {
+    if (originalDaemonUrl === undefined) delete process.env['AGENT_DEVICE_DAEMON_BASE_URL'];
+    else process.env['AGENT_DEVICE_DAEMON_BASE_URL'] = originalDaemonUrl;
+  });
+
+  it.each<[string, number, DeviceOrientation, FixedToUserRotationMode]>([
+    ['fullSensor (landscape-left)', 10, 'landscape-left', 'default'],
+    ['fullSensor (portrait-upside-down)', 10, 'portrait-upside-down', 'disabled'],
+    ['sensor (landscape-right)', 4, 'landscape-right', 'enabled_if_no_auto_rotation'],
+    ['sensor (portrait)', 4, 'portrait', 'default'],
+    ['sensorLandscape (landscape-left)', 6, 'landscape-left', 'default'],
+    ['sensorLandscape (landscape-right)', 6, 'landscape-right', 'default'],
+    ['sensorPortrait (portrait)', 7, 'portrait', 'default'],
+    ['sensorPortrait (portrait-upside-down)', 7, 'portrait-upside-down', 'default'],
+  ])('enables wm fixed-to-user-rotation before orientation for %s and restores %s on close', async (_label, lastOrientation, orientation, priorMode) => {
+    const timeline: string[] = [];
+    const adb = scriptedAdb((_serial, args) => {
+      timeline.push(`adb:${args.join(' ')}`);
+      if (args[0] === 'dumpsys') return dumpsysDisplays(lastOrientation, false);
+      if (args.length === 2 && args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') return `${priorMode}\n`;
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    h.fake.respond('command.orientation', () => {
+      timeline.push('client:command.orientation');
+      return {};
+    });
+    await openHandle(h);
+
+    await contextFor(h).setOrientation(orientation);
+    expect(timeline).toEqual([
+      'adb:dumpsys window displays',
+      'adb:wm fixed-to-user-rotation',
+      'adb:wm fixed-to-user-rotation enabled',
+      'client:command.orientation',
+    ]);
+    expect(adb.calls.every((call) => call.serial === SERIAL)).toBe(true);
+
+    // Second orientation call in the same handle must NOT re-probe or re-enable.
+    await contextFor(h).setOrientation('portrait');
+    expect(timeline).toEqual([
+      'adb:dumpsys window displays',
+      'adb:wm fixed-to-user-rotation',
+      'adb:wm fixed-to-user-rotation enabled',
+      'client:command.orientation',
+      'client:command.orientation',
+    ]);
+
+    // Closing the handle restores the prior mode once.
+    await h.handle.dispose(cleanup());
+    expect(timeline.at(-1)).toBe(`adb:wm fixed-to-user-rotation ${priorMode}`);
+
+    // A later handle that does not rotate makes no adb calls.
+    const callsAfterClose = adb.calls.length;
+    await h.open();
+    await h.handle.dispose(cleanup());
+    expect(adb.calls).toHaveLength(callsAfterClose);
+  });
+
+  it.each<[string, number, DeviceOrientation]>([
+    ['sensorLandscape with portrait', 6, 'portrait'],
+    ['sensorLandscape with portrait-upside-down', 6, 'portrait-upside-down'],
+    ['sensorPortrait with landscape-left', 7, 'landscape-left'],
+    ['sensorPortrait with landscape-right', 7, 'landscape-right'],
+    ['unspecified (-1)', -1, 'landscape-left'],
+    ['landscape-locked (0)', 0, 'portrait'],
+    ['portrait-locked (1)', 1, 'landscape-left'],
+    ['nosensor (5)', 5, 'landscape-left'],
+  ])('does not override wm fixed-to-user-rotation for %s', async (_label, lastOrientation, orientation) => {
+    const adb = scriptedAdb((_serial, args) => {
+      if (args[0] === 'dumpsys') return dumpsysDisplays(lastOrientation, false);
+      throw new Error(`unexpected wm call: ${args.join(' ')}`);
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    await contextFor(h).setOrientation(orientation);
+    await h.handle.dispose(cleanup());
+    expect(adb.calls).toEqual([{ serial: SERIAL, args: ['dumpsys', 'window', 'displays'] }]);
+  });
+
+  it('does not toggle or restore when fixed-to-user-rotation is already active', async () => {
+    for (const scenario of ['dumpsys-true', 'wm-enabled'] as const) {
+      const adb = scriptedAdb((_serial, args) => {
+        if (args[0] === 'dumpsys') return dumpsysDisplays(10, scenario === 'dumpsys-true');
+        if (args.length === 2 && args[0] === 'wm') return 'enabled\n';
+        throw new Error(`unexpected adb call: ${args.join(' ')}`);
+      });
+      const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+      h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+      await openHandle(h);
+
+      await contextFor(h).setOrientation('landscape-left');
+      await h.handle.dispose(cleanup());
+      const expectedArgs = scenario === 'dumpsys-true'
+        ? [['dumpsys', 'window', 'displays']]
+        : [['dumpsys', 'window', 'displays'], ['wm', 'fixed-to-user-rotation']];
+      expect(adb.calls.map((call) => call.args)).toEqual(expectedArgs);
+    }
+  });
+
+  it('retries a failed restore on the next open() and does not restore again once it succeeds', async () => {
+    let failFirstRestore = true;
+    const adb = scriptedAdb((_serial, args) => {
+      if (args[0] === 'dumpsys') return dumpsysDisplays(10, false);
+      if (args.length === 2 && args[0] === 'wm') return 'default\n';
+      if (args[2] === 'default' && failFirstRestore) {
+        failFirstRestore = false;
+        throw new Error('adb transport offline');
+      }
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    // Best-effort close: does not reject when restore fails, keeps mode to retry.
+    await h.handle.dispose(cleanup());
+    expect(adb.calls.map((call) => call.args)).toEqual([
+      ['dumpsys', 'window', 'displays'],
+      ['wm', 'fixed-to-user-rotation'],
+      ['wm', 'fixed-to-user-rotation', 'enabled'],
+      ['wm', 'fixed-to-user-rotation', 'default'],
+    ]);
+
+    // Next open() retries restoring the prior mode before the next test runs.
+    await h.open();
+    expect(adb.calls.map((call) => call.args)).toEqual([
+      ['dumpsys', 'window', 'displays'],
+      ['wm', 'fixed-to-user-rotation'],
+      ['wm', 'fixed-to-user-rotation', 'enabled'],
+      ['wm', 'fixed-to-user-rotation', 'default'],
+      ['wm', 'fixed-to-user-rotation', 'default'],
+    ]);
+
+    // Closing the second handle does not restore again.
+    await h.handle.dispose(cleanup());
+    expect(adb.calls).toHaveLength(5);
+  });
+
+  it('restores wm fixed-to-user-rotation on worker dispose() when close() was skipped or failed', async () => {
+    let failRestore = true;
+    const adb = scriptedAdb((_serial, args) => {
+      if (args[0] === 'dumpsys') return dumpsysDisplays(10, false);
+      if (args.length === 2 && args[0] === 'wm') return 'disabled\n';
+      if (args[2] === 'disabled' && failRestore) {
+        failRestore = false;
+        throw new Error('transient adb error');
+      }
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    await h.handle.dispose(cleanup());
+    await h.worker.dispose({ ...cleanup(), timeoutMs: 5_000 });
+
+    const restoreCalls = adb.calls.filter((call) => call.args[0] === 'wm' && call.args[2] === 'disabled');
+    expect(restoreCalls).toHaveLength(2);
+    // Worker dispose restored before closing the agent-device session.
+    expect(h.fake.methods().at(-1)).toBe('sessions.close');
+  });
+
+  it('enriches did-not-take-effect error with detected sensor orientation when wm fixed-to-user-rotation is unsupported', async () => {
+    const adb = scriptedAdb((_serial, args) => {
+      if (args[0] === 'dumpsys') return dumpsysDisplays(10, false);
+      return "Error: unknown command 'fixed-to-user-rotation'\n";
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    const originalError = didNotTakeEffectError('landscape-left');
+    h.fake.respond('command.orientation', () => {
+      throw originalError;
+    });
+    await openHandle(h);
+
+    const failure = await contextFor(h).setOrientation('landscape-left').catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      code: 'ENGINE_FAILURE',
+      retryable: false,
+      cause: originalError,
+      message: expect.stringContaining('did not take effect'),
+    });
+    expect((failure as Error).message).toContain('screenOrientation="fullSensor"');
+    expect((failure as Error).message).toContain('wm fixed-to-user-rotation enabled');
+    // Original hint is preserved.
+    expect((failure as Error).message).toContain('The foreground app may pin its orientation');
+  });
+
+  it('falls through cleanly to client.command.orientation when adb is missing or dumpsys fails', async () => {
+    const adb = scriptedAdb(() => {
+      const error = Object.assign(new Error('spawn adb ENOENT'), { code: 'ENOENT' });
+      throw error;
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    await expect(contextFor(h).setOrientation('landscape-left')).resolves.toBeUndefined();
+    expect(h.fake.lastArgs('command.orientation')).toEqual({
+      platform: 'android',
+      serial: SERIAL,
+      orientation: 'landscape-left',
+    });
+    await h.handle.dispose(cleanup());
+    expect(adb.calls).toHaveLength(1);
+  });
+
+  it('skips local adb on leased Android devices and enriches did-not-take-effect errors', async () => {
+    const adb = scriptedAdb(() => {
+      throw new Error('local adb must not run for leased devices');
+    });
+    const h = harness({ platform: 'android', bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    const originalError = didNotTakeEffectError('landscape-left');
+    h.fake.respond('command.orientation', () => {
+      throw originalError;
+    });
+    await openHandle(h, {
+      resource: {
+        binding: { deviceId: SERIAL, leaseId: 'lease-1', daemon: { baseUrl: 'https://daemon.example' } },
+        session: 'leased-session',
+        runId: 'run-1',
+        targetName: 'android',
+      },
+    });
+
+    const failure = await contextFor(h).setOrientation('landscape-left').catch((error: unknown) => error);
+    expect(adb.calls).toHaveLength(0);
+    expect(failure).toMatchObject({
+      code: 'ENGINE_FAILURE',
+      cause: originalError,
+      message: expect.stringContaining('remote or leased Android device'),
+    });
+    expect((failure as Error).message).toContain('fullSensor');
+  });
+
+  it('skips local adb when AGENT_DEVICE_DAEMON_BASE_URL points to a remote daemon', async () => {
+    process.env['AGENT_DEVICE_DAEMON_BASE_URL'] = 'https://remote-daemon.example';
+    const adb = scriptedAdb(() => {
+      throw new Error('local adb must not run for remote daemons');
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    const originalError = didNotTakeEffectError('landscape-left');
+    h.fake.respond('command.orientation', () => {
+      throw originalError;
+    });
+    await openHandle(h);
+
+    const failure = await contextFor(h).setOrientation('landscape-left').catch((error: unknown) => error);
+    expect(adb.calls).toHaveLength(0);
+    expect(failure).toMatchObject({
+      code: 'ENGINE_FAILURE',
+      cause: originalError,
+      message: expect.stringContaining('remote or leased Android device'),
+    });
+  });
+
+  it('leaves iOS completely unaffected and never calls adb', async () => {
+    const adb = vi.fn<AdbShellRunner>(() => Promise.resolve(''));
+    const h = harness({ platform: 'ios', device: 'iPhone 17 Pro', adbShell: adb });
+    h.fake.respond('devices.boot', () => ({ platform: 'ios', id: 'UDID-1', device: 'iPhone 17 Pro', booted: true }));
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    expect(adb).not.toHaveBeenCalled();
+
+    const originalError = didNotTakeEffectError('landscape-right');
+    h.fake.respond('command.orientation', () => {
+      throw originalError;
+    });
+    const failure = await contextFor(h).setOrientation('landscape-right').catch((error: unknown) => error);
+    expect(adb).not.toHaveBeenCalled();
+    expect((failure as Error).message).not.toContain('wm fixed-to-user-rotation');
+    expect((failure as Error).message).not.toContain('screenOrientation');
+  });
+
+  it('does not enrich unrelated Android orientation errors', async () => {
+    const adb = scriptedAdb((_serial, args) => {
+      if (args[0] === 'dumpsys') return dumpsysDisplays(10, false);
+      return "Error: unknown command 'fixed-to-user-rotation'\n";
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    h.fake.respond('command.orientation', () => {
+      throw new AppError('UNSUPPORTED_OPERATION', 'orientation is not supported on this device');
+    });
+    await openHandle(h);
+
+    const failure = await contextFor(h).setOrientation('landscape-left').catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect((failure as Error).message).not.toContain('wm fixed-to-user-rotation');
+  });
+});

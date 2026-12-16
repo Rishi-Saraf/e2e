@@ -72,7 +72,15 @@ import { above, clipTo, dragToEdge, EDGE_DIRECTION, regionSignature } from './sc
 import { deviceKey, deviceLabel, deviceSelection, pinnedApp, type DeviceSelection, type MobileResource, type SlotBinding } from './bindings.ts';
 import { assertAppId, linkLabel } from './links.ts';
 import { previousLocale, requireLocale } from './locale.ts';
-import type { DevicePool } from './pool.ts';
+import type { DeviceOrientation } from './device.ts';
+import {
+  enrichAndroidOrientationError,
+  prepareAndroidOrientation,
+  restoreFixedToUserRotation,
+  type AdbShellRunner,
+  type FixedToUserRotationMode,
+} from './orientation.ts';
+import { ambientDaemonIsLocal, isLocal, type DevicePool } from './pool.ts';
 import { bootRequest, untilAborted } from './warm.ts';
 import { recordLease, travelledLease, type DeviceLease, type RecordingDeviceProvider } from './provider.ts';
 import {
@@ -555,6 +563,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** `settings locale` changes still pending, including one its caller abandoned past its budget. */
   private readonly localeChanges = new Set<Promise<unknown>>();
   /**
+   * The Android `wm fixed-to-user-rotation` mode to put back when the attempt
+   * ends, from the first `context.setOrientation` that switched it to
+   * `'enabled'`. Kept until a restore succeeds, so a failed one is tried again
+   * before the next attempt starts.
+   */
+  private fixedToUserRotationToRestore: { readonly serial: string; readonly mode: FixedToUserRotationMode } | undefined;
+  /** `wm fixed-to-user-rotation` changes still pending, including one its caller abandoned past its budget. */
+  private readonly orientationModeChanges = new Set<Promise<unknown>>();
+  /**
    * SDK requests still pending, including uncancelled commands abandoned
    * by their caller. Cancelled press promises can settle before native
    * work ends; agent-device owns its bounded drain and device-request ordering.
@@ -593,6 +610,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     /** The target's devices; the worker's surface records through its provider. */
     readonly pool: DevicePool,
     settings: SurfaceSettings = surfaceSettings(options),
+    private readonly adbShell?: AdbShellRunner,
   ) {
     this.settleOptions = settings.settleOptions;
     this.transitionMs = settings.transitionMs;
@@ -775,6 +793,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // handle opens: a failure here fails the launch, not a test that never
     // asked for another locale.
     await this.restoreLocale(options.signal);
+    await this.restoreFixedToUserRotation(options.signal);
     const recording = this.recording;
     if (recording?.kind === 'screen') {
       await this.command('reset video recording', (client) => client.sessions.close(), options.signal);
@@ -818,7 +837,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       await this.stopScreenRecording(dangling, signal).catch(() => undefined);
     }
     await untilAborted(discardVideos(videoDir, recordings), signal);
-    await this.restoreLocale(signal);
+    try {
+      await this.restoreLocale(signal);
+    } finally {
+      await this.restoreFixedToUserRotation(signal);
+    }
   }
 
   /**
@@ -866,6 +889,78 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       signal,
     );
     if (this.localeToRestore === restore) this.localeToRestore = undefined;
+  }
+
+  /**
+   * Rotates the device through agent-device's `orientation` command. On a
+   * local Android device whose foreground activity follows the sensor
+   * (`fullSensor`, `sensor`, `sensorLandscape`, `sensorPortrait`), enables
+   * `wm fixed-to-user-rotation` first so `DisplayRotation` honors
+   * `user_rotation`, and records the prior mode to restore when the handle
+   * closes or the surface disposes.
+   */
+  async setOrientation(orientation: DeviceOrientation, signal: AbortSignal): Promise<void> {
+    const isAndroid = this.options.platform === 'android';
+    const localAndroid = isAndroid && this.device !== undefined && isLocal(this.device) && ambientDaemonIsLocal();
+    const serial = this.bound?.deviceId;
+    const canProbeLocalAdb = localAndroid && this.adbShell !== undefined && typeof serial === 'string' && serial.length > 0 && !signal.aborted;
+    let sensorOrientation: Awaited<ReturnType<typeof prepareAndroidOrientation>>['sensorOrientation'];
+    let fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
+
+    if (canProbeLocalAdb && this.fixedToUserRotationToRestore === undefined) {
+      const prepared = await prepareAndroidOrientation(serial, orientation, this.adbShell, signal, (pending) => {
+        const tracked = pending.then((previousMode) => {
+          this.fixedToUserRotationToRestore ??= { serial, mode: previousMode };
+        });
+        this.orientationModeChanges.add(tracked);
+        const settled = (): void => {
+          this.orientationModeChanges.delete(tracked);
+        };
+        tracked.then(settled, settled);
+      });
+      sensorOrientation = prepared.sensorOrientation;
+      fixedToUserRotationActive = prepared.fixedToUserRotationActive;
+      if (prepared.previousMode !== undefined) {
+        this.fixedToUserRotationToRestore ??= { serial, mode: prepared.previousMode };
+      }
+    }
+
+    try {
+      await this.screenCommand('context.setOrientation', (client) => client.command.orientation({ ...this.selection(), orientation }), signal);
+    } catch (cause) {
+      if (isAndroid) {
+        throw enrichAndroidOrientationError(cause, orientation, {
+          sensorOrientation,
+          fixedToUserRotationActive,
+          localAdbAvailable: localAndroid,
+        });
+      }
+      throw cause;
+    }
+  }
+
+  /**
+   * Puts back the Android `wm fixed-to-user-rotation` mode this surface
+   * changed during `context.setOrientation`. Best-effort: a failure keeps
+   * `fixedToUserRotationToRestore` set so the next `open()` or `dispose()`
+   * retries it without failing unrelated cleanup.
+   */
+  private async restoreFixedToUserRotation(signal: AbortSignal): Promise<void> {
+    if (this.orientationModeChanges.size > 0) {
+      try {
+        await raceAbort(Promise.allSettled(this.orientationModeChanges), signal, 'settling a fixed-to-user-rotation change');
+      } catch {
+        return;
+      }
+    }
+    const restore = this.fixedToUserRotationToRestore;
+    if (restore === undefined || this.adbShell === undefined || signal.aborted) return;
+    try {
+      await restoreFixedToUserRotation(restore.serial, restore.mode, this.adbShell, signal);
+      if (this.fixedToUserRotationToRestore === restore) this.fixedToUserRotationToRestore = undefined;
+    } catch {
+      // Best-effort: kept so the next `open()` or `dispose()` retries it.
+    }
   }
 
   /** What the trace page shows about the device a handle drives. */
@@ -1027,11 +1122,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // restore over, so a failure keeps no session for one and is the
     // worker's run error once the session is closed.
     let restoreFailure: { readonly cause: unknown } | undefined;
-    if (this.localeToRestore !== undefined || this.localeChanges.size > 0) {
+    const hasLocaleRestore = this.localeToRestore !== undefined || this.localeChanges.size > 0;
+    const hasOrientationRestore = this.fixedToUserRotationToRestore !== undefined || this.orientationModeChanges.size > 0;
+    if (hasLocaleRestore || hasOrientationRestore) {
       const half = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.floor(timeoutMs / 2)))]);
-      await this.restoreLocale(half).catch((cause: unknown) => {
-        restoreFailure = { cause };
-      });
+      if (hasLocaleRestore) {
+        await this.restoreLocale(half).catch((cause: unknown) => {
+          restoreFailure = { cause };
+        });
+      }
+      if (hasOrientationRestore) {
+        await this.restoreFixedToUserRotation(half);
+      }
     }
     const client = this.client;
     const recording = this.recording;
@@ -1048,6 +1150,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.knownViewport = undefined;
     // A restore that failed above is thrown below; the next start may bind another device.
     this.localeToRestore = undefined;
+    this.fixedToUserRotationToRestore = undefined;
     let closing: Promise<void> | undefined;
     const close = (): void => {
       if (client === undefined) return;
