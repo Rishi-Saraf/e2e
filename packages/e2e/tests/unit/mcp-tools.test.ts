@@ -199,16 +199,33 @@ describe('invokeTool', () => {
     expect(readAllNow).not.toHaveBeenCalled();
   });
 
-  it('exposes activate when the session has addressable windows and focuses the active one in the foreground', async () => {
+  it('exposes activate when the session has addressable windows, attaches screenshots in pixel mode, and re-observes on failure', async () => {
     const { context: base } = fakeExecutorContext();
-    const observation = { revision: 'b1', text: '#n1 window "Inspector"', truncated: false, viewport: { width: 800, height: 600 } };
-    const context = { ...base, observe: async () => observation };
+    const pixels = { data: new Uint8Array([1, 2, 3, 4]), mediaType: 'image/png' as const, width: 800, height: 600, maskedRegionCount: 0, scale: 1 };
+    const observeCalls: Array<{ pixels?: boolean | undefined } | undefined> = [];
+    let rev = 0;
+    const context = {
+      ...base,
+      observe: async (options?: { readonly pixels?: boolean }) => {
+        observeCalls.push(options);
+        rev += 1;
+        return {
+          revision: `b${String(rev)}`,
+          text: '#n1 window "Inspector"',
+          truncated: false,
+          viewport: { width: 800, height: 600 },
+          ...(options?.pixels === true ? { pixels } : {}),
+        };
+      },
+    };
     const focused: { id: string; foreground?: boolean }[] = [];
+    const failedCauses: unknown[] = [];
     let screens = [{ id: 'w-1', title: 'Notes' }, { id: 'w-2', title: 'Inspector' }];
     let activeId: string | undefined = 'w-2';
+    const screen = new ScreenPresenter();
     const { tools, readOnly } = createSessionCatalog({
       context,
-      screen: new ScreenPresenter(),
+      screen,
       locator: {
         readAllNow: async () => [],
         operation: () => ({ signal: extra.signal, timeoutMs: 5_000, origin: 'test' }),
@@ -227,24 +244,37 @@ describe('invokeTool', () => {
       redaction: { redact: (text) => text, redactCut: (text) => text },
       projectRoot: '/project',
       recorder: undefined,
+      onActionFailed: (cause) => failedCauses.push(cause),
       warn: () => undefined,
     });
     expect(tools['activate']).toBeDefined();
     expect(readOnly.has('activate')).toBe(false);
     const result = await invokeTool('activate', tools['activate']!, {}, extra);
     const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+    expect(result.isError).not.toBe(true);
     expect(focused).toEqual([{ id: 'w-2', foreground: true }]);
-    expect(text).toMatch(/^Activated window "Inspector"\.\nNo test line: foreground activation has no test equivalent/);
+    expect(text).toMatch(/^Activated window "Inspector"\.\nNo test line: foreground activation has no test equivalent\./);
     const draft = await invokeTool('test_lines', tools['test_lines']!, {}, extra);
     const draftText = draft.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
     expect(draftText).toContain('// activate: no test line: foreground activation has no test equivalent');
 
+    // Once screenshot enables pixel mode, activate attaches a fresh screenshot on both success and failure.
+    await invokeTool('screenshot', tools['screenshot']!, {}, extra);
+    expect(screen.showingPixels).toBe(true);
+    const withImage = await invokeTool('activate', tools['activate']!, {}, extra);
+    expect(withImage.isError).not.toBe(true);
+    expect(withImage.content.some((part) => part.type === 'image')).toBe(true);
+
     screens = [];
     activeId = undefined;
-    await expect(invokeTool('activate', tools['activate']!, {}, extra)).rejects.toMatchObject({
-      code: 'ACTION_FAILED',
-      message: 'no open window to activate',
-    });
+    const failed = await invokeTool('activate', tools['activate']!, {}, extra);
+    expect(failed.isError).toBe(true);
+    const failedText = failed.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+    expect(failedText).toContain('activate failed: ACTION_FAILED: no open window to activate');
+    expect(failedText).toContain('Screen');
+    expect(failed.content.some((part) => part.type === 'image')).toBe(true);
+    expect(failedCauses).toHaveLength(1);
+    expect(observeCalls.at(-1)?.pixels).toBe(true);
   });
 
   it('lets a tool failure propagate with its code, for the host to render', async () => {

@@ -308,6 +308,9 @@ async function resolveOutput(value: unknown): Promise<unknown> {
 /** What a tool's `toModelOutput` renders for the model. */
 type ModelOutput = Awaited<ReturnType<NonNullable<Tool['toModelOutput']>>>;
 
+/** Marks a built-in session tool's rendered content output (such as a failed action with pixels) as an MCP error result. */
+export const FAILED_TOOL_OUTPUT = Symbol('e2e.failed-tool-output');
+
 /**
  * Renders a tool's output the way the tool renders it for a model: text as
  * text, and a `toModelOutput` that yields file parts as images. Anything
@@ -318,7 +321,11 @@ export async function resultFromOutput(tool: ToolSet[string], output: unknown, i
     const rendered = await tool.toModelOutput({ toolCallId: 'mcp', input, output });
     const content = contentFromModelOutput(rendered);
     if (content !== undefined) {
-      return { content, ...(rendered.type === 'error-text' || rendered.type === 'error-json' ? { isError: true } : {}) };
+      const failed =
+        rendered.type === 'error-text' ||
+        rendered.type === 'error-json' ||
+        (typeof output === 'object' && output !== null && (output as { readonly [FAILED_TOOL_OUTPUT]?: unknown })[FAILED_TOOL_OUTPUT] === true);
+      return { content, ...(failed ? { isError: true } : {}) };
     }
   }
   if (typeof output === 'string') return textResult(output);

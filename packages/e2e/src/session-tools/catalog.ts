@@ -19,14 +19,14 @@ import path from 'node:path';
 import type { ToolExecutionOptions, ToolSet } from 'ai';
 import { z } from 'zod';
 import { createProjectTools } from '@e2e-dev/core/lib/agent/default-agent';
-import type { ExecutorNode, ActionContext } from '@e2e-dev/core/lib/agent/executor';
+import { isRuntimeHardStop, type ExecutorNode, type ActionContext } from '@e2e-dev/core/lib/agent/executor';
 import { projectTree, redactNode, type NodeRedaction } from '@e2e-dev/core/lib/agent/observation';
 import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { grammarTools } from '@e2e-dev/core/lib/agent/primitives';
-import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
+import type { ScreenOutput, ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import type { EngineCall, LocatorExpression, SemanticNode, TargetSession } from '@e2e-dev/core/lib/engine/surface';
-import { ConfigurationError, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { codedMessage, ConfigurationError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { projectEntry } from '@e2e-dev/core/lib/internal/paths';
 import { artifactFile, requireScreenshot } from '@e2e-dev/core/lib/run/artifacts';
 import { describeExpression, roleQuery, testIdQuery, textQuery } from '@e2e-dev/core/lib/locator/expression';
@@ -35,6 +35,7 @@ import type { AgentTool, Role } from '@e2e-dev/core/lib/types';
 import { recordingTools, type RecordingControls } from './recording.ts';
 import { SessionTestLines, type TestLineFills } from './test-lines.ts';
 import { runCodeTool, type RunCodeSession } from './run-code.ts';
+import { FAILED_TOOL_OUTPUT } from './tools.ts';
 
 /** How many matching nodes `locate` describes. */
 const MAX_LOCATE_NODES = 10;
@@ -132,7 +133,15 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const builtIn: ToolSet = {
     observe: fullObserveTool(context, screen),
     ...(recordTestLines ? lines.wrap(verbs) : verbs),
-    ...(windows?.addressable === true ? { activate: activateTool(windows, locator, context, screen, recordTestLines ? lines : undefined) } : {}),
+    ...(windows?.addressable === true
+      ? {
+          activate: activateTool(windows, locator, context, screen, {
+            lines: recordTestLines ? lines : undefined,
+            formatError: options.formatError,
+            onActionFailed: options.onActionFailed,
+          }),
+        }
+      : {}),
     ...(recordTestLines ? { locate: locateTool(locator, options.redaction) } : {}),
     ...(options.runCode === undefined
       ? {}
@@ -204,15 +213,22 @@ async function saveScreenshot(
 /**
  * The session's `activate`: brings the active window (and its app) to the
  * front without closing or reopening the session, then reports any screen
- * changes.
+ * changes (and a fresh screenshot when pixel mode is active).
  */
 function activateTool(
   windows: Pick<TargetSession['windows'], 'list' | 'focus'>,
   locator: Pick<LocatorEngine, 'operation'>,
   context: Pick<ActionContext, 'observe'>,
-  screen: Pick<ScreenPresenter, 'update'>,
-  lines: Pick<SessionTestLines, 'noLine'> | undefined,
+  screen: Pick<ScreenPresenter, 'present' | 'showingPixels'>,
+  options: {
+    readonly lines?: Pick<SessionTestLines, 'noLine'> | undefined;
+    readonly formatError?: ((text: string) => string) | undefined;
+    readonly onActionFailed?: ((cause: unknown) => void) | undefined;
+  },
 ): ToolSet[string] {
+  const present = async (lead: string): Promise<ScreenOutput> =>
+    screen.present(await context.observe({ pixels: screen.showingPixels }), { lead, expectChange: false });
+
   return {
     description:
       'Bring the active window (and its app) to the front without closing or reopening the session. Use it when a background desktop shortcut or action needs the app in front.',
@@ -222,19 +238,47 @@ function activateTool(
         const base = locator.operation();
         return call.abortSignal === undefined ? base : { ...base, signal: AbortSignal.any([base.signal, call.abortSignal]) };
       };
-      const listed = await windows.list(op());
-      const target = listed.activeId ?? listed.primaryId ?? listed.screens[0]?.id;
-      if (target === undefined) {
-        throw new TestError('ACTION_FAILED', 'no open window to activate');
+      try {
+        const listed = await windows.list(op());
+        const target = listed.activeId ?? listed.primaryId ?? listed.screens[0]?.id;
+        if (target === undefined) {
+          throw new TestError('ACTION_FAILED', 'no open window to activate');
+        }
+        await windows.focus(target, op(), { foreground: true });
+        const title = listed.screens.find((item) => item.id === target)?.title;
+        const baseLead = title !== undefined && title !== '' ? `Activated window ${JSON.stringify(title)}.` : 'Activated the window.';
+        const note = options.lines?.noLine('activate', 'foreground activation has no test equivalent');
+        const lead = note === undefined ? baseLead : `${baseLead}\n${note}`;
+        return { screen: await present(lead), [FAILED_TOOL_OUTPUT]: false };
+      } catch (cause) {
+        if (isRuntimeHardStop(cause)) throw cause;
+        const detail = codedMessage(cause);
+        const lead = `activate failed: ${options.formatError === undefined ? detail : options.formatError(detail)}`;
+        let reobserved: ScreenOutput;
+        try {
+          reobserved = await present(lead);
+        } catch {
+          reobserved = lead;
+        }
+        options.onActionFailed?.(cause);
+        return { screen: reobserved, [FAILED_TOOL_OUTPUT]: true };
       }
-      await windows.focus(target, op(), { foreground: true });
-      const title = listed.screens.find((item) => item.id === target)?.title;
-      const lead = title !== undefined && title !== '' ? `Activated window ${JSON.stringify(title)}.` : 'Activated the window.';
-      const note =
-        lines === undefined
-          ? undefined
-          : lines.noLine('activate', 'foreground activation has no test equivalent; run with --headed where a visible window is needed');
-      return `${lead}${note === undefined ? '' : `\n${note}`}\n\n${screen.update(await context.observe(), { expectChange: false })}`;
+    },
+    toModelOutput: ({ output }: { readonly output: { readonly screen: ScreenOutput; readonly [FAILED_TOOL_OUTPUT]: boolean } }) => {
+      if (typeof output.screen === 'string') {
+        return { type: output[FAILED_TOOL_OUTPUT] ? ('error-text' as const) : ('text' as const), value: output.screen };
+      }
+      return {
+        type: 'content' as const,
+        value: [
+          { type: 'text' as const, text: output.screen.text },
+          {
+            type: 'file' as const,
+            data: { type: 'data' as const, data: Buffer.from(output.screen.pixels.data).toString('base64') },
+            mediaType: output.screen.pixels.mediaType,
+          },
+        ],
+      };
     },
   };
 }

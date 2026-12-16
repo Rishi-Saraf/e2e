@@ -329,8 +329,8 @@ export class SessionHost {
     return this.run(live, name, () => invokeTool(name, tool, args, extra)).then(
       (result) => {
         if (!isGrammarVerb(name)) {
-          // A grammar action's failure, and run_code's, was counted with its code as it happened; a project tool's result carries none.
-          if (result.isError === true && name !== 'run_code') live.usage.failed(undefined);
+          // A grammar action's failure, activate's, and run_code's, was counted with its code as it happened; a project tool's result carries none.
+          if (result.isError === true && name !== 'run_code' && name !== 'activate') live.usage.failed(undefined);
           return redactResult(result, redact);
         }
         return redactResult(actionResult(name, result), redact);
