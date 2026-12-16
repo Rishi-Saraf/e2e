@@ -14,6 +14,7 @@ import type { DesktopExtension } from '../../src/fixtures.ts';
 import { menuItems, pressMenuPath } from '../../src/menu.ts';
 import { resolveOptions, type DesktopPlatform } from '../../src/options.ts';
 import { fakeDriver, failure, killSpawned, slowly, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
+import { gone } from '../helpers/surface.ts';
 
 const BAR: readonly RawMenuItem[] = [
   {
@@ -213,7 +214,7 @@ describe('app.menu.items()', () => {
 
     const { fake, menu } = await openDesktop({ scenario: { menuBar: [{ ok: true, data: BAR }] } });
     process.kill(fake.pid, 'SIGKILL');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await gone(fake.pid)).toBe(true);
     await expect(menu.items()).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringContaining('quit') });
   });
 
