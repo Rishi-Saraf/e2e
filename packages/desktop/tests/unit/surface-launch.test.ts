@@ -99,6 +99,36 @@ describe('DesktopSurface: launching', () => {
     }
   });
 
+  it('bounds app.openFiles resolution by the operation budget and releases the launch queue on cancellation', async () => {
+    const releases: (() => void)[] = [];
+    const stalled = () =>
+      new Promise<string>((resolve) => {
+        releases.push(() => resolve('/tmp/late.txt'));
+      });
+    const { surface, fake } = await startedSurface(
+      {},
+      { app: { bundleId: 'com.apple.TextEdit', openFiles: ['slow.txt'] }, resolveFile: stalled },
+    );
+    try {
+      const started = Date.now();
+      await expect(surface.openApp({ ...operation(), timeoutMs: 80 }, true)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      expect(Date.now() - started).toBeLessThan(500);
+      expect(fake.of('launch')).toEqual([]);
+
+      const controller = new AbortController();
+      const pendingOpen = surface.openApp({ ...operation(), signal: controller.signal, timeoutMs: 5_000 }, true);
+      setTimeout(() => controller.abort(), 50);
+      await expect(pendingOpen).rejects.toMatchObject({ code: 'CANCELLED' });
+      // Cancelling must release the lifecycle queue immediately instead of blocking subsequent close().
+      const closeStarted = Date.now();
+      await surface.close(signal, 1_000);
+      expect(Date.now() - closeStarted).toBeLessThan(500);
+      expect(fake.of('launch')).toEqual([]);
+    } finally {
+      for (const release of releases) release();
+    }
+  });
+
   it('launches the app by id in the background, and reads only the windows of the process it launched', async () => {
     const { fake } = await launched({});
     const launch = last<{ bundleId?: string; path?: string; activate: boolean }>(fake, 'launch');

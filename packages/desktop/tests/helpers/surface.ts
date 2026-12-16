@@ -54,12 +54,14 @@ export interface Launch {
   readonly platform?: DesktopPlatform;
   /** The run's environment; a Mac's, with a secret in it, unless a test says otherwise. */
   readonly env?: Readonly<Record<string, string>>;
+  /** Overrides how `app.openFiles` paths are resolved on disk. */
+  readonly resolveFile?: (projectRoot: string, entry: string) => Promise<string>;
 }
 
 /** A surface on the scripted driver, started but with nothing launched. */
-export async function startedSurface(scenario: Scenario | FakeDriver = {}, { options = {}, runHeaded = false, launchArguments, app, projectRoot = process.cwd(), platform = 'macos', env }: Launch = {}) {
+export async function startedSurface(scenario: Scenario | FakeDriver = {}, { options = {}, runHeaded = false, launchArguments, app, projectRoot = process.cwd(), platform = 'macos', env, resolveFile }: Launch = {}) {
   const fake = 'calls' in scenario ? scenario : fakeDriver(scenario);
-  const surface = new DesktopSurface(resolveOptions({ settle: false, ...options }), platform, () => fake);
+  const surface = new DesktopSurface(resolveOptions({ settle: false, ...options }), platform, () => fake, resolveFile);
   surfaces.push(surface);
   const logs: string[] = [];
   await surface.start({

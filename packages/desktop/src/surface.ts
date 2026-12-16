@@ -235,11 +235,12 @@ export class DesktopSurface {
     return this.loadedDriverVersion;
   }
 
-  /** `loadDriver` is how the native driver is loaded; tests pass a scripted one. */
+  /** `loadDriver` is how the native driver is loaded; tests pass a scripted one. `resolveFile` resolves one `app.openFiles` entry on disk. */
   constructor(
     readonly options: ResolvedDesktopOptions,
     readonly platform: DesktopPlatform,
     private readonly loadDriver: () => DesktopDriver = loadNativeDriver,
+    private readonly resolveFile: (projectRoot: string, entry: string) => Promise<string> = resolveOpenFile,
   ) {}
 
   // --- lifecycle ---
@@ -396,7 +397,7 @@ export class DesktopSurface {
       for (const entry of app.openFiles) {
         if (info.signal.aborted) break;
         try {
-          await resolveOpenFile(info.projectRoot, entry);
+          await this.resolveFile(info.projectRoot, entry);
         } catch (cause) {
           problems.push((cause as Error).message);
         }
@@ -467,7 +468,7 @@ export class DesktopSurface {
         return;
       }
     }
-    const openFiles = await this.resolveOpenFiles();
+    const openFiles = await this.resolveOpenFiles(operation);
     const launched = await this.appProcess.launch(target, { arguments: launchArgs, openFiles, macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
     this.forget();
     // A checkout's addon built before the driver reported them answers without the list.
@@ -476,16 +477,44 @@ export class DesktopSurface {
 
   /**
    * Resolves `app.openFiles` against `projectRoot` and verifies each entry
-   * exists and is readable on disk before launching the app.
+   * exists and is readable on disk before launching the app, bounded by the
+   * operation's deadline and abort signal so a stalled filesystem lookup
+   * cannot hold the launch queue past cancellation or timeout.
    */
-  private async resolveOpenFiles(): Promise<readonly string[]> {
+  private async resolveOpenFiles(operation: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<readonly string[]> {
     const declared = this.app.openFiles;
     if (declared === undefined || declared.length === 0) return [];
-    const resolved: string[] = [];
-    for (const entry of declared) {
-      resolved.push(await resolveOpenFile(this.projectRoot, entry));
+    const label = 'resolve app.openFiles';
+    if (operation.signal.aborted) throw abortError(operation.signal, label);
+    if (operation.timeoutMs <= 0) throw new EngineError('OPERATION_TIMEOUT', `${label} timed out`, { retryable: false, cause: NOT_SENT });
+    const work = (async (): Promise<readonly string[]> => {
+      const resolved: string[] = [];
+      for (const entry of declared) {
+        if (operation.signal.aborted) throw abortError(operation.signal, label);
+        if (operation.timeoutMs <= 0) throw new EngineError('OPERATION_TIMEOUT', `${label} timed out`, { retryable: false });
+        resolved.push(await this.resolveFile(this.projectRoot, entry));
+      }
+      return resolved;
+    })();
+    // Drop a late rejection from a stalled fs call after timeout or cancellation.
+    work.catch(() => undefined);
+    let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
+    const cutOff = new Promise<'timeout' | 'aborted'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), operation.timeoutMs);
+      onAbort = () => resolve('aborted');
+      operation.signal.addEventListener('abort', onAbort, { once: true });
+    });
+    let outcome: readonly string[] | 'timeout' | 'aborted';
+    try {
+      outcome = await Promise.race([work, cutOff]);
+    } finally {
+      clearTimeout(timer);
+      if (onAbort !== undefined) operation.signal.removeEventListener('abort', onAbort);
     }
-    return resolved;
+    if (outcome === 'aborted') throw abortError(operation.signal, label);
+    if (outcome === 'timeout') throw new EngineError('OPERATION_TIMEOUT', `${label} timed out`, { retryable: false });
+    return outcome;
   }
 
   /**
