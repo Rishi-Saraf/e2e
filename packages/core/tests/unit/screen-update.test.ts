@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ActionDispatcher } from '../../src/agent/action-dispatcher.ts';
 import { describeAction } from '../../src/agent/actions.ts';
 import type { ActionContext, ExecutorObservation } from '../../src/agent/executor.ts';
 import { grammarTools } from '../../src/agent/primitives.ts';
@@ -158,5 +159,18 @@ describe('ScreenPresenter with window terminology', () => {
     const web = await openSession('web', 1);
     await expect(web.session.app.switchTab(1, web.call)).rejects.toThrow('there is no tab 2: 1 is open');
     await expect(web.session.app.closeTab(0, web.call)).rejects.toThrow('the last open tab cannot be closed');
+
+    // ActionDispatcher validates 1-based screen numbers with platform-specific terminology too.
+    const dispatcherFor = (platform: string) =>
+      new ActionDispatcher(
+        { target: { name: platform, platform, verbs: new Set(['switchTab', 'closeTab']), tapModifiers: false } } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      );
+    await expect(dispatcherFor('macos').actions.switchTab(0)).rejects.toThrow('switchTab requires a window number from 1');
+    await expect(dispatcherFor('electron').actions.closeTab(0)).rejects.toThrow('closeTab requires a window number from 1');
+    await expect(dispatcherFor('web').actions.switchTab(0)).rejects.toThrow('switchTab requires a tab number from 1');
   });
 });
