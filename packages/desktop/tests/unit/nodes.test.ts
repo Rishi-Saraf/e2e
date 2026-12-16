@@ -1211,6 +1211,191 @@ describe('projectSnapshot', () => {
       ['Mail', 'Name'],
       ['2.3', '% CPU'],
     ]);
+
+    // 5. Pruned first column merged ahead of surviving second column preserves horizontal positional order for unbounded rows.
+    const prunedFirstColumn = projectSnapshot(
+      {
+        snapshot_id: 's5',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              children: [
+                { role: 'column', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                {
+                  role: 'group',
+                  children: [
+                    { role: 'button', name: 'Process', ref_id: '@s5:h1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'button', name: '% CPU', ref_id: '@s5:h2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Safari', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'cell', name: '4.8', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Mail' },
+                    { role: 'cell', name: '5.3' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    const prunedFirstRows = all(prunedFirstColumn.root).filter((node) => node.role === 'row');
+    expect(prunedFirstRows[1]?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Mail', 'Process'],
+      ['5.3', '% CPU'],
+    ]);
+
+    // 6. Concealed columns inside an offscreen anonymous group, inline action strips between rows, unnamed bounded columns
+    //    under narrow action buttons, transparent cell wrappers, and single-column anonymous header groups all resolve cleanly.
+    const edgeCases = projectSnapshot(
+      {
+        snapshot_id: 's6',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              name: 'ConcealedCols',
+              children: [
+                {
+                  role: 'group',
+                  states: ['offscreen'],
+                  children: [
+                    { role: 'column', name: 'Old', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'column', name: 'Amount', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'group',
+                  children: [
+                    { role: 'button', name: 'Process', ref_id: '@s6:c1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'button', name: '% CPU', ref_id: '@s6:c2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [
+                    {
+                      role: 'group',
+                      children: [
+                        { role: 'cell', name: 'Safari', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                        { role: 'cell', name: '4.8', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              role: 'table',
+              name: 'InlineActions',
+              children: [
+                {
+                  role: 'group',
+                  children: [
+                    { role: 'button', name: 'Process', ref_id: '@s6:i1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'button', name: '% CPU', ref_id: '@s6:i2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  bounds: { x: 0, y: 40, width: 210, height: 18 },
+                  children: [
+                    { role: 'cell', name: 'Row0', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'cell', name: '1.0', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'group',
+                  name: 'RowActions',
+                  children: [
+                    { role: 'button', name: 'Refresh', ref_id: '@s6:ia1', bounds: { x: 0, y: 60, width: 150, height: 18 } },
+                    { role: 'button', name: 'Delete', ref_id: '@s6:ia2', bounds: { x: 150, y: 60, width: 60, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  bounds: { x: 0, y: 80, width: 210, height: 18 },
+                  children: [
+                    { role: 'cell', name: 'Row1', bounds: { x: 0, y: 80, width: 150, height: 18 } },
+                    { role: 'cell', name: '2.0', bounds: { x: 150, y: 80, width: 60, height: 18 } },
+                  ],
+                },
+              ],
+            },
+            {
+              role: 'table',
+              name: 'UnnamedColsWithNarrowActions',
+              children: [
+                { role: 'button', name: 'Add', ref_id: '@s6:n1', bounds: { x: 0, y: 0, width: 40, height: 18 } },
+                { role: 'button', name: 'Remove', ref_id: '@s6:n2', bounds: { x: 45, y: 0, width: 50, height: 18 } },
+                { role: 'column', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                { role: 'column', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Safari', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'cell', name: '4.8', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+              ],
+            },
+            {
+              role: 'table',
+              name: 'SingleColumnAnonHeader',
+              children: [
+                {
+                  role: 'group',
+                  name: 'Actions',
+                  children: [{ role: 'button', name: 'Add', ref_id: '@s6:s0', bounds: { x: 0, y: 0, width: 150, height: 18 } }],
+                },
+                {
+                  role: 'group',
+                  children: [{ role: 'button', name: 'Name', ref_id: '@s6:s1', bounds: { x: 0, y: 20, width: 150, height: 18 } }],
+                },
+                {
+                  role: 'row',
+                  children: [{ role: 'textfield', ref_id: '@s6:sc1', value: 'Alpha', bounds: { x: 0, y: 40, width: 150, height: 18 } }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    const edgeTables = all(edgeCases.root).filter((node) => node.role === 'table');
+    expect(all(edgeTables[0]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Safari', 'Process'],
+      ['4.8', '% CPU'],
+    ]);
+    expect(all(edgeTables[1]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Row0', 'Process'],
+      ['1.0', '% CPU'],
+    ]);
+    expect(all(edgeTables[2]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Safari', undefined],
+      ['4.8', undefined],
+    ]);
+    expect(all(edgeTables[3]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
+      ['Alpha', 'Name'],
+    ]);
   });
 
   it('handles partial header/cell bounds consistently and refuses to mislabel non-overlapping or shifted cells', () => {
@@ -1311,7 +1496,7 @@ describe('projectSnapshot', () => {
     ]);
   });
 
-  it('sorts scrambled static-text summary panels into visual row reading order when visualSummaryOrder is set, leaving default locator order unchanged', () => {
+  it('sorts scrambled static-text summary panels into visual row reading order when forObservation is set, leaving default locator order unchanged', () => {
     const scrambledFooter = [
       { role: 'statictext', value: '74.12%', bounds: { x: 95, y: 444, width: 45, height: 14 } },
       { role: 'statictext', value: '프로세스:', bounds: { x: 310, y: 424, width: 55, height: 14 } },
@@ -1577,5 +1762,33 @@ describe('projectSnapshot', () => {
       'Available:',
       '200 GB',
     ]);
+
+    // Small status icons centered vertically on each text row stay paired with their own row rather than sorting before the next row.
+    const inlineIcons = projectSnapshot(
+      {
+        snapshot_id: 's8',
+        tree: {
+          role: 'window',
+          name: 'Status',
+          children: [
+            {
+              role: 'group',
+              name: 'Health',
+              children: [
+                { role: 'statictext', value: '16 GB', bounds: { x: 100, y: 30, width: 50, height: 14 } },
+                { role: 'image', name: 'Warning', bounds: { x: 0, y: 11, width: 12, height: 12 } },
+                { role: 'statictext', value: 'Memory:', bounds: { x: 20, y: 30, width: 60, height: 14 } },
+                { role: 'image', name: 'OK', bounds: { x: 0, y: 31, width: 12, height: 12 } },
+                { role: 'statictext', value: '12%', bounds: { x: 100, y: 10, width: 40, height: 14 } },
+                { role: 'statictext', value: 'CPU:', bounds: { x: 20, y: 10, width: 40, height: 14 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(inlineIcons.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Warning', 'CPU:', '12%', 'OK', 'Memory:', '16 GB']);
   });
 });

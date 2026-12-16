@@ -481,7 +481,7 @@ export function projectSnapshot(
     for (const child of node.children ?? []) collect(child, false, kept);
     const orderedKept = forObservation && SUMMARY_GROUP_ROLES.has(node.role) ? orderStaticSummaryChildren(kept) : kept;
     const isConcealed = (entry: RawNode): boolean => concealed(entry) || underHidden.has(entry);
-    const tableColumns = forObservation && TABLE_ROLES.has(node.role) ? extractColumnHeaders(orderedKept, isConcealed) : undefined;
+    const tableColumns = forObservation && TABLE_ROLES.has(node.role) ? extractColumnHeaders(node.children ?? [], isConcealed) : undefined;
     const rowCells = forObservation && ROW_ROLES.has(node.role) && activeColumns.length > 0 ? mapRowCells(orderedKept, activeColumns) : undefined;
     const propagatedColumns = forObservation ? (tableColumns ?? (TABLE_WRAPPER_ROLES.has(node.role) ? activeColumns : [])) : [];
     // A row read without its content (`unread`) has lost the name its content gives it, so it could take the identity
@@ -721,10 +721,11 @@ function normalizeColumnName(value: string | undefined): string | undefined {
 
 /** One extracted column header, keeping unnamed slots in order so positional fallback stays aligned. */
 function toColumnHeader(node: RawNode, isConcealed: (entry: RawNode) => boolean, dataRowTop: number | undefined): ExtractedColumnHeader {
+  if (isConcealed(node)) return { name: undefined, bounds: undefined };
   const ownName = normalizeColumnName(label(node.name));
   const childHeader = ownName === undefined ? headerChildLabel(node, isConcealed, dataRowTop) : undefined;
   const name = ownName ?? childHeader?.name;
-  const bounds = !isConcealed(node) && hasHorizontalSpan(node.bounds) ? node.bounds : childHeader?.bounds;
+  const bounds = hasHorizontalSpan(node.bounds) ? node.bounds : childHeader?.bounds;
   return { name, bounds, ...(childHeader?.fallbackText === undefined ? {} : { fallbackText: childHeader.fallbackText }) };
 }
 
@@ -756,36 +757,47 @@ function collectHeaderNodes(
 interface DataRowBoundsSummary {
   readonly hasDataRows: boolean;
   readonly minRowTop: number | undefined;
-  readonly maxRowBottom: number | undefined;
+  readonly minRowBottom: number | undefined;
   readonly rowCellSpans: readonly (readonly { readonly left: number; readonly right: number }[])[];
 }
 
-/** Vertical span and sample cell intervals of visible data rows inside a table/outline, walking supported wrappers. */
+/** Vertical span and sample cell intervals of visible data rows inside a table/outline, walking supported wrappers and transparent cell wrappers. */
 function dataRowBoundsSummary(children: readonly RawNode[], isConcealed: (entry: RawNode) => boolean): DataRowBoundsSummary {
   let hasDataRows = false;
   let minRowTop: number | undefined;
-  let maxRowBottom: number | undefined;
+  let minRowBottom: number | undefined;
   const rowCellSpans: { readonly left: number; readonly right: number }[][] = [];
   const considerBox = (bounds: Rect | undefined): void => {
     if (bounds === undefined || bounds.height <= 0) return;
     const bottom = bounds.y + bounds.height;
     if (minRowTop === undefined || bounds.y < minRowTop) minRowTop = bounds.y;
-    if (maxRowBottom === undefined || bottom > maxRowBottom) maxRowBottom = bottom;
+    if (minRowBottom === undefined || bottom < minRowBottom) minRowBottom = bottom;
+  };
+  const collectCells = (
+    nodes: readonly RawNode[],
+    rowHasBounds: boolean,
+    spans: { readonly left: number; readonly right: number }[],
+  ): void => {
+    for (const cell of nodes) {
+      if (isConcealed(cell)) continue;
+      if (transparent(cell)) {
+        collectCells(cell.children ?? [], rowHasBounds, spans);
+        continue;
+      }
+      if (NON_CELL_ROLES.has(cell.role)) continue;
+      if (!rowHasBounds) considerBox(cell.bounds);
+      if (hasHorizontalSpan(cell.bounds)) spans.push({ left: cell.bounds.x, right: cell.bounds.x + cell.bounds.width });
+    }
   };
   const visit = (nodes: readonly RawNode[]): void => {
     for (const child of nodes) {
       if (isConcealed(child) || TABLE_ROLES.has(child.role)) continue;
       if (ROW_ROLES.has(child.role) && !containsColumnHeaders(child)) {
         hasDataRows = true;
-        if (child.bounds !== undefined && child.bounds.height > 0) {
-          considerBox(child.bounds);
-        }
+        const rowHasBounds = child.bounds !== undefined && child.bounds.height > 0;
+        if (rowHasBounds) considerBox(child.bounds);
         const spans: { readonly left: number; readonly right: number }[] = [];
-        for (const cell of child.children ?? []) {
-          if (isConcealed(cell) || NON_CELL_ROLES.has(cell.role)) continue;
-          if (child.bounds === undefined || child.bounds.height <= 0) considerBox(cell.bounds);
-          if (hasHorizontalSpan(cell.bounds)) spans.push({ left: cell.bounds.x, right: cell.bounds.x + cell.bounds.width });
-        }
+        collectCells(child.children ?? [], rowHasBounds, spans);
         if (spans.length > 0 && rowCellSpans.length < 20) rowCellSpans.push(spans);
       } else if (TABLE_WRAPPER_ROLES.has(child.role)) {
         visit(child.children ?? []);
@@ -793,7 +805,7 @@ function dataRowBoundsSummary(children: readonly RawNode[], isConcealed: (entry:
     }
   };
   visit(children);
-  return { hasDataRows, minRowTop, maxRowBottom, rowCellSpans };
+  return { hasDataRows, minRowTop, minRowBottom, rowCellSpans };
 }
 
 interface HeaderButton {
@@ -802,34 +814,35 @@ interface HeaderButton {
   readonly fromHeaderGroup: boolean;
 }
 
-/** Collects visible header button labels (such as AppKit `NSTableHeaderView` sort buttons) excluding footer and concealed buttons. */
+/** Collects visible header button labels (such as AppKit `NSTableHeaderView` sort buttons) above data rows, excluding inline-row and footer buttons. */
 function collectHeaderButtons(
   children: readonly RawNode[],
   isConcealed: (entry: RawNode) => boolean,
-  minRowTop: number | undefined,
-  maxRowBottom: number | undefined,
+  minRowBottom: number | undefined,
 ): readonly HeaderButton[] {
   const buttons: HeaderButton[] = [];
   const pushButton = (node: RawNode, fromHeaderGroup: boolean): void => {
     if (node.role !== 'button' || isConcealed(node) || !hasHorizontalSpan(node.bounds) || node.bounds.height <= 0) return;
-    if (maxRowBottom !== undefined) {
-      const bottom = node.bounds.y + node.bounds.height;
-      if (node.bounds.y >= maxRowBottom) return;
-      if (bottom > maxRowBottom && (minRowTop === undefined || node.bounds.y > minRowTop)) return;
-    }
+    if (minRowBottom !== undefined && node.bounds.y >= minRowBottom) return;
     const name = normalizeColumnName(label(node.name) ?? contentText(node, false));
     if (name !== undefined) buttons.push({ name, bounds: node.bounds, fromHeaderGroup });
   };
-  for (const child of children) {
-    if (child.role === 'button') {
-      pushButton(child, false);
-    } else if (child.role === 'group' && !isConcealed(child)) {
-      const groupChildren = child.children ?? [];
-      if (groupChildren.length > 0 && groupChildren.every((entry) => entry.role === 'button' || COLUMN_HEADER_ROLES.has(entry.role))) {
-        for (const entry of groupChildren) pushButton(entry, true);
+  const visit = (nodes: readonly RawNode[]): void => {
+    for (const child of nodes) {
+      if (isConcealed(child)) continue;
+      if (child.role === 'button') {
+        pushButton(child, false);
+      } else if (child.role === 'group') {
+        const groupChildren = child.children ?? [];
+        if (groupChildren.length > 0 && groupChildren.every((entry) => entry.role === 'button' || COLUMN_HEADER_ROLES.has(entry.role))) {
+          for (const entry of groupChildren) pushButton(entry, true);
+        } else if (transparent(child)) {
+          visit(groupChildren);
+        }
       }
     }
-  }
+  };
+  visit(children);
   return buttons;
 }
 
@@ -869,7 +882,7 @@ function alignedCellCount(strip: readonly HeaderButton[], rowCellSpans: readonly
  * against row cell geometry so action toolbars above the header do not override
  * the real sort-button strip.
  */
-function headersFromButtons(buttons: readonly HeaderButton[], summary: DataRowBoundsSummary): readonly ColumnHeader[] {
+function headersFromButtons(buttons: readonly HeaderButton[], summary: DataRowBoundsSummary): readonly HeaderButton[] {
   if (!summary.hasDataRows || buttons.length === 0) return [];
   const rows: HeaderButton[][] = [];
   for (const button of buttons.toSorted((a, b) => centerY(a.bounds) - centerY(b.bounds) || a.bounds.x - b.bounds.x)) {
@@ -877,7 +890,7 @@ function headersFromButtons(buttons: readonly HeaderButton[], summary: DataRowBo
     if (existing !== undefined) existing.push(button);
     else rows.push([button]);
   }
-  let bestStrip: { readonly headers: readonly ColumnHeader[]; readonly aligned: number; readonly y: number } | undefined;
+  let bestStrip: { readonly buttons: readonly HeaderButton[]; readonly aligned: number; readonly y: number } | undefined;
   for (const row of rows) {
     const sorted = row.toSorted((a, b) => a.bounds.x - b.bounds.x);
     let disjoint = true;
@@ -904,18 +917,14 @@ function headersFromButtons(buttons: readonly HeaderButton[], summary: DataRowBo
     const y = sorted.reduce((sum, button) => sum + centerY(button.bounds), 0) / sorted.length;
     // Prefer the strip immediately above the data rows (largest y), breaking ties by wider cell alignment.
     if (bestStrip === undefined || y > bestStrip.y || (y === bestStrip.y && aligned > bestStrip.aligned)) {
-      bestStrip = {
-        headers: sorted.map((button) => ({ name: button.name, bounds: button.bounds })),
-        aligned,
-        y,
-      };
+      bestStrip = { buttons: sorted, aligned, y };
     }
   }
-  return bestStrip?.headers ?? [];
+  return bestStrip?.buttons ?? [];
 }
 
 /**
- * Extracts ordered column headers from a table, grid, or outline's children
+ * Extracts ordered column headers from a table, grid, or outline's raw children
  * (directly, as macOS `AXOutline` lists `AXColumn` at the end, or inside a
  * visible header `group`/`row`). When `AXColumn` nodes carry bounds without
  * titles, aligns them with visible header buttons (`NSTableHeaderView` sort
@@ -933,7 +942,9 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
       collectHeaderNodes(child, headers, isConcealed, rowSummary.minRowTop);
     }
   }
-  const buttons = collectHeaderButtons(children, isConcealed, rowSummary.minRowTop, rowSummary.maxRowBottom);
+  const buttons = collectHeaderButtons(children, isConcealed, rowSummary.minRowBottom);
+  const stripButtons = buttons.length > 0 ? headersFromButtons(buttons, rowSummary) : [];
+  const validatedStripSet = new Set(stripButtons);
   if (buttons.length > 0 && headers.some((header) => header.name === undefined && hasHorizontalSpan(header.bounds))) {
     for (let index = 0; index < headers.length; index += 1) {
       const header = headers[index]!;
@@ -953,6 +964,8 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
           headerBottom === undefined
             ? 0
             : Math.max(0, Math.min(headerBottom, button.bounds.y + button.bounds.height) - Math.max(header.bounds.y, button.bounds.y));
+        // A button that does not vertically overlap the column header must belong to the validated cell-aligned header strip.
+        if (verticalOverlap === 0 && !validatedStripSet.has(button)) continue;
         const distance = Math.abs(button.bounds.y - header.bounds.y);
         const better =
           bestName === undefined ||
@@ -978,12 +991,12 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
     }
   }
 
-  const strip = buttons.length > 0 ? headersFromButtons(buttons, rowSummary) : [];
+  const strip: readonly ColumnHeader[] = stripButtons.map((button) => ({ name: button.name, bounds: button.bounds }));
   if (headers.length === 0 || !headers.some((header) => header.name !== undefined)) {
     return strip;
   }
 
-  // Partial interactive pruning: merge strip buttons that cover columns whose AXColumn leaf was pruned.
+  // Partial interactive pruning: merge strip buttons covering pruned AXColumns in horizontal column order.
   if (strip.length > 0 && headers.some((header) => hasHorizontalSpan(header.bounds))) {
     const merged: ColumnHeader[] = [...headers];
     for (const entry of strip) {
@@ -995,7 +1008,10 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
           hasHorizontalSpan(existing.bounds) &&
           Math.min(right, existing.bounds.x + existing.bounds.width) - Math.max(left, existing.bounds.x) > 0,
       );
-      if (!overlapsExisting) merged.push(entry);
+      if (overlapsExisting) continue;
+      const insertAt = merged.findIndex((existing) => hasHorizontalSpan(existing.bounds) && existing.bounds.x > left);
+      if (insertAt === -1) merged.push(entry);
+      else merged.splice(insertAt, 0, entry);
     }
     return merged;
   }
@@ -1197,6 +1213,12 @@ function orderStaticSummaryChildren(nodes: readonly RawNode[]): readonly RawNode
       textBands.push({ anchor: entry.node.bounds, items: [entry] });
     }
   }
+  const standaloneImages: { readonly node: BoundedNode; readonly index: number }[] = [];
+  for (const image of images) {
+    const rowBand = textBands.find((band) => sameVisualRow(band.anchor, image.node.bounds));
+    if (rowBand !== undefined) rowBand.items.push(image);
+    else standaloneImages.push(image);
+  }
   const orderedBands = [
     ...textBands.map((band) => {
       const sorted = band.items.toSorted(
@@ -1209,7 +1231,7 @@ function orderStaticSummaryChildren(nodes: readonly RawNode[]): readonly RawNode
         nodes: sorted.map((entry) => entry.node),
       };
     }),
-    ...images.map((entry) => ({
+    ...standaloneImages.map((entry) => ({
       y: entry.node.bounds.y,
       x: entry.node.bounds.x,
       index: entry.index,
