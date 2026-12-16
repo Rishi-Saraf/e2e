@@ -329,6 +329,8 @@ export interface ProjectOptions {
   readonly minimized?: boolean;
   readonly interactive?: boolean;
   readonly offscreenItems?: boolean;
+  /** Reorder out-of-order static-text summary groups into visual row reading order (used for observations, never locators). */
+  readonly visualSummaryOrder?: boolean;
   readonly origin?: Rect;
   readonly onLookAlike?: (identity: string) => void;
   readonly priorIdOf?: (identity: string) => string | undefined;
@@ -364,6 +366,7 @@ export function projectSnapshot(
     minimized = false,
     interactive = false,
     offscreenItems = false,
+    visualSummaryOrder = false,
     origin,
     onLookAlike,
     priorIdOf,
@@ -468,7 +471,7 @@ export function projectSnapshot(
         const hiddenWrapper = throughHidden === 'other' || child.states?.includes('hidden') === true ? 'other' : throughHidden === 'scrolled' || child.states?.includes('offscreen') === true ? 'scrolled' : false;
         const lifted: RawNode[] = [];
         for (const grandchild of child.children ?? []) collect(grandchild, hiddenWrapper, lifted);
-        const ordered = child.role === 'group' ? orderStaticSummaryChildren(lifted) : lifted;
+        const ordered = visualSummaryOrder && child.role === 'group' ? orderStaticSummaryChildren(lifted) : lifted;
         target.push(...ordered);
       } else {
         target.push(child);
@@ -476,7 +479,7 @@ export function projectSnapshot(
       }
     };
     for (const child of node.children ?? []) collect(child, false, kept);
-    const orderedKept = SUMMARY_GROUP_ROLES.has(node.role) ? orderStaticSummaryChildren(kept) : kept;
+    const orderedKept = visualSummaryOrder && SUMMARY_GROUP_ROLES.has(node.role) ? orderStaticSummaryChildren(kept) : kept;
     const tableColumns = TABLE_ROLES.has(node.role) ? extractColumnHeaders(orderedKept) : undefined;
     const rowCells = ROW_ROLES.has(node.role) && activeColumns.length > 0 ? mapRowCells(orderedKept, activeColumns) : undefined;
     const propagatedColumns = tableColumns ?? (TABLE_WRAPPER_ROLES.has(node.role) ? activeColumns : []);
@@ -776,6 +779,10 @@ function isStaticSummaryChild(node: RawNode): node is BoundedNode {
   return (
     node.ref_id === undefined &&
     (node.available_actions?.length ?? 0) === 0 &&
+    (node.children?.length ?? 0) === 0 &&
+    (node.children_count ?? 0) === 0 &&
+    (node.elided ?? 0) === 0 &&
+    node.subtree_truncated !== true &&
     (TEXT_ROLES.has(node.role) || node.role === 'image') &&
     node.bounds !== undefined &&
     node.bounds.width > 0 &&
@@ -811,35 +818,53 @@ function isVisualReadingOrder(nodes: readonly BoundedNode[]): boolean {
 /**
  * Reorders a non-interactive static-text summary group into top-to-bottom,
  * left-to-right visual reading order when accessibility order scrambles labels
- * and values (such as Activity Monitor's CPU footer). Leaves interactive
- * containers, unbounded children, and already-ordered groups untouched.
+ * and values (such as Activity Monitor's CPU footer). Text nodes alone decide
+ * whether reordering is needed and form the visual row bands so a tall icon
+ * cannot collapse multiple rows together. Leaves interactive containers,
+ * non-leaf headings, unbounded children, and already-ordered groups untouched.
  */
 function orderStaticSummaryChildren(nodes: readonly RawNode[]): readonly RawNode[] {
   if (nodes.length < 2) return nodes;
-  const bounded: BoundedNode[] = [];
-  let textCount = 0;
-  for (const node of nodes) {
+  const texts: { readonly node: BoundedNode; readonly index: number }[] = [];
+  const images: { readonly node: BoundedNode; readonly index: number }[] = [];
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index]!;
     if (!isStaticSummaryChild(node)) return nodes;
-    if (TEXT_ROLES.has(node.role)) textCount += 1;
-    bounded.push(node);
+    if (TEXT_ROLES.has(node.role)) texts.push({ node, index });
+    else images.push({ node, index });
   }
-  if (textCount < 2 || isVisualReadingOrder(bounded)) return nodes;
+  if (texts.length < 2 || isVisualReadingOrder(texts.map((entry) => entry.node))) return nodes;
 
-  const byY = bounded
-    .map((node, index) => ({ node, index }))
-    .toSorted((a, b) => centerY(a.node.bounds) - centerY(b.node.bounds) || a.node.bounds.x - b.node.bounds.x || a.index - b.index);
-  const bands: { readonly anchor: Rect; readonly items: { readonly node: BoundedNode; readonly index: number }[] }[] = [];
+  const byY = texts.toSorted(
+    (a, b) => centerY(a.node.bounds) - centerY(b.node.bounds) || a.node.bounds.x - b.node.bounds.x || a.index - b.index,
+  );
+  const textBands: { readonly anchor: Rect; readonly items: { readonly node: BoundedNode; readonly index: number }[] }[] = [];
   for (const entry of byY) {
-    const current = bands.at(-1);
+    const current = textBands.at(-1);
     if (current !== undefined && sameVisualRow(current.anchor, entry.node.bounds)) {
       current.items.push(entry);
     } else {
-      bands.push({ anchor: entry.node.bounds, items: [entry] });
+      textBands.push({ anchor: entry.node.bounds, items: [entry] });
     }
   }
-  return bands.flatMap((band) =>
-    band.items
-      .toSorted((a, b) => a.node.bounds.x - b.node.bounds.x || a.node.bounds.y - b.node.bounds.y || a.index - b.index)
-      .map((entry) => entry.node),
-  );
+  const orderedBands = [
+    ...textBands.map((band) => {
+      const sorted = band.items.toSorted(
+        (a, b) => a.node.bounds.x - b.node.bounds.x || a.node.bounds.y - b.node.bounds.y || a.index - b.index,
+      );
+      return {
+        y: Math.min(...sorted.map((entry) => entry.node.bounds.y)),
+        x: sorted[0]!.node.bounds.x,
+        index: sorted[0]!.index,
+        nodes: sorted.map((entry) => entry.node),
+      };
+    }),
+    ...images.map((entry) => ({
+      y: entry.node.bounds.y,
+      x: entry.node.bounds.x,
+      index: entry.index,
+      nodes: [entry.node],
+    })),
+  ].toSorted((a, b) => a.y - b.y || a.x - b.x || a.index - b.index);
+  return orderedBands.flatMap((band) => band.nodes);
 }

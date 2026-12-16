@@ -78,6 +78,33 @@ describe('DesktopSurface: reading', () => {
     expect(back.root.children?.find((node) => node.testId === 'sign-in')?.ref.id).toBe(signIn.id);
   });
 
+  it('orders scrambled static summary groups visually in observe() while preserving accessibility order in locate()', async () => {
+    const summary = screen('w-mine', {
+      name: 'Activity Monitor',
+      bounds: { x: 0, y: 0, width: 400, height: 200 },
+      children: [
+        {
+          role: 'group',
+          children: [
+            { role: 'statictext', value: '74%', bounds: { x: 100, y: 40, width: 40, height: 14 } },
+            { role: 'statictext', value: '16%', bounds: { x: 100, y: 20, width: 40, height: 14 } },
+            { role: 'statictext', value: 'Idle:', bounds: { x: 20, y: 40, width: 40, height: 14 } },
+            { role: 'statictext', value: 'User:', bounds: { x: 20, y: 20, width: 40, height: 14 } },
+          ],
+        },
+      ],
+    });
+    const { surface } = await launched({ snapshot: [summary, summary] }, { observe: false });
+    const observed = await surface.observe(operation(), undefined);
+    expect(observed.root.children?.map((child) => child.text)).toEqual(['User:', '16%', 'Idle:', '74%']);
+
+    const located = await surface.locate(
+      { kind: 'index', index: 'first', source: { kind: 'query', query: { kind: 'text', value: { kind: 'string', value: '%', exact: false } } } },
+      operation(),
+    );
+    expect(located.map((node) => node.text)).toEqual(['74%']);
+  });
+
   it('retires an id once its control has a look-alike, so a surviving twin never inherits it', async () => {
     const button = (ref: string) => ({ role: 'button', name: 'Delete', ref_id: ref });
     const read = (buttons: readonly unknown[]) => screen('w-1', { name: 'List', children: buttons });

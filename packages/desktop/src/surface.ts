@@ -616,7 +616,11 @@ export class DesktopSurface {
    * item's id kept for a later read could pass on to a new item named the
    * same.
    */
-  private project(raw: RawSnapshot, scope: string, options: Pick<ProjectOptions, 'minimized' | 'origin' | 'offscreenItems'> & { readonly interactive: boolean }): ProjectedScreen {
+  private project(
+    raw: RawSnapshot,
+    scope: string,
+    options: Pick<ProjectOptions, 'minimized' | 'origin' | 'offscreenItems' | 'visualSummaryOrder'> & { readonly interactive: boolean },
+  ): ProjectedScreen {
     // An interactive read prunes the tree, a whole one does not: each keeps its own identities, so one never retires the other's ids.
     const prefix = `${scope}|${options.interactive ? 'i' : 'w'}|`;
     const used = new Set<string>();
@@ -682,7 +686,14 @@ export class DesktopSurface {
   }
 
   /** One read for `capture`: the app's windows, the first of those asked for that accessibility can read, and `where` the read went. */
-  private async readWindows(operation: EngineCall, windowId?: string, forMask = false, whole = false, offscreenItems = whole): Promise<WindowsRead & { readonly where: CallWindow }> {
+  private async readWindows(
+    operation: EngineCall,
+    windowId?: string,
+    forMask = false,
+    whole = false,
+    offscreenItems = whole,
+    visualSummaryOrder = false,
+  ): Promise<WindowsRead & { readonly where: CallWindow }> {
     const windows = await this.ownWindows(operation, 'appMustRun');
     const where: CallWindow = windowId === undefined ? this.named(operation, windows) : { kind: 'window', id: windowId };
     // The first window while the app has none is whichever opens next: no window the test made active stands in for it.
@@ -715,7 +726,12 @@ export class DesktopSurface {
           let scratch = 0;
           return { ...read, failures, screen: projectSnapshot(raw, () => `mask${(scratch += 1)}`) };
         }
-        const projected = this.project(raw, raw.window?.id ?? window.id, { minimized: window.minimized === true, interactive, offscreenItems: offscreen });
+        const projected = this.project(raw, raw.window?.id ?? window.id, {
+          minimized: window.minimized === true,
+          interactive,
+          offscreenItems: offscreen,
+          visualSummaryOrder,
+        });
         const sheet = sheetKey(window);
         screen = sheet === undefined ? projected : { ...projected, sheet };
         break;
@@ -740,7 +756,15 @@ export class DesktopSurface {
       });
       // An app that shows none any more has none of their identities left to keep.
       if (raw === null) for (const identity of this.ids.keys()) if (identity.startsWith(`${STATUS_ITEMS}|`)) this.ids.delete(identity);
-      const items = raw === null ? undefined : this.project(raw, STATUS_ITEMS, { interactive, offscreenItems, ...(screen === undefined ? {} : { origin: screen.window }) });
+      const items =
+        raw === null
+          ? undefined
+          : this.project(raw, STATUS_ITEMS, {
+              interactive,
+              offscreenItems,
+              visualSummaryOrder,
+              ...(screen === undefined ? {} : { origin: screen.window }),
+            });
       screen = screen === undefined || items === undefined ? (screen ?? items) : withStatusItems(screen, items);
     }
     return { ...read, failures, ...(screen === undefined ? {} : { screen }) };
@@ -812,7 +836,7 @@ export class DesktopSurface {
     this.requireApp();
     if (options?.pixels === true && options.fullPage === true) throw unsupported(FULL_PAGE_REFUSAL);
     const operation = withDeadline(context);
-    const read = await this.readWindows(operation);
+    const read = await this.readWindows(operation, undefined, false, false, false, true);
     const screen = this.readable(read);
     if (screen === undefined) {
       return { root: { ref: { id: ROOT_ID, revision: '' }, role: 'window' }, viewport: { width: 0, height: 0 } };

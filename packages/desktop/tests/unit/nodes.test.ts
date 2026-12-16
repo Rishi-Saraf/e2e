@@ -789,7 +789,7 @@ describe('projectSnapshot', () => {
     ]);
   });
 
-  it('sorts scrambled static-text summary panels into visual row reading order inside both named and anonymous groups', () => {
+  it('sorts scrambled static-text summary panels into visual row reading order when visualSummaryOrder is set, leaving default locator order unchanged', () => {
     const scrambledFooter = [
       { role: 'statictext', value: '74.12%', bounds: { x: 95, y: 444, width: 45, height: 14 } },
       { role: 'statictext', value: '프로세스:', bounds: { x: 310, y: 424, width: 55, height: 14 } },
@@ -805,10 +805,16 @@ describe('projectSnapshot', () => {
     ];
     const expected = ['시스템:', '9.25%', '스레드:', '8,350', '사용자:', '16.63%', '프로세스:', '2,229', '대기:', '74.12%', 'CPU 로드'];
 
-    const namedGroup = projectSnapshot(
-      { snapshot_id: 's1', tree: { role: 'window', name: 'Activity Monitor', children: [{ role: 'group', name: 'CPU Summary', children: scrambledFooter }] } },
-      minter(),
+    const rawNamed = { snapshot_id: 's1', tree: { role: 'window', name: 'Activity Monitor', children: [{ role: 'group', name: 'CPU Summary', children: scrambledFooter }] } };
+    const locatorTree = projectSnapshot(rawNamed, minter());
+    expect(locatorTree.root.children?.[0]?.children?.map((child) => child.text)).toEqual(scrambledFooter.map((entry) => entry.value));
+    const percentMatches = resolveExpression(
+      { kind: 'query', query: { kind: 'text', value: { kind: 'string', value: '%', exact: false } } },
+      [locatorTree.root],
     );
+    expect(percentMatches.map((node) => node.text)).toEqual(['74.12%', '16.63%', '9.25%']);
+
+    const namedGroup = projectSnapshot(rawNamed, minter(), { visualSummaryOrder: true });
     expect(namedGroup.root.children?.[0]?.children?.map((child) => child.text)).toEqual(expected);
 
     const anonymousGroup = projectSnapshot(
@@ -824,11 +830,12 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
+      { visualSummaryOrder: true },
     );
     expect(anonymousGroup.root.children?.map((child) => child.text)).toEqual(['Quit', ...expected]);
   });
 
-  it('never reorders groups containing interactive controls or unbounded static text', () => {
+  it('never reorders groups containing interactive controls, non-leaf headings, or unbounded static text, and protects pairs beside a tall icon', () => {
     const interactiveGroup = projectSnapshot(
       {
         snapshot_id: 's1',
@@ -848,8 +855,44 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
+      { visualSummaryOrder: true },
     );
     expect(interactiveGroup.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Right', 'Left']);
+
+    const headingWithLinks = projectSnapshot(
+      {
+        snapshot_id: 's1b',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'group',
+              name: 'Nav',
+              children: [
+                {
+                  role: 'heading',
+                  bounds: { x: 200, y: 10, width: 60, height: 16 },
+                  children: [{ role: 'link', name: 'Docs', ref_id: '@s1b:l1', bounds: { x: 200, y: 10, width: 60, height: 16 } }],
+                },
+                {
+                  role: 'heading',
+                  bounds: { x: 20, y: 10, width: 60, height: 16 },
+                  children: [{ role: 'link', name: 'Home', ref_id: '@s1b:l2', bounds: { x: 20, y: 10, width: 60, height: 16 } }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { visualSummaryOrder: true },
+    );
+    const links = resolveExpression(
+      { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'link', exact: true } } },
+      [headingWithLinks.root],
+    );
+    expect(links.map((node) => node.name)).toEqual(['Docs', 'Home']);
 
     const unboundedGroup = projectSnapshot(
       {
@@ -870,7 +913,62 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
+      { visualSummaryOrder: true },
     );
     expect(unboundedGroup.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Second', 'First']);
+
+    // A tall icon beside already-ordered label/value pairs does not trigger reordering or collapse the two rows.
+    const orderedWithTallIcon = projectSnapshot(
+      {
+        snapshot_id: 's3',
+        tree: {
+          role: 'window',
+          name: 'Storage',
+          children: [
+            {
+              role: 'group',
+              name: 'Disk Info',
+              children: [
+                { role: 'statictext', value: 'Capacity:', bounds: { x: 60, y: 20, width: 80, height: 16 } },
+                { role: 'statictext', value: '500 GB', bounds: { x: 150, y: 20, width: 60, height: 16 } },
+                { role: 'statictext', value: 'Available:', bounds: { x: 60, y: 38, width: 80, height: 16 } },
+                { role: 'statictext', value: '200 GB', bounds: { x: 150, y: 38, width: 60, height: 16 } },
+                { role: 'image', name: 'Disk', bounds: { x: 0, y: 0, width: 50, height: 50 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { visualSummaryOrder: true },
+    );
+    expect(orderedWithTallIcon.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Capacity:', '500 GB', 'Available:', '200 GB', 'Disk']);
+
+    // Even when text pairs ARE scrambled beside a tall icon, the icon never merges the two text rows together.
+    const scrambledWithTallIcon = projectSnapshot(
+      {
+        snapshot_id: 's4',
+        tree: {
+          role: 'window',
+          name: 'Storage',
+          children: [
+            {
+              role: 'group',
+              name: 'Disk Info',
+              children: [
+                { role: 'statictext', value: '200 GB', bounds: { x: 150, y: 38, width: 60, height: 16 } },
+                { role: 'statictext', value: '500 GB', bounds: { x: 150, y: 20, width: 60, height: 16 } },
+                { role: 'image', name: 'Disk', bounds: { x: 0, y: 0, width: 50, height: 50 } },
+                { role: 'statictext', value: 'Available:', bounds: { x: 60, y: 38, width: 80, height: 16 } },
+                { role: 'statictext', value: 'Capacity:', bounds: { x: 60, y: 20, width: 80, height: 16 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { visualSummaryOrder: true },
+    );
+    expect(scrambledWithTallIcon.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Disk', 'Capacity:', '500 GB', 'Available:', '200 GB']);
   });
 });
