@@ -1,6 +1,6 @@
 /** Launch the host without keeping a caller's terminal or output pipes alive. */
 import { execFile, fork } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
@@ -8,11 +8,13 @@ import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import type { DiscoveredConfig } from '../config/load.ts';
 import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 import type { SessionAddress } from './session-endpoint.ts';
-import { windowsPowerShell } from './session-windows.ts';
+import { windowsPowerShell, windowsStartupReply } from './session-windows.ts';
 import { SESSION_STARTUP_MS, SessionReply, sessionFailure } from './session-wire.ts';
 
 /** Wait for the exclusive socket claim. No project input or secrets travel in the process arguments. */
-async function forkHost(project: DiscoveredConfig, maxSessions: number | undefined, signal: AbortSignal): Promise<SessionReply> {
+async function forkHost(
+  project: DiscoveredConfig, maxSessions: number | undefined, signal: AbortSignal, startupDir?: string,
+): Promise<SessionReply> {
   signal.throwIfAborted();
   const child = fork(new URL('./session-server.js', import.meta.url), [], {
     cwd: project.projectRoot, detached: true, windowsHide: true, stdio: 'ignore', execArgv: [],
@@ -24,7 +26,7 @@ async function forkHost(project: DiscoveredConfig, maxSessions: number | undefin
       child.once('message', resolve);
       child.once('error', reject);
       child.once('exit', () => reject(new InfrastructureError('SESSION_CLOSED', 'the session host exited before it could start')));
-      child.send({ project, maxSessions });
+      child.send({ project, maxSessions, startupDir });
     });
     return SessionReply.parse(reply);
   } finally {
@@ -57,27 +59,22 @@ export async function launch(
   const { project } = address;
   if (process.platform !== 'win32') return forkHost(project, maxSessions, signal);
   signal.throwIfAborted();
-  const dir = mkdtempSync(path.join(path.dirname(address.file), 'start-'));
-  const reply = path.join(dir, 'reply');
-  try {
-    await promisify(execFile)(windowsPowerShell().shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ISOLATE], {
-      cwd: project.projectRoot, windowsHide: true, signal, timeout: SESSION_STARTUP_MS,
+  const { shell, root } = windowsPowerShell();
+  const result = await windowsStartupReply(path.dirname(address.file), async (reply, deadline) => {
+    await promisify(execFile)(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ISOLATE], {
+      cwd: project.projectRoot, windowsHide: true, signal: AbortSignal.any([signal, deadline]),
       env: {
-        ...process.env, E2E_SESSION_NODE: process.execPath, E2E_SESSION_LAUNCHER: import.meta.filename,
+        ...process.env, SystemRoot: root, E2E_SESSION_NODE: process.execPath, E2E_SESSION_LAUNCHER: import.meta.filename,
         E2E_SESSION_START: JSON.stringify({ project, maxSessions, reply }),
       },
     });
-    return SessionReply.parse(JSON.parse(readFileSync(reply, 'utf8')));
-  } catch (cause) {
-    signal.throwIfAborted();
-    throw new InfrastructureError('SESSION_CLOSED', 'Windows PowerShell could not start the session host', { cause });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
+  signal.throwIfAborted();
+  return result;
 }
 
-// Only the shell-launched helper runs this module as its entry point. The host
-// receives neither the launcher's environment keys nor a path to its reply.
+// Only the shell-launched helper runs this module as its entry point. Keep its
+// environment keys out of the host and any project code.
 if (import.meta.main) {
   const absolute = z.string().refine(path.isAbsolute);
   const { project, maxSessions, reply } = z.strictObject({
@@ -89,6 +86,12 @@ if (import.meta.main) {
   delete process.env['E2E_SESSION_LAUNCHER'];
   delete process.env['E2E_SESSION_START'];
   const { projectRoot, configPath } = project;
-  const result = await forkHost({ projectRoot, configPath }, maxSessions, new AbortController().signal).catch(sessionFailure);
+  // ShellExecute can outlive the PowerShell caller. Cancellation removes this directory.
+  const startupDir = path.dirname(reply);
+  if (!existsSync(startupDir)) process.exit(1);
+  const result = await forkHost({ projectRoot, configPath }, maxSessions, new AbortController().signal, startupDir).catch(sessionFailure);
+  if (!existsSync(startupDir)) process.exit(1);
   writeFileSync(reply, JSON.stringify(result), { flag: 'wx' });
+  // PowerShell waits for this helper. A preloaded timer must not outlive the synchronous reply.
+  process.exit(0);
 }

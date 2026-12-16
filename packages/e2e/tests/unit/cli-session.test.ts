@@ -1,6 +1,6 @@
 /** Both directions of the session protocol must authenticate before project data is sent. */
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import os, { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { exchange, readRequest, sendReply } from '../../src/cli/session-channel.ts';
 import { newEndpoint, type Endpoint } from '../../src/cli/session-endpoint.ts';
 import { SessionCommands } from '../../src/cli/session-dispatch.ts';
-import { privateWindowsPath } from '../../src/cli/session-windows.ts';
+import { privateWindowsPath, windowsStartupReply } from '../../src/cli/session-windows.ts';
 import { SessionRequest } from '../../src/cli/session-wire.ts';
 import { rerunCommand } from '../../src/cli/shell-argument.ts';
 import { beginList } from '../helpers/session-peer.ts';
@@ -29,6 +29,39 @@ async function withPeer(accept: (socket: Socket, at: Endpoint) => void, run: (at
 }
 
 describe('terminal session commands', () => {
+  it('reports Windows startup file failures without losing a more specific host error', async () => {
+    const base = mkdtempSync(path.join(tmpdir(), 'start-'));
+    try {
+      const start = vi.fn(() => Promise.resolve());
+      const failed = await windowsStartupReply(path.join(base, 'missing'), start);
+      expect(failed).toMatchObject({ ok: false, code: 'SESSION_CLOSED', exitCode: 3 });
+      expect(start).not.toHaveBeenCalled();
+      expect(failed.text).toContain('startup directory');
+      const missing = await windowsStartupReply(base, start);
+      expect(missing).toMatchObject({ code: 'SESSION_CLOSED', exitCode: 3, text: expect.stringContaining('valid session startup reply') });
+      const stopped = await windowsStartupReply(base, () => Promise.reject(new Error('private shell output')));
+      expect(stopped).toMatchObject({ code: 'SESSION_CLOSED', exitCode: 3, text: expect.stringContaining('Windows PowerShell') });
+      expect(stopped.text).not.toContain('private shell output');
+      expect(readdirSync(base)).toEqual([]);
+
+      // Another file prevents removal of the directory. Only the launcher's reply belongs to us.
+      for (const ok of [true, false]) {
+        const result = await windowsStartupReply(base, async (reply) => {
+          writeFileSync(reply, JSON.stringify(ok ? { ok, text: '' } : { ok, code: 'RUNNER_BUSY', exitCode: 2, text: 'already starting' }));
+          writeFileSync(path.join(path.dirname(reply), 'other'), 'keep');
+        });
+        expect(result).toMatchObject(ok
+          ? { ok: false, code: 'SESSION_CLOSED', exitCode: 3 }
+          : { ok: false, code: 'RUNNER_BUSY', exitCode: 2, text: expect.stringContaining('already starting') });
+        expect(result.text).toContain('Could not remove');
+      }
+      expect(readdirSync(base)).toHaveLength(2);
+      for (const entry of readdirSync(base)) expect(readdirSync(path.join(base, entry))).toEqual(['other']);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it('refuses Windows session paths when the ACL verifier cannot start', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'no-shell-'));
     try {

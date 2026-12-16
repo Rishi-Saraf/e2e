@@ -522,8 +522,75 @@ test('draft', async ({ screen }) => {
     }
   });
 
+  it('does not publish a Windows host after cancellation before or during its launch', async () => {
+    const project = createProject({
+      'e2e.config.ts': KIOSK,
+      'cancel.mjs': `import { rmSync, writeFileSync } from 'node:fs';
+if (process.send) {
+  writeFileSync('forked', '');
+  rmSync('startup', { recursive: true, force: true });
+}`,
+    });
+    const { projectAddress } = await import('../../src/cli/session-endpoint.ts');
+    const address = projectAddress(path.join(project.dir, 'e2e.config.ts'));
+    const dir = path.join(project.dir, 'startup');
+    const reply = path.join(dir, 'reply');
+    try {
+      for (const during of [false, true]) {
+        if (during) mkdirSync(dir);
+        const result = spawnSync(process.execPath, [path.join(path.dirname(CLI), 'session-launch.js')], {
+          cwd: project.dir, encoding: 'utf8', timeout: 15_000,
+          env: { ...process.env, NODE_OPTIONS: '--import=./cancel.mjs', E2E_SESSION_START: JSON.stringify({ project: address.project, reply }) },
+        });
+        expect(result.error, result.stderr).toBeUndefined();
+        expect(result.status, result.stderr).toBe(1);
+        expect(existsSync(path.join(project.dir, 'forked'))).toBe(during);
+        expect(existsSync(dir)).toBe(false);
+        expect(readdirSync(path.dirname(address.file))).toEqual([]);
+      }
+    } finally {
+      try { command(project.dir, ['close-all']); } finally { project.cleanup(); }
+    }
+  });
+
+  it('exits the launcher and failed host after replying even if a preload keeps a timer running', async () => {
+    const project = createProject({ 'e2e.config.ts': KIOSK, 'timer.mjs': 'setInterval(() => {}, 60_000);' });
+    const { projectAddress } = await import('../../src/cli/session-endpoint.ts');
+    const address = projectAddress(path.join(project.dir, 'e2e.config.ts'));
+    const reply = path.join(project.dir, 'reply');
+    try {
+      writeFileSync(address.lock, 'earlier launch');
+      utimesSync(address.lock, 1, 1);
+      const launcher = path.join(path.dirname(CLI), 'session-launch.js');
+      const run = spawnSync(process.execPath, ['--import', './timer.mjs', launcher], {
+        cwd: project.dir, encoding: 'utf8', timeout: 15_000,
+        env: { ...process.env, E2E_SESSION_START: JSON.stringify({ project: address.project, reply }) },
+      });
+      expect(run.error, run.stderr).toBeUndefined();
+      expect(run.status, run.stderr).toBe(0);
+      const failure = { code: 'RUNNER_BUSY', exitCode: 2 };
+      expect(JSON.parse(readFileSync(reply, 'utf8'))).toMatchObject(failure);
+
+      const host = fork(path.join(path.dirname(CLI), 'session-server.js'), [], {
+        cwd: project.dir, execArgv: ['--import', './timer.mjs'], stdio: 'ignore', timeout: 15_000,
+      });
+      const stopped = once(host, 'close');
+      let reported: unknown;
+      host.once('message', (message) => { reported = message; });
+      host.send({ project: address.project });
+      expect(await stopped).toEqual([1, null]);
+      expect(reported).toMatchObject(failure);
+    } finally {
+      rmSync(address.lock, { force: true });
+      project.cleanup();
+    }
+  });
+
   it('keeps the selected config and target in the rerun command for a failed test', () => {
-    const config = KIOSK.replace('targets: [', "targets: [{ name: 'other', app: FAKE_APP, engine: createFakeEngine({ platform: 'kiosk' }).engine }, ");
+    const config = `for (const key of ['E2E_SESSION_NODE', 'E2E_SESSION_LAUNCHER', 'E2E_SESSION_START']) {
+  if (process.platform === 'win32' && process.env[key] !== undefined) throw Error('unexpected launcher environment');
+}
+` + KIOSK.replace('targets: [', "targets: [{ name: 'other', app: FAKE_APP, engine: createFakeEngine({ platform: 'kiosk' }).engine }, ");
     const configPath = "Sam's $checkout.config.ts";
     const file = 'tests/$draft,copy.e2e.ts';
     const project = createProject({

@@ -20,13 +20,17 @@ const version = packageVersion(import.meta.url, '../../package.json', '0.0.0');
 
 /** The parent's IPC channel is gone before we load project code. */
 function started(reply: SessionReply): void {
-  if (process.connected) process.send?.(reply, () => {
+  // Flush the reply before exiting a failed host. Preloads can keep the event loop alive.
+  const finish = (): void => {
     if (process.connected) process.disconnect?.();
-  });
+    if (!reply.ok) process.exit(1);
+  };
+  if (process.connected && process.send) process.send(reply, finish);
+  else finish();
 }
 
 /** A server lives from its exclusive socket claim through the last session's cleanup. */
-async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
+async function serve(project: DiscoveredConfig, limit: number, startupDir?: string): Promise<void> {
   const at = hostAddress(project);
   const endpoint = newEndpoint(at, version);
   let pending = 0;
@@ -120,7 +124,7 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
         const current = lookup(at);
         return current !== undefined && await isSocketListening(current.socket);
       },
-      claimed: () => publish(at, endpoint),
+      claimed: () => publish(at, endpoint, startupDir),
     });
   } catch (cause) {
     if (server.listening) server.close();
@@ -144,8 +148,9 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
 }
 
 if (process.send !== undefined) {
-  process.once('message', ({ project, maxSessions }: { project: DiscoveredConfig; maxSessions?: number }) => {
-    void serve(project, onBun ? 1 : maxSessions ?? SESSION_BOUNDS.default).catch((cause: unknown) => {
+  process.once('message', (boot: { project: DiscoveredConfig; maxSessions?: number; startupDir?: string }) => {
+    const limit = onBun ? 1 : boot.maxSessions ?? SESSION_BOUNDS.default;
+    void serve(boot.project, limit, boot.startupDir).catch((cause: unknown) => {
       started(sessionFailure(cause));
       process.exitCode = 1;
     });

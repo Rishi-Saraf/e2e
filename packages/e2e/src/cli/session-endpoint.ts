@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { ConfigurationError, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { envValue } from '@e2e-dev/core/lib/internal/env';
 import { discoverConfig, type DiscoveredConfig } from '../config/load.ts';
 import { ensurePrivateDir } from '../internal/local-socket.ts';
@@ -87,7 +87,7 @@ export function newEndpoint(at: SessionAddress, version: string): Endpoint {
 }
 
 /** Publish only a complete record, under the same lock as the socket claim. */
-export function publish(at: SessionAddress, { token, nonce, version }: Endpoint): void {
+export function publish(at: SessionAddress, { token, nonce, version }: Endpoint, startupDir?: string): void {
   const temporary = `${at.file}.${nonce}`;
   const windows = process.platform === 'win32';
   if (windows && !privateWindowsPath(temporary, 'create-file')) {
@@ -100,6 +100,10 @@ export function publish(at: SessionAddress, { token, nonce, version }: Endpoint)
       fs.writeFileSync(fd, JSON.stringify({ token, nonce, version }));
     } finally {
       fs.closeSync(fd);
+    }
+    // The caller can cancel while Windows checks permissions. Never publish its abandoned host.
+    if (startupDir !== undefined && !fs.existsSync(startupDir)) {
+      throw new InfrastructureError('SESSION_CLOSED', 'the session launch was cancelled');
     }
     fs.renameSync(temporary, at.file);
   } finally {
