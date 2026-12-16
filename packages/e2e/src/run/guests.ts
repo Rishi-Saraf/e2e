@@ -15,6 +15,7 @@ import { artifactFile, type AttemptArtifacts } from '@e2e-dev/core/lib/run/artif
 import type { SessionReport } from '@e2e-dev/core/lib/run/automation-session';
 import type { TestArtifacts } from './screenshots.ts';
 import type { AttemptRecord } from './records.ts';
+import { screenTriggerTimeout } from '@e2e-dev/core/lib/run/operation-scope';
 import type { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 
 /** Where an attempt's videos go, beside its own `video.webm`; a report path, so POSIX. */
@@ -43,6 +44,7 @@ type HeldVideo = { readonly actor: string } & (
 );
 
 interface Opening {
+  readonly triggerTimeout: AbortSignal | undefined;
   readonly onTimeout: (() => void) | undefined;
   work?: Promise<void>;
 }
@@ -101,8 +103,9 @@ export class AttemptGuestSessions {
       const error = opened.abandonRunning();
       return error === undefined ? [] : [classifyError(error)];
     });
-    // An opening still in flight was not awaited either; `quiesce` cancels it, and its rejection is expected.
-    for (let i = 0; i < this.opening.size; i++) {
+    // A trigger can still be opening a client after the wait timed out. Quiesce cancels every opening.
+    for (const opening of this.opening.values()) {
+      if (opening.triggerTimeout?.aborted) continue;
       errors.push(new TestError('STEP_NOT_AWAITED', withHint('the test body returned before launch() finished', 'put `await` in front of it')));
     }
     await this.quiesce();
@@ -197,7 +200,7 @@ export class AttemptGuestSessions {
   /** Register a context before it opens so teardown can cancel it and wait for cleanup. */
   session(made: GuestName, onTimeout?: () => void) {
     const opening = new AbortController();
-    const pending: Opening = { onTimeout };
+    const pending: Opening = { onTimeout, triggerTimeout: screenTriggerTimeout() };
     if (this.closing) opening.abort();
     else this.opening.set(opening, pending);
     const report: SessionReport = {

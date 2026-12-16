@@ -75,6 +75,43 @@ test('passes, then waits in afterEach', async () => {});
 `;
 
 describe('steps in a waitForScreen trigger', () => {
+  it('cancels a guest launch owned by an expired trigger and reports only unrelated missing awaits', async () => {
+    const cancelled: string[] = [];
+    const fake = createFakeEngine({
+      screens: {},
+      async onOpen({ overrides, signal }) {
+        if (!overrides || !('probe' in overrides)) return;
+        if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+        cancelled.push(String(overrides.probe));
+      },
+    });
+    const { outcome, project } = await runProject({ 'tests/guests.e2e.ts': `import { test } from 'e2e';
+
+for (const name of ['caught', 'uncaught', 'unrelated']) {
+  test(name, async ({ context, launch }) => {
+    const open = (probe) => launch({ name: probe, overrides: { probe } });
+    if (name === 'unrelated') void open('forgotten');
+    try {
+      await context.waitForScreen(() => open(name), { timeout: 150 });
+    } catch (error) {
+      if (name === 'uncaught' || error.code !== 'ACTION_FAILED' || !error.message.includes('trigger did not finish')) throw error;
+    }
+  });
+}
+` }, { config: engineConfig(fake.engine, { retries: 0 }) });
+    try {
+      const attempt = (name: string) => resultByTitle(outcome, name).attempts[0]!;
+      expect(attempt('caught').status).toBe('passed');
+      expect(attempt('uncaught').error?.code).toBe('ACTION_FAILED');
+      expect(attempt('uncaught').secondaryErrors).toEqual([]);
+      expect(attempt('unrelated').error).toMatchObject({ code: 'STEP_NOT_AWAITED', message: expect.stringContaining('launch()') });
+      expect(attempt('unrelated').secondaryErrors).toEqual([]);
+      expect(cancelled.toSorted()).toEqual(['caught', 'forgotten', 'uncaught', 'unrelated']);
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('cancels a pending trigger only before teardown starts', async () => {
     const events: string[] = [];
     const fake = createFakeEngine({

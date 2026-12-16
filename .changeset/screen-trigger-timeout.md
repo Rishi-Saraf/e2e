@@ -7,6 +7,8 @@
 
 #### Migration
 
+Both forms ignore screens returned after the deadline and preserve terminal engine errors. If you match a title or URL, allow time for the listing to finish.
+
 By default, the wait and `tap` use the same action timeout and the wait starts first. Allow time for both the trigger and the popup. Give the click a shorter timeout so it can report its own error first.
 
 ```diff
