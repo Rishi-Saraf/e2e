@@ -515,7 +515,7 @@ export class SessionHost {
         origin:
           'file' in source
             ? `config ${source.file}, read with the e2e mcp server's environment, not your shell's.`
-            : `ad-hoc engine session (no config file loaded): one target on ${source.engine.package}, every other setting at its default. e2e run and open_session {test} require an e2e.config.ts.`,
+            : `ad-hoc engine session (no config file loaded): one target on ${source.engine.package}, every other setting at its default. To use a project config or run tests (e2e run, open_session {test}), omit engine (or create e2e.config.ts with npx e2e init).`,
         headed,
         scopedSecrets: adHoc,
         owner,
