@@ -618,7 +618,9 @@ await screen.tapAt({ x: '50%', y: '50%' });
   the layout. For a point inside a node, `tap({ position })` reads the node's
   box for you.
 
-With [touchscreen emulation](#tap) on in the web engine, this sends a touch tap on what is drawn at the point, even inside a frame that isn't drawn upright.
+With [touchscreen emulation](#tap) on in either the web or Electron engine,
+this sends a touch tap. In the web engine, it touches what is drawn at the
+point, even inside a frame that isn't drawn upright.
 
 | Throws | When |
 | --- | --- |
@@ -1052,9 +1054,10 @@ await screen.getByText('Shipping address').tap({ count: 3 });
 ```
 
 With touchscreen emulation on in Chromium via
-[`web({ touchscreen: true })`](/reference/web#touchscreen), `tap` sends touch
-input and `click` sends a mouse click. Otherwise both send a mouse click in a
-browser and a tap on a device. The options are [`TapOptions`](#types):
+[`web({ touchscreen: true })`](/reference/web#touchscreen) or in Electron via
+[`electron({ touchscreen: true })`](/reference/electron#touchscreen), `tap`
+sends touch input and `click` sends a mouse click. Otherwise both send a mouse
+click in a browser and a tap on a device. The options are [`TapOptions`](#types):
 
 - `count`: how many taps in a row, a positive safe integer, default 1. In a
   browser the clicks arrive as one multi-click, so a triple click selects a

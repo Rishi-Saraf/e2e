@@ -94,7 +94,7 @@ describe('fill', () => {
     const window = { page: new PageTarget('1', session, 'file:///1.html'), serial: 1 };
     const budget = new Budget({ timeoutMs: 1000, signal: new AbortController().signal, origin: 'test' }, 'fill');
 
-    await performOnNode({ devtools, windows: new Windows(), projectRoot: '/', screen: undefined }, window, 1, { kind: 'fill', value: 'Ada', sensitive: false }, budget);
+    await performOnNode({ devtools, windows: new Windows(), projectRoot: '/', screen: undefined, touchscreen: false }, window, 1, { kind: 'fill', value: 'Ada', sensitive: false }, budget);
 
     expect(calls).toEqual([[5, 'checkEditable'], [5, 'setValue'], [5, 'selectContents']]);
     expect(sent).toContain('Input.insertText');
@@ -136,7 +136,7 @@ async function checkAndUncheck(): Promise<{ readonly added: readonly string[]; r
   const window = { page: { session, mouse, keyboard: {}, isClosed: () => false } } as unknown as AppWindow;
   for (const kind of ['check', 'uncheck'] as const) {
     const budget = new Budget({ timeoutMs: 1000, signal: new AbortController().signal } as unknown as ConstructorParameters<typeof Budget>[0], kind);
-    await performOnNode({ devtools } as unknown as ActionContext, window, 1, { kind }, budget);
+    await performOnNode({ devtools, touchscreen: false } as unknown as ActionContext, window, 1, { kind }, budget);
   }
   return { added, watched };
 }
