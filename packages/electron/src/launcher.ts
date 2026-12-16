@@ -78,7 +78,7 @@ function killAtExit(): void {
   if (exitHookInstalled) return;
   exitHookInstalled = true;
   process.once('exit', () => {
-    for (const launched of running) launched.killNow();
+    for (const launched of running) launched.killBeforeExit();
   });
 }
 
@@ -119,7 +119,7 @@ export class ElectronProcess {
       const done = (exit: ProcessExit): void => {
         if (this.exit !== undefined) return;
         // A helper the app started can outlive it, holding the pipes open: the whole group goes, and the pipes with it.
-        this.killGroup();
+        this.killGroup(false);
         this.exit = exit;
         running.delete(this);
         this.browser.close();
@@ -178,24 +178,41 @@ export class ElectronProcess {
     this.waitingHandlers.push(handler);
   }
 
-  /** Kills the process and every process it started, without waiting for them. */
+  /** Kills the process and every process it started, without waiting for them or blocking the event loop. */
   killNow(): void {
-    if (this.exit === undefined) this.killGroup();
+    if (this.exit === undefined) this.killGroup(false);
   }
 
-  private killGroup(): void {
+  /** `killNow` for the runner's `exit` event, where no callback runs again: there Windows' taskkill is waited for. */
+  killBeforeExit(): void {
+    if (this.exit === undefined) this.killGroup(true);
+  }
+
+  /** Kills the process tree; Windows' taskkill blocks the event loop only when `blocking`. */
+  private killGroup(blocking: boolean): void {
     const { pid } = this.child;
     if (pid === undefined) return;
+    // The group is gone already, or was never the process's own: the process itself is still killed.
+    const killProcess = (): void => {
+      if (this.exit === undefined) this.child.kill('SIGKILL');
+    };
+    const taskkill = ['/pid', String(pid), '/T', '/F'];
+    const options = { stdio: 'ignore', timeout: TASKKILL_MS, windowsHide: true } as const;
     try {
-      if (process.platform === 'win32') {
-        const { status, error } = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: TASKKILL_MS });
-        if (error !== undefined || status !== 0) throw error ?? new Error(`taskkill exited with ${status}`);
-      } else {
+      if (process.platform !== 'win32') {
         process.kill(-pid, 'SIGKILL');
+      } else if (blocking) {
+        const { status, error } = spawnSync('taskkill', taskkill, options);
+        if (error !== undefined || status !== 0) killProcess();
+      } else {
+        const killer = spawn('taskkill', taskkill, options);
+        killer.once('error', killProcess);
+        killer.once('exit', (code) => {
+          if (code !== 0) killProcess();
+        });
       }
     } catch {
-      // The group is gone already, or was never the process's own: the process itself is still killed.
-      if (this.exit === undefined) this.child.kill('SIGKILL');
+      killProcess();
     }
   }
 }

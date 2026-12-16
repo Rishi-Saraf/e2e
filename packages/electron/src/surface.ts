@@ -14,7 +14,7 @@
  */
 
 import { mkdirSync, mkdtempSync, openAsBlob, rmSync } from 'node:fs';
-import { copyFile } from 'node:fs/promises';
+import { copyFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { callAborted, ConfigurationError, Deadline, EngineError, isTimeoutReason, parseKey, pollCondition, raceAbort, sleep, TestError, waitDeadline, withTimeout } from '@e2e-dev/core/engine';
@@ -99,6 +99,18 @@ export interface SurfaceSetup {
   readonly released?: () => void;
 }
 
+/** The longest timer Node keeps: a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * A dispose's `timeoutMs` as a timer takes it, or undefined for no limit:
+ * `AbortSignal.timeout` throws on a fractional or infinite delay.
+ */
+function disposeLimitMs(timeoutMs: number | undefined): number | undefined {
+  if (timeoutMs === undefined || Number.isNaN(timeoutMs) || timeoutMs > MAX_TIMER_MS) return undefined;
+  return Math.max(0, Math.ceil(timeoutMs));
+}
+
 /** A download `context.waitForDownload` saw finish. */
 export interface FinishedDownload {
   /** Where the app saved it, in the handle's user-data directory unless the app chose another place. */
@@ -164,9 +176,14 @@ export class ElectronSurface {
   }
 
   private async end({ signal, timeoutMs }: EngineDisposeOptions): Promise<void> {
-    const deadline = new Deadline(timeoutMs ?? Number.POSITIVE_INFINITY);
-    const bounded = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, timeoutMs))]);
+    let deadline = new Deadline(Number.POSITIVE_INFINITY);
+    let bounded = signal;
     try {
+      const limitMs = disposeLimitMs(timeoutMs);
+      if (limitMs !== undefined) {
+        deadline = new Deadline(limitMs);
+        bounded = AbortSignal.any([signal, AbortSignal.timeout(limitMs)]);
+      }
       const uncollected = this.recorder;
       this.recorder = undefined;
       if (uncollected !== undefined) await raceAbort(uncollected.abandon(), bounded, 'discarding the recording').catch(() => undefined);
@@ -179,11 +196,25 @@ export class ElectronSurface {
         this.app.kill();
       }
     } finally {
-      // Retried: Chromium's helper processes can still be closing their files in it.
-      rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-      if (this.scratchDir !== undefined) rmSync(this.scratchDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-      this.setup.released?.();
+      await this.release(deadline, bounded);
     }
+  }
+
+  /**
+   * Removes the handle's directories and releases it, waiting for the
+   * removal until `deadline` or `signal`: past them it goes on unwaited for.
+   * Throws why the removal failed, when it failed in time.
+   */
+  private async release(deadline: Deadline, signal: AbortSignal): Promise<void> {
+    // Retried: Chromium's helper processes can still be closing their files in it.
+    const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
+    const removal = Promise.all([rm(this.userDataDir, options), this.scratchDir === undefined ? undefined : rm(this.scratchDir, options)]).then(
+      () => undefined,
+      (cause: unknown) => cause ?? new Error('the handle\'s files could not be removed'),
+    );
+    const failure = await answerWithin(removal, deadline.remaining(), signal);
+    this.setup.released?.();
+    if (failure !== undefined) throw failure;
   }
 
   /** Waits for the dialog handlers running now, within the call's budget: what they fail with goes out as `error` events. Never throws. */

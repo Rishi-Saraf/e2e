@@ -193,6 +193,9 @@ export class Recorder {
 
   /** Ends a recording nobody collects: the file it wrote is removed. */
   async abandon(): Promise<void> {
+    // At once, not after the switch settles: a dispose can stop waiting for this and remove the recording's directory,
+    // which a window switch answered later would otherwise create again.
+    this.stopped = true;
     await this.withinCloseTime(async () => {
       await this.settleSwitching();
       await this.source?.stop();

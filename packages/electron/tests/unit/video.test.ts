@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -95,5 +95,23 @@ describe.skipIf(process.platform === 'win32')('Recorder', () => {
     expect(two.sent).not.toContain('Page.startScreencast');
     expect(two.recording).toBe(false);
     expect(two.listeners).toBe(0);
+  });
+
+  it('creates no recording directory for a window answered after the recording was abandoned', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-video-'));
+    directories.push(directory);
+    const encoder = path.join(directory, 'ffmpeg.sh');
+    writeFileSync(encoder, '#!/bin/sh\ncat > /dev/null\n', { mode: 0o755 });
+    const page = new FakePage();
+    const layout = page.hold('Page.getLayoutMetrics');
+    const recorder = new Recorder(encoder, directory, path.join('videos', 'video.webm'), () => true);
+    recorder.follow(page.asTarget());
+    // A dispose that stops waiting for the abandon removes the directory before the window answers.
+    const abandoning = recorder.abandon();
+    await wait(50);
+    layout.answer();
+    await abandoning;
+    expect(existsSync(path.join(directory, 'videos'))).toBe(false);
+    expect(page.sent).not.toContain('Page.startScreencast');
   });
 });
