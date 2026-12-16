@@ -878,7 +878,7 @@ describe('DesktopSurface: mouse', () => {
     expect(fake.of('mouseUp')).toHaveLength(0);
   });
 
-  it('moves, holds a button down, drags without re-raising or rejecting mid-drag sheets, and releases', async () => {
+  it('moves, holds a button down, drags without re-raising or rejecting mid-drag sheets, and releases at the last posted point', async () => {
     const { surface, fake } = await launched(
       {
         listWindows: [
@@ -888,7 +888,7 @@ describe('DesktopSurface: mouse', () => {
           win(100, 200), // mouseDown before raise
           win(100, 200), // mouseDown after raise
           win(100, 200, { sheet_focused: true, sheet_id: 'preview' }), // mouseMove while dragging (preview sheet opened)
-          win(120, 210, { sheet_focused: true, sheet_id: 'preview' }), // mouseUp reads updated window bounds
+          win(150, 210, { sheet_focused: true, sheet_id: 'preview' }), // window moved during pause
         ],
       },
       { observe: false, options: { physicalInput: true } },
@@ -909,8 +909,10 @@ describe('DesktopSurface: mouse', () => {
     expect(moves[0]?.steps).toBeUndefined();
     expect(down).toMatchObject({ x: 150, y: 260, button: 'left', pointerHolder: moves[0]?.pointerHolder });
     expect(moves[1]).toMatchObject({ x: 300, y: 260, steps: 4, pointerHolder: moves[0]?.pointerHolder });
-    // Release uses the window's updated screen origin (120 + 200, 210 + 60).
-    expect(up).toMatchObject({ x: 320, y: 270, button: 'left', pointerHolder: moves[0]?.pointerHolder });
+    // Release omits coordinates so the native driver releases at its last posted waypoint even if the window moved during a pause.
+    expect(up).toMatchObject({ button: 'left', pointerHolder: moves[0]?.pointerHolder });
+    expect(up.x).toBeUndefined();
+    expect(up.y).toBeUndefined();
   });
 
   it('requires mouse.move on the same window before mouse.down and refuses duplicate button presses', async () => {
@@ -965,18 +967,36 @@ describe('DesktopSurface: mouse', () => {
     await onClose.surface.close(signal, 2_000);
     expect(onClose.fake.of('releasePointer').map((call) => call.args)).toEqual([[holder]]);
 
-    // A failed release on `closeApp` keeps the unresolved holder and retries it on `close`.
-    const retry = await launched(
+    // A failed release on `closeApp` retries within cleanup, and if all retries fail keeps the holder for `close`.
+    const transient = await launched(
       { listWindows: [win()], releasePointer: [failure('ACTION_FAILED', 'not_delivered', 'secure desktop'), ok({ released: 1 })] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await transient.surface.mouseMove(40, 40, undefined, operation());
+    await transient.surface.mouseDown('left', operation());
+    const transientHolder = (last<{ pointerHolder: number }>(transient.fake, 'mouseDown')!).pointerHolder;
+    await transient.surface.closeApp(signal, 2_000);
+    expect(transient.fake.of('releasePointer').map((call) => call.args)).toEqual([[transientHolder], [transientHolder]]);
+
+    const retry = await launched(
+      {
+        listWindows: [win()],
+        releasePointer: [
+          failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
+          failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
+          failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
+          ok({ released: 1 }),
+        ],
+      },
       { observe: false, options: { physicalInput: true } },
     );
     await retry.surface.mouseMove(40, 40, undefined, operation());
     await retry.surface.mouseDown('left', operation());
     const stuckHolder = (last<{ pointerHolder: number }>(retry.fake, 'mouseDown')!).pointerHolder;
     await retry.surface.closeApp(signal, 2_000);
-    expect(retry.fake.of('releasePointer').map((call) => call.args)).toEqual([[stuckHolder]]);
+    expect(retry.fake.of('releasePointer')).toHaveLength(3);
     await retry.surface.close(signal, 2_000);
-    expect(retry.fake.of('releasePointer').map((call) => call.args)).toEqual([[stuckHolder], [stuckHolder]]);
+    expect(retry.fake.of('releasePointer').map((call) => call.args)).toEqual([[stuckHolder], [stuckHolder], [stuckHolder], [stuckHolder]]);
 
     const onRestart = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
     await onRestart.surface.mouseMove(40, 40, undefined, operation());
@@ -1027,16 +1047,57 @@ describe('DesktopSurface: mouse', () => {
     expect(secondHolder).not.toBe(firstHolder);
   });
 
-  it('still releases a held button when the window closed mid-drag', async () => {
+  it('still releases a held button when its own window closed mid-drag, while refusing a closed screen from releasing another window', async () => {
+    const pair = windows(() => [
+      { id: 'w-a', is_focused: true, bounds: { x: 100, y: 100, width: 300, height: 200 } },
+      { id: 'w-b', is_focused: false, bounds: { x: 500, y: 100, width: 300, height: 200 } },
+    ]);
+    const { surface, fake } = await launched({ listWindows: [pair] }, { observe: false, options: { physicalInput: true } });
+    await surface.mouseMove(50, 60, undefined, { ...operation(), screenId: 'w-a' });
+    await surface.mouseDown('left', { ...operation(), screenId: 'w-a' });
+    // A closed screen id from an earlier launch fails and does not release w-a's drag.
+    await expect(surface.mouseUp('left', { ...operation(), screenId: 'w-old' })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    expect(fake.of('mouseUp')).toHaveLength(0);
+    // An open sibling window does not steal w-a's drag either.
+    await surface.mouseUp('left', { ...operation(), screenId: 'w-b' });
+    expect(fake.of('mouseUp')).toHaveLength(0);
+    // Closing w-a mid-drag still lets w-a release its own held button.
+    fake.rescript({ listWindows: [windows(() => [])] });
+    await surface.mouseUp('left', { ...operation(), screenId: 'w-a' });
+    expect(last<Record<string, unknown>>(fake, 'mouseUp')).toMatchObject({ button: 'left' });
+  });
+
+  it('refuses mouse.down when a sheet opened or closed between mouse.move and mouse.down without an observation', async () => {
+    const withSheet = win(100, 200, { sheet_focused: true, sheet_id: 's-1' });
+    const withoutSheet = win(100, 200);
     const { surface, fake } = await launched(
-      {
-        listWindows: [win(), win(), win(), win(), win(), windows(() => [])],
-      },
+      { listWindows: [withSheet, withSheet, withSheet, withoutSheet, withoutSheet] },
       { observe: false, options: { physicalInput: true } },
     );
     await surface.mouseMove(50, 60, undefined, operation());
-    await surface.mouseDown('left', operation());
-    await surface.mouseUp('left', operation());
-    expect(last<Record<string, unknown>>(fake, 'mouseUp')).toMatchObject({ x: 150, y: 260, button: 'left' });
+    await expect(surface.mouseDown('left', operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/sheet.*closed/) });
+    expect(fake.of('mouseDown')).toHaveLength(0);
+  });
+
+  it('serializes overlapping mouse.down, mouse.up, tapAt, and closeApp calls', async () => {
+    let releaseDown!: () => void;
+    const downGate = new Promise<void>((resolve) => {
+      releaseDown = resolve;
+    });
+    const { surface, fake } = await launched(
+      { listWindows: [win()], mouseDown: [{ ok: true, data: {}, until: downGate }] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await surface.mouseMove(50, 60, undefined, operation());
+    const down = surface.mouseDown('left', operation());
+    const tap = surface.performAt({ x: 80, y: 60 }, { kind: 'tap' }, operation());
+    const up = surface.mouseUp('left', operation());
+    releaseDown();
+    await down;
+    await expect(tap).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/mouse button is held down/) });
+    await up;
+    expect(fake.of('pointer')).toHaveLength(0);
+    expect(fake.of('mouseUp')).toHaveLength(1);
+    expect(last<{ pointerHolder: number }>(fake, 'mouseUp')?.pointerHolder).toBe(last<{ pointerHolder: number }>(fake, 'mouseDown')?.pointerHolder);
   });
 });

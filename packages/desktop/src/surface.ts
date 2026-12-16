@@ -14,6 +14,8 @@ import path from 'node:path';
 import {
   ConfigurationError,
   EngineError,
+  FIRST_SCREEN,
+  OperationQueue,
   resolveExpression,
   TestError,
   type EngineApp,
@@ -36,7 +38,7 @@ import {
   type SemanticNode,
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
-import { abortError, call, DriverFailure, loadNativeDriver, translate, type ActOptions, type DesktopDriver, type Envelope, type MouseButtonOptions, type MouseMoveOptions, type PointerTarget, type PressOptions, type RawWindow, type Reopened, type RunningCopy } from './driver.ts';
+import { abortError, call, DriverFailure, loadNativeDriver, translate, type ActOptions, type DesktopDriver, type Envelope, type MouseMoveOptions, type PointerTarget, type PressOptions, type RawWindow, type Reopened, type RunningCopy } from './driver.ts';
 import type { DesktopMouseButton } from './fixtures.ts';
 import { toCombo } from './keys.ts';
 import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './launch-ownership.ts';
@@ -199,18 +201,20 @@ export class DesktopSurface {
   private notice: (line: string) => void = () => undefined;
   /** Names this engine to the driver's clipboard keeper: a Copy or Cut it presses saves the user's clipboard, and `releaseClipboard` puts it back. */
   private clipboardHolder: number | undefined;
+  /** Serializes physical pointer actions and pointer cleanup so overlapping calls never race on held buttons or holder rotation. */
+  private readonly pointerQueue = new OperationQueue();
   /** Names this engine to the driver's physical pointer tracker: held buttons stay tied to it and `releasePointer` releases them on cleanup. */
   private pointerHolder: number | undefined;
   /** Whether the current `pointerHolder` has sent a native mouse move or press whose tracker entry needs cleanup. */
   private pointerUsed = false;
   /** Earlier `pointerHolder` ids whose native state still needs `releasePointer` (after a failed cleanup or pointer invalidation). */
   private readonly pendingReleaseHolders = new Set<number>();
-  /** Where `screen.mouse.move` last positioned the pointer, in window coordinates and screen points. */
-  private pointerPosition: { readonly windowId: string; readonly x: number; readonly y: number; readonly screenX: number; readonly screenY: number } | undefined;
-  /** Physical mouse buttons this session knows it currently holds down. */
-  private readonly heldButtons = new Set<DesktopMouseButton>();
+  /** Where `screen.mouse.move` last positioned the pointer, in window coordinates, screen points, and the sheet focused then. */
+  private pointerPosition: { readonly windowId: string; readonly x: number; readonly y: number; readonly screenX: number; readonly screenY: number; readonly sheet: string | undefined } | undefined;
+  /** Physical mouse buttons this session knows it currently holds down, mapped to the window that owns each drag. */
+  private readonly heldButtons = new Map<DesktopMouseButton, { readonly windowId: string; readonly firstScreen: boolean }>();
   /** Physical mouse buttons whose `mouseDown` or `mouseUp` outcome was uncertain, so `mouseUp` and cleanup still release them. */
-  private readonly uncertainButtons = new Set<DesktopMouseButton>();
+  private readonly uncertainButtons = new Map<DesktopMouseButton, { readonly windowId: string; readonly firstScreen: boolean }>();
 
   /** The version of the package the native driver came from, `unknown` before it loaded. */
   get driverVersion(): string {
@@ -332,31 +336,50 @@ export class DesktopSurface {
    * queued and is retried on the next cleanup.
    */
   private async releasePointer(signal: AbortSignal, timeoutMs: number): Promise<void> {
-    const driver = this.driver;
-    const holder = this.pointerHolder;
-    const needsRelease = this.heldButtons.size > 0 || this.uncertainButtons.size > 0 || this.pointerUsed;
-    this.pointerPosition = undefined;
-    this.heldButtons.clear();
-    this.uncertainButtons.clear();
-    this.pointerUsed = false;
-    if (driver === undefined) {
-      this.pendingReleaseHolders.clear();
-      return;
-    }
-    if (holder !== undefined && needsRelease) {
-      this.pendingReleaseHolders.add(holder);
-      // Rotate before releasing so later input never collides with a holder whose release failed or timed out.
-      this.pointerHolder = driver.inputId();
-    }
-    if (this.pendingReleaseHolders.size === 0) return;
-    const budget = Math.min(timeoutMs / 2, 5_000);
-    for (const id of Array.from(this.pendingReleaseHolders)) {
-      try {
-        await call(() => driver.releasePointer(id), { label: 'release held mouse buttons', input: false, signal, timeoutMs: budget });
-        this.pendingReleaseHolders.delete(id);
-      } catch (cause) {
-        this.notice(`held mouse buttons could not be released: ${(cause as Error).message}`);
-      }
+    try {
+      await this.pointerQueue.run(async () => {
+        const driver = this.driver;
+        const holder = this.pointerHolder;
+        const needsRelease = this.heldButtons.size > 0 || this.uncertainButtons.size > 0 || this.pointerUsed;
+        this.pointerPosition = undefined;
+        this.heldButtons.clear();
+        this.uncertainButtons.clear();
+        this.pointerUsed = false;
+        if (driver === undefined) {
+          this.pendingReleaseHolders.clear();
+          return;
+        }
+        if (holder !== undefined && needsRelease) {
+          this.pendingReleaseHolders.add(holder);
+          // Rotate before releasing so later input never collides with a holder whose release failed or timed out.
+          this.pointerHolder = driver.inputId();
+        }
+        if (this.pendingReleaseHolders.size === 0) return;
+        const deadline = Date.now() + Math.min(timeoutMs / 2, 5_000);
+        for (const id of Array.from(this.pendingReleaseHolders)) {
+          let lastError: unknown;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0 || signal.aborted) break;
+            try {
+              await call(() => driver.releasePointer(id), { label: 'release held mouse buttons', input: false, signal, timeoutMs: remaining });
+              this.pendingReleaseHolders.delete(id);
+              lastError = undefined;
+              break;
+            } catch (cause) {
+              lastError = cause;
+              if (attempt < 2 && deadline - Date.now() > 50 && !signal.aborted) {
+                await sleep(50, signal).catch(() => undefined);
+              }
+            }
+          }
+          if (lastError !== undefined) {
+            this.notice(`held mouse buttons could not be released: ${(lastError as Error).message}`);
+          }
+        }
+      }, signal);
+    } catch (cause) {
+      this.notice(`held mouse buttons could not be released: ${(cause as Error).message}`);
     }
   }
 
@@ -1069,11 +1092,13 @@ export class DesktopSurface {
         await this.refCommand('rightClick', binding, operation);
         break;
       case 'doubleTap':
-        this.ensureNoHeldButtons('doubleTap');
         // A double click needs the real pointer; declared with `physicalInput` alone. A node with no ref (a plain view, text) takes it at its center.
         if (binding.ref === undefined) return await this.pointAtNode(binding, 'doubleTap', where, operation);
-        this.invalidatePointerPosition();
-        await this.refCommand('doubleClick', binding, operation);
+        await this.pointerQueue.run(async () => {
+          this.ensureNoHeldButtons('doubleTap');
+          this.invalidatePointerPosition();
+          await this.refCommand('doubleClick', binding, operation);
+        }, operation.signal);
         break;
       case 'focus':
         await this.refCommand('focus', binding, operation);
@@ -1095,10 +1120,12 @@ export class DesktopSurface {
         await this.refCommand('scrollTo', binding, operation);
         break;
       case 'hover':
-        this.ensureNoHeldButtons('hover');
         if (binding.ref === undefined) return await this.pointAtNode(binding, 'hover', where, operation);
-        this.invalidatePointerPosition();
-        await this.refCommand('hover', binding, operation);
+        await this.pointerQueue.run(async () => {
+          this.ensureNoHeldButtons('hover');
+          this.invalidatePointerPosition();
+          await this.refCommand('hover', binding, operation);
+        }, operation.signal);
         break;
       case 'fill':
         await this.refCommand('setValue', binding, operation, { value: action.value });
@@ -1282,60 +1309,62 @@ export class DesktopSurface {
     if (action.kind !== 'hover' && action.kind !== 'tap' && action.kind !== 'doubleTap' && action.kind !== 'secondaryTap') {
       throw unsupported(`the desktop engine cannot perform ${action.kind} at a point`);
     }
-    this.ensureNoHeldButtons(action.kind);
-    // The point is in the observed window's coordinates: find that window where it is now (it may have moved), or the app's own window before any observation.
-    const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'lenient' : 'appMustRun');
-    const where = this.named(operation, windows);
-    // A call that names a window measures in that one, and from the sheet its last read there saw.
-    const observed = this.points.observed(where);
-    const measured = where.kind === 'window' ? where.id : observed?.id;
-    const target = where.kind === 'active' && measured === undefined ? this.activeWindow(windows) : windows.find((candidate) => candidate.id === measured);
-    const window = target?.bounds;
-    if (target === undefined || window === undefined) throw notActionable('the window the point was taken from is no longer on screen; observe again');
-    if (point.x < 0 || point.y < 0 || point.x >= window.width || point.y >= window.height) {
-      throw notActionable(`(${point.x}, ${point.y}) is outside the ${window.width}x${window.height} window; a click there would land on another app`);
-    }
-    const pid = this.appProcess.pid;
-    if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
-    // Physical input lands on whatever is frontmost at the point: bring the window forward first.
-    await this.raise(pid, target.id, operation);
-    // Coming forward can move the window (onto another space, out from under the menu bar): the click is measured from where it is now.
-    const forward = (await this.ownWindows(operation)).find((candidate) => candidate.id === target.id);
-    const focused = forward?.bounds;
-    if (forward === undefined || focused === undefined) throw notActionable('the window the point was taken from closed as it was brought forward; observe again');
-    // A click carries no window, only screen coordinates: if another window (a sheet, a panel the app raised) took focus as this one came forward, it could be the one under the point.
-    if (forward.is_focused !== true) throw notActionable('another window took focus as the window the point was taken from was brought forward, and could be under the point; observe again');
-    // A sheet counts as its window's focus, for keys. The point was taken on the sheet there then (in the observation, or as this action began when none came first): one that opened since could cover it, one that closed uncovered what was under it, and one in its place is another.
-    const sheetThen = observed === undefined ? sheetKey(target) : observed.sheet;
-    const sheetNow = sheetKey(forward);
-    if (!sameSheet(sheetNow, sheetThen)) {
-      const what = sheetThen === undefined ? 'a sheet opened over the window' : sheetNow === undefined ? 'the sheet the point was taken on closed' : 'another sheet took the place of the one the point was taken on';
-      throw notActionable(`${what} since the point was taken, and the click could land on something else; observe again`);
-    }
-    if (point.x >= focused.width || point.y >= focused.height) {
-      throw notActionable(`(${point.x}, ${point.y}) is outside the ${focused.width}x${focused.height} window; a click there would land on another app`);
-    }
-    // Unrounded: the driver takes fractional points, and rounding could carry a point past the window's edge.
-    const kind = action.kind;
-    // As for `tryRef`: pointer input still unsent once the call is given up is never sent.
-    const inputId = this.requireDriver().inputId();
-    // The driver checks the window again after the move, before the click: a sheet or window that opens meanwhile would take it.
-    const takes = {
-      pid,
-      windowId: target.id,
-      sheet: sheetNow !== undefined,
-      ...((sheetNow === undefined || sheetNow === UNKNOWN_SHEET ? {} : { sheetId: sheetNow }) satisfies Partial<PointerTarget>),
-      ...((content ? { content } : {}) satisfies Partial<PointerTarget>),
-    };
-    this.invalidatePointerPosition();
-    await this.input((driver, timeoutMs) => driver.pointer(focused.x + point.x, focused.y + point.y, kind, inputId, timeoutMs, takes), {
-      label: kind,
-      input: true,
-      signal: operation.signal,
-      timeoutMs: operation.timeoutMs,
-      onCutOff: () => this.driver?.cancelInput(inputId),
-    }).catch((cause: unknown) => Promise.reject(translate(cause, kind, true)));
-    await this.settle(operation);
+    await this.pointerQueue.run(async () => {
+      this.ensureNoHeldButtons(action.kind);
+      // The point is in the observed window's coordinates: find that window where it is now (it may have moved), or the app's own window before any observation.
+      const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'lenient' : 'appMustRun');
+      const where = this.named(operation, windows);
+      // A call that names a window measures in that one, and from the sheet its last read there saw.
+      const observed = this.points.observed(where);
+      const measured = where.kind === 'window' ? where.id : observed?.id;
+      const target = where.kind === 'active' && measured === undefined ? this.activeWindow(windows) : windows.find((candidate) => candidate.id === measured);
+      const window = target?.bounds;
+      if (target === undefined || window === undefined) throw notActionable('the window the point was taken from is no longer on screen; observe again');
+      if (point.x < 0 || point.y < 0 || point.x >= window.width || point.y >= window.height) {
+        throw notActionable(`(${point.x}, ${point.y}) is outside the ${window.width}x${window.height} window; a click there would land on another app`);
+      }
+      const pid = this.appProcess.pid;
+      if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
+      // Physical input lands on whatever is frontmost at the point: bring the window forward first.
+      await this.raise(pid, target.id, operation);
+      // Coming forward can move the window (onto another space, out from under the menu bar): the click is measured from where it is now.
+      const forward = (await this.ownWindows(operation)).find((candidate) => candidate.id === target.id);
+      const focused = forward?.bounds;
+      if (forward === undefined || focused === undefined) throw notActionable('the window the point was taken from closed as it was brought forward; observe again');
+      // A click carries no window, only screen coordinates: if another window (a sheet, a panel the app raised) took focus as this one came forward, it could be the one under the point.
+      if (forward.is_focused !== true) throw notActionable('another window took focus as the window the point was taken from was brought forward, and could be under the point; observe again');
+      // A sheet counts as its window's focus, for keys. The point was taken on the sheet there then (in the observation, or as this action began when none came first): one that opened since could cover it, one that closed uncovered what was under it, and one in its place is another.
+      const sheetThen = observed === undefined ? sheetKey(target) : observed.sheet;
+      const sheetNow = sheetKey(forward);
+      if (!sameSheet(sheetNow, sheetThen)) {
+        const what = sheetThen === undefined ? 'a sheet opened over the window' : sheetNow === undefined ? 'the sheet the point was taken on closed' : 'another sheet took the place of the one the point was taken on';
+        throw notActionable(`${what} since the point was taken, and the click could land on something else; observe again`);
+      }
+      if (point.x >= focused.width || point.y >= focused.height) {
+        throw notActionable(`(${point.x}, ${point.y}) is outside the ${focused.width}x${focused.height} window; a click there would land on another app`);
+      }
+      // Unrounded: the driver takes fractional points, and rounding could carry a point past the window's edge.
+      const kind = action.kind;
+      // As for `tryRef`: pointer input still unsent once the call is given up is never sent.
+      const inputId = this.requireDriver().inputId();
+      // The driver checks the window again after the move, before the click: a sheet or window that opens meanwhile would take it.
+      const takes = {
+        pid,
+        windowId: target.id,
+        sheet: sheetNow !== undefined,
+        ...((sheetNow === undefined || sheetNow === UNKNOWN_SHEET ? {} : { sheetId: sheetNow }) satisfies Partial<PointerTarget>),
+        ...((content ? { content } : {}) satisfies Partial<PointerTarget>),
+      };
+      this.invalidatePointerPosition();
+      await this.input((driver, timeoutMs) => driver.pointer(focused.x + point.x, focused.y + point.y, kind, inputId, timeoutMs, takes), {
+        label: kind,
+        input: true,
+        signal: operation.signal,
+        timeoutMs: operation.timeoutMs,
+        onCutOff: () => this.driver?.cancelInput(inputId),
+      }).catch((cause: unknown) => Promise.reject(translate(cause, kind, true)));
+      await this.settle(operation);
+    }, operation.signal);
   }
 
   /**
@@ -1369,17 +1398,27 @@ export class DesktopSurface {
     return (this.pointerHolder ??= driver.inputId());
   }
 
+  /** Whether a `screen.mouse.up()` call targeting `screenId` owns a held button started/moved on `owner`. */
+  private ownsHeldButton(owner: { readonly windowId: string; readonly firstScreen: boolean } | undefined, screenId: string | undefined): boolean {
+    if (owner === undefined) return false;
+    if (screenId === undefined) return true;
+    if (screenId === FIRST_SCREEN) {
+      return this.openWindows.firstId === undefined ? owner.firstScreen : this.openWindows.firstId === owner.windowId;
+    }
+    return screenId === owner.windowId;
+  }
+
   /**
    * Resolves the target window and screen coordinates for `screen.mouse.move` or `screen.mouse.down`.
    * When no button is held, raises the window and verifies focus and sheet identity; while dragging, keeps the
    * window undisturbed so floating preview panels or tooltips opened by the drag stay intact.
    */
   private async prepareMouseTarget(
-    point: ViewportPoint | ((target: RawWindow) => ViewportPoint),
+    point: ViewportPoint | ((target: RawWindow) => { readonly point: ViewportPoint; readonly expectedSheet: { readonly sheet: string | undefined } }),
     dragging: boolean,
     operation: EngineCall,
     what: string,
-  ): Promise<{ readonly windowId: string; readonly point: ViewportPoint; readonly screenX: number; readonly screenY: number; readonly takes: PointerTarget }> {
+  ): Promise<{ readonly windowId: string; readonly point: ViewportPoint; readonly screenX: number; readonly screenY: number; readonly sheet: string | undefined; readonly takes: PointerTarget }> {
     const windows = await this.ownWindows(operation, 'appMustRun');
     const where = this.named(operation, windows);
     const observed = this.points.observed(where);
@@ -1387,9 +1426,10 @@ export class DesktopSurface {
     const target = where.kind === 'active' && measured === undefined ? this.activeWindow(windows) : windows.find((candidate) => candidate.id === measured);
     const window = target?.bounds;
     if (target === undefined || window === undefined) throw notActionable('the window is no longer on screen; observe again');
-    const resolved = typeof point === 'function' ? point(target) : point;
-    if (resolved.x < 0 || resolved.y < 0 || resolved.x >= window.width || resolved.y >= window.height) {
-      throw notActionable(`(${resolved.x}, ${resolved.y}) is outside the ${window.width}x${window.height} window; ${what} there would land on another app`);
+    const resolved = typeof point === 'function' ? point(target) : { point, expectedSheet: undefined };
+    const { x, y } = resolved.point;
+    if (x < 0 || y < 0 || x >= window.width || y >= window.height) {
+      throw notActionable(`(${x}, ${y}) is outside the ${window.width}x${window.height} window; ${what} there would land on another app`);
     }
     const pid = this.appProcess.pid;
     if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
@@ -1401,14 +1441,14 @@ export class DesktopSurface {
       const focused = forward?.bounds;
       if (forward === undefined || focused === undefined) throw notActionable('the window closed as it was brought forward; observe again');
       if (forward.is_focused !== true) throw notActionable('another window took focus as the window was brought forward; observe again');
-      const sheetThen = observed === undefined ? sheetKey(target) : observed.sheet;
+      const sheetThen = resolved.expectedSheet !== undefined ? resolved.expectedSheet.sheet : observed === undefined ? sheetKey(target) : observed.sheet;
       sheetNow = sheetKey(forward);
       if (!sameSheet(sheetNow, sheetThen)) {
         const change = sheetThen === undefined ? 'a sheet opened over the window' : sheetNow === undefined ? 'the sheet the point was taken on closed' : 'another sheet took the place of the one the point was taken on';
         throw notActionable(`${change} since the point was taken; observe again`);
       }
-      if (resolved.x >= focused.width || resolved.y >= focused.height) {
-        throw notActionable(`(${resolved.x}, ${resolved.y}) is outside the ${focused.width}x${focused.height} window; ${what} there would land on another app`);
+      if (x >= focused.width || y >= focused.height) {
+        throw notActionable(`(${x}, ${y}) is outside the ${focused.width}x${focused.height} window; ${what} there would land on another app`);
       }
       bounds = focused;
     }
@@ -1418,174 +1458,164 @@ export class DesktopSurface {
       sheet: sheetNow !== undefined,
       ...((sheetNow === undefined || sheetNow === UNKNOWN_SHEET ? {} : { sheetId: sheetNow }) satisfies Partial<PointerTarget>),
     };
-    return { windowId: target.id, point: resolved, screenX: bounds.x + resolved.x, screenY: bounds.y + resolved.y, takes };
+    return { windowId: target.id, point: resolved.point, screenX: bounds.x + x, screenY: bounds.y + y, sheet: sheetNow, takes };
   }
 
   /** Moves the physical pointer to `(x, y)` in the screen's window; sends drag events while a button is held down. */
   async mouseMove(x: number, y: number, steps: number | undefined, context: EngineCall): Promise<void> {
     this.requirePhysicalMouse('move');
-    this.requireApp();
     const operation = withDeadline(context);
-    const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
-    const { windowId, screenX, screenY, takes } = await this.prepareMouseTarget({ x, y }, dragging, operation, 'moving the pointer');
-    const holder = this.requirePointerHolder();
-    const inputId = this.requireDriver().inputId();
-    let sent = false;
-    try {
-      await this.input(
-        (driver, timeoutMs) => {
-          sent = true;
-          return driver.mouseMove({
-            x: screenX,
-            y: screenY,
-            ...((steps === undefined ? {} : { steps }) satisfies Partial<MouseMoveOptions>),
-            pointerHolder: holder,
-            inputId,
-            timeoutMs,
-            target: takes,
-          });
-        },
-        {
-          label: 'mouse.move',
-          input: true,
-          signal: operation.signal,
-          timeoutMs: operation.timeoutMs,
-          onCutOff: () => this.driver?.cancelInput(inputId),
-        },
-      );
-    } catch (cause) {
-      if (sent && !(cause instanceof DriverFailure && cause.notDelivered)) {
-        // Earlier waypoints may have posted, so clear cached coordinates and let `mouse.up()` release at the native tracker's last waypoint.
-        this.pointerUsed = true;
-        this.pointerPosition = undefined;
+    await this.pointerQueue.run(async () => {
+      this.requireApp();
+      const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
+      const { windowId, screenX, screenY, sheet, takes } = await this.prepareMouseTarget({ x, y }, dragging, operation, 'moving the pointer');
+      const holder = this.requirePointerHolder();
+      const inputId = this.requireDriver().inputId();
+      let sent = false;
+      try {
+        await this.input(
+          (driver, timeoutMs) => {
+            sent = true;
+            return driver.mouseMove({
+              x: screenX,
+              y: screenY,
+              ...((steps === undefined ? {} : { steps }) satisfies Partial<MouseMoveOptions>),
+              pointerHolder: holder,
+              inputId,
+              timeoutMs,
+              target: takes,
+            });
+          },
+          {
+            label: 'mouse.move',
+            input: true,
+            signal: operation.signal,
+            timeoutMs: operation.timeoutMs,
+            onCutOff: () => this.driver?.cancelInput(inputId),
+          },
+        );
+      } catch (cause) {
+        if (sent && !(cause instanceof DriverFailure && cause.notDelivered)) {
+          // Earlier waypoints may have posted, so clear cached coordinates and let `mouse.up()` release at the native tracker's last waypoint.
+          this.pointerUsed = true;
+          this.pointerPosition = undefined;
+        }
+        throw translate(cause, 'mouse.move', true);
       }
-      throw translate(cause, 'mouse.move', true);
-    }
-    this.pointerUsed = true;
-    this.pointerPosition = { windowId, x, y, screenX, screenY };
+      this.pointerUsed = true;
+      this.pointerPosition = { windowId, x, y, screenX, screenY, sheet };
+      if (dragging) {
+        const owner = { windowId, firstScreen: windowId === this.openWindows.firstId };
+        for (const held of this.heldButtons.keys()) this.heldButtons.set(held, owner);
+        for (const uncertain of this.uncertainButtons.keys()) this.uncertainButtons.set(uncertain, owner);
+      }
+    }, operation.signal);
   }
 
   /** Presses `button` down at the pointer's current position in the screen's window without releasing it. */
   async mouseDown(button: DesktopMouseButton, context: EngineCall): Promise<void> {
     this.requirePhysicalMouse('down');
-    this.requireApp();
-    if (this.heldButtons.has(button)) {
-      throw notActionable(`the ${button} mouse button is already held down; release it with screen.mouse.up() first`);
-    }
     const operation = withDeadline(context);
-    const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
-    const { windowId, point: pos, screenX, screenY, takes } = await this.prepareMouseTarget(
-      (target) => {
-        const position = this.pointerPosition;
-        if (position === undefined || position.windowId !== target.id) {
-          throw notActionable('screen.mouse.down() needs a pointer position in this window first; call screen.mouse.move(x, y) before screen.mouse.down()');
-        }
-        return { x: position.x, y: position.y };
-      },
-      dragging,
-      operation,
-      'pressing the mouse button',
-    );
-    const holder = this.requirePointerHolder();
-    const inputId = this.requireDriver().inputId();
-    let sent = false;
-    try {
-      await this.input(
-        (driver, timeoutMs) => {
-          sent = true;
-          return driver.mouseDown({
-            x: screenX,
-            y: screenY,
-            button,
-            pointerHolder: holder,
-            inputId,
-            timeoutMs,
-            target: takes,
-          });
-        },
-        {
-          label: 'mouse.down',
-          input: true,
-          signal: operation.signal,
-          timeoutMs: operation.timeoutMs,
-          onCutOff: () => this.driver?.cancelInput(inputId),
-        },
-      );
-    } catch (cause) {
-      if (sent && !(cause instanceof DriverFailure && cause.notDelivered)) {
-        this.pointerUsed = true;
-        this.uncertainButtons.add(button);
+    await this.pointerQueue.run(async () => {
+      this.requireApp();
+      if (this.heldButtons.has(button)) {
+        throw notActionable(`the ${button} mouse button is already held down; release it with screen.mouse.up() first`);
       }
-      throw translate(cause, 'mouse.down', true);
-    }
-    this.pointerUsed = true;
-    this.heldButtons.add(button);
-    this.uncertainButtons.delete(button);
-    this.pointerPosition = { windowId, x: pos.x, y: pos.y, screenX, screenY };
+      const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
+      const { windowId, point: pos, screenX, screenY, sheet, takes } = await this.prepareMouseTarget(
+        (target) => {
+          const position = this.pointerPosition;
+          if (position === undefined || position.windowId !== target.id) {
+            throw notActionable('screen.mouse.down() needs a pointer position in this window first; call screen.mouse.move(x, y) before screen.mouse.down()');
+          }
+          return { point: { x: position.x, y: position.y }, expectedSheet: { sheet: position.sheet } };
+        },
+        dragging,
+        operation,
+        'pressing the mouse button',
+      );
+      const owner = { windowId, firstScreen: windowId === this.openWindows.firstId };
+      const holder = this.requirePointerHolder();
+      const inputId = this.requireDriver().inputId();
+      let sent = false;
+      try {
+        await this.input(
+          (driver, timeoutMs) => {
+            sent = true;
+            return driver.mouseDown({
+              x: screenX,
+              y: screenY,
+              button,
+              pointerHolder: holder,
+              inputId,
+              timeoutMs,
+              target: takes,
+            });
+          },
+          {
+            label: 'mouse.down',
+            input: true,
+            signal: operation.signal,
+            timeoutMs: operation.timeoutMs,
+            onCutOff: () => this.driver?.cancelInput(inputId),
+          },
+        );
+      } catch (cause) {
+        if (sent && !(cause instanceof DriverFailure && cause.notDelivered)) {
+          this.pointerUsed = true;
+          this.uncertainButtons.set(button, owner);
+        }
+        throw translate(cause, 'mouse.down', true);
+      }
+      this.pointerUsed = true;
+      this.heldButtons.set(button, owner);
+      this.uncertainButtons.delete(button);
+      this.pointerPosition = { windowId, x: pos.x, y: pos.y, screenX, screenY, sheet };
+    }, operation.signal);
   }
 
-  /** Releases `button` held by this session. A button that is not held does nothing. */
+  /** Releases `button` held by this session at the pointer's current position. A button not held on this screen does nothing. */
   async mouseUp(button: DesktopMouseButton, context: EngineCall): Promise<void> {
     this.requirePhysicalMouse('up');
     const operation = withDeadline(context);
-    const held = this.heldButtons.has(button) || this.uncertainButtons.has(button);
-    if (!held) {
-      this.requireApp();
-      const windows = await this.ownWindows(operation, 'appMustRun');
-      this.named(operation, windows);
-      return;
-    }
-    let coords: { readonly x: number; readonly y: number } | undefined;
-    const pos = this.pointerPosition;
-    if (pos !== undefined) {
-      let screenX = pos.screenX;
-      let screenY = pos.screenY;
-      if (this.appProcess.pid !== undefined) {
-        try {
-          const windows = await this.ownWindows(operation, 'lenient');
-          const current = windows.find((candidate) => candidate.id === pos.windowId)?.bounds;
-          if (current !== undefined && pos.x >= 0 && pos.y >= 0 && pos.x < current.width && pos.y < current.height) {
-            screenX = current.x + pos.x;
-            screenY = current.y + pos.y;
-          }
-        } catch {
-          // Fall back to the last screen coordinates so the held physical button is still released.
+    await this.pointerQueue.run(async () => {
+      const heldOwner = this.heldButtons.get(button) ?? this.uncertainButtons.get(button);
+      if (!this.ownsHeldButton(heldOwner, operation.screenId)) {
+        this.requireApp();
+        const windows = await this.ownWindows(operation, 'appMustRun');
+        this.named(operation, windows);
+        return;
+      }
+      const holder = this.requirePointerHolder();
+      const inputId = this.requireDriver().inputId();
+      // Omit coordinates so the native driver releases at its exact last posted waypoint without shifting the pointer if the window moved during a pause.
+      try {
+        await this.input(
+          (driver, timeoutMs) =>
+            driver.mouseUp({
+              button,
+              pointerHolder: holder,
+              inputId,
+              timeoutMs,
+            }),
+          {
+            label: 'mouse.up',
+            input: true,
+            signal: operation.signal,
+            timeoutMs: operation.timeoutMs,
+            onCutOff: () => this.driver?.cancelInput(inputId),
+          },
+        );
+      } catch (cause) {
+        if (!(cause instanceof DriverFailure && cause.notDelivered)) {
+          this.heldButtons.delete(button);
+          if (heldOwner !== undefined) this.uncertainButtons.set(button, heldOwner);
         }
+        throw translate(cause, 'mouse.up', true);
       }
-      coords = { x: screenX, y: screenY };
-    }
-    const holder = this.requirePointerHolder();
-    const inputId = this.requireDriver().inputId();
-    try {
-      await this.input(
-        (driver, timeoutMs) =>
-          driver.mouseUp({
-            ...((coords === undefined ? {} : coords) satisfies Partial<MouseButtonOptions>),
-            button,
-            pointerHolder: holder,
-            inputId,
-            timeoutMs,
-          }),
-        {
-          label: 'mouse.up',
-          input: true,
-          signal: operation.signal,
-          timeoutMs: operation.timeoutMs,
-          onCutOff: () => this.driver?.cancelInput(inputId),
-        },
-      );
-    } catch (cause) {
-      if (!(cause instanceof DriverFailure && cause.notDelivered)) {
-        this.heldButtons.delete(button);
-        this.uncertainButtons.add(button);
-      }
-      throw translate(cause, 'mouse.up', true);
-    }
-    this.heldButtons.delete(button);
-    this.uncertainButtons.delete(button);
-    if (pos !== undefined && coords !== undefined) {
-      this.pointerPosition = { ...pos, screenX: coords.x, screenY: coords.y };
-    }
+      this.heldButtons.delete(button);
+      this.uncertainButtons.delete(button);
+    }, operation.signal);
   }
 
   /** The keyboard capability's `type`: keystrokes into the focused field, which a fresh snapshot names. */

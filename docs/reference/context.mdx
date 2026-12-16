@@ -490,6 +490,9 @@ Web only. Navigates the tab's history forward once.
 On web and Electron, [`screen.keyboard`](/reference/screen#keyboard) adds
 `down(key)`, `up(key)`, and `insertText(text)`. Use `screen.mouse` to send
 pointer input in viewport CSS pixels with `move`, `wheel`, `down`, and `up`.
+On desktop, [`screen.mouse`](/reference/desktop#screen-mouse) sends physical
+`move`, `down`, and `up` input in window points when
+`desktop({ physicalInput: true })` is enabled.
 
 ```ts
 await screen.keyboard.down('Shift');

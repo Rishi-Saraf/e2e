@@ -412,7 +412,7 @@ await expect(screen.getByTestId('committed')).toHaveText('50%');
 - `down({ button?, timeout? })` presses `'left'` (default), `'right'`, or `'middle'` at the pointer's current position in that window without releasing it. Call `move(x, y)` on that screen first (and again after `tapAt`, `doubleTap`, or `hover`).
 - `up({ button?, timeout? })` releases a held button. Calling `up()` for a button that is not held does nothing.
 - Any button still held when a test ends, fails, closes the app, or restarts the app is released automatically so the host mouse button does not stay stuck down.
-- While a button is held down, other physical pointer actions (`tapAt`, `doubleTap`, `hover`) fail with `ACTION_FAILED` until you call `up()`.
+- While a button is held down, other physical pointer actions (`tapAt`, `doubleTap`, `secondaryTap`, `hover`) fail with `ACTION_FAILED` until you call `up()`.
 
 | Throws | When |
 | --- | --- |
