@@ -67,11 +67,11 @@ A `GET` or `HEAD` request takes no body.
 | `signal` | `AbortSignal` | - |
 | `method` | `string` | `'GET'` |
 
-- `headers` is an object of names to values, a `Headers`, or an array of
-  `[name, value]` entries. Object keys that differ only in case, such
-  as `Accept` and `accept`, are refused. Use `Headers` or entries to repeat a
-  name. Fetch sends its values as one header, joined with `, `, or with
-  `; ` for `cookie`.
+- `headers` accepts a plain object, a `Headers` instance, or an array of
+  `[name, value]` entries. Header names are case-insensitive. `request` joins
+  repeated values in order, just like `fetch`. For example,
+  `{ 'X-Tag': 'a', 'x-tag': 'b' }` sends `X-Tag: a, b`.
+  Cookies use `; ` instead of `, `.
   For a `Headers` instance from another implementation, pass `[...headers]`
   or use the local constructor with `new Headers(headers)`.
 - `params` adds query parameters after the query the URL already has. That
@@ -176,7 +176,7 @@ URL goes where it names, on any target.
 | --- | --- |
 | `APP_URL_REQUIRED` | The URL is a path and the target declares no `app.url`. |
 | `POLICY_DENIED` | The URL is malformed, or has a scheme other than `http` or `https`, `about:blank` included. Also a `Secret` in `json` or `params`, as the `body`, or passed as the whole `params` or `headers`. |
-| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), an option has the wrong type or is one `request` does not take (Playwright's `data` or `multipart`, say), `headers` is not a plain object, a `Headers`, or an array of `[name, value]` entries, a `headers` object names one header twice in different case, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, a `content-type` header with a `FormData` body, `params` is not a plain object, a `URLSearchParams`, or a string, a param is not a string, a finite number, or a boolean, `json` and `body` are both set, `json` is not JSON-safe, `body` is not one of its types or its buffer is detached, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, `signal` is not an `AbortSignal`, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
+| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), an option has the wrong type or is one `request` does not take (Playwright's `data` or `multipart`, say), `headers` is not a plain object, a `Headers`, or an array of `[name, value]` entries, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, a `content-type` header with a `FormData` body, `params` is not a plain object, a `URLSearchParams`, or a string, a param is not a string, a finite number, or a boolean, `json` and `body` are both set, `json` is not JSON-safe, `body` is not one of its types or its buffer is detached, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, `signal` is not an `AbortSignal`, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
 
 ## Steps and timeouts
 

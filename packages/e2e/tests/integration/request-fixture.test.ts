@@ -601,6 +601,9 @@ test('headers', async ({ request }) => {
   };
   const entries = [['X-Tag', 'a'], ['x-tag', 'b'], ['cookie', 'a=1'], ['Cookie', 'b=2'], ['authorization', 'Bearer t']] as const;
   // Fetch has one line per name: repeats go out joined, a cookie with the separator a cookie header takes.
+  expect(await valuesOf({ 'X-Tag': 'a', 'x-tag': 'b' }, 'x-tag')).toEqual(['a, b']);
+  expect(await valuesOf({ accept: 'text/a', Accept: 'text/b', ACCEPT: 'text/c' }, 'accept')).toEqual(['text/a, text/b, text/c']);
+  expect(await valuesOf({ cookie: 'a=1', Cookie: 'b=2' }, 'cookie')).toEqual(['a=1; b=2']);
   expect(await valuesOf(entries, 'x-tag')).toEqual(['a, b']);
   expect(await valuesOf(entries, 'cookie')).toEqual(['a=1; b=2']);
   expect(await valuesOf(entries, 'authorization')).toEqual(['Bearer t']);
@@ -785,12 +788,12 @@ test('a header fetch refuses, in a Headers', async ({ request }) => {
   await request.post('/api/refused-shapes', { body: 'a', headers: new Headers({ 'transfer-encoding': 'chunked' }) });
 });
 
-test('two keys for one header', async ({ request }) => {
-  await request.get('/api/refused-shapes', { headers: { 'X-Trace': 'a-${PLACEHOLDER}', 'x-trace': 'b' } });
+test('an invalid value under a second casing', async ({ request }) => {
+  await request.get('/api/refused-shapes', { headers: { 'X-Trace': 'a', 'x-trace': '${PLACEHOLDER}\\nx: y' } });
 });
 
-test('three keys for one header', async ({ request }) => {
-  await request.get('/api/refused-shapes', { headers: { accept: 'text/a', Accept: 'text/b', ACCEPT: 'text/c' } });
+test('a connection header repeated in an object', async ({ request }) => {
+  await request.get('/api/refused-shapes', { headers: { Connection: 'close', connection: 'keep-alive' } });
 });
 
 test('a connection header repeated into a list', async ({ request }) => {
@@ -879,16 +882,10 @@ test('a secret as the body', async ({ request }) => {
     expect(errorOf('a header entry with a value that is not a string')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "x-count" must be a string' });
     expect(errorOf('a header fetch sets itself, as an entry')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "Host" is set by fetch itself; leave it out' });
     expect(errorOf('a header fetch refuses, in a Headers')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "transfer-encoding" cannot be sent with fetch; leave it out' });
-    // On main the last key was sent and the other dropped unseen.
-    expect(errorOf('two keys for one header')).toMatchObject({
-      code: 'INVALID_ARGUMENT',
-      message: 'request: headers "X-Trace" and "x-trace" name the same header; name it once, or pass [name, value] entries to repeat it',
-    });
-    expect(errorOf('three keys for one header')).toMatchObject({
-      code: 'INVALID_ARGUMENT',
-      message: 'request: headers "accept" and "Accept" name the same header; name it once, or pass [name, value] entries to repeat it',
-    });
-    expect(errorOf('a connection header repeated into a list')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "connection" must be close or keep-alive; fetch manages the connection' });
+    expect(errorOf('an invalid value under a second casing')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "x-trace" has an invalid name or value' });
+    for (const title of ['a connection header repeated in an object', 'a connection header repeated into a list']) {
+      expect(errorOf(title)).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "connection" must be close or keep-alive; fetch manages the connection' });
+    }
     expect(errorOf('accept-encoding with range, as entries')).toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: 'request: header "Accept-Encoding" cannot be combined with "range"; fetch appends identity to accept-encoding on range requests',

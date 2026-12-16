@@ -276,12 +276,7 @@ const OPTION_KEYS = ['headers', 'params', 'json', 'body', 'timeout', 'redirect',
 /** What `headers` takes, for the refusal of anything else. */
 const HEADERS_SHAPE = 'request: headers must be an object of header names to string values, a Headers, or an array of [name, value] entries';
 
-/**
- * The entries of `headers` in any of its three shapes. An object names each
- * header once: two keys that differ only in case are one header, and sending
- * the last would drop the other unseen. A `Headers` and an array of entries
- * may repeat a name.
- */
+/** Keep repeated names in order so `Headers.append` can combine their values. */
 function headerEntries(given: unknown): readonly (readonly [string, unknown])[] {
   if (given === undefined) return [];
   // A handle is a plain object: its own keys would go out as headers.
@@ -295,17 +290,7 @@ function headerEntries(given: unknown): readonly (readonly [string, unknown])[] 
     });
   }
   if (!isPlainObject(given)) throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
-  const entries = Object.entries(given);
-  const named = new Map<string, string>();
-  for (const [name] of entries) {
-    const lower = name.toLowerCase();
-    const first = named.get(lower);
-    if (first !== undefined) {
-      throw new TestError('INVALID_ARGUMENT', `request: headers "${first}" and "${name}" name the same header; name it once, or pass [name, value] entries to repeat it`);
-    }
-    named.set(lower, name);
-  }
-  return entries;
+  return Object.entries(given);
 }
 
 /** The fetch init for one call: its method, headers, body, and redirect mode. An option it does not know is refused, never dropped. */
