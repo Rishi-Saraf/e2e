@@ -86,6 +86,8 @@ export interface CatalogOptions {
   readonly hasAgent?: boolean | undefined;
   /** Whether to record and print test lines (and serve `locate` and `test_lines`); default true. */
   readonly testLines?: boolean | undefined;
+  /** Whether the session was opened ad-hoc via `open_session { engine }` with no config file. */
+  readonly adHoc?: boolean | undefined;
   readonly warn: (message: string) => void;
   /** Told the cause of every grammar action that failed into a result. */
   readonly onActionFailed?: ((cause: unknown) => void) | undefined;
@@ -130,7 +132,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const builtIn: ToolSet = {
     observe: fullObserveTool(context, screen),
     ...(recordTestLines ? lines.wrap(verbs) : verbs),
-    ...(windows?.addressable === true ? { activate: activateTool(windows, locator, context, screen) } : {}),
+    ...(windows?.addressable === true ? { activate: activateTool(windows, locator, context, screen, recordTestLines ? lines : undefined) } : {}),
     ...(recordTestLines ? { locate: locateTool(locator, options.redaction) } : {}),
     ...(options.runCode === undefined
       ? {}
@@ -139,7 +141,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
             ...options.runCode,
             context,
             screen,
-            ...(recordTestLines ? { record: (passed) => lines.ran(passed) } : { lean: true }),
+            ...(recordTestLines ? { record: (passed) => lines.ran(passed) } : { testLines: false, lean: options.adHoc === true }),
             ...(options.formatError === undefined ? {} : { formatError: options.formatError }),
             onFailed: options.onRunCodeFailed,
           }),
@@ -209,6 +211,7 @@ function activateTool(
   locator: Pick<LocatorEngine, 'operation'>,
   context: Pick<ActionContext, 'observe'>,
   screen: Pick<ScreenPresenter, 'update'>,
+  lines: Pick<SessionTestLines, 'noLine'> | undefined,
 ): ToolSet[string] {
   return {
     description:
@@ -227,7 +230,11 @@ function activateTool(
       await windows.focus(target, op(), { foreground: true });
       const title = listed.screens.find((item) => item.id === target)?.title;
       const lead = title !== undefined && title !== '' ? `Activated window ${JSON.stringify(title)}.` : 'Activated the window.';
-      return `${lead}\n\n${screen.update(await context.observe(), { expectChange: false })}`;
+      const note =
+        lines === undefined
+          ? undefined
+          : lines.noLine('activate', 'foreground activation has no test line; run the test with --headed or configure the engine for foreground input');
+      return `${lead}${note === undefined ? '' : `\n${note}`}\n\n${screen.update(await context.observe(), { expectChange: false })}`;
     },
   };
 }

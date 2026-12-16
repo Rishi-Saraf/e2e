@@ -71,7 +71,9 @@ interface RunCodeOptions extends RunCodeSession {
   readonly onFailed?: ((code: string) => void) | undefined;
   /** Rewrites engine error messages without touching logged console output, code source, or screen text. */
   readonly formatError?: ((text: string) => string) | undefined;
-  /** Omit test-authoring hints (`expect`, `services`, `Secrets`, `test_lines`) for lean ad-hoc sessions. */
+  /** Whether the session records and labels outcomes as `Test lines`; default true. */
+  readonly testLines?: boolean | undefined;
+  /** Omit test-authoring and config-only hints (`expect`, `services`, `Secrets`, `test_lines`) for lean ad-hoc sessions. */
   readonly lean?: boolean | undefined;
 }
 
@@ -176,6 +178,7 @@ export function runCodeTool(options: RunCodeOptions): ToolSet[string] {
   let handles = 0;
   const nextHandle = (): number => ++handles;
   const lean = options.lean === true;
+  const recordLines = options.testLines !== false && !lean;
   return {
     description: [
       `Run JavaScript against the live session: the body of an async function with ${scopeNames(lean)} in scope.`,
@@ -184,13 +187,14 @@ export function runCodeTool(options: RunCodeOptions): ToolSet[string] {
         : ["await screen.getByLabel('Email').fill('ada@example.com'); await expect(screen.getByRole('status')).toHaveText('Saved');"]),
       'It is ordinary JavaScript in Node, so variables, loops, conditionals, try/catch, functions, and await import() of a Node built-in or a file by its absolute path work. Read values, compute on them, and act on what you find in one call:',
       "const rows = screen.getByRole('listitem'); const prices = (await rows.allTextContents()).map((text) => Number(text.match(/\\$([\\d.]+)/)[1])); return { prices, sorted: prices.every((price, i) => i === 0 || prices[i - 1] <= price) };",
-      lean
-        ? 'return a JSON value to get it back; console.log lines come back too. The result lists each step the code ran, then what changed on screen.'
-        : 'return a JSON value to get it back; console.log lines come back too. The result lists each test line the code ran, then what changed on screen.',
+      recordLines
+        ? 'return a JSON value to get it back; console.log lines come back too. The result lists each test line the code ran, then what changed on screen.'
+        : 'return a JSON value to get it back; console.log lines come back too. The result lists each step the code ran, then what changed on screen.',
       ...runCodeApi(options, { lean }),
       `Actions, matchers, and navigations wait like a test: on screen each waits timeout ms by default, and a timeout in a line's own options replaces it, so a loop rarely needs a sleep. Without timeout each waits ${String(RUN_CODE_TIMEOUT_MS)} ms, or the config's timeout when that is shorter.`,
       'A line that fails throws the error a test gets, whose code is the runner code (LOCATOR_NOT_FOUND, ASSERTION_FAILED, ...); uncaught, it stops the code and the app stays where it is. Await each line: a failure nothing awaited fails the call.',
-      ...(lean ? [] : ["Lines that pass, except reads, join test_lines' draft in the order they ran.", 'The result shows <secret:name> where a configured secret value is.']),
+      ...(recordLines ? ["Lines that pass, except reads, join test_lines' draft in the order they ran."] : []),
+      ...(lean ? [] : ['The result shows <secret:name> where a configured secret value is.']),
     ].join(' '),
     inputSchema: z.object({
       code: z.string().min(1).describe(`JavaScript: the body of an async function; ${scopeNames(lean)} are in scope`),
@@ -280,7 +284,8 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   } catch (cause) {
     screen = `Observing the screen afterwards failed: ${formatError(codedMessage(cause))}`;
   }
-  return { text: redact(render(ended, outcomes, screen, redact, formatError)), failed: ended.error !== undefined };
+  const recordLines = options.testLines !== false && options.lean !== true;
+  return { text: redact(render(ended, outcomes, screen, redact, formatError, recordLines)), failed: ended.error !== undefined };
 }
 
 /**
@@ -440,6 +445,7 @@ function render(
   screen: string,
   redact: (text: string) => string,
   formatError: (text: string) => string,
+  recordLines: boolean,
 ): string {
   const lines: string[] = [];
   if (result.error !== undefined) {
@@ -460,7 +466,7 @@ function render(
   if (outcomes.length > 0) {
     const failed = outcomes.filter((outcome) => 'error' in outcome).length;
     const counts = [...(failed === 0 ? [] : [`${String(failed)} failed`]), ...(reads === 0 ? [] : [`${String(reads)} ${reads === 1 ? 'read' : 'reads'} not listed`])];
-    lines.push(`Test lines: ${String(outcomes.length)}${counts.map((count) => `, ${count}`).join('')}.`);
+    lines.push(`${recordLines ? 'Test lines' : 'Steps'}: ${String(outcomes.length)}${counts.map((count) => `, ${count}`).join('')}.`);
     const numbered = listed.map((outcome, index) => ({ outcome, index }));
     const shown = numbered.length <= MAX_LINES_SHOWN ? numbered : [...numbered.slice(0, SHOWN_EACH_END), ...numbered.slice(-SHOWN_EACH_END)];
     let previous = -1;

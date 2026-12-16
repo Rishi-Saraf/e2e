@@ -496,6 +496,7 @@ export class SessionHost {
         testRan: test === undefined ? undefined : testLocation(test.pair.test),
         hasAgent: config.agent.model !== undefined || config.agent.executor !== undefined,
         testLines,
+        adHoc: engineRef !== undefined,
         ...(engineRef === undefined
           ? {}
           : { formatError: (text: string) => formatEngineOptionHints(text, engineRef, target.engine.name) }),
@@ -537,7 +538,7 @@ export class SessionHost {
         usage,
       };
       // The code frame reads the test file as it is on disk, so the text passes the session's ledger like a tool result.
-      const outcome = test === undefined || ran === undefined ? undefined : attempt.agentRuntime.redact(describeTestOutcome(test, ran, config.projectRoot));
+      const outcome = test === undefined || ran === undefined ? undefined : attempt.agentRuntime.redact(describeTestOutcome(test, ran, config.projectRoot, { hasLocate: testLines }));
       // The screen a test stopped on is the one to show; only a fresh session opens the app.
       const screenLine = await this.firstScreen(live, outcome === undefined, options.path, (active) => {
         openingApp = active;
@@ -713,7 +714,7 @@ export class SessionHost {
   /** The summary, the catalog, and the line that names the screen, after how the session's test ran when it ran one. */
   private openingText(live: LiveSession, config: ResolvedConfig, screen: string, outcome: string | undefined): string {
     const engine = live.target.engine;
-    const lean = !live.testLines;
+    const lean = !live.testLines && live.engineRef !== undefined;
     const lines = [
       ...(outcome === undefined ? [] : [outcome, '']),
       `Session ${live.id} open on target "${live.target.name}" (platform ${live.target.platform}, engine ${engine.name} ${engine.version}), ${live.headed ? 'headed' : 'headless'}; ${live.origin}`,
@@ -739,14 +740,11 @@ export class SessionHost {
         : "JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:";
       lines.push(`- ${toolSignature('run_code', runCode)}: ${summary}`, ...runCodeApi({ attempt: () => live.owner.automation }, { lean }).map((line) => `  ${line}`));
     }
-    if (lean) {
-      lines.push('Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Call close_session when you are done.');
-    } else {
-      lines.push(
-        'Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Every action prints the test line that repeats it. Call close_session when you are done.',
-        READ_WRITING_GUIDE,
-      );
-    }
+    const testLineNote = live.testLines ? ' Every action prints the test line that repeats it.' : '';
+    lines.push(
+      `Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node.${testLineNote} Call close_session when you are done.`,
+      ...(live.testLines ? [READ_WRITING_GUIDE] : []),
+    );
     return `${lines.join('\n')}\n\n${screen}`;
   }
 

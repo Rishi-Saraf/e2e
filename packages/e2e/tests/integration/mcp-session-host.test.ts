@@ -404,8 +404,28 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(tapText).not.toContain('No test line:');
       // No live locator probe ran for test-line generation.
       expect(fakes.made[0]!.operations.filter((op) => op.method === 'locate')).toHaveLength(locatesBefore);
+
+      // Lean run_code labels outcomes as Steps rather than Test lines.
+      const script = await bare.call(id, 'run_code', { code: "await screen.getByRole('button', 'Save').tap();" }, { signal });
+      const scriptText = script.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(script.isError).not.toBe(true);
+      expect(scriptText).toContain('Steps: 1.');
+      expect(scriptText).not.toContain('Test lines:');
     } finally {
       await bare.close('done', id);
+    }
+
+    // Opting out of testLines in a config-file session keeps services/Secrets in run_code prose.
+    const configLean = await bare.open({ testLines: false });
+    const configLeanId = sessionId(configLean);
+    try {
+      expect(configLean).not.toContain('- locate ');
+      expect(configLean).not.toContain('- test_lines');
+      expect(configLean).not.toContain('Every action prints the test line');
+      expect(configLean).toContain('services: the config');
+      expect(configLean).toContain('Secrets: fill(');
+    } finally {
+      await bare.close('done', configLeanId);
     }
 
     // Opting into testLines restores locate, test_lines, and per-action test lines.
@@ -438,9 +458,24 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       const text = activated.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(activated.isError).not.toBe(true);
       expect(text).toMatch(/^Activated window "Main"\./);
+      expect(text).not.toContain('No test line:');
       expect(fake.operations.map((op) => op.method)).toContain('screens.focus(screen-1, foreground)');
     } finally {
       await sessions.close('done', id);
+    }
+
+    // With testLines enabled, activate reports and records its no-line reason in test_lines.
+    const authoring = await sessions.open({ engine: '@e2e-dev/desktop', app: FAKE_APP, testLines: true });
+    const authoringId = sessionId(authoring);
+    try {
+      const activated = await sessions.call(authoringId, 'activate', {}, { signal });
+      const text = activated.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(text).toContain('No test line: foreground activation has no test line');
+      const draft = await sessions.call(authoringId, 'test_lines', {}, { signal });
+      const draftText = draft.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(draftText).toContain('// activate: no test line: foreground activation has no test line');
+    } finally {
+      await sessions.close('done', authoringId);
     }
 
     // An engine with no screens capability does not list activate.

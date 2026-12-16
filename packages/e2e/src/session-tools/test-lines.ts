@@ -230,6 +230,12 @@ export class SessionTestLines {
     for (const line of lines) this.entries.push({ tool: 'run_code', line });
   }
 
+  /** Records an action with no test-line equivalent and returns its result note. */
+  noLine(tool: string, reason: string): string {
+    this.entries.push({ tool, reason });
+    return `No test line: ${reason}.`;
+  }
+
   /** The grammar tools, each that has a line answering with it after its lead. */
   wrap(tools: ToolSet): ToolSet {
     return Object.fromEntries(
