@@ -335,17 +335,40 @@ pub async fn act(options: ActOptions) -> Value {
     .await
 }
 
-/// A fresh id for one call's input (`act`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
+/// A fresh id for one call's input (`act`, `typeText`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
 /// thread shares the addon, and with it the ids `cancelInput` reaches.
 #[napi]
 pub fn input_id() -> u32 {
     runs::next_input_id()
 }
 
-/// Stops the call (`act`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent.
+/// Stops the call (`act`, `typeText`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent.
 #[napi]
 pub fn cancel_input(input_id: u32) {
     runs::cancel_input(input_id);
+}
+
+#[napi(object)]
+pub struct TypeTextOptions {
+    pub pid: i32,
+    pub window_id: String,
+    pub text: String,
+    pub physical: bool,
+    /// Names this typing run, so `cancelInput` can stop it before it sends more keys.
+    pub input_id: Option<u32>,
+    pub timeout_ms: f64,
+}
+
+/// Types text as keystrokes into a window of `pid`, without naming a focused control.
+#[napi(ts_return_type = "Promise<Envelope<unknown>>")]
+pub async fn type_text(options: TypeTextOptions) -> Value {
+    let deadline = deadline(options.timeout_ms);
+    blocking(move || {
+        let window = window_id(&options.window_id)?;
+        actions::type_window(options.pid, window, &options.text, options.physical, options.input_id, deadline)?;
+        Ok(serde_json::json!({}))
+    })
+    .await
 }
 
 #[napi(object)]

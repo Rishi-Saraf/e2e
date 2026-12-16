@@ -679,15 +679,128 @@ describe('DesktopSurface: typing', () => {
     expect(inputs(onWindows.fake)).toEqual(['selectAll', 'press ctrl+a', 'press backspace', 'type']);
   });
 
-  it('sends nothing when the control with keyboard focus takes no text, so no select-all or delete reaches a list or button', async () => {
+  it('refuses replace when the focused control takes no text, so no select-all or delete reaches a list or button', async () => {
     const focusedButton = JSON.parse(
       JSON.stringify(snapshotAnswer('macos/appkit-form'))
         .replace('"states":["focused"]', '"states":[]')
         .replace('"native_id":{"kind":"ax_identifier","value":"sign-in"}', '"native_id":{"kind":"ax_identifier","value":"sign-in"},"states":["focused"]'),
     ) as Answer;
     const { surface, fake } = await launched({ snapshot: [focusedButton] });
-    for (const replace of [true, false]) await expect(surface.typeText('ada', { replace }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/takes no text/) });
+    await expect(surface.typeText('ada', { replace: true }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/takes no text/) });
     expect(inputs(fake)).toEqual([]);
+  });
+
+  it('types keystrokes into a focused read-only textbox (such as Terminal.app), and still refuses replace', async () => {
+    const terminal = screen('w-term', {
+      name: 'Terminal',
+      bounds: { x: 0, y: 0, width: 600, height: 400 },
+      children: [{ role: 'textfield', name: '셸', ref_id: '@s1:e1', states: ['focused'], available_actions: ['SetFocus'], bounds: { x: 0, y: 28, width: 600, height: 372 } }],
+    });
+    const { surface, fake } = await launched({ snapshot: [terminal] });
+    await expect(surface.typeText('ls', { replace: true }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/takes no text/) });
+    expect(inputs(fake)).toEqual([]);
+    await surface.typeText('echo hi', { replace: false }, operation());
+    expect(last(fake, 'act')).toMatchObject({ ref: '@s1:e1', action: 'type', value: 'echo hi', physical: false });
+    const physical = await launched({ snapshot: [terminal] }, { options: { physicalInput: true } });
+    await physical.surface.typeText('echo hi', { replace: false }, operation());
+    expect(last(physical.fake, 'act')).toMatchObject({ ref: '@s1:e1', action: 'type', value: 'echo hi', physical: true });
+  });
+
+  it('types keystrokes into the active window when no control reports focus (such as Calculator), and still refuses replace', async () => {
+    const calculator = screen('w-mine', {
+      name: 'Calculator',
+      bounds: { x: 0, y: 0, width: 240, height: 320 },
+      children: [
+        { role: 'statictext', value: '0', bounds: { x: 10, y: 10, width: 220, height: 40 } },
+        { role: 'button', name: '5', ref_id: '@s1:e1', available_actions: ['Click'], bounds: { x: 80, y: 120, width: 50, height: 40 } },
+      ],
+    });
+    const { surface, fake } = await launched({ snapshot: [calculator] });
+    await expect(surface.typeText('12+34', { replace: true }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/no field has keyboard focus/) });
+    expect(inputs(fake)).toEqual([]);
+    await surface.typeText('12+34', { replace: false }, operation());
+    expect(last(fake, 'typeText')).toEqual({
+      pid: fake.pid,
+      windowId: 'w-mine',
+      text: '12+34',
+      physical: false,
+      inputId: expect.any(Number),
+      timeoutMs: expect.any(Number),
+    });
+    const physical = await launched({ snapshot: [calculator] }, { options: { physicalInput: true } });
+    await physical.surface.typeText('12+34', { replace: false }, operation());
+    expect(last(physical.fake, 'typeText')).toMatchObject({ pid: physical.fake.pid, windowId: 'w-mine', text: '12+34', physical: true });
+  });
+
+  it('cancels window-level typing when the call is aborted and translates key-window refusal', async () => {
+    const calculator = screen('w-mine', { name: 'Calculator', bounds: { x: 0, y: 0, width: 240, height: 320 }, children: [] });
+    const cancelling = await launched({ snapshot: [calculator], typeText: [slowAnswer] });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 100);
+    await expect(cancelling.surface.typeText('12+34', { replace: false }, { ...operation(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
+    const { inputId } = last<{ inputId: number }>(cancelling.fake, 'typeText')!;
+    expect(cancelling.fake.of('cancelInput').map((entry) => entry.args)).toEqual([[inputId]]);
+
+    const unconfirmed = failure('ACTION_FAILED', 'not_delivered', 'the window is not the key window', { cause: 'exact_window_focus_unconfirmed' });
+    const refused = await launched({ snapshot: [calculator], typeText: [unconfirmed] });
+    await expect(refused.surface.typeText('12+34', { replace: false }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/key window.*nothing was sent/),
+    });
+  });
+
+  it('refuses typing into a disabled focused control, a status item, or an app running with no window', async () => {
+    const disabled = screen('w-mine', {
+      name: 'Form',
+      bounds: { x: 0, y: 0, width: 200, height: 200 },
+      children: [{ role: 'textfield', name: 'Locked', ref_id: '@s1:e1', states: ['focused', 'disabled'], available_actions: ['TypeText'], bounds: { x: 10, y: 10, width: 100, height: 24 } }],
+    });
+    const locked = await launched({ snapshot: [disabled] });
+    for (const replace of [false, true]) {
+      await expect(locked.surface.typeText('ada', { replace }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/disabled/) });
+    }
+    expect(inputs(locked.fake)).toEqual([]);
+
+    const statusOnly = ok({
+      snapshot_id: 's-status',
+      tree: {
+        role: 'application',
+        children: [{ role: 'menubar', children: [{ role: 'textfield', name: 'Quick', ref_id: '@s-status:e1', states: ['focused'], available_actions: ['TypeText'], bounds: { x: 0, y: 0, width: 80, height: 20 } }] }],
+      },
+    });
+    const status = await launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }]), ok([])], statusItems: [statusOnly] }, { observe: false });
+    status.fake.dock = false;
+    for (const replace of [false, true]) {
+      await expect(status.surface.typeText('ada', { replace }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/status item/) });
+    }
+    expect(inputs(status.fake)).toEqual([]);
+
+    const windowless = await launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }]), ok([])] }, { observe: false });
+    await expect(windowless.surface.typeText('ada', { replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/has no window/) });
+    expect(inputs(windowless.fake)).toEqual([]);
+  });
+
+  it('sends no window-level typed text when the handle closed and reopened while reading the screen', async () => {
+    const calculator = screen('w-mine', { name: 'Calculator', bounds: { x: 0, y: 0, width: 240, height: 320 }, children: [] });
+    let held: Promise<void> | undefined;
+    let answer!: () => void;
+    const heldOnce: Scripted = () => {
+      const until = held;
+      held = undefined;
+      return { ...calculator, ...(until === undefined ? {} : { until }) };
+    };
+    const { surface, fake } = await launched({ snapshot: [heldOnce] }, { observe: false });
+    surface.open({});
+    held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const typing = surface.typeText('12+34', { replace: false }, operation());
+    await surface.close(signal, 5_000);
+    surface.open({});
+    await surface.openApp(operation(), true);
+    answer();
+    await expect(typing).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/closed before the keys went to the driver; nothing was sent/) });
+    expect(fake.of('typeText')).toEqual([]);
   });
 
   it('refuses a NUL before any key is sent, so a replace never empties the field for nothing', async () => {

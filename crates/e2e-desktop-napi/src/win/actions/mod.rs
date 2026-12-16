@@ -833,6 +833,35 @@ fn type_into(entry: &Entry, text: &str, physical: bool, guard: &Guard) -> Outcom
     input::type_text(text, route, &guard.run, guard.deadline, &still).map_err(|failure| if focused_now { failure.delivered() } else { failure })
 }
 
+/// Types text into a window of `pid` without naming a focused control: posted to the control that holds its thread's
+/// focus (or the window itself), or with physical input through the real keyboard into the window brought forward.
+pub fn type_window(pid: i32, window: u32, text: &str, physical: bool, input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
+    let guard = Guard::new(input_id, deadline);
+    let hwnd = window_list::find(pid, window)?;
+    guard.needs_input(hwnd, codes::WINDOW_NOT_FOUND);
+    guard.go("type")?;
+    let (route, moved) = if physical {
+        let moved = !in_front(hwnd);
+        bring_forward(hwnd, &guard)?;
+        (Route::Physical, moved)
+    } else {
+        let target = window_list::focus_window(window_list::owner_thread(hwnd)).filter(|focus| window_list::root(*focus) == hwnd).unwrap_or(hwnd);
+        (Route::Window(target), false)
+    };
+    let still = || -> Outcome<()> {
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            Err(Failure::refused(codes::WINDOW_NOT_FOUND, "type: the window closed"))
+        } else if physical && !in_front(hwnd) {
+            Err(Failure::refused(codes::ACTION_FAILED, "type: another window came to the front"))
+        } else if !physical && !window_list::takes_input(hwnd) {
+            Err(Failure::refused(codes::ACTION_FAILED, "type: the window is disabled, as it is while a dialog is open over it"))
+        } else {
+            Ok(())
+        }
+    };
+    input::type_text(text, route, &guard.run, guard.deadline, &still).map_err(|failure| if moved { failure.delivered() } else { failure })
+}
+
 /// Presses a key combo into a window. A key alone is posted to the control that holds the window's focus, which the
 /// app handles in the background, and so is a capital letter; any other combo with a modifier needs the keyboard's own
 /// state, so it goes only with physical input, through the real keyboard into the window brought forward. Without it,

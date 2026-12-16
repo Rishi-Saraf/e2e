@@ -19,7 +19,7 @@ export interface ActOptions {
   timeoutMs: number
 }
 
-/** Stops the call (`act`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent. */
+/** Stops the call (`act`, `typeText`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent. */
 export declare function cancelInput(inputId: number): void
 
 /**
@@ -44,7 +44,7 @@ export declare function forgetProcess(pid: number): void
 export declare function inDock(pid: number): boolean | null
 
 /**
- * A fresh id for one call's input (`act`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
+ * A fresh id for one call's input (`act`, `typeText`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
  * thread shares the addon, and with it the ids `cancelInput` reaches.
  */
 export declare function inputId(): number
@@ -243,5 +243,18 @@ export interface StatusItemsOptions {
    * for a window; without it they are left out and counted (`elided`).
    */
   offscreenItems: boolean
+  timeoutMs: number
+}
+
+/** Types text as keystrokes into a window of `pid`, without naming a focused control. */
+export declare function typeText(options: TypeTextOptions): Promise<Envelope<unknown>>
+
+export interface TypeTextOptions {
+  pid: number
+  windowId: string
+  text: string
+  physical: boolean
+  /** Names this typing run, so `cancelInput` can stop it before it sends more keys. */
+  inputId?: number
   timeoutMs: number
 }

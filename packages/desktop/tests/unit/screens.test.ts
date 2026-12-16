@@ -66,6 +66,7 @@ const read = (fake: FakeDriver): string | undefined => (fake.of('snapshot').at(-
 function inputs(fake: FakeDriver): string[] {
   return fake.calls.flatMap((call) => {
     if (call.method === 'act') return [(call.args[0] as { action: string }).action];
+    if (call.method === 'typeText') return [`typeText ${(call.args[0] as { text: string; windowId: string }).text} in ${(call.args[0] as { windowId: string }).windowId}`];
     if (call.method === 'press') return [`press ${(call.args[0] as { combo: string; windowId: string }).combo} in ${(call.args[0] as { windowId: string }).windowId}`];
     if (call.method === 'focusWindow') return [`raise ${String(call.args[1])}`];
     if (call.method === 'pointer') return ['pointer'];
@@ -253,6 +254,17 @@ describe('DesktopSurface: keys to a named window', () => {
     const { surface, fake } = await launched([MAIN, PANEL]);
     await surface.typeText('ada', { replace: false }, operation('102'));
     expect(inputs(fake)).toEqual(['raise 102', 'type']);
+    expect(read(fake)).toBe('102');
+  });
+
+  it('types directly into a named window with no focused control once it is the key window', async () => {
+    const { surface, fake, scenario } = await launched([MAIN, PANEL]);
+    fake.rescript({
+      ...scenario,
+      snapshot: [(_fake, args) => ok({ snapshot_id: 's', window: { id: (args[0] as { windowId: string }).windowId }, tree: { role: 'window', name: 'Calculator', children: [] } })],
+    });
+    await surface.typeText('12+34', { replace: false }, operation('102'));
+    expect(inputs(fake)).toEqual(['raise 102', 'typeText 12+34 in 102']);
     expect(read(fake)).toBe('102');
   });
 

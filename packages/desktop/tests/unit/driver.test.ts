@@ -126,6 +126,7 @@ const NATIVE_FUNCTIONS = [
   'snapshot',
   'statusItems',
   'act',
+  'typeText',
   'inputId',
   'cancelInput',
   'press',

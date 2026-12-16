@@ -31,7 +31,7 @@ export interface Answer {
 export type Scripted = Answer | ((fake: FakeDriver, args: readonly unknown[]) => Answer);
 
 /** The async methods a scenario scripts. */
-type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
+type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'typeText' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
 
 export type Scenario = Partial<Record<AsyncMethod, readonly Scripted[]>>;
 
@@ -180,6 +180,10 @@ export class FakeDriver implements DesktopDriver {
 
   act(options: Parameters<DesktopDriver['act']>[0]): Promise<Envelope<unknown>> {
     return this.answer('act', [options], ok({}));
+  }
+
+  typeText(options: Parameters<DesktopDriver['typeText']>[0]): Promise<Envelope<unknown>> {
+    return this.answer('typeText', [options], ok({}));
   }
 
   private lastInputId = 0;
