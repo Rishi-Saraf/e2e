@@ -226,7 +226,7 @@ class BootedDevices implements LocalSource {
       const devices = eligible.map(formatListedDevice).join(', ');
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        `${eligible.length} free booted ${this.platform} device(s) match, but this target only needs ${info.slots} worker slot(s) (${devices}); in CI, set \`device\` on the target or pass \`--device\` (\`E2E_DEVICE\`) to choose one`,
+        `${eligible.length} free booted ${this.platform} device(s) match, but this run only needs ${info.slots} worker slot(s) (${devices}); in CI, set \`device\` on the target or pass \`--device\` (\`E2E_DEVICE\`) to choose one (fewer selected test files reduce slots below \`workers\`)`,
       );
     }
     // Keep `free` when every free booted device is reserved so `place()` refuses rather than cold-booting another device.
