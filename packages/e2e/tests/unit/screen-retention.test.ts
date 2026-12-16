@@ -756,6 +756,68 @@ it.each(['listing', 'open'])('confirms a popup omitted by an overlapping snapsho
   }
 });
 
+it.each([
+  ['listing', 'before'],
+  ['listing', 'after'],
+  ['open', 'before'],
+  ['open', 'after'],
+])('releases a popup from %s when an earlier read returns %s it', async (route, order) => {
+  const fake = createFakeEngine({ screens: { open: true } });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  const started = gate();
+  const read = gate();
+  const captured = gate();
+  const returnPopup = gate();
+  let reads = 0;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        if (++reads === 1) {
+          started.open();
+          await read.promise;
+          return hooks.list(call);
+        }
+        const result = await hooks.list(call);
+        captured.open();
+        await returnPopup.promise;
+        return result;
+      },
+      async open(call) {
+        const result = await hooks.open!(call);
+        captured.open();
+        await returnPopup.promise;
+        return result;
+      },
+    };
+  };
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext & { newScreen(): Promise<WindowScreen> };
+  /** The first call observes the closed popup after the second has already seen it open. */
+  const race = async () => {
+    const earlier = context.screens();
+    await started.promise;
+    if (route === 'listing') windows.add('New');
+    const popup = route === 'listing' ? context.screens().then((list) => list[1]!) : context.newScreen();
+    await captured.promise;
+    windows.relist((open) => open.slice(0, 1));
+    if (order === 'before') {
+      read.open();
+      await earlier;
+    }
+    returnPopup.open();
+    const ref = new WeakRef(await popup);
+    read.open();
+    expect(await earlier).toHaveLength(1);
+    return ref;
+  };
+  const popup = await race();
+  await collect();
+  expect(popup.deref()).toBeUndefined();
+});
+
 it('preserves a replacement first discovered by a listing that started before app close', async () => {
   const started = gate();
   const resume = gate();

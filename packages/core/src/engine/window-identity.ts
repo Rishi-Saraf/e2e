@@ -40,6 +40,8 @@ export class WindowStore {
   private readonly pending = new Set<Set<string>>();
   private issued = 0;
   private latest = 0;
+  // A call still in flight when a listing returns can observe either side of a close.
+  private observedThrough = 0;
   private closedThrough = 0;
   private primary: string | undefined;
   private refresh: AbortController | undefined;
@@ -80,6 +82,8 @@ export class WindowStore {
 
   /** Keep the stable root refs of the pinned and active aliases across app lifecycles. */
   private retire(ids: Iterable<string>): void {
+    this.latest = this.issued;
+    this.observedThrough = this.issued;
     this.refresh?.abort();
     for (const id of ids) {
       if (id !== ACTIVE_SCREEN && id !== FIRST_SCREEN) this.forget(id);
@@ -89,7 +93,6 @@ export class WindowStore {
   /** A successful close, reset or storage restore leaves the app closed. */
   clear(): void {
     this.closedThrough = this.issued;
-    this.latest = this.issued;
     this.retire(this.memories.keys());
   }
 
@@ -104,7 +107,6 @@ export class WindowStore {
     const startedMs = Date.now();
     await open();
     this.retire(previous);
-    this.latest = this.issued;
     if (inFlight || before !== this.issued) this.reconcile(operation, startedMs);
   }
 
@@ -123,7 +125,7 @@ export class WindowStore {
     const startedMs = Date.now();
     try {
       const opened = this.identify(await create(), closed, sequence);
-      if (sequence <= this.latest && sequence > this.closedThrough && !closed.has(opened.id)) this.reconcile(operation, startedMs);
+      if (sequence <= this.observedThrough && sequence > this.closedThrough && !closed.has(opened.id)) this.reconcile(operation, startedMs);
       return opened;
     } finally {
       this.pending.delete(closed);
@@ -150,15 +152,19 @@ export class WindowStore {
     const startedMs = Date.now();
     try {
       const { screens, primaryId, activeId } = await this.readScreens(operation);
-      const current = sequence > this.latest;
-      const discovered = !current && sequence > this.closedThrough && screens.some(({ id }) => !closed.has(id) && !this.memories.has(id));
+      const overlapping = sequence <= this.observedThrough;
+      const discovered = overlapping && screens.some(({ id }) => !closed.has(id) && !this.memories.has(id));
       const listed = screens.map((screen) => this.identify(screen, closed, sequence));
-      if (current) {
+      if (sequence > this.latest) {
         this.latest = sequence;
         this.primary = primaryId !== undefined && !closed.has(primaryId) ? primaryId : undefined;
         if (this.primary === undefined || !listed.some((screen) => screen.id === this.primary)) this.forget(FIRST_SCREEN);
-        if (this.retireMissing(sequence, listed)) this.reconcile(operation, startedMs);
-      } else if (discovered) this.reconcile(operation, startedMs);
+      }
+      if (sequence > this.closedThrough) {
+        this.observedThrough = this.issued;
+        // Check both directions. An earlier call may be the one that saw the popup disappear.
+        if (this.retireMissing(sequence, listed) || discovered) this.reconcile(operation, startedMs);
+      }
       const first = listed.findIndex((screen) => screen.id === primaryId);
       if (first > 0) listed.unshift(...listed.splice(first, 1));
       return { screens: listed, primaryId, activeId };
