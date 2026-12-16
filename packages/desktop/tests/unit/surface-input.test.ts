@@ -809,7 +809,7 @@ describe('DesktopSurface: typing', () => {
       bounds: { x: 0, y: 0, width: 600, height: 400 },
       children: [{ role: 'textfield', name: 'Shell', ref_id: '@s1:e1', states: ['focused'], available_actions: ['SetFocus'], bounds: { x: 0, y: 28, width: 600, height: 372 } }],
     });
-    for (const [label, snapshotAnswer] of [
+    for (const [label, screenAnswer] of [
       ['window-level', calculator],
       ['focused read-only control', terminal],
     ] as const) {
@@ -818,7 +818,7 @@ describe('DesktopSurface: typing', () => {
       const heldOnce: Scripted = () => {
         const until = held;
         held = undefined;
-        return { ...snapshotAnswer, ...(until === undefined ? {} : { until }) };
+        return { ...screenAnswer, ...(until === undefined ? {} : { until }) };
       };
       const { surface, fake } = await launched({ snapshot: [heldOnce] }, { observe: false });
       surface.open({});
