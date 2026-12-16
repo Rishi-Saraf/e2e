@@ -28,13 +28,14 @@ export function electronExtension(surface: ElectronSurface, step: EngineStepFact
       },
     ),
   };
-  const app: Pick<ElectronApp, 'userDataDir' | 'menu' | 'evaluate'> = {
+  const app = {
     get userDataDir() {
       return surface.dataDirectory();
     },
-    menu,
     evaluate: <R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg?: A): Promise<R> => evaluate(fn as (electron: ElectronMainModule, arg: unknown) => unknown, arg) as Promise<R>,
-  };
+  } as Pick<ElectronApp, 'userDataDir' | 'menu' | 'evaluate'>;
+  // Off macOS `app.menu` stays callable (throwing UNSUPPORTED_CAPABILITY) while non-enumerable so MCP omits unusable macOS-only calls.
+  Object.defineProperty(app, 'menu', { value: menu, enumerable: process.platform === 'darwin' });
   const context: ElectronContextMembers = {
     waitForDownload: step({ name: 'context.waitForDownload', timeout: (_trigger, options?: { readonly timeout?: number }) => timeoutOption(options) }, async (call, trigger: () => Promise<void>, options?: { readonly timeout?: number }) => {
       rejectUnknownOptions('context.waitForDownload', options, ['timeout']);

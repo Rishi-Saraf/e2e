@@ -142,12 +142,25 @@ describe('electron()', () => {
     const runtime = await startRuntime();
     const handle = await runtime.launch({ signal });
     const extension = handle.extend!(testSteps(1_000), {} as Screen);
-    expect(Object.keys(extension.app ?? {}).toSorted()).toEqual(['evaluate', 'menu', 'userDataDir']);
+    expect(Object.keys(extension.app ?? {}).toSorted()).toEqual(process.platform === 'darwin' ? ['evaluate', 'menu', 'userDataDir'] : ['evaluate', 'userDataDir']);
+    expect(typeof extension.app?.menu.items).toBe('function');
+    expect(typeof extension.app?.menu.click).toBe('function');
     expect(Object.keys(extension.context ?? {}).toSorted()).toEqual(['onDialog', 'waitForDownload']);
     expect(typeof handle.openApp).toBe('function');
     // Before the app first launched, only an installed binary's version is known.
     expect(Object.keys(extension.metadata ?? {}).toSorted()).toEqual(['chromium', 'version']);
     expect(extension.metadata?.chromium).toBeUndefined();
+
+    // Off macOS `app.menu` is non-enumerable so MCP discovery omits unusable macOS-only calls while direct calls still exist.
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+    try {
+      const linuxExtension = handle.extend!(testSteps(1_000), {} as Screen);
+      expect(Object.keys(linuxExtension.app ?? {}).toSorted()).toEqual(['evaluate', 'userDataDir']);
+      expect(typeof linuxExtension.app?.menu.items).toBe('function');
+    } finally {
+      Object.defineProperty(process, 'platform', originalPlatform);
+    }
     await runtime.dispose({ signal });
   });
 });
