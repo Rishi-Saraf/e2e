@@ -283,12 +283,15 @@ fn open_popup(element: &Element, deadline: Instant) -> Outcome<Element> {
     if let Some(menu) = open_menu(element, first_wait) {
         return Ok(menu);
     }
-    if has_fallback
-        && go("open the list").is_ok()
-        && perform(element, "AXShowMenu", "open the list").is_ok()
-        && let Some(menu) = open_menu(element, deadline)
-    {
-        return Ok(menu);
+    if has_fallback && go("open the list").is_ok() {
+        if let Some(menu) = current_menu(element).ok().flatten() {
+            return Ok(menu);
+        }
+        if perform(element, "AXShowMenu", "open the list").is_ok()
+            && let Some(menu) = open_menu(element, deadline)
+        {
+            return Ok(menu);
+        }
     }
     Err(Failure::unconfirmed(codes::ACTION_FAILED, "the list's menu did not open"))
 }

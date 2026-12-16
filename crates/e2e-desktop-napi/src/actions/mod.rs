@@ -480,6 +480,7 @@ fn click_shown(entry: &Entry, deadline: Instant) -> Outcome<()> {
             if should_fallback_to_show_menu(&ax_role, action, &names, already_open) {
                 if !menu_clicks::shown_within(entry.pid, Some(element), before, menu_clicks::MENU_FALLBACK_WAIT, deadline)
                     && go("click").is_ok()
+                    && !menu_clicks::is_shown(entry.pid, Some(element), before)
                     && perform(element, "AXShowMenu", "click").is_ok()
                 {
                     menu_clicks::shown(entry.pid, Some(element), before, deadline);
