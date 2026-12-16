@@ -399,9 +399,7 @@ export class SessionTestLines {
     switch (name) {
       case 'type': {
         if (target === undefined) return { reason: 'the value went to the focused field; type into a listed node by id for a line' };
-        const value = stringField(input, 'value') ?? '';
-        const verb = input['replace'] === false ? 'pressSequentially' : 'fill';
-        return this.onTarget(target, (locator) => `${locator}.${verb}(${this.typed(value)})`);
+        return this.onTarget(target, this.typeAction(input));
       }
       case 'type_secret': {
         const secret = this.secretExpression(stringField(input, 'name') ?? '');
@@ -506,11 +504,8 @@ export class SessionTestLines {
     if (hit.control === undefined) {
       return { reason: name === 'select_at' ? 'no listed control is at the point' : 'no listed control is at the point: it was tapped to focus what is there and the keys went through the keyboard, which no locator line repeats' };
     }
+    if (name === 'type_at') return this.onTarget(hit.control.id, this.typeAction(input));
     const value = stringField(input, 'value') ?? '';
-    if (name === 'type_at') {
-      const method = input['replace'] === false ? 'pressSequentially' : 'fill';
-      return this.onTarget(hit.control.id, (locator) => `${locator}.${method}(${this.typed(value)})`);
-    }
     if (name === 'select_at') return this.onTarget(hit.control.id, (locator) => `${locator}.selectOption(${JSON.stringify(value)})`);
     return this.onTarget(hit.control.id, (locator) => `${locator}.press(${JSON.stringify(stringField(input, 'key') ?? '')})`);
   }
@@ -545,6 +540,14 @@ export class SessionTestLines {
     if ('reason' in to) return { reason: `the drop target: ${to.reason}` };
     const comments = [from.comment, to.comment].filter((comment) => comment !== undefined);
     return { line: `await ${from.code}.dragTo(${to.code});${comments.length === 0 ? '' : ` // ${comments.join('; ')}`}` };
+  }
+
+  /** The locator call for `type` or `type_at` on a listed control: `tap` then `keyboard.type` for `replace: false`, else `fill`. */
+  private typeAction(input: Readonly<Record<string, unknown>>): (locator: string) => string {
+    const value = this.typed(stringField(input, 'value') ?? '');
+    return input['replace'] === false
+      ? (locator) => `${locator}.tap(); await screen.keyboard.type(${value})`
+      : (locator) => `${locator}.fill(${value})`;
   }
 
   /** A typed value as the line spells it: a credential's username by its name, anything else as written. */
