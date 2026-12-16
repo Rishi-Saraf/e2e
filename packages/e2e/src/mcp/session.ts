@@ -285,12 +285,14 @@ export class SessionHost {
         ...catalog,
       ].join('\n');
     }
-    if (tool === undefined) {
-      return [`Session ${live.id} on target "${live.target.name}": ${Object.keys(live.catalog.tools).length} tools. Run one with call {tool, args}; tools {tool} shows a tool's arguments.`, ...this.catalogLines(live)].join('\n');
-    }
-    const found = catalogTool(live.catalog, tool);
-    if (found === undefined) throw unavailableSessionTool(live.target.name, live.catalog, tool);
-    return describeToolDetail(tool, found, live.catalog.readOnly.has(tool));
+    return this.withSessionSecrets(live, () => {
+      if (tool === undefined) {
+        return [`Session ${live.id} on target "${live.target.name}": ${Object.keys(live.catalog.tools).length} tools. Run one with call {tool, args}; tools {tool} shows a tool's arguments.`, ...this.catalogLines(live)].join('\n');
+      }
+      const found = catalogTool(live.catalog, tool);
+      if (found === undefined) throw unavailableSessionTool(live.target.name, live.catalog, tool);
+      return describeToolDetail(tool, found, live.catalog.readOnly.has(tool));
+    });
   }
 
   /** Runs a tool and redacts its result or failure. */
@@ -433,7 +435,9 @@ export class SessionHost {
     const abort = new AbortController();
     // Until the session is live, the request and the server's shutdown can abort the open.
     const opening = AbortSignal.any([this.shutdown.signal, ...(request === undefined ? [] : [request])]);
-    const cancel = (): void => abort.abort();
+    const adHoc = !('file' in source);
+    const scoped = <T>(body: () => T): T => (adHoc ? withSecretRegistry(config, body) : body());
+    const cancel = (): void => scoped(() => abort.abort());
     if (opening.aborted) cancel();
     else opening.addEventListener('abort', cancel, { once: true });
     let owner: StandaloneSession | undefined;
@@ -441,8 +445,6 @@ export class SessionHost {
     // The lines the target's worker logs while the pinned app opens: how it opened, which only the engine knows.
     const opened: string[] = [];
     let openingApp = false;
-    const adHoc = !('file' in source);
-    const scoped = <T>(body: () => T): T => (adHoc ? withSecretRegistry(config, body) : body());
 
     try {
       owner = await openStandaloneSession({

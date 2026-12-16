@@ -406,6 +406,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
         errors[phase] = cause;
       }
     };
+    let abortStarted: ReturnType<typeof gate> | undefined;
+    let abortFinish: ReturnType<typeof gate> | undefined;
     const isolated = new SessionHost({
       locateConfig: (requested) => path.join(dir, requested ?? 'e2e.config.ts'),
       loadConfig: async (configPath) => {
@@ -418,8 +420,24 @@ describe('SessionHost', { timeout: 60_000 }, () => {
         );
         return { ...config, configPath };
       },
-      loadEngineConfig: async () => {
+      loadEngineConfig: async (session) => {
         probe('load');
+        if (session.package === '@acme/cancel-probe') {
+          const started = abortStarted!;
+          const finish = abortFinish!;
+          const fake = createFakeEngine({
+            platform: 'kiosk',
+            onStart: async (startOpts) => {
+              startOpts.signal.addEventListener('abort', () => {
+                probe('abort');
+                finish.open();
+              }, { once: true });
+              started.open();
+              await finish.promise;
+            },
+          });
+          return resolveConfig({ targets: [{ engine: fake.engine, app: FAKE_APP }] } as never, { projectRoot: dir, env: {} });
+        }
         const fake = createFakeEngine({
           platform: 'kiosk',
           onStart: () => probe('start'),
@@ -428,6 +446,24 @@ describe('SessionHost', { timeout: 60_000 }, () => {
           extend: () => () => {
             probe('extend');
             return {
+              agentTools: {
+                whoami: defineTool(
+                  {
+                    description: 'check active user default',
+                    inputSchema: z.object({
+                      user: z.string().default(() => {
+                        try {
+                          return credentials.user('admin').username;
+                        } catch {
+                          return 'guest';
+                        }
+                      }),
+                    }),
+                    execute: async ({ user }) => user,
+                  },
+                  { mutates: false },
+                ),
+              },
               screen: () => {
                 probe('extendScreen');
                 return {};
@@ -455,6 +491,10 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(errors['open']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     expect(errors['extend']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     expect(errors['extendScreen']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+    expect(await isolated.catalog(adhocSession, undefined)).not.toContain('admin');
+    const detail = await isolated.catalog(adhocSession, 'whoami');
+    expect(detail).toContain('"guest"');
+    expect(detail).not.toContain('"admin"');
 
     const adhocHelper = await isolated.call(
       adhocSession,
@@ -505,6 +545,17 @@ describe('SessionHost', { timeout: 60_000 }, () => {
 
       await isolated.close('done', adhocSession);
       expect(errors['dispose']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+
+      // Cancelling an ad-hoc startup dispatches abort listeners inside the ad-hoc session's empty registry.
+      abortStarted = gate();
+      abortFinish = gate();
+      const cancelRequest = new AbortController();
+      const cancelledOpen = isolated.open({ engine: '@acme/cancel-probe', app: FAKE_APP }, cancelRequest.signal);
+      await abortStarted.promise;
+      cancelRequest.abort();
+      await expect(cancelledOpen).rejects.toMatchObject({ code: 'CANCELLED' });
+      expect(errors['abort']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+
       expect(credentials.user('admin').username).toBe('admin');
       await isolated.close('done', projectSession);
       closeGate.open();
@@ -512,6 +563,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(afterCloseResult).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     } finally {
       delete (globalThis as Record<PropertyKey, unknown>)[bgSlot];
+      await isolated.closeAll('done');
     }
   });
 
