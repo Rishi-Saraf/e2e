@@ -333,6 +333,18 @@ it('keeps a window the caller holds across an unreadable desktop listing', async
   expect((await context.screens())[1]).toBe(document);
 });
 
+it('leaves screens alone when the engine does not support resetting storage', async () => {
+  const fake = createFakeEngine({ screens: {} });
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext;
+  const count = () => fake.operations.filter((call) => call.method === 'screens.list').length;
+  const [first] = await context.screens();
+  const initial = count();
+  await expect(context.storage.clear()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  expect(count()).toBe(initial);
+  expect((await context.screens())[0]).toBe(first);
+});
+
 it('keeps the open screen and its extension when storage restoration fails', async () => {
   let builds = 0;
   const fake = createFakeEngine({
@@ -566,12 +578,14 @@ it('finishes a restart while the follow-up listing is stalled and cancels it on 
   const hooksFor = windows.hooksFor;
   const unblock = gate();
   let pending: AbortSignal | undefined;
+  const background: (boolean | undefined)[] = [];
   let slow = false;
   windows.hooksFor = (handle) => {
     const hooks = hooksFor(handle);
     return {
       ...hooks,
       async list(call) {
+        background.push(call.background);
         if (slow) {
           pending = call.signal;
           await unblock.promise;
@@ -590,6 +604,7 @@ it('finishes a restart while the follow-up listing is stalled and cancels it on 
   try {
     expect(await Promise.race([restart.then(() => 'done'), setImmediate('waiting')])).toBe('done');
     expect(pending?.aborted).toBe(false);
+    expect(background).toEqual([undefined, true]);
     await session.close(operation);
     expect(pending?.aborted).toBe(true);
   } finally {

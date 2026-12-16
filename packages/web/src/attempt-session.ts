@@ -188,6 +188,8 @@ export class AttemptSession {
     const endsAt = Date.now() + operation.timeoutMs;
     // Recovery is the engine's own work, so the deadline bounds it whatever the operation runs.
     if (persistent !== undefined && reconnect) {
+      // The first caller owns recovery. A cancelled background listing must never fail the session.
+      if (operation.background) throw invalidState('connection recovery needs a foreground operation');
       await withConnectionBudget({ signal, timeoutMs: operation.timeoutMs }, label, async (remaining) => {
         if (this.state.kind === 'pending') {
           await raceAbort(this.state.work, remaining().signal, 'CDP recovery');

@@ -282,9 +282,10 @@ The remote browser:
 
 How recovery runs:
 
-- After a disconnect, the next operation calls `reconnectEndpoint` once,
+- After a disconnect, the next user operation calls `reconnectEndpoint` once,
   within that operation's timeout and abort signal. The resolver must return
   the existing browser's endpoint.
+- Background checks for closed tabs never start CDP recovery.
 - A missing active tab or a different context fails the attempt. A matching
   URL does not select a replacement tab. Another tab of the attempt that is
   gone is dropped.

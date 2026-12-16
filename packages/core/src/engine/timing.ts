@@ -66,6 +66,7 @@ export function engineCall(operation: EngineCall): { readonly call: EngineCall; 
     signal: AbortSignal.any([operation.signal, timeout.signal]),
     timeoutMs: operation.timeoutMs,
     origin: operation.origin,
+    ...(operation.background === true ? { background: true } : {}),
     ...(operation.screenId === undefined ? {} : { screenId: operation.screenId }),
   };
   return { call, done: () => clearTimeout(timer) };

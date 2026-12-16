@@ -243,6 +243,7 @@ export interface EngineCall {
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
   readonly origin: 'test' | 'agent';
+  readonly background?: true;
   readonly screenId?: string;
 }
 
@@ -254,6 +255,7 @@ export function isTimeoutReason(reason: unknown): boolean;
 | `signal` | Aborts when the call's budget runs out, and when the attempt, or the hook running the call, is cancelled. On a timeout its `reason` is an `OPERATION_TIMEOUT` `EngineError`, which `isTimeoutReason` recognizes from any copy of the contract. Tell the two apart, and still throw `ACTION_MAY_HAVE_COMMITTED` when input was already dispatched. |
 | `timeoutMs` | The budget left when the call starts, as a hint for APIs that take a millisecond timeout. A waiting call's last locate or read can get more than its deadline leaves: as long as the slowest one it has seen. Always finite, at most 2147483647 ms. |
 | `origin` | `'test'` for a test's own deterministic step, `'agent'` for the agent acting on a screen it observed. A deterministic step verifies its outcome with `expect`, so an engine may act as soon as the target holds still. An agent reads the screen right after acting, so an engine may wait for the transition to end first. |
+| `background` | `true` only for background `screens.list` calls. Reject the read if listing would start connection recovery. |
 | `screenId` | The [screen](#screens) the call reads or acts on: an id `screens.list` gave, or `FIRST_SCREEN`. Omitted, the call goes to the focused screen. Only a handle that declares `screens` receives one. |
 
 ```ts
@@ -1550,10 +1552,10 @@ export interface EngineScreens {
   The screen `open` returns is never the first.
 - The harness retries `list` while it throws a retryable error and the
   call's budget lasts, such as when a window closes under the read.
-- When the harness does not know which screens remain open, it can call
-  `screens.list` in the background with the remaining timeout and no
-  `screenId`. This read can overlap the next call. If the read fails,
-  the harness leaves cleanup for a later listing.
+- To confirm which screens remain open, the harness can call `screens.list`
+  with `background: true`, the remaining timeout and no `screenId`. The read
+  can overlap the next call or be cancelled. A failed read leaves cleanup
+  for a later listing.
 
 | Throws | When |
 | --- | --- |

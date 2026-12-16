@@ -4,9 +4,10 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { chromium, type Page } from 'playwright-core';
+import { launch } from '@e2e-dev/core';
 import { FIRST_SCREEN, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
-import { web, type WebConnectOptions, type WebEngine, type WebOptions } from '../../src/index.ts';
-import type { PlaywrightSurface } from '../../src/surface.ts';
+import { surfaceOf, web, type WebConnectOptions, type WebEngine, type WebOptions } from '../../src/index.ts';
+import { PlaywrightSurface } from '../../src/surface.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { interceptDocumentReads } from '../helpers/document-reads.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -466,6 +467,52 @@ describe('CDP session recovery', () => {
       await Promise.all(hosts.map(closeRemoteChrome));
     }
   }, 60_000);
+
+  it.each(['refused reset', 'restart'])('leaves recovery to the next operation after a %s', async (route) => {
+    const remote = await host();
+    let resume!: (endpoint: string) => void;
+    const endpoint = new Promise<string>((resolve) => { resume = resolve; });
+    const reconnectEndpoint = vi.fn(() => endpoint);
+    const engine = web({ connect: { cdpEndpoint: () => remote.endpoint, reconnectEndpoint } });
+    await using context = await launch(engine, { app: { url: `${app.url}/login` } });
+    await context.app.open();
+    const [first] = await context.screens();
+    const surface = surfaceOf(context)!;
+    const drop = async () => {
+      await surface.page().evaluate(() => { document.title = 'Unsaved'; });
+      await surface.context().browser()!.close();
+    };
+    try {
+      if (route === 'refused reset') {
+        await drop();
+        for (let i = 0; i < 2; i++) {
+          await expect(context.storage.clear()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+        }
+      } else {
+        // Drop the transport after navigation commits, before core sees the restart reply.
+        const open = PlaywrightSurface.prototype.openApp;
+        const spy = vi.spyOn(PlaywrightSurface.prototype, 'openApp').mockImplementationOnce(async function (this: PlaywrightSurface, ...args) {
+          await open.apply(this, args);
+          await drop();
+        });
+        try {
+          await context.app.open({ restart: true });
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    } finally {
+      resume(remote.endpoint);
+    }
+    const callsBeforeRead = reconnectEndpoint.mock.calls.length;
+    const restored = context.screens();
+    await expect(restored).resolves.toHaveLength(1);
+    const [current] = await restored;
+    expect(current === first).toBe(route === 'refused reset');
+    expect(await surface.page().title()).toBe('Unsaved');
+    expect(callsBeforeRead).toBe(0);
+    expect(reconnectEndpoint).toHaveBeenCalledTimes(1);
+  });
 
   it('shares recovery between concurrent operations while a cancelled waiter dispatches nothing', async () => {
     const remote = await host();

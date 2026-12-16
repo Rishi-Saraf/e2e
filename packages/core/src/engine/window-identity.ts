@@ -1,3 +1,4 @@
+import { isE2EError } from '../internal/errors.ts';
 import { FIRST_SCREEN, type EngineCall, type NodeRef } from './contract.ts';
 import type { EngineScreen, EngineScreenList } from './index.ts';
 import type { SessionCall } from './surface.ts';
@@ -129,6 +130,8 @@ export class WindowStore {
     try {
       await run();
     } catch (error) {
+      // A refused capability such as a persistent browser's storage reset leaves the app untouched.
+      if (isE2EError(error) && error.code === 'UNSUPPORTED_CAPABILITY') throw error;
       if (inFlight || before !== this.issued || known) {
         this.checkAfterFailure(operation, startedMs);
       }
@@ -232,7 +235,7 @@ export class WindowStore {
     const sequence = ++this.issued;
     // Like isClosed(), this must work even after the last tab has closed.
     const { screenId: _screen, ...unbound } = operation;
-    void this.readScreens({ ...unbound, signal, timeoutMs, diagnostic: true }).then(({ screens }) => {
+    void this.readScreens({ ...unbound, signal, timeoutMs, diagnostic: true, background: true }).then(({ screens }) => {
       if (!signal.aborted && sequence > this.latest) this.retireMissing(sequence, screens);
     }).catch(() => undefined);
   }
