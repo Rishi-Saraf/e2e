@@ -35,7 +35,8 @@ export const AttachRequest = z.discriminatedUnion('type', [
 export type AttachRequest = z.infer<typeof AttachRequest>;
 
 export const AttachReply = z.discriminatedUnion('type', [
-  AttachHello,
+  // Protocol 4 predates the terminal's point images and classified tool failures.
+  AttachHello.extend({ terminal: z.boolean().optional() }),
   z.object({
     type: z.literal('opening'),
     opening: z.object({
@@ -43,8 +44,6 @@ export const AttachReply = z.discriminatedUnion('type', [
       platform: z.string(),
       engine: z.object({ name: z.string(), version: z.string() }),
       headed: z.boolean(),
-      // Older runners only save full-resolution files, which use different coordinates.
-      terminal: z.boolean().optional(),
       projectTools: z.array(z.string()).readonly(),
       summary: z.string(),
       catalog: z.array(z.string()).readonly(),

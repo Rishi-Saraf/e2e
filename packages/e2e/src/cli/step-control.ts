@@ -433,6 +433,7 @@ function commandServer(options: CommandServerOptions) {
           type: 'hello',
           protocol: options.wire.ATTACH_PROTOCOL,
           version: options.version,
+          terminal: true,
         } satisfies AttachReply;
 
         client.write(`${JSON.stringify(reply)}\n`);

@@ -341,9 +341,6 @@ export class SessionHost {
     if (live.kind === 'attached') {
       live.usage.called(name, live.attachment.opening.projectTools.includes(name));
 
-      if (this.terminal && name === 'screenshot' && !live.attachment.opening.terminal) {
-        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'restart the paused test with this version of e2e to save a screenshot for point actions');
-      }
       return live.attachment.call(name, args, extra.signal).then(
         ({ failure, ...result }) => {
           if (result.isError === true || failure !== undefined) {

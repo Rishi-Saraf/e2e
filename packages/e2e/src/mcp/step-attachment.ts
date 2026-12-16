@@ -142,7 +142,7 @@ class AttachmentClient {
     return {
       content,
       ...(isError === undefined ? {} : { isError }),
-      // Older protocol-4 runners only supplied the code.
+      // Only MCP can attach to older protocol-4 runners, where telemetry uses just the code.
       ...(reply.errorCode === undefined ? {} : { failure: { code: reply.errorCode, category: reply.errorCategory ?? 'test' } }),
     };
   }
@@ -190,6 +190,10 @@ class AttachmentClient {
     }
 
     if (this.phase === 'hello' && reply?.type === 'hello') {
+      if (this.attach.terminal && !reply.terminal) {
+        this.end(new ConfigurationError('UNSUPPORTED_CAPABILITY', 'this runner does not support terminal sessions. Use e2e mcp or restart the paused test with this version of e2e.'));
+        return;
+      }
       this.phase = 'opening';
       this.socket.write(`${JSON.stringify(this.attach)}\n`);
       return;

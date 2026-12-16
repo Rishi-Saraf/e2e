@@ -199,7 +199,6 @@ export class HeldTestTools {
             version: redact(engine.version),
           },
           headed: this.options.headed,
-          terminal,
           projectTools: [...catalog.project].map(redact),
           summary: redact(summary),
           catalog: Object.entries(catalog.tools).map(([name, tool]) =>

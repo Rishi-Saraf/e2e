@@ -20,7 +20,7 @@ import picocolors from 'picocolors';
 import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { escapeRegexpChar } from '@e2e-dev/core/lib/internal/regexp';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
-import { stepAddress } from '../../src/run/step-socket.ts';
+import { readSocketLines, stepAddress } from '../../src/run/step-socket.ts';
 import { PAUSE_ID_PATTERN, printedPauseId } from '../helpers/pause-id.ts';
 import { fakeStdin } from '../helpers/fake-stdin.ts';
 import { createProject, workerFakeConfigSource, type FixtureProject } from '../helpers/run-project.ts';
@@ -258,6 +258,35 @@ afterEach(async () => {
 });
 
 describe('screen.pause() without a terminal', () => {
+  it('lets a CLI session detect an older runner before it claims the pause', async () => {
+    const { dir } = project({});
+    const requests: string[] = [];
+    const server = net.createServer((peer) => {
+      readSocketLines(peer, (line) => {
+        const request = JSON.parse(line) as { type: string };
+        requests.push(request.type);
+        if (request.type !== 'hello') {
+          peer.destroy();
+          return false;
+        }
+        // The original protocol 4 hello only supports MCP attachments.
+        peer.write('{"type":"hello","protocol":4,"version":"0.1.0"}\n');
+        return true;
+      });
+    });
+    server.listen(stepAddress(dir).socket);
+    await once(server, 'listening');
+    try {
+      const open = start(dir, ['session', 'open', '--attach', 'fixture', '--json']);
+      expect(await open.exited).toBe(2);
+      expect(JSON.parse(open.stdout())).toMatchObject({ ok: false, code: 'UNSUPPORTED_CAPABILITY', exitCode: 2 });
+      expect(open.stdout()).toContain('restart');
+      expect(requests).toEqual(['hello']);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('lets a CLI session inspect a held test and detach without resuming it', async () => {
     const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE });
     const run = await pausedRun(dir);
@@ -272,6 +301,7 @@ describe('screen.pause() without a terminal', () => {
       const malformed = e2e(dir, ['session', 'call', 'tap', '{}']);
       expect(malformed.exitCode).toBe(2);
       expect(malformed.stderr).toContain('e2e session tools tap');
+      expect(e2e(dir, ['session', 'snapshot']).stdout).toContain('button "Submit"');
     } finally {
       expect(e2e(dir, ['session', 'close']).exitCode).toBe(0);
     }

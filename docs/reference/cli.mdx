@@ -678,7 +678,9 @@ Run `lines` to print the test steps the session could reproduce.
   `open --attach <id>` with its pause id. If more than one config matches,
   pass `--config <path>` to select the session host. The paused test keeps
   its own config. Use `close` to detach and leave the test paused. Resume it
-  with `e2e run --step next`.
+  with `e2e run --step next`. If an older runner does not support terminal
+  sessions, restart the paused test with this version of e2e or attach
+  with `e2e mcp`.
 - Name a session on open or select one later by name or id with `-s` or
   `--session`. Names take 1 to 32 letters (A-Z, a-z), digits, hyphens, or
   underscores. When several sessions are open, choose one. Run `list` to see
@@ -713,8 +715,7 @@ Run `lines` to print the test steps the session could reproduce.
   window. Measure pixels from the top left and take a new screenshot after
   the screen changes. If a save fails, take a new screenshot before you
   use point tools. If the session reports no point image, as it does for
-  a `file:` app, use node ids from `snapshot`. To save a screenshot when
-  attached to an older runner, restart the test with this version of e2e.
+  a `file:` app, use node ids from `snapshot`.
 - `video-start` records everything on the screen and does not mask any content.
 - `run-code` takes JavaScript or `--filename <file>`. Only run trusted code. It has the
   [same access as a test](/reference/mcp#run_code). The runner can mask
