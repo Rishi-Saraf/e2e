@@ -11,10 +11,9 @@ import {
   type SerializedError,
 } from '@e2e-dev/core/lib/internal/errors';
 import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
-import { titlePathKey } from '@e2e-dev/core/lib/internal/ids';
 import { withTimeout } from '@e2e-dev/core/lib/internal/time';
 import type { AttemptTimeout } from './attempt-timeout.ts';
-import type { CollectedFile, CollectedTest } from '../collect/collect.ts';
+import { deriveTestIds, type CollectedFile, type CollectedTest } from '../collect/collect.ts';
 import {
   groupTitles,
   hooksFor,
@@ -36,8 +35,8 @@ export interface Realm {
   /** The project-relative test file, which a hook failure names so a rerun can find its scope's tests. */
   file: string;
   registration: ModuleRegistration;
-  /** Registered tests by title-path key, for per-attempt lookup. */
-  testsByKey: ReadonlyMap<string, RegisteredTest>;
+  /** Registered tests by derived test ID, for per-attempt lookup. */
+  testsById: ReadonlyMap<string, RegisteredTest>;
   /**
    * Scopes whose beforeAll ran in this realm, in entry order (outermost
    * first), each with the failure that ended its beforeAll if one did. A scope
@@ -46,9 +45,9 @@ export interface Realm {
   entered: Map<Scope, { failed: SerializedError | undefined }>;
 }
 
-/** Finds a registered test in a re-imported realm by its exact title path. */
-export function findRegistered(realm: Realm, test: CollectedTest): RegisteredTest | undefined {
-  return realm.testsByKey.get(titlePathKey(test.titlePath));
+/** Finds a registered test in a re-imported realm by its derived test ID. */
+export function findRegistered(realm: Realm, test: Pick<CollectedTest, 'id'>): RegisteredTest | undefined {
+  return realm.testsById.get(test.id);
 }
 
 /**
@@ -133,9 +132,12 @@ export class RealmManager {
    * one saves the unit an import of the same file.
    */
   adopt(registration: ModuleRegistration, file: FileRef): Realm {
-    const testsByKey = new Map<string, RegisteredTest>();
-    for (const test of registration.tests) testsByKey.set(titlePathKey(test.titlePath), test);
-    return { file: file.file, registration, testsByKey, entered: new Map() };
+    const ids = deriveTestIds(file.file, registration.tests);
+    const testsById = new Map<string, RegisteredTest>();
+    for (let index = 0; index < registration.tests.length; index += 1) {
+      testsById.set(ids[index]!, registration.tests[index]!);
+    }
+    return { file: file.file, registration, testsById, entered: new Map() };
   }
 
   /** Hands over the instance `keep` was handed for a file, which the caller's unit then runs in. */

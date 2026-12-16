@@ -486,6 +486,7 @@ function validateCommonOptions(options: TestOptions | DescribeOptions, label: st
   }
   if (options.agent !== undefined) validateAgentOption(options.agent, label);
   if (options.tags !== undefined) validateTagsOption(options.tags, label);
+  if (options.platforms !== undefined) validatePlatformsOption(options.platforms, label);
   if (options.targets !== undefined) validateTargetsOption(options.targets, label);
   if ('sessions' in options && options.sessions !== undefined) validateSessionsOption(options.sessions, label);
   for (const kind of ['trace', 'video'] as const) {
@@ -522,6 +523,26 @@ function validateTagsOption(tags: unknown, label: string): void {
     }
     if (seen.has(tag)) throw new CollectionError(`${label}: tags lists ${JSON.stringify(tag)} twice`);
     seen.add(tag);
+  }
+}
+
+/**
+ * `platforms` lists platform names. An empty list would keep the test off every
+ * target, so it is refused; `skip` says that.
+ */
+function validatePlatformsOption(platforms: unknown, label: string): void {
+  if (!Array.isArray(platforms) || platforms.length === 0) {
+    throw new CollectionError(
+      `${label}: platforms must be a non-empty list of platform names, e.g. platforms: ['web'], got ${describeValue(platforms)}`,
+    );
+  }
+  for (const name of platforms) {
+    if (typeof name !== 'string' || name === '') {
+      throw new CollectionError(`${label}: every entry of platforms must be a non-empty platform name, got ${describeValue(name)}`);
+    }
+  }
+  if (new Set(platforms).size !== platforms.length) {
+    throw new CollectionError(`${label}: platforms lists each name once`);
   }
 }
 

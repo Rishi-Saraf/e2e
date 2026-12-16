@@ -84,12 +84,15 @@ export interface ParallelPlacement {
 /**
  * The scopes that keep a test on one worker, from the groups around it,
  * outermost first: the outermost group that runs in order, and the outermost
- * serial group by its title path, which is its serial group id.
+ * serial group by its serial source ID.
  */
-function orderedScopes(groups: readonly GroupNode[]): (GroupNode | string)[] {
+function orderedScopes(
+  groups: readonly GroupNode[],
+  serialKeyOf: (group: GroupNode) => string,
+): (GroupNode | string)[] {
   const ordered = groups.find((group) => group.serial || group.parallel === false);
-  const serialAt = groups.findIndex((group) => group.serial);
-  const serial = serialAt === -1 ? undefined : JSON.stringify(groups.slice(0, serialAt + 1).map((group) => group.title));
+  const serialRoot = groups.find((group) => group.serial);
+  const serial = serialRoot === undefined ? undefined : serialKeyOf(serialRoot);
   return [ordered, serial].filter((scope) => scope !== undefined);
 }
 
@@ -100,7 +103,10 @@ function groupsAround(group: GroupNode | undefined): GroupNode[] {
 }
 
 /** The placement of each test of one registration, from the groups around the test, outermost first. */
-export function parallelPlacements(registration: ModuleRegistration): (groups: readonly GroupNode[]) => ParallelPlacement {
+export function parallelPlacements(
+  registration: ModuleRegistration,
+  serialKeyOf: (group: GroupNode) => string = (group) => JSON.stringify(groupsAround(group).map((node) => node.title)),
+): (groups: readonly GroupNode[]) => ParallelPlacement {
   const hooked = new Set(
     registration.hooks.filter((hook) => hook.kind === 'beforeAll' || hook.kind === 'afterAll').map((hook) => hook.group),
   );
@@ -114,7 +120,7 @@ export function parallelPlacements(registration: ModuleRegistration): (groups: r
   const inOrder = new Set<GroupNode | string>();
   for (const test of registration.tests) {
     const groups = groupsAround(test.group);
-    const [first, ...rest] = orderedScopes(groups).map(unitOf);
+    const [first, ...rest] = orderedScopes(groups, serialKeyOf).map(unitOf);
     for (const scope of rest) {
       if (scope === first) continue;
       merged.set(scope, first!);
@@ -132,7 +138,7 @@ export function parallelPlacements(registration: ModuleRegistration): (groups: r
     return name;
   };
   return (groups) => {
-    const [scope] = orderedScopes(groups);
+    const [scope] = orderedScopes(groups, serialKeyOf);
     const unit = scope === undefined ? undefined : unitOf(scope);
     return {
       declared: unit === undefined ? declaredIn(groups) : !inOrder.has(unit),

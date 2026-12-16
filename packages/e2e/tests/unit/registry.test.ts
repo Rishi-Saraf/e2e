@@ -1051,4 +1051,158 @@ describe('collectFromRegistration', () => {
       /outside the project root/,
     );
   });
+
+  it('allows duplicate title paths when effective platforms or targets are pairwise disjoint', async () => {
+    const byPlatform = await collectModule(async () => {
+      test.describe('Legacy native module', () => {
+        test('returns the expected value', { platforms: ['ios'] }, noop);
+        test('returns the expected value', { platforms: ['android'] }, noop);
+      });
+    });
+    const collectedPlatform = collectFromRegistration('/root', '/root/tests/native.e2e.ts', byPlatform);
+    expect(collectedPlatform.tests.map((item) => item.id)).toEqual([
+      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=ios]',
+      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=android]',
+    ]);
+
+    // Order-independent canonical disambiguator: reversing declaration order or platform list order keeps the same IDs.
+    const reversed = await collectModule(async () => {
+      test.describe('Legacy native module', () => {
+        test('returns the expected value', { platforms: ['web', 'android'] }, noop);
+        test('returns the expected value', { platforms: ['ios'] }, noop);
+      });
+    });
+    const collectedReversed = collectFromRegistration('/root', '/root/tests/native.e2e.ts', reversed);
+    expect(collectedReversed.tests.map((item) => item.id)).toEqual([
+      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=android,web]',
+      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=ios]',
+    ]);
+
+    // Inherited from describe layers (innermost wins).
+    const byDescribe = await collectModule(async () => {
+      test.describe('Legacy native module', { platforms: ['ios'] }, () => {
+        test('returns the expected value', noop);
+      });
+      test.describe('Legacy native module', { platforms: ['android'] }, () => {
+        test('returns the expected value', noop);
+      });
+    });
+    const collectedDescribe = collectFromRegistration('/root', '/root/tests/native.e2e.ts', byDescribe);
+    expect(collectedDescribe.tests.map((item) => item.id)).toEqual([
+      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=ios]',
+      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=android]',
+    ]);
+
+    // Disjoint targets.
+    const byTargets = await collectModule(async () => {
+      test('same title', { targets: ['a'] }, noop);
+      test('same title', { targets: ['b'] }, noop);
+    });
+    const collectedTargets = collectFromRegistration('/root', '/root/tests/targets.e2e.ts', byTargets);
+    expect(collectedTargets.tests.map((item) => item.id)).toEqual([
+      'tests/targets.e2e.ts::same%20title::[targets=a]',
+      'tests/targets.e2e.ts::same%20title::[targets=b]',
+    ]);
+
+    // Disjoint setup tests with distinct sessions.
+    const bySetup = await collectModule(async () => {
+      test.setup('auth', { sessions: ['ios-auth'], platforms: ['ios'] }, noop);
+      test.setup('auth', { sessions: ['android-auth'], platforms: ['android'] }, noop);
+    });
+    const collectedSetup = collectFromRegistration('/root', '/root/tests/auth.setup.e2e.ts', bySetup);
+    expect(collectedSetup.tests.map((item) => item.id)).toEqual([
+      'setup::tests/auth.setup.e2e.ts::auth::[platforms=ios]',
+      'setup::tests/auth.setup.e2e.ts::auth::[platforms=android]',
+    ]);
+  });
+
+  it('keeps single-test IDs unchanged when platforms or targets are set', async () => {
+    const registration = await collectModule(async () => {
+      test('only ios', { platforms: ['ios'] }, noop);
+      test.describe('wizard', { serial: true, platforms: ['ios'] }, () => {
+        test('step 1', noop);
+      });
+    });
+    const collected = collectFromRegistration('/root', '/root/tests/single.e2e.ts', registration);
+    expect(collected.tests.map((item) => [item.id, item.serialId])).toEqual([
+      ['tests/single.e2e.ts::only%20ios', undefined],
+      ['tests/single.e2e.ts::wizard::step%201', 'serial::tests/single.e2e.ts::wizard'],
+    ]);
+  });
+
+  it('disambiguates serialIds when sibling serial groups share a title path on disjoint platforms or targets', async () => {
+    const registration = await collectModule(async () => {
+      test.describe('Checkout', { serial: true, platforms: ['ios'] }, () => {
+        test('step 1', noop);
+        test('step 2', noop);
+      });
+      test.describe('Checkout', { serial: true, platforms: ['android'] }, () => {
+        test('step 1', noop);
+        test('step 2', noop);
+      });
+    });
+    const collected = collectFromRegistration('/root', '/root/tests/checkout.e2e.ts', registration);
+    expect(collected.tests.map((item) => [item.id, item.serialId])).toEqual([
+      ['tests/checkout.e2e.ts::Checkout::step%201::[platforms=ios]', 'serial::tests/checkout.e2e.ts::Checkout::[platforms=ios]'],
+      ['tests/checkout.e2e.ts::Checkout::step%202::[platforms=ios]', 'serial::tests/checkout.e2e.ts::Checkout::[platforms=ios]'],
+      ['tests/checkout.e2e.ts::Checkout::step%201::[platforms=android]', 'serial::tests/checkout.e2e.ts::Checkout::[platforms=android]'],
+      ['tests/checkout.e2e.ts::Checkout::step%202::[platforms=android]', 'serial::tests/checkout.e2e.ts::Checkout::[platforms=android]'],
+    ]);
+    expect(collected.tests[0]!.parallel.ordered).not.toBe(collected.tests[2]!.parallel.ordered);
+  });
+
+  it('rejects duplicate title paths when effective platforms or targets can overlap', async () => {
+    const overlappingPlatforms = await collectModule(async () => {
+      test('same', { platforms: ['ios', 'web'] }, noop);
+      test('same', { platforms: ['web', 'android'] }, noop);
+    });
+    expect(() => collectFromRegistration('/root', '/root/tests/overlap.e2e.ts', overlappingPlatforms)).toThrow(
+      'duplicate title path same in tests/overlap.e2e.ts',
+    );
+
+    const oneUnconstrained = await collectModule(async () => {
+      test('same', { platforms: ['ios'] }, noop);
+      test('same', noop);
+    });
+    expect(() => collectFromRegistration('/root', '/root/tests/unconstrained.e2e.ts', oneUnconstrained)).toThrow(
+      'duplicate title path same in tests/unconstrained.e2e.ts',
+    );
+
+    const platformVsTarget = await collectModule(async () => {
+      test('same', { platforms: ['ios'] }, noop);
+      test('same', { targets: ['a'] }, noop);
+    });
+    expect(() => collectFromRegistration('/root', '/root/tests/mixed.e2e.ts', platformVsTarget)).toThrow(
+      'duplicate title path same in tests/mixed.e2e.ts',
+    );
+
+    // Inner override replaces outer platforms and creates overlap.
+    const innerOverride = await collectModule(async () => {
+      test.describe('group', { platforms: ['ios'] }, () => {
+        test('same', noop);
+        test('same', { platforms: ['ios', 'android'] }, noop);
+      });
+    });
+    expect(() => collectFromRegistration('/root', '/root/tests/override.e2e.ts', innerOverride)).toThrow(
+      'duplicate title path group > same in tests/override.e2e.ts',
+    );
+  });
+
+  it('validates the platforms option on tests, groups, and setups', async () => {
+    await expect(collectModule(async () => void test('x', { platforms: [] }, noop))).rejects.toThrow(
+      "test options: platforms must be a non-empty list of platform names, e.g. platforms: ['web'], got an array",
+    );
+    await expect(collectModule(async () => void test('x', { platforms: 'ios' as never }, noop))).rejects.toThrow(
+      'test options: platforms must be a non-empty list of platform names',
+    );
+    await expect(collectModule(async () => void test('x', { platforms: [''] }, noop))).rejects.toThrow(
+      'test options: every entry of platforms must be a non-empty platform name, got ""',
+    );
+    await expect(collectModule(async () => void test('x', { platforms: ['ios', 'ios'] }, noop))).rejects.toThrow(
+      'test options: platforms lists each name once',
+    );
+    await expect(collectModule(async () => test.describe('g', { platforms: [] }, () => {}))).rejects.toThrow(
+      'describe options: platforms must be a non-empty list of platform names',
+    );
+  });
 });

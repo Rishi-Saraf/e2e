@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { testId } from '@e2e-dev/core/lib/internal/ids';
+import { collectFromRegistration } from '../../src/collect/collect.ts';
 import { collectModule, test } from '../../src/collect/registry.ts';
 import type { TestTargetPair } from '../../src/collect/select.ts';
 import { RealmManager, findRegistered, type Realm } from '../../src/run/realm.ts';
@@ -21,11 +23,11 @@ function manager(runErrors: RunError[] = [], timeouts = { timeout: 1000, cleanup
   return new RealmManager({ targetName: 'web', suiteHooks: plainSuiteHooks(), runErrors, redactTitle: (title) => title, ...timeouts });
 }
 
-/** The pairs still to run, as `leaveFinished` sees them: only the title path matters here. */
+/** The pairs still to run, as `leaveFinished` sees them: only the derived test ID matters here. */
 function remaining(realm: Realm, ...titlePaths: string[][]): TestTargetPair[] {
   return titlePaths.map((titlePath) => {
-    const collected = { titlePath };
-    if (findRegistered(realm, collected as never) === undefined) {
+    const collected = { id: testId(FILE.file, titlePath), titlePath };
+    if (findRegistered(realm, collected) === undefined) {
       throw new Error(`unknown test ${titlePath.join(' > ')}`);
     }
     return { test: collected } as unknown as TestTargetPair;
@@ -33,7 +35,7 @@ function remaining(realm: Realm, ...titlePaths: string[][]): TestTargetPair[] {
 }
 
 function registered(realm: Realm, ...titlePath: string[]) {
-  const found = findRegistered(realm, { titlePath } as never);
+  const found = findRegistered(realm, { id: testId(FILE.file, titlePath) });
   if (found === undefined) throw new Error(`unknown test ${titlePath.join(' > ')}`);
   return found;
 }
@@ -212,5 +214,46 @@ describe('realm hook lifecycle', () => {
       ['afterAll', 'file'],
     ]);
     expect(runErrors[1]!.error.message).toContain('afterAll hook timed out');
+  });
+
+  it('resolves same-titled tests with disjoint platforms to their own registered body and scope', async () => {
+    const log: string[] = [];
+    const realms = manager();
+    const registration = await collectModule(async () => {
+      test.describe('native', { platforms: ['ios'] }, () => {
+        test.beforeAll(() => void log.push('beforeAll:ios'));
+        test.afterAll(() => void log.push('afterAll:ios'));
+        test('returns value', async () => void log.push('body:ios'));
+      });
+      test.describe('native', { platforms: ['android'] }, () => {
+        test.beforeAll(() => void log.push('beforeAll:android'));
+        test.afterAll(() => void log.push('afterAll:android'));
+        test('returns value', async () => void log.push('body:android'));
+      });
+    });
+    const collected = collectFromRegistration('/project', FILE.absolutePath, registration);
+    const realm = realms.adopt(registration, FILE);
+    const [iosTest, androidTest] = collected.tests;
+    const iosRegistered = findRegistered(realm, iosTest!);
+    const androidRegistered = findRegistered(realm, androidTest!);
+    expect(iosRegistered).toBeDefined();
+    expect(androidRegistered).toBeDefined();
+    expect(iosRegistered).not.toBe(androidRegistered);
+
+    await realms.enterScopes(realm, iosRegistered!);
+    await iosRegistered!.fn({} as never);
+    await realms.leaveFinished(realm, [{ test: androidTest! } as unknown as TestTargetPair]);
+    await realms.enterScopes(realm, androidRegistered!);
+    await androidRegistered!.fn({} as never);
+    await realms.leave(realm);
+
+    expect(log).toEqual([
+      'beforeAll:ios',
+      'body:ios',
+      'afterAll:ios',
+      'beforeAll:android',
+      'body:android',
+      'afterAll:android',
+    ]);
   });
 });
