@@ -145,7 +145,7 @@ list_apps {engine: "@e2e-dev/desktop", query: "계산기"}
 | Input | Type | Required | Does |
 | --- | --- | --- | --- |
 | `engine` | string or object | yes | The engine package to query, or `{package, export, options}`, resolved the same way as `open_session`. |
-| `query` | string | no | Case-insensitive, NFC-normalized substring filter matched against app name, localized name, and bundle ID. |
+| `query` | string | no | Case-insensitive, NFC-normalized substring filter matched against app name, host-locale display name, bundle file name, and bundle ID (other locales are matched at launch resolution, not by `query`). |
 | `runningOnly` | boolean | no | When `true`, returns only currently running apps. |
 
 | Throws | When |
