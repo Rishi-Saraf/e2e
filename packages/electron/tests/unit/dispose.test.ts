@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AppProcess } from '../../src/app-process.ts';
+import { DISCARD_CLOSE_MS, type AppProcess } from '../../src/app-process.ts';
 import type { ElectronSurface } from '../../src/surface.ts';
 import { testSurface } from './helpers/surface.ts';
 
@@ -49,7 +49,7 @@ function runningSurface(
   Object.assign(process, {
     app: {
       main: Promise.resolve({ evaluate: app.evaluate }),
-      process: { ended: undefined, exited, killNow: app.killNow, browser: { root: { send: () => never } } },
+      process: { ended: undefined, exited, gone: exited, killNow: app.killNow, browser: { root: { send: () => never } } },
     },
   });
   return { surface, process };
@@ -157,10 +157,63 @@ describe('dispose within its time', () => {
     expect(removal.failed).toBe(1);
   });
 
+  it('waits for a killed app to exit before it removes the files it held, though the quit\'s grace is the whole timeoutMs', async () => {
+    removal.locked = true;
+    const app = stuckApp();
+    let exit = (): void => undefined;
+    const exited = new Promise<void>((resolve) => {
+      exit = resolve;
+    });
+    // Windows: the files stay locked until taskkill has ended every process of the app, which takes a while.
+    app.killNow.mockImplementation(() => {
+      setTimeout(() => {
+        removal.locked = false;
+        exit();
+      }, LOCKED_RETRIES_MS);
+    });
+    const { surface } = runningSurface(app, undefined, exited);
+    const directory = surface.dataDirectory();
+    await surface.dispose({ signal: new AbortController().signal, timeoutMs: DISCARD_CLOSE_MS });
+    expect(app.killNow).toHaveBeenCalled();
+    expect(removal.failed).toBe(0);
+    expect(existsSync(directory)).toBe(false);
+  });
+
   it('waits for the handle\'s files to be removed while time is left', async () => {
     const surface = testSurface();
     const directory = surface.dataDirectory();
     await surface.dispose({ signal: new AbortController().signal, timeoutMs: 5_000 });
     expect(existsSync(directory)).toBe(false);
+  });
+});
+
+describe('quit within its time', () => {
+  it('leaves part of a budget its grace would take whole for the kill, and returns once the app is gone', async () => {
+    const app = stuckApp();
+    let exitedAtMs: number | undefined;
+    let exit = (): void => undefined;
+    const exited = new Promise<void>((resolve) => {
+      exit = () => {
+        exitedAtMs = Date.now();
+        resolve();
+      };
+    });
+    app.killNow.mockImplementation(() => void setTimeout(() => exit(), 200));
+    const { process } = runningSurface(app, undefined, exited);
+    const startedMs = Date.now();
+    await process.quit({ timeoutMs: 1_000 }, 1_000);
+    expect(app.killNow).toHaveBeenCalled();
+    expect(exitedAtMs).toBeDefined();
+    expect(exitedAtMs! - startedMs).toBeLessThan(1_000);
+    expect(Date.now()).toBeGreaterThanOrEqual(exitedAtMs!);
+  });
+
+  it('returns when its budget runs out, and leaves the app it killed for the next quit to wait for', async () => {
+    const app = stuckApp();
+    const { process } = runningSurface(app);
+    const tookMs = await timed(process.quit({ timeoutMs: 300 }, 1_000));
+    expect(app.killNow).toHaveBeenCalled();
+    expect(tookMs).toBeLessThan(800);
+    expect(Reflect.get(process, 'exiting')).toBeDefined();
   });
 });

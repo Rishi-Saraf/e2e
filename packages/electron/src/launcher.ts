@@ -87,6 +87,11 @@ export class ElectronProcess {
   readonly browser: Connection;
   /** Resolves when the process ends, however it does; a binary that cannot be started ends at once. */
   readonly exited: Promise<ProcessExit>;
+  /**
+   * Resolves once the process ended and every kill of its tree has finished:
+   * on Windows, helper processes hold the app's files until taskkill ends them.
+   */
+  readonly gone: Promise<void>;
   /** The address of the main process's inspector, once it printed one; never settles for an app that opens none. */
   readonly inspector: Promise<string>;
   /** Why the binary could not be started at all. */
@@ -94,6 +99,7 @@ export class ElectronProcess {
   /** Whether the main process printed its inspector's address. */
   inspectorSeen = false;
   private exit: ProcessExit | undefined;
+  private killing: Promise<void> = Promise.resolve();
   private readonly stderr: string[] = [];
   private readonly child: ChildProcess;
   private readonly waitingHandlers: (() => void)[] = [];
@@ -139,6 +145,8 @@ export class ElectronProcess {
         done({ code: null, signal: null });
       });
     });
+    // Read once the process ended: by then `done` started the last kill.
+    this.gone = this.exited.then(() => this.killing);
     this.inspector = new Promise((resolve) => {
       let partial = '';
       this.child.stderr?.setEncoding('utf8');
@@ -206,10 +214,17 @@ export class ElectronProcess {
         if (error !== undefined || status !== 0) killProcess();
       } else {
         const killer = spawn('taskkill', taskkill, options);
-        killer.once('error', killProcess);
-        killer.once('exit', (code) => {
-          if (code !== 0) killProcess();
+        const finished = new Promise<void>((resolve) => {
+          killer.once('error', () => {
+            killProcess();
+            resolve();
+          });
+          killer.once('exit', (code) => {
+            if (code !== 0) killProcess();
+            resolve();
+          });
         });
+        this.killing = Promise.all([this.killing, finished]).then(() => undefined);
       }
     } catch {
       killProcess();

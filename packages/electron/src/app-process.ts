@@ -86,8 +86,15 @@ export interface LaunchExtra {
 /** How long the main process gets to answer a question whose answer is optional. */
 const ANSWER_MS = 500;
 
-/** How long a killed app gets to exit, and let go of its files, before its data is deleted. */
+/** How much of a quit's budget its graceful quit leaves, at most, for the kill after it to land. */
 const EXIT_WAIT_MS = 2_000;
+
+/**
+ * How long a killed app gets, while the budget lasts, to be gone and let go
+ * of its files before its data is deleted: Windows' taskkill can take
+ * seconds on a busy machine.
+ */
+export const KILL_WAIT_MS = 10_000;
 
 /** How long a failed launch waits for each answer it asks the app for, to say why it failed. */
 const FAILURE_ANSWER_MS = 250;
@@ -219,7 +226,7 @@ export class AppProcess {
     // An app killed earlier first lets go of its files in the user-data directory, which are removed after this quit.
     const exiting = this.exiting;
     this.exiting = undefined;
-    if (exiting !== undefined && (await answerWithin(exiting, Math.min(EXIT_WAIT_MS, deadline.remaining()), signal)) === undefined) this.exiting = exiting;
+    if (exiting !== undefined && (await answerWithin(exiting, Math.min(KILL_WAIT_MS, deadline.remaining()), signal)) === undefined) this.exiting = exiting;
     const app = this.app;
     this.app = undefined;
     this.exit = undefined;
@@ -227,28 +234,31 @@ export class AppProcess {
     this.windows.clear();
     if (app === undefined) return;
     this.stopping = app;
+    let gone: boolean;
     try {
-      await stop(app, Math.min(deadline.remaining(), graceMs), deadline, signal);
+      // A grace that took the whole budget would leave the kill no time to land, and the app holding its files.
+      const leftForKill = Math.min(EXIT_WAIT_MS, deadline.remaining() / 2);
+      gone = await stop(app, Math.min(deadline.remaining() - leftForKill, graceMs), deadline, signal);
     } finally {
       this.stopping = undefined;
     }
-    if (app.process.ended === undefined) {
+    if (!gone) {
       const earlier = this.exiting;
-      this.exiting = earlier === undefined ? app.process.exited : Promise.all([earlier, app.process.exited]);
+      this.exiting = earlier === undefined ? app.process.gone : Promise.all([earlier, app.process.gone]);
     }
   }
 
   /**
    * Kills the running app, and one a quit is ending, at once and outside the
    * lifecycle queue: for a dispose whose time ran out. Settles once every
-   * app killed, by this or before, has exited. Never rejects.
+   * app killed, by this or before, is gone. Never rejects.
    */
   kill(): Promise<void> {
     const exits: Promise<unknown>[] = this.exiting === undefined ? [] : [this.exiting];
     for (const app of [this.app, this.stopping]) {
       if (app === undefined) continue;
       app.process.killNow();
-      if (app.process.ended === undefined) exits.push(app.process.exited);
+      exits.push(app.process.gone);
     }
     return Promise.all(exits).then(
       () => undefined,
@@ -696,14 +706,16 @@ function quotedLine(line: string): string {
 const NO_INSPECTOR =
   'the app\'s main process opened no inspector, so app.evaluate and context.waitForDownload cannot run in it and windows are known by their document titles only: a packaged app built with the EnableNodeCliInspectArguments fuse off ignores --inspect';
 
-/** Ends an app: a graceful quit within `graceMs`, then its process tree killed and waited for until `deadline`. An aborted `signal` kills it at once. */
-async function stop(app: RunningApp, graceMs: number, deadline: Deadline, signal: AbortSignal | undefined): Promise<void> {
+/**
+ * Ends an app: a graceful quit within `graceMs`, else its process tree
+ * killed. Either way waits until `deadline` for it to be gone, and says
+ * whether it is. An aborted `signal` kills it at once and waits no longer.
+ */
+async function stop(app: RunningApp, graceMs: number, deadline: Deadline, signal: AbortSignal | undefined): Promise<boolean> {
   const { process } = app;
-  if (process.ended !== undefined) return;
-  if (graceMs > 0 && signal?.aborted !== true && (await quitGracefully(app, graceMs, signal))) return;
-  process.killNow();
-  // Its files in the user-data directory are deleted next: wait, briefly, until it has let go of them.
-  await answerWithin(process.exited, Math.min(EXIT_WAIT_MS, deadline.remaining()), signal);
+  if (process.ended === undefined && !(graceMs > 0 && signal?.aborted !== true && (await quitGracefully(app, graceMs, signal)))) process.killNow();
+  // Its files in the user-data directory are deleted next: wait until it, and every helper process, has let go of them.
+  return (await answerWithin(process.gone.then(() => true), Math.min(KILL_WAIT_MS, deadline.remaining()), signal)) === true;
 }
 
 /** Asks the app to quit, and whether it exited within `graceMs`, every wait included. */

@@ -54,6 +54,22 @@ describe('killing an app on Windows', () => {
     expect(app.kill).toHaveBeenCalledWith('SIGKILL');
   });
 
+  it('is gone only once taskkill has ended the tree, though the process exited before', async () => {
+    const launched = new ElectronProcess({ executable: 'app.exe', args: [], cwd: '.', env: {} });
+    launched.killNow();
+    let gone = false;
+    void launched.gone.then(() => {
+      gone = true;
+    });
+    app.stderr.destroy();
+    app.emit('exit', null, 'SIGKILL');
+    await launched.exited;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(gone).toBe(false);
+    taskkill.emit('exit', 0, null);
+    await launched.gone;
+  });
+
   it('waits for taskkill when the runner exits, since no callback runs after', () => {
     new ElectronProcess({ executable: 'app.exe', args: [], cwd: '.', env: {} }).killBeforeExit();
     expect(spawned.spawnSync).toHaveBeenCalledWith('taskkill', ['/pid', String(app.pid), '/T', '/F'], expect.objectContaining({ timeout: 5_000 }));

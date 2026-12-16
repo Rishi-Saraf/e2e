@@ -36,7 +36,7 @@ import type {
   VideoSegment,
 } from '@e2e-dev/core/engine';
 import { performAtPoint, performOnNode, pressKey, swipeWindow, typeText, type ActionContext } from './actions.ts';
-import { AppProcess, DISCARD_CLOSE_MS, RESTART_CLOSE_MS, type AppDownload, type AppEvents, type LaunchExtra } from './app-process.ts';
+import { AppProcess, DISCARD_CLOSE_MS, KILL_WAIT_MS, RESTART_CLOSE_MS, type AppDownload, type AppEvents, type LaunchExtra } from './app-process.ts';
 import { answerWithin, Budget, withBudget } from './budget.ts';
 import { screenshotBytes, withPixels } from './capture.ts';
 import { desktopDriver, driverCall, requireAccessibility, type DesktopDriver } from './desktop-driver.ts';
@@ -197,6 +197,8 @@ export class ElectronSurface {
         exited = this.app.kill();
       }
     } finally {
+      // A killed app lets go of its files only once it and its helpers are gone: waited for while time is left.
+      await answerWithin(exited, Math.min(KILL_WAIT_MS, deadline.remaining()), bounded);
       await this.release(deadline, bounded, exited);
     }
   }
