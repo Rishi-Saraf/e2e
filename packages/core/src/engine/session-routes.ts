@@ -355,14 +355,14 @@ export function networkUrlLabel(url: unknown): string {
   return withoutQuery;
 }
 
-/** Validates one `network` engine event at the session seam; strips URL userinfo/query/fragment and drops 2xx/3xx response bodies. */
+/** Validates one `network` engine event at the session seam; strips URL userinfo/query/fragment and keeps response bodies on 4xx/5xx only. */
 export function normalizeNetworkEvent(event: Extract<EngineEvent, { type: 'network' }>): AppNetworkEvent | undefined {
   const method = nonEmpty(event.method);
   const url = nonEmpty(networkUrlLabel(event.url));
   if (method === undefined || url === undefined) return undefined;
   const status = nonNegInt(event.status);
   const error = nonEmpty(event.error);
-  const allowBody = isNetworkErrorOrWarning({ ...(status === undefined ? {} : { status }), ...(error === undefined ? {} : { error }) });
+  const allowBody = status !== undefined && status >= 400;
   const durationMs = typeof event.durationMs === 'number' && Number.isFinite(event.durationMs) && event.durationMs >= 0 ? Math.round(event.durationMs) : undefined;
   const parsedStartedAt = typeof event.startedAt === 'string' ? Date.parse(event.startedAt) : Number.NaN;
   const isoStartedAt = Number.isFinite(parsedStartedAt) ? new Date(parsedStartedAt).toISOString() : undefined;

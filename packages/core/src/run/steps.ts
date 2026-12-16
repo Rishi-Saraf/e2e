@@ -1341,7 +1341,7 @@ export class StepRecorder {
    * `<secret:name>` placeholder in a hostname mirrored from a guest recorder).
    */
   private redactNetwork(network: StepEventNetwork): StepEventNetwork {
-    const allowBody = isNetworkErrorOrWarning(network);
+    const allowBody = network.status !== undefined && network.status >= 400;
     // Redacted before it is cut, so no cut leaves the head of a secret behind.
     const clean = (text: string, max: number): string => bound(this.redactText(text.replace(/\s+/g, ' ').trim()), max);
     const method = this.redactMethod(network.method);

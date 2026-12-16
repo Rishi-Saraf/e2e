@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '@e2e-dev/core/lib/engine/index';
+import { normalizeNetworkEvent } from '@e2e-dev/core/lib/engine/session-routes';
 import type { AppEvent, AppLogEntry } from '@e2e-dev/core/lib/engine/surface';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { openEngineSession } from '../helpers/engine-session.ts';
@@ -446,5 +447,75 @@ describe('the session app log route', () => {
       .flatMap((step) => step.events)
       .filter((event) => event.kind === 'network' && event.network?.status === 200);
     expect(keptInfo).toHaveLength(150);
+  });
+});
+
+describe('normalizeNetworkEvent', () => {
+  it('strips URL userinfo/query/fragment and keeps responseBody only on 4xx/5xx statuses', () => {
+    expect(
+      normalizeNetworkEvent({
+        type: 'network',
+        method: 'GET',
+        url: 'https://user:pass@shop.test/api/ok?token=1#frag',
+        status: 200,
+        durationMs: 12.6,
+        startedAt: '2026-01-01T00:00:00Z',
+        responseBody: '{"token":"never"}',
+      }),
+    ).toEqual({
+      method: 'GET',
+      url: 'https://shop.test/api/ok',
+      status: 200,
+      durationMs: 13,
+      startedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    // A 2xx/3xx response that also carries a transport error still drops responseBody.
+    expect(
+      normalizeNetworkEvent({
+        type: 'network',
+        method: 'GET',
+        url: '//user:pass@<secret:tenant>.shop.test/cb/https://other?secret=1',
+        status: 200,
+        error: 'net::ERR_CONNECTION_RESET',
+        responseBody: '{"token":"never"}',
+      }),
+    ).toEqual({
+      method: 'GET',
+      url: '//<secret:tenant>.shop.test/cb/https://other',
+      status: 200,
+      error: 'net::ERR_CONNECTION_RESET',
+    });
+
+    // A statusless transport error drops responseBody too.
+    expect(
+      normalizeNetworkEvent({
+        type: 'network',
+        method: 'POST',
+        url: 'https://shop.test/api/down',
+        error: 'net::ERR_FAILED',
+        responseBody: 'unexpected',
+      }),
+    ).toEqual({
+      method: 'POST',
+      url: 'https://shop.test/api/down',
+      error: 'net::ERR_FAILED',
+    });
+
+    // 4xx/5xx responses keep their responseBody for downstream redaction.
+    expect(
+      normalizeNetworkEvent({
+        type: 'network',
+        method: 'POST',
+        url: 'https://shop.test/api/orders',
+        status: 422,
+        responseBody: '{"error":"invalid"}',
+      }),
+    ).toEqual({
+      method: 'POST',
+      url: 'https://shop.test/api/orders',
+      status: 422,
+      responseBody: '{"error":"invalid"}',
+    });
   });
 });

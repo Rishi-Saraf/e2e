@@ -78,7 +78,9 @@ with a memory-only key, and deleted at cleanup.
 
 Traced web runs record per-step network URLs (with userinfo, query strings, and
 fragments stripped), status, timing, and bounded uncompressed 4xx/5xx response
-bodies (never 2xx/3xx response bodies). Every captured field passes through the
+bodies (never 2xx/3xx response bodies). Under the default `trace: 'retain-on-failure'`,
+passing tests omit `trace.md` but still keep those step network events and 4xx/5xx
+bodies in `report.json`. Every captured field passes through the
 run's secret redactor before clipping, which matches registered `Secret` values
 and configured provider keys only: unregistered app-issued tokens, OAuth tokens,
 or PII in URL paths or 4xx/5xx error bodies are not scrubbed automatically.
