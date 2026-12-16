@@ -69,6 +69,8 @@ interface RunCodeOptions extends RunCodeSession {
   readonly record?: ((passed: readonly string[]) => void) | undefined;
   /** Told the code a call failed with, for the session's count of failures by code. */
   readonly onFailed?: ((code: string) => void) | undefined;
+  /** Rewrites engine error messages without touching logged console output, code source, or screen text. */
+  readonly formatError?: ((text: string) => string) | undefined;
   /** Omit test-authoring hints (`expect`, `services`, `Secrets`, `test_lines`) for lean ad-hoc sessions. */
   readonly lean?: boolean | undefined;
 }
@@ -271,13 +273,14 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const { outcomes } = recorder;
   if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR');
   options.record?.(outcomes.flatMap((outcome) => ('error' in outcome || outcome.read ? [] : [outcome.source])));
+  const formatError = options.formatError ?? ((text: string) => text);
   let screen: string;
   try {
     screen = options.screen.update(await options.context.observe(), { expectChange: false });
   } catch (cause) {
-    screen = `Observing the screen afterwards failed: ${codedMessage(cause)}`;
+    screen = `Observing the screen afterwards failed: ${formatError(codedMessage(cause))}`;
   }
-  return { text: redact(render(ended, outcomes, screen, redact)), failed: ended.error !== undefined };
+  return { text: redact(render(ended, outcomes, screen, redact, formatError)), failed: ended.error !== undefined };
 }
 
 /**
@@ -431,10 +434,17 @@ const MAX_VALUE_SHOWN = 200;
  * screen. Code that returns or logs has said what it wants to see, so the
  * reads that passed are counted and not listed; otherwise each read shows its value.
  */
-function render(result: Ended, outcomes: readonly Outcome[], screen: string, redact: (text: string) => string): string {
+function render(
+  result: Ended,
+  outcomes: readonly Outcome[],
+  screen: string,
+  redact: (text: string) => string,
+  formatError: (text: string) => string,
+): string {
   const lines: string[] = [];
   if (result.error !== undefined) {
-    const { code, message } = result.error;
+    const { code } = result.error;
+    const message = formatError(result.error.message);
     lines.push(`Failed: ${code === undefined || message.startsWith(code) ? message : `${code}: ${message}`}`, 'The app is where the lines that passed left it.');
   } else {
     lines.push(result.value === undefined ? 'Ran; the code returned nothing.' : `Returned: ${show(result.value)}`);
@@ -459,7 +469,7 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
       previous = index;
       const number = `${String(index + 1)}.`;
       if ('error' in outcome) {
-        lines.push(`${number} failed: ${outcome.source}`, quoted(`${outcome.error.code}: ${outcome.error.message}`));
+        lines.push(`${number} failed: ${outcome.source}`, quoted(`${outcome.error.code}: ${formatError(outcome.error.message)}`));
       } else {
         const value = redacted(outcome.value, redact);
         // Redacted again as written before it is cut: an object `redacted` leaves whole, such as a URL, writes its own JSON.

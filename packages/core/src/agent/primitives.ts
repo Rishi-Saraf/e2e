@@ -229,6 +229,8 @@ interface GrammarToolSetup extends GrammarToolOptions {
    * code is still structured.
    */
   readonly onActionFailed?: ((cause: unknown) => void) | undefined;
+  /** Rewrites an action failure's error text before it is combined with the re-observed screen. */
+  readonly formatError?: ((text: string) => string) | undefined;
   /**
    * Renders screens for the model and remembers what it has seen, so every
    * result after the first reports the changes rather than the whole tree.
@@ -988,7 +990,7 @@ function verbKit(context: ActionContext, options: GrammarToolSetup) {
         else if (returned !== undefined) outcome = { lead: returned.lead, expectChange: returned.expectChange ?? expectChange };
       } catch (cause) {
         if (isRuntimeHardStop(cause)) throw cause;
-        const failed = await present(failureLead(label, cause));
+        const failed = await present(failureLead(label, cause, options.formatError));
         // After the look, so a look that throws fails the call once, as itself.
         options.onActionFailed?.(cause);
         return failed;
@@ -1020,8 +1022,9 @@ interface ActionLabel {
  * name, lowercase, where every success lead starts with a capital, which is
  * the shape `isFailedResult` reads.
  */
-function failureLead(label: ActionLabel, cause: unknown): string {
-  return `${label.attempt} failed: ${codedMessage(cause)}`;
+function failureLead(label: ActionLabel, cause: unknown, formatError?: (text: string) => string): string {
+  const detail = codedMessage(cause);
+  return `${label.attempt} failed: ${formatError === undefined ? detail : formatError(detail)}`;
 }
 
 /** The label of a point verb: its name and the point; a success leads with what the action says it hit. */

@@ -30,15 +30,18 @@ describe('formatEngineOptionHints', () => {
     });
   });
 
-  it('translates shorthand keys and nested objects', () => {
+  it('translates shorthand keys and nested objects to valid JSON', () => {
     const maxDepth = formatEngineOptionHints(
       'it is deeper than the 25 levels a snapshot reads, which desktop({ maxDepth }) raises',
       desktop,
       'desktop',
     );
     expect(maxDepth).toBe(
-      'it is deeper than the 25 levels a snapshot reads, which {"engine": {"package": "@e2e-dev/desktop", "options": {"maxDepth": <value>}}} raises',
+      'it is deeper than the 25 levels a snapshot reads, which {"engine": {"package": "@e2e-dev/desktop", "options": {"maxDepth": "<value>"}}} raises',
     );
+    expect(JSON.parse(/\{.*\}/.exec(maxDepth)![0])).toEqual({
+      engine: { package: '@e2e-dev/desktop', options: { maxDepth: '<value>' } },
+    });
 
     const nested = formatEngineOptionHints(
       'web({ connect: { cdpEndpoint } }) requires a resolver',
@@ -46,8 +49,11 @@ describe('formatEngineOptionHints', () => {
       'web',
     );
     expect(nested).toBe(
-      '{"engine": {"package": "@e2e-dev/web", "options": {"connect": {"cdpEndpoint": <value>}}}} requires a resolver',
+      '{"engine": {"package": "@e2e-dev/web", "options": {"connect": {"cdpEndpoint": "<value>"}}}} requires a resolver',
     );
+    expect(JSON.parse(/\{.*\}/.exec(nested)![0])).toEqual({
+      engine: { package: '@e2e-dev/web', options: { connect: { cdpEndpoint: '<value>' } } },
+    });
   });
 
   it('preserves explicit export names and translates multiple hints in one message', () => {

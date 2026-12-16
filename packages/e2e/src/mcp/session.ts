@@ -325,20 +325,19 @@ export class SessionHost {
       throw error;
     }
     const redact = live.owner.automation.agentRuntime.redact;
-    const finish = (result: McpToolResult): McpToolResult =>
-      redactResult(translateResult(result, live.engineRef, live.target.engine.name), redact);
     return this.run(live, name, () => invokeTool(name, tool, args, extra)).then(
       (result) => {
         if (!isGrammarVerb(name)) {
           // A grammar action's failure, and run_code's, was counted with its code as it happened; a project tool's result carries none.
           if (result.isError === true && name !== 'run_code') live.usage.failed(undefined);
-          return finish(result);
+          return redactResult(result, redact);
         }
-        return finish(actionResult(name, result));
+        return redactResult(actionResult(name, result), redact);
       },
       (cause: unknown) => {
         live.usage.failed(classifyError(cause).code);
-        return finish(errorResult(cause));
+        const formatted = live.engineRef === undefined ? cause : translateEngineOptionHints(cause, live.engineRef, live.target.engine.name);
+        return redactResult(errorResult(formatted), redact);
       },
     );
   }
@@ -497,6 +496,9 @@ export class SessionHost {
         testRan: test === undefined ? undefined : testLocation(test.pair.test),
         hasAgent: config.agent.model !== undefined || config.agent.executor !== undefined,
         testLines,
+        ...(engineRef === undefined
+          ? {}
+          : { formatError: (text: string) => formatEngineOptionHints(text, engineRef, target.engine.name) }),
         locator: LocatorEngine.create({
           session: attempt.session,
           budget: attempt.budget,
@@ -677,7 +679,9 @@ export class SessionHost {
           const { category, code, retryable } = classifyError(refusal);
           throw new E2EError(category, code, cleanMessage, { retryable });
         }
-        return `Opening ${shown} failed: ${scrub(errorMessage(cause), 'navigation failed')}\nUse navigate once the app is reachable.`;
+        const scrubbed = scrub(errorMessage(cause), 'navigation failed');
+        const reason = live.engineRef === undefined ? scrubbed : formatEngineOptionHints(scrubbed, live.engineRef, live.target.engine.name);
+        return `Opening ${shown} failed: ${reason}\nUse navigate once the app is reachable.`;
       }
       if (live.testLines) live.catalog.lines.opened(path);
     } else {
@@ -690,7 +694,8 @@ export class SessionHost {
         if (base === undefined || !canNavigate) throw cause;
         const shownBase = navigationLabel(base, base) || 'the app';
         const scrubbedBase = redactUrlsInText(errorMessage(cause));
-        const reason = hasResidualSensitiveUrl(scrubbedBase) ? 'navigation failed' : scrubbedBase;
+        const scrubbed = hasResidualSensitiveUrl(scrubbedBase) ? 'navigation failed' : scrubbedBase;
+        const reason = live.engineRef === undefined ? scrubbed : formatEngineOptionHints(scrubbed, live.engineRef, live.target.engine.name);
         return `Opening ${shownBase} failed: ${reason}\nUse navigate once the app is reachable.`;
       } finally {
         setOpening(false);
@@ -880,17 +885,6 @@ export class SessionHost {
       call: async (args) => textResult(await this.close('closed by the agent', args.session)),
     });
   }
-}
-
-/** Translates config-syntax engine option hints in error results of ad-hoc `engine` sessions. */
-function translateResult(result: McpToolResult, ref: FactoryRef | undefined, engineName: string): McpToolResult {
-  if (ref === undefined || result.isError !== true) return result;
-  return {
-    ...result,
-    content: result.content.map((part) =>
-      part.type === 'text' ? { type: 'text', text: formatEngineOptionHints(part.text, ref, engineName) } : part,
-    ),
-  };
 }
 
 /** Selects the named target, or the only one the config declares. */

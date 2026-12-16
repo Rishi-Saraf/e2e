@@ -89,6 +89,8 @@ export interface CatalogOptions {
   readonly warn: (message: string) => void;
   /** Told the cause of every grammar action that failed into a result. */
   readonly onActionFailed?: ((cause: unknown) => void) | undefined;
+  /** Rewrites engine error messages before they are combined with logs or re-observed screens. */
+  readonly formatError?: ((text: string) => string) | undefined;
   /** Told the code a `run_code` call failed with: its result is rendered text, which carries no code of its own. */
   readonly onRunCodeFailed?: ((code: string) => void) | undefined;
   /** The attempt's fixtures and what guards them, for `run_code`; without them the catalog has no `run_code`. */
@@ -120,6 +122,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const { observe: _diffObserve, ...verbs } = grammarTools(context, {
     screen,
     onActionFailed: options.onActionFailed,
+    ...(options.formatError === undefined ? {} : { formatError: options.formatError }),
     ...(attemptDir === undefined ? {} : { saveScreenshot: (file: string) => saveScreenshot(options, attemptDir, file) }),
   });
   const recording = options.recorder === undefined ? {} : recordingTools(options.recorder);
@@ -137,6 +140,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
             context,
             screen,
             ...(recordTestLines ? { record: (passed) => lines.ran(passed) } : { lean: true }),
+            ...(options.formatError === undefined ? {} : { formatError: options.formatError }),
             onFailed: options.onRunCodeFailed,
           }),
         }),

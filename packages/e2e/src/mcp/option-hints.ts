@@ -111,7 +111,7 @@ function parseObject(cursor: Cursor, allowEmpty: boolean): string | undefined {
     const key = parseKey(cursor);
     if (key === undefined) return undefined;
     skipSpace(cursor);
-    let value = '<value>';
+    let value = '"<value>"';
     if (cursor.text[cursor.index] === ':') {
       cursor.index += 1;
       const parsed = parseValue(cursor);

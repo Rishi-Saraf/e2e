@@ -466,12 +466,15 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     // The same error on a config-file session keeps TypeScript config syntax.
     await expect(openFail.open({})).rejects.toThrow('drive it with desktop({ attach: true })');
 
-    // Call-time action failure in an ad-hoc session translates desktop({ physicalInput: true }) to JSON.
+    // Call-time action failure in an ad-hoc session translates desktop({ physicalInput: true }) to JSON
+    // without rewriting matching text in the re-observed screen or run_code console output.
+    const docNode = { id: 'doc', role: 'button' as const, name: 'Before' };
     const callFail = host(
       engines({
-        scene: () => [{ id: 'note', role: 'textbox', name: 'Note' }],
+        scene: () => [{ id: 'note', role: 'textbox', name: 'Note' }, docNode],
         perform: () => {
-          throw new Error('Bring the app to the front (activate the window, or open it headed / with desktop({ physicalInput: true })) and press again');
+          docNode.name = 'desktop({ attach: true })';
+          throw new Error('Bring the app to the front (call activate in an e2e mcp session, or run headed / with desktop({ physicalInput: true })) and press again');
         },
       }).next,
     );
@@ -484,6 +487,18 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(failed.isError).toBe(true);
       expect(text).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}');
       expect(text).not.toContain('desktop({ physicalInput: true })');
+      expect(text).toContain('desktop({ attach: true })');
+
+      const scriptFailed = await callFail.call(
+        adHocId,
+        'run_code',
+        { code: "console.log('desktop({ attach: true })'); await screen.getByRole('textbox').tap();" },
+        { signal },
+      );
+      const scriptText = scriptFailed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(scriptFailed.isError).toBe(true);
+      expect(scriptText).toContain('console:\n   desktop({ attach: true })');
+      expect(scriptText).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}');
     } finally {
       await callFail.close('done', adHocId);
     }
@@ -499,6 +514,37 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(text).toContain('desktop({ physicalInput: true })');
     } finally {
       await callFail.close('done', configId);
+    }
+
+    // Recoverable opening navigation failures translate hints in ad-hoc sessions only.
+    const navFail = host(
+      engines({
+        onNavigate: () => {
+          throw new Error('pass web({ chromiumSandbox: false }) to launch without the sandbox');
+        },
+      }).next,
+    );
+    const adHocNav = await navFail.open({ engine: '@e2e-dev/web', app: { url: 'http://127.0.0.1:4173' } });
+    try {
+      expect(adHocNav).toContain('Opening http://127.0.0.1:4173/ failed:');
+      expect(adHocNav).toContain('{"engine": {"package": "@e2e-dev/web", "options": {"chromiumSandbox": false}}}');
+      expect(adHocNav).not.toContain('web({ chromiumSandbox: false })');
+    } finally {
+      await navFail.close('done', sessionId(adHocNav));
+    }
+    const adHocPathNav = await navFail.open({ engine: '@e2e-dev/web', app: { url: 'http://127.0.0.1:4173' }, path: '/demo' });
+    try {
+      expect(adHocPathNav).toContain('Opening /demo failed:');
+      expect(adHocPathNav).toContain('{"engine": {"package": "@e2e-dev/web", "options": {"chromiumSandbox": false}}}');
+    } finally {
+      await navFail.close('done', sessionId(adHocPathNav));
+    }
+    const configNav = await navFail.open({ path: '/demo' });
+    try {
+      expect(configNav).toContain('Opening /demo failed:');
+      expect(configNav).toContain('web({ chromiumSandbox: false })');
+    } finally {
+      await navFail.close('done', sessionId(configNav));
     }
   });
 
