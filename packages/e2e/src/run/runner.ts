@@ -63,7 +63,7 @@ import { carryForward, fileDurationKey, lastFailedIds, readLastRun, readWithReru
 import { loadTimings, writeTimings } from './timings.ts';
 import { childProcessSpawner } from './worker/handle.ts';
 import { copyServiceValues, neededServices, NO_SERVICES, pickServices, startServices, type RunServices } from './services.ts';
-import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
+import { setSecretRegistry, withSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { RecordingMode } from '../types/project.ts';
 import type { BuiltinReporter, E2EConfig, Reporter } from '../run-types.ts';
 import { checkAgentTools, modelLabel } from '@e2e-dev/core/lib/config/agent';
@@ -1426,29 +1426,31 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     return () => signal?.removeEventListener('abort', onAbort);
   });
   try {
-    try {
-      await executeRun();
-    } catch (cause) {
-      recordFailure(cause);
-    }
-    for (const result of pendingNonRun) recordResult(result);
-    // Engines finish first: every worker is gone, and what `provision` leased
-    // (a cloud device billed by the minute) should not wait on the app's
-    // shutdown. Services go down after the apps that depended on them; a
-    // service that fails to stop is a cleanup error of the run, not a
-    // crash.
-    for (const teardown of [
-      () => engines.close({ timeoutMs: config.cleanupTimeout, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
-      () => sessionStore?.cleanup(),
-      () => processes?.stop((cause) => recordFailure(cause, 'cleanup')),
-      () => services.stop((cause) => recordFailure(cause, 'cleanup')),
-    ]) {
+    await withSecretRegistry(config, async () => {
       try {
-        await teardown();
+        await executeRun();
       } catch (cause) {
         recordFailure(cause);
       }
-    }
+      for (const result of pendingNonRun) recordResult(result);
+      // Engines finish first: every worker is gone, and what `provision` leased
+      // (a cloud device billed by the minute) should not wait on the app's
+      // shutdown. Services go down after the apps that depended on them; a
+      // service that fails to stop is a cleanup error of the run, not a
+      // crash.
+      for (const teardown of [
+        () => engines.close({ timeoutMs: config.cleanupTimeout, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
+        () => sessionStore?.cleanup(),
+        () => processes?.stop((cause) => recordFailure(cause, 'cleanup')),
+        () => services.stop((cause) => recordFailure(cause, 'cleanup')),
+      ]) {
+        try {
+          await teardown();
+        } catch (cause) {
+          recordFailure(cause);
+        }
+      }
+    });
     return await finish();
   } finally {
     for (const release of bridges) release();

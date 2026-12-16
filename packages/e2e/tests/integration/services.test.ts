@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
+import { withSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { credentials, defineService, secrets } from '../../src/index.ts';
 import type { AgentToolEntry, CommandConfig, E2EConfig, RunEvent, Service } from '../../src/index.ts';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
@@ -2343,6 +2344,37 @@ test('reads a service', async ({ services }) => {
 
       expect(summary).not.toContain('SERVICE_STOP_FAILED');
       expect(reads).toEqual(['start ada', 'stop ada']);
+    });
+
+    it('lets a programmatic run resolve its own service credentials even inside an outer empty withSecretRegistry scope', async () => {
+      const project = createProject({
+        'tests/smoke.e2e.ts': `import { test } from 'e2e';\ntest('ok', async () => {});\n`,
+      });
+
+      projects.push(project);
+
+      const reads: string[] = [];
+      const config: E2EConfig = {
+        credentials: { admin: { username: 'suite-admin', password: 'suite-password-1' } },
+        services: {
+          inbox: defineService({
+            async *start() {
+              reads.push(`start ${credentials.user('admin').username}`);
+              yield {};
+              reads.push(`stop ${credentials.user('admin').username}`);
+            },
+          }),
+        },
+        targets: [{ name: 'fake', engine: createFakeEngine().engine, app: FAKE_APP }],
+      };
+
+      const outcome = await withSecretRegistry(
+        { credentials: new Map(), secrets: new Map(), allSecrets: new Map() },
+        () => runExisting(project, { config }),
+      );
+
+      expect(outcome.report.run.status).toBe('passed');
+      expect(reads).toEqual(['start suite-admin', 'stop suite-admin']);
     });
 
     it('starts the services again for a session that opens after the last one closed', async () => {
