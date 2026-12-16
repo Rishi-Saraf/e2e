@@ -242,14 +242,18 @@ export class Recorder {
     });
     const sent: Sent = { line, failed: undefined, settled: Promise.resolve() };
     // Not through the line's own `then`, which would count as the code waiting on it.
+    // A chained `finally` would clear pending after the caller's `then` or `catch` starts the next line.
     sent.settled = Promise.prototype.then.call(
       line,
-      () => undefined,
+      () => {
+        this.pending.delete(sent);
+      },
       (cause: unknown) => {
+        this.pending.delete(sent);
         sent.failed = { cause };
         this.slots[slot] = { source, error: classifyError(cause) };
       },
-    ).finally(() => this.pending.delete(sent));
+    );
     this.sent.push(sent);
     this.pending.add(sent);
     return sent.line;

@@ -362,6 +362,23 @@ describe('run_code recorder', () => {
     expect(recorder.textOf(feed)).toBeUndefined();
   });
 
+  it('keeps a call chained with then or catch sequential in the draft', async () => {
+    const recorder = recording();
+    const request = recorder.wrap({
+      get: () => Promise.resolve(),
+      post: () => Promise.resolve(),
+      fail: () => Promise.reject(new Error('offline')),
+    }, 'request');
+    await request.get().then(() => request.post());
+    await request.fail().catch(() => request.post());
+    expect(sources(recorder.outcomes)).toEqual([
+      'await request.get();',
+      'await request.post();',
+      'failed: await request.fail();',
+      'await request.post();',
+    ]);
+  });
+
   it('writes lines in the order the code made them, and says which ran alongside another', async () => {
     const recorder = recording();
     let release = (): void => undefined;
