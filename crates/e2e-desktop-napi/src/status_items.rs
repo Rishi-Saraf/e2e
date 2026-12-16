@@ -29,10 +29,16 @@ struct StatusBar<T = Element> {
     host_pid: Option<i32>,
     /// Whether `items` may contain `AXHostingView` wrappers that must be unwrapped lazily during the snapshot walk.
     unwrap_hosts: bool,
-    /// Discovery stopped early because the snapshot deadline passed.
-    timed_out: bool,
     /// At least one candidate stalled during discovery and was left unread.
     lost: bool,
+}
+
+/// Result of inspecting one status bar child to unwrap `AXHostingView` wrappers.
+#[derive(Debug, PartialEq, Eq)]
+enum Unwrap<T> {
+    Items(Vec<T>),
+    Stalled,
+    TimedOut,
 }
 
 /// Result of reading one of the target app's own menu bars (`AXExtrasMenuBar` or `AXMenuBar`).
@@ -62,19 +68,19 @@ enum HostMatch {
 /// Reads the app's status items; `None` for an app that shows none. A read the app did not answer in time fails, and
 /// can be made again: it is no proof the app shows none.
 pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
-    let Some(StatusBar { items, host_pid, unwrap_hosts, timed_out, lost }) = discover(request.pid, request.deadline)? else {
+    let Some(StatusBar { items, host_pid, unwrap_hosts, lost }) = discover(request.pid, request.deadline)? else {
         return Ok(None);
     };
+    if Instant::now() >= request.deadline {
+        return Err(Failure::timeout("the status items"));
+    }
     // A menu on screen is a window of the app (or its MenuBarAgent host) at the menu level: with none, every status
     // menu is closed, and no item's menu is asked where it is.
     let menus_open = windows::open_menus(request.pid) > 0 || host_pid.is_some_and(|pid| windows::open_menus(pid) > 0);
     let mut walk = Walk::begin(&request, Home::StatusItems);
     let mut nodes = Vec::new();
     // Whether an item was left unread: a hole inside one item's menu cuts that item's children, not the menubar's.
-    let mut cut = timed_out || lost;
-    if timed_out {
-        walk.out_of_time();
-    }
+    let mut cut = lost;
     if lost {
         walk.lose();
     }
@@ -86,8 +92,8 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
             break;
         }
         if unwrap_hosts {
-            match unwrap_item(raw, role_and_subrole, children) {
-                Ok(unwrapped) => {
+            match unwrap_item(raw, || walk.out_of_time(), role_and_subrole, children) {
+                Unwrap::Items(unwrapped) => {
                     for item in &unwrapped {
                         if walk.spent() {
                             cut = true;
@@ -98,11 +104,14 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
                         }
                     }
                 }
-                Err(ax::AX_CANNOT_COMPLETE) => {
+                Unwrap::Stalled => {
                     walk.lose();
                     cut = true;
                 }
-                Err(_) => {}
+                Unwrap::TimedOut => {
+                    cut = true;
+                    break 'items;
+                }
             }
         } else if !read_item(raw, menus_open, &mut walk, &mut nodes) {
             cut = true;
@@ -168,7 +177,7 @@ fn discover(pid: i32, deadline: Instant) -> Outcome<Option<StatusBar>> {
     let app = Element::application(pid);
     discover_with(
         || Instant::now() >= deadline,
-        || read_own_extras(&app),
+        || read_own_extras(&app, deadline),
         || launch::in_dock(pid),
         || read_menu_bar_extras(&app, deadline),
         || hosted_in_menu_bar_agent(pid, deadline),
@@ -189,7 +198,7 @@ fn discover_with<T>(
     let dock = in_dock();
     match own_extras()? {
         OwnBar::Items(items) if !items.is_empty() => {
-            return Ok(Some(StatusBar { items, host_pid: None, unwrap_hosts: search_fallbacks(dock), timed_out: false, lost: false }));
+            return Ok(Some(StatusBar { items, host_pid: None, unwrap_hosts: search_fallbacks(dock), lost: false }));
         }
         OwnBar::Gone => return check_trusted().map(|()| None),
         OwnBar::Items(_) | OwnBar::Absent => {}
@@ -200,38 +209,46 @@ fn discover_with<T>(
         return check_trusted().map(|()| None);
     }
     if expired() {
-        return Err(unresponsive());
+        return Err(Failure::timeout("the status items"));
     }
     let menu_bar_lost = match menu_bar()? {
+        OwnBar::Items(scan) if scan.timed_out => return Err(Failure::timeout("the status items")),
         OwnBar::Items(scan) if !scan.items.is_empty() => {
-            return Ok(Some(StatusBar { items: scan.items, host_pid: None, unwrap_hosts: false, timed_out: scan.timed_out, lost: scan.lost }));
+            return Ok(Some(StatusBar { items: scan.items, host_pid: None, unwrap_hosts: false, lost: scan.lost }));
         }
-        OwnBar::Items(scan) if scan.timed_out => return Err(unresponsive()),
         OwnBar::Items(scan) => scan.lost,
         OwnBar::Gone => return check_trusted().map(|()| None),
         OwnBar::Absent => false,
     };
     if expired() {
-        return Err(unresponsive());
+        return Err(Failure::timeout("the status items"));
     }
     let (host_pid, scan) = hosted()?;
-    if !scan.items.is_empty() {
-        return Ok(Some(StatusBar { items: scan.items, host_pid, unwrap_hosts: true, timed_out: scan.timed_out, lost: scan.lost || menu_bar_lost }));
+    if scan.timed_out {
+        return Err(Failure::timeout("the status items"));
     }
-    if scan.timed_out || scan.lost || menu_bar_lost {
+    if !scan.items.is_empty() {
+        return Ok(Some(StatusBar { items: scan.items, host_pid, unwrap_hosts: true, lost: scan.lost || menu_bar_lost }));
+    }
+    if scan.lost || menu_bar_lost {
         return Err(unresponsive());
     }
     check_trusted().map(|()| None)
 }
 
 /// Reads the raw children of the app's own `AXExtrasMenuBar` without querying any individual child's attributes.
-fn read_own_extras(app: &Element) -> Outcome<OwnBar<Vec<Element>>> {
+fn read_own_extras(app: &Element, deadline: Instant) -> Outcome<OwnBar<Vec<Element>>> {
     match app.attribute("AXExtrasMenuBar") {
-        Ok(Value::Element(bar)) => match children(&bar) {
-            Ok(items) => Ok(OwnBar::Items(items)),
-            Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
-            Err(error) => answered(error).map(|()| OwnBar::Absent),
-        },
+        Ok(Value::Element(bar)) => {
+            if Instant::now() >= deadline {
+                return Err(Failure::timeout("the status items"));
+            }
+            match children(&bar) {
+                Ok(items) => Ok(OwnBar::Items(items)),
+                Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
+                Err(error) => answered(error).map(|()| OwnBar::Absent),
+            }
+        }
         Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
         Err(error) => answered(error).map(|()| OwnBar::Absent),
         Ok(_) => Ok(OwnBar::Absent),
@@ -241,11 +258,16 @@ fn read_own_extras(app: &Element) -> Outcome<OwnBar<Vec<Element>>> {
 /// Reads `AXMenuExtra` items from the app's `AXMenuBar` within `deadline`.
 fn read_menu_bar_extras(app: &Element, deadline: Instant) -> Outcome<OwnBar<Scan<Element>>> {
     match app.attribute("AXMenuBar") {
-        Ok(Value::Element(bar)) => match children(&bar) {
-            Ok(raw) => Ok(OwnBar::Items(collect_menu_bar_extras(raw, || Instant::now() >= deadline, role_and_subrole, children))),
-            Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
-            Err(error) => answered(error).map(|()| OwnBar::Absent),
-        },
+        Ok(Value::Element(bar)) => {
+            if Instant::now() >= deadline {
+                return Err(Failure::timeout("the status items"));
+            }
+            match children(&bar) {
+                Ok(raw) => Ok(OwnBar::Items(collect_menu_bar_extras(raw, || Instant::now() >= deadline, role_and_subrole, children))),
+                Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
+                Err(error) => answered(error).map(|()| OwnBar::Absent),
+            }
+        }
         Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
         Err(error) => answered(error).map(|()| OwnBar::Absent),
         Ok(_) => Ok(OwnBar::Absent),
@@ -281,26 +303,31 @@ fn role_and_subrole(element: &Element) -> Result<(Option<String>, Option<String>
 }
 
 /// Unwraps an `AXHostingView` wrapper to its direct children (`AXMenuBarItem`), or returns the element itself.
-/// Propagates `AX_CANNOT_COMPLETE` so the caller can record a hole for that item without aborting readable siblings.
+/// Stops before enumerating children when `expired()` is true, and reports `Unwrap::Stalled` on `AX_CANNOT_COMPLETE`
+/// so the caller can record a hole without aborting readable siblings.
 fn unwrap_item<T: Clone>(
     element: &T,
+    mut expired: impl FnMut() -> bool,
     read_role: impl FnOnce(&T) -> Result<(Option<String>, Option<String>), AXError>,
     read_children: impl FnOnce(&T) -> Result<Vec<T>, AXError>,
-) -> Result<Vec<T>, AXError> {
+) -> Unwrap<T> {
     let (role, subrole) = match read_role(element) {
         Ok(pair) => pair,
-        Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
-        Err(ax::AX_INVALID_ELEMENT) => return Ok(Vec::new()),
-        Err(_) => return Ok(vec![element.clone()]),
+        Err(ax::AX_CANNOT_COMPLETE) => return Unwrap::Stalled,
+        Err(ax::AX_INVALID_ELEMENT) => return Unwrap::Items(Vec::new()),
+        Err(_) => return Unwrap::Items(vec![element.clone()]),
     };
     if is_hosting_view(role.as_deref(), subrole.as_deref()) {
+        if expired() {
+            return Unwrap::TimedOut;
+        }
         return match read_children(element) {
-            Ok(hosted) => Ok(hosted),
-            Err(ax::AX_CANNOT_COMPLETE) => Err(ax::AX_CANNOT_COMPLETE),
-            Err(_) => Ok(Vec::new()),
+            Ok(hosted) => Unwrap::Items(hosted),
+            Err(ax::AX_CANNOT_COMPLETE) => Unwrap::Stalled,
+            Err(_) => Unwrap::Items(Vec::new()),
         };
     }
-    Ok(vec![element.clone()])
+    Unwrap::Items(vec![element.clone()])
 }
 
 /// Filters `AXMenuBar` children to only `AXMenuExtra` status items (unwrapping `AXHostingView` wrappers), stopping
@@ -588,8 +615,8 @@ fn placed(frames: &[Option<(f64, f64, f64, f64)>]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        HostMatch, OwnBar, Scan, StatusBar, collect_hosted_items, collect_menu_bar_extras, discover_with, host_owner_matches, is_hosting_view, is_menu_extra,
-        leaves_hole, placed, search_fallbacks, unwrap_item,
+        HostMatch, OwnBar, Scan, StatusBar, Unwrap, collect_hosted_items, collect_menu_bar_extras, discover_with, host_owner_matches, is_hosting_view,
+        is_menu_extra, leaves_hole, placed, search_fallbacks, unwrap_item,
     };
     use crate::ax;
     use crate::failure::codes;
@@ -763,20 +790,30 @@ mod tests {
     #[test]
     fn unwraps_hosting_views_and_isolates_stalls_and_gone_items() {
         assert_eq!(
-            unwrap_item(&"battery", |_| Ok((Some("AXMenuBarItem".into()), Some("AXMenuExtra".into()))), |_| panic!("non-host has no unwrap")),
-            Ok(vec!["battery"])
+            unwrap_item(&"battery", || false, |_| Ok((Some("AXMenuBarItem".into()), Some("AXMenuExtra".into()))), |_| panic!("non-host has no unwrap")),
+            Unwrap::Items(vec!["battery"])
         );
         assert_eq!(
-            unwrap_item(&"host", |_| Ok((Some("AXGroup".into()), Some("AXHostingView".into()))), |_| Ok(vec!["wifi", "clock"])),
-            Ok(vec!["wifi", "clock"])
+            unwrap_item(&"host", || false, |_| Ok((Some("AXGroup".into()), Some("AXHostingView".into()))), |_| Ok(vec!["wifi", "clock"])),
+            Unwrap::Items(vec!["wifi", "clock"])
         );
-        assert_eq!(unwrap_item(&"stalled", |_| Err(ax::AX_CANNOT_COMPLETE), |_| panic!("should not read children")), Err(ax::AX_CANNOT_COMPLETE));
+        assert_eq!(unwrap_item(&"stalled", || false, |_| Err(ax::AX_CANNOT_COMPLETE), |_| panic!("should not read children")), Unwrap::Stalled);
         assert_eq!(
-            unwrap_item(&"stalled-host", |_| Ok((Some("AXGroup".into()), Some("AXHostingView".into()))), |_| Err(ax::AX_CANNOT_COMPLETE)),
-            Err(ax::AX_CANNOT_COMPLETE)
+            unwrap_item(&"stalled-host", || false, |_| Ok((Some("AXGroup".into()), Some("AXHostingView".into()))), |_| Err(ax::AX_CANNOT_COMPLETE)),
+            Unwrap::Stalled
         );
-        assert_eq!(unwrap_item(&"gone", |_| Err(ax::AX_INVALID_ELEMENT), |_| panic!("should not read children")), Ok(vec![]));
-        assert_eq!(unwrap_item(&"unknown", |_| Err(ax::AX_NO_VALUE), |_| panic!("should not read children")), Ok(vec!["unknown"]));
+        // Deadline expiry between wrapper classification and child enumeration stops without reading children.
+        assert_eq!(
+            unwrap_item(
+                &"slow-host",
+                || true,
+                |_| Ok((Some("AXGroup".into()), Some("AXHostingView".into()))),
+                |_| panic!("must not read children past deadline"),
+            ),
+            Unwrap::TimedOut
+        );
+        assert_eq!(unwrap_item(&"gone", || false, |_| Err(ax::AX_INVALID_ELEMENT), |_| panic!("should not read children")), Unwrap::Items(vec![]));
+        assert_eq!(unwrap_item(&"unknown", || false, |_| Err(ax::AX_NO_VALUE), |_| panic!("should not read children")), Unwrap::Items(vec!["unknown"]));
     }
 
     #[test]
@@ -858,7 +895,7 @@ mod tests {
             || panic!("must not read MenuBarAgent"),
             || Ok(()),
         );
-        assert_eq!(dock_own.unwrap(), Some(StatusBar { items: vec!["status-1"], host_pid: None, unwrap_hosts: false, timed_out: false, lost: false }));
+        assert_eq!(dock_own.unwrap(), Some(StatusBar { items: vec!["status-1"], host_pid: None, unwrap_hosts: false, lost: false }));
 
         // Non-Dock app with own AXExtrasMenuBar enables lazy AXHostingView unwrapping and skips fallbacks.
         let agent_own = discover_with(
@@ -869,7 +906,7 @@ mod tests {
             || panic!("must not read MenuBarAgent"),
             || Ok(()),
         );
-        assert_eq!(agent_own.unwrap(), Some(StatusBar { items: vec!["host-1"], host_pid: None, unwrap_hosts: true, timed_out: false, lost: false }));
+        assert_eq!(agent_own.unwrap(), Some(StatusBar { items: vec!["host-1"], host_pid: None, unwrap_hosts: true, lost: false }));
 
         // Regular Dock app with no AXExtrasMenuBar skips both AXMenuBar and MenuBarAgent.
         let dock_none = discover_with::<&str>(
@@ -891,7 +928,7 @@ mod tests {
             || panic!("must not query MenuBarAgent when AXMenuBar has extras"),
             || Ok(()),
         );
-        assert_eq!(legacy.unwrap(), Some(StatusBar { items: vec!["battery", "wifi"], host_pid: None, unwrap_hosts: false, timed_out: false, lost: false }));
+        assert_eq!(legacy.unwrap(), Some(StatusBar { items: vec!["battery", "wifi"], host_pid: None, unwrap_hosts: false, lost: false }));
 
         // Non-Dock app with empty own bar and empty AXMenuBar falls back to MenuBarAgent (macOS 27+ Control Center).
         let hosted = discover_with(
@@ -902,7 +939,7 @@ mod tests {
             || Ok((Some(46644), Scan { items: vec!["host-battery"], timed_out: false, lost: false })),
             || Ok(()),
         );
-        assert_eq!(hosted.unwrap(), Some(StatusBar { items: vec!["host-battery"], host_pid: Some(46644), unwrap_hosts: true, timed_out: false, lost: false }));
+        assert_eq!(hosted.unwrap(), Some(StatusBar { items: vec!["host-battery"], host_pid: Some(46644), unwrap_hosts: true, lost: false }));
 
         // Gone process stops cleanly without falling back to MenuBarAgent.
         let gone = discover_with::<&str>(
@@ -927,7 +964,7 @@ mod tests {
         .expect_err("stall with no items must fail retryably");
         assert_eq!(stalled.code, codes::APP_UNRESPONSIVE);
 
-        // Expired deadline before fallback discovery returns retryable APP_UNRESPONSIVE without starting more reads.
+        // Expired deadline before fallback discovery reports TIMEOUT (not retryable APP_UNRESPONSIVE).
         let timed_out = discover_with::<&str>(
             || true,
             || Ok(OwnBar::Absent),
@@ -937,7 +974,30 @@ mod tests {
             || Ok(()),
         )
         .expect_err("expired deadline must stop before fallbacks");
-        assert_eq!(timed_out.code, codes::APP_UNRESPONSIVE);
+        assert_eq!(timed_out.code, codes::TIMEOUT);
+
+        // Partial fallback scan that hits its deadline reports TIMEOUT immediately so snapshot does not start Walk::begin.
+        let partial_timeout = discover_with(
+            || false,
+            || Ok(OwnBar::Absent),
+            || Some(false),
+            || Ok(OwnBar::Items(Scan { items: vec!["battery"], timed_out: true, lost: false })),
+            || panic!("must not query MenuBarAgent after AXMenuBar timeout"),
+            || Ok(()),
+        )
+        .expect_err("timed-out AXMenuBar scan must report TIMEOUT");
+        assert_eq!(partial_timeout.code, codes::TIMEOUT);
+
+        let hosted_timeout = discover_with(
+            || false,
+            || Ok(OwnBar::Absent),
+            || Some(false),
+            || Ok(OwnBar::Absent),
+            || Ok((Some(46644), Scan { items: vec!["host-battery"], timed_out: true, lost: false })),
+            || Ok(()),
+        )
+        .expect_err("timed-out MenuBarAgent scan must report TIMEOUT");
+        assert_eq!(hosted_timeout.code, codes::TIMEOUT);
     }
 
     #[test]

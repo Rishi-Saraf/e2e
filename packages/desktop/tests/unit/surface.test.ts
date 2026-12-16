@@ -194,6 +194,17 @@ describe('DesktopSurface: reading', () => {
     expect(observed.root.children?.some((child) => child.role === 'menubar')).toBe(false);
   });
 
+  it('reports a statusItems deadline timeout as non-retryable OPERATION_TIMEOUT during locate', async () => {
+    const { surface } = await launched(
+      { statusItems: [ok(null), failure('TIMEOUT', 'the status items ran out of time')] },
+      { observe: false },
+    );
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({
+      code: 'OPERATION_TIMEOUT',
+      retryable: false,
+    });
+  });
+
   it('reads the status items beside the window, as its last child, in no window of their own', async () => {
     const minimized = windows(() => [{ id: 'w-mine', visible: false, minimized: true }]);
     const { surface, fake } = await launched({ statusItems: [ok(statusItems(false))], listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel' }]), windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel' }]), minimized] }, { observe: false });
