@@ -378,7 +378,10 @@ describe('DesktopSurface: reading', () => {
     const deep = { ...base, data: { ...base.data, complete: true, tree: { ...base.data.tree, children_count: 999 } } };
     const capped = { ...base, data: { ...base.data, complete: true, truncated: true } };
     const subtree = { ...base, data: { ...base.data, complete: true, tree: { ...base.data.tree, subtree_truncated: true } } };
-    const { surface } = await launched({ snapshot: [base, deep, capped, subtree] }, { observe: false });
+    const mixed = { ...base, data: { ...base.data, complete: false, tree: { ...base.data.tree, children_count: 999 } } };
+    const noItems = { ok: true as const, data: null };
+    const stalledItems = { ok: true as const, data: { snapshot_id: 's-items', complete: false, tree: { role: 'application', children: [{ role: 'menubar', subtree_truncated: true }] } } };
+    const { surface } = await launched({ snapshot: [base, deep, capped, subtree, mixed, subtree], statusItems: [noItems, noItems, noItems, noItems, noItems, stalledItems] }, { observe: false });
     await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       retryable: false,
@@ -393,6 +396,16 @@ describe('DesktopSurface: reading', () => {
       code: 'ENGINE_FAILURE',
       retryable: false,
       message: expect.stringMatching(/a subtree could not be read whole/),
+    });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      retryable: false,
+      message: expect.stringMatching(/did not answer.*deeper than the 24 levels/),
+    });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      retryable: false,
+      message: expect.stringMatching(/did not answer.*a subtree could not be read whole/),
     });
   });
 

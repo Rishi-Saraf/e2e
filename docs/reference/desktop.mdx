@@ -637,9 +637,9 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
   elements.
 - A read that finds the screen locked fails at once with `ENGINE_FAILURE`,
   never an empty screen. Unlock it and run again.
-- If the window tree is deeper than `maxDepth` (ignoring transparent anonymous
-  wrappers), holds more than 8,000 elements outside its long lists, or has a
-  subtree that could not be read whole, locators fail immediately with
+- If the window tree is deeper than `maxDepth` (on macOS, ignoring transparent
+  anonymous wrappers), holds more than 8,000 elements outside its long lists, or
+  has a subtree that could not be read whole, locators fail immediately with
   `ENGINE_FAILURE` naming the reason instead of returning false negatives, and
   screenshots of that window are refused. A transient stall where the app did
   not answer for part of the window retries until the locator's timeout and

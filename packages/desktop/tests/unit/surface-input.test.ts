@@ -211,7 +211,7 @@ describe('DesktopSurface: acting', () => {
     });
     const cut = await launched({ snapshot: [deep], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
     const shallow = every((await cut.surface.observe(operation(), undefined)).root).find((node) => node.name === 'Row');
-    await expect(cut.surface.perform(shallow!.ref, { kind: 'doubleTap' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE', message: expect.stringMatching(/read only in part/) });
+    await expect(cut.surface.perform(shallow!.ref, { kind: 'doubleTap' }, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringMatching(/read only in part/) });
     expect(inputs(cut.fake)).toEqual([]);
     // Text inside a button is the button's: a double-click there presses it. Text in a selectable row is not.
     const labelled = (role: string, actions: string[]) =>
