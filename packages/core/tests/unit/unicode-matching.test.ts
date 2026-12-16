@@ -233,5 +233,22 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     expect(await context.screens({ title: UNTITLED_NFC })).toEqual([untitled]);
     expect(await context.screens({ title: APPLE_ACCOUNT_NFC })).toEqual([apple]);
     expect(await context.screens({ title: /^MacBook Pro/ })).toEqual([macbook]);
+    // Raw-title RegExps (such as patterns built from screen.title() with literal NBSP or raw whitespace) keep matching.
+    expect(await context.screens({ title: new RegExp(`^${MACBOOK_NBSP}$`) })).toEqual([macbook]);
+    expect(await context.waitForScreen({ title: new RegExp(`^${APPLE_ACCOUNT_NFD_NBSP}$`, 'u') })).toBe(apple);
+  });
+
+  it('prefers an exact verbatim title match in waitForScreen when whitespace-equivalent windows are open', async () => {
+    const screens: EngineScreen[] = [
+      { id: 'w1', title: 'Quarterly  Report' },
+      { id: 'w2', title: 'Quarterly Report' },
+      { id: 'w3', title: 'Report  Q1 ' },
+    ];
+    const engine = windowedEngine(screens, []);
+    await using context = await launch(engine);
+
+    const exact = await context.waitForScreen({ title: 'Quarterly Report' });
+    expect(await exact.title()).toBe('Quarterly Report');
+    expect(await context.screens({ title: /  Q1 $/ })).toHaveLength(1);
   });
 });
