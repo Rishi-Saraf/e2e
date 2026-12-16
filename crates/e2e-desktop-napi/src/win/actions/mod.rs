@@ -798,39 +798,11 @@ fn holds_focus(element: &Element) -> bool {
     unsafe { element.raw().CurrentHasKeyboardFocus() }.is_ok_and(|focused| focused.as_bool())
 }
 
-/// Types text into a control: it is focused first, then each key goes to the control's window (or the window that
-/// holds its thread's focus), or with physical input through the real keyboard into the window brought forward. Either
-/// way the keys are queued for the app when this returns, not yet handled; the engine's reads poll for the text.
+/// Types text into a focused control without moving focus back to it: if focus moved since the snapshot (for example
+/// in a window activation or delete handler), typing is refused instead of calling `SetFocus`.
 fn type_into(entry: &Entry, text: &str, physical: bool, guard: &Guard) -> Outcome<()> {
-    let element = &entry.element;
-    require_enabled(element, "type")?;
-    let window = window_list::find(entry.pid, entry.home.window())?;
-    guard.go("type")?;
-    if physical {
-        bring_forward(window, guard)?;
-    }
-    let focused_now = !holds_focus(element);
-    if focused_now {
-        focus(element, guard, "type")?;
-    }
-    let route = if physical {
-        Route::Physical
-    } else {
-        let target = element.native_window().or_else(|| window_list::focus_window(window_list::owner_thread(window))).unwrap_or(window);
-        Route::Window(target)
-    };
-    // Physical keys go to whatever app is in front, so each key goes only while the window is still in front. The focus
-    // read can wait on UI Automation, so the front window is read after it.
-    let still = || -> Outcome<Route> {
-        if !holds_focus(element) {
-            Err(Failure::refused(codes::ACTION_FAILED, "type: the control lost the keyboard focus"))
-        } else if physical && !in_front(window) {
-            Err(Failure::refused(codes::ACTION_FAILED, "type: another window came to the front"))
-        } else {
-            Ok(route)
-        }
-    };
-    input::type_text(text, &guard.run, guard.deadline, &still).map_err(|failure| if focused_now { failure.delivered() } else { failure })
+    let hwnd = window_list::find(entry.pid, entry.home.window())?;
+    type_in_window(entry.pid, entry.home.window(), hwnd, Some(&entry.element), text, physical, guard)
 }
 
 /// Outcome of checking whether `hwnd` still owns keyboard input for background window-level typing, and which HWND
@@ -886,10 +858,20 @@ pub fn type_window(pid: i32, window: u32, text: &str, physical: bool, input_id: 
     guard.live("type")?;
     let hwnd = window_list::find(pid, window)?;
     guard.needs_input(hwnd, codes::WINDOW_NOT_FOUND);
+    type_in_window(pid, window, hwnd, None, text, physical, &guard)
+}
+
+/// Shared implementation for control-targeted (`element = Some`) and window-level (`element = None`) typing.
+/// Never steals or restores focus with `SetFocus`: when `element` is given, it must still hold keyboard focus before
+/// the first key, and each subsequent key checks key-window/foreground ownership and disabled state.
+fn type_in_window(pid: i32, window: u32, hwnd: HWND, element: Option<&Element>, text: &str, physical: bool, guard: &Guard) -> Outcome<()> {
+    if let Some(el) = element {
+        require_enabled(el, "type")?;
+    }
     guard.go("type")?;
     let moved = if physical {
         let moved = !exact_foreground(hwnd, window_list::foreground().map(window_list::root));
-        bring_forward(hwnd, &guard)?;
+        bring_forward(hwnd, guard)?;
         moved
     } else {
         false
@@ -908,42 +890,54 @@ pub fn type_window(pid: i32, window: u32, text: &str, physical: bool, input_id: 
             && let Ok(focused) = unsafe { automation.GetFocusedElement() }
             && unsafe { focused.CurrentProcessId() }.ok() == Some(pid)
         {
-            let element = Element::new(focused);
-            let same_window = match element.native_window() {
+            let focused = Element::new(focused);
+            let same_window = match focused.native_window() {
                 Some(native) => window_list::root(native) == hwnd,
                 None => physical || exact_foreground(hwnd, window_list::foreground().map(window_list::root)),
             };
-            if same_window && !enabled(&element) {
+            if same_window && !enabled(&focused) {
                 return Err(Failure::refused(codes::ACTION_FAILED, "type: the control that has keyboard focus is disabled"));
             }
         }
         Ok(())
     };
-    let checked_initial = Cell::new(false);
-    let resolve_route = || -> Outcome<Route> {
+    // Tracks whether the first key has already passed its initial validation, and the last observed focus HWND so
+    // UIA enabled state is re-checked whenever focus moves or has no Win32 HWND of its own.
+    let sent_any = Cell::new(false);
+    let last_focus: Cell<Option<Option<HWND>>> = Cell::new(None);
+    let resolve_route = |require_initial_focus: bool| -> Outcome<Route> {
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return Err(Failure::refused(codes::WINDOW_NOT_FOUND, "type: the window closed"));
         }
         if !window_list::takes_input(hwnd) {
             return Err(Failure::refused(codes::ACTION_FAILED, "type: the window is disabled, as it is while a dialog is open over it"));
         }
+        if let Some(el) = element {
+            let focused = holds_focus(el);
+            if require_initial_focus && !focused {
+                return Err(Failure::refused(codes::ACTION_FAILED, "type: the control lost the keyboard focus"));
+            }
+            if focused && !enabled(el) {
+                return Err(Failure::refused(codes::ACTION_FAILED, "type: the control that has keyboard focus is disabled"));
+            }
+        }
         let thread = window_list::owner_thread(hwnd);
         let focus = window_list::focus_window(thread);
         let focus_root = focus.map(window_list::root);
         let foreground = window_list::foreground();
         let foreground_root = foreground.map(window_list::root);
+        let focus_changed = last_focus.replace(Some(focus)) != Some(focus);
         if physical {
             if !exact_foreground(hwnd, foreground_root) {
                 return Err(Failure::refused(codes::ACTION_FAILED, "type: another window came to the front"));
             }
-            if !checked_initial.get() {
-                if let Some(target) = focus.filter(|_| focus_root == Some(hwnd))
-                    && !window_list::takes_input(target)
-                {
-                    return Err(Failure::refused(codes::ACTION_FAILED, "type: the control that has keyboard focus is disabled"));
-                }
+            if let Some(target) = focus.filter(|_| focus_root == Some(hwnd))
+                && !window_list::takes_input(target)
+            {
+                return Err(Failure::refused(codes::ACTION_FAILED, "type: the control that has keyboard focus is disabled"));
+            }
+            if focus_changed || focus.is_none() {
                 check_uia_disabled()?;
-                checked_initial.set(true);
             }
             Ok(Route::Physical)
         } else {
@@ -955,18 +949,22 @@ pub fn type_window(pid: i32, window: u32, text: &str, physical: bool, input_id: 
                     if !window_list::takes_input(target) {
                         return Err(Failure::refused(codes::ACTION_FAILED, "type: the control that has keyboard focus is disabled"));
                     }
-                    if !checked_initial.get() {
+                    if focus_changed || focus.is_none() {
                         check_uia_disabled()?;
-                        checked_initial.set(true);
                     }
                     Ok(Route::Window(target))
                 }
             }
         }
     };
-    // Validate once before the loop so an empty text still refuses an inactive window or disabled focused control.
-    resolve_route().map_err(after)?;
-    input::type_text(text, &guard.run, guard.deadline, &resolve_route).map_err(after)
+    // Validate once before the loop so an empty text still refuses stale focus, an inactive window, or a disabled control.
+    resolve_route(true).map_err(after)?;
+    let still = || -> Outcome<Route> {
+        let route = resolve_route(!sent_any.get())?;
+        sent_any.set(true);
+        Ok(route)
+    };
+    input::type_text(text, &guard.run, guard.deadline, &still).map_err(after)
 }
 
 /// Presses a key combo into a window. A key alone is posted to the control that holds the window's focus, which the
