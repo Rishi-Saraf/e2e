@@ -378,7 +378,7 @@ these members too, each on the engines
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |
 | [`forward`](#screen-forward) | `Promise<void>` |
-| [`keyboard`, `mouse`](#screen-keyboard-screen-mouse) | `Keyboard`, `WebMouse` |
+| [`keyboard`, `mouse`](#screen-keyboard-screen-mouse) | `Keyboard`, `WebMouse` / `DesktopMouse` |
 
 Every call goes to that screen, in the background. Only `activate()` makes it
 the active one. The `screen` fixture has these members as well.
@@ -490,11 +490,9 @@ Web only. Navigates the tab's history forward once.
 On web and Electron, [`screen.keyboard`](/reference/screen#keyboard) adds
 `down(key)`, `up(key)`, and `insertText(text)`. Use `screen.mouse` to send
 pointer input in viewport CSS pixels with `move`, `wheel`, `down`, and `up`.
-On desktop, [`screen.mouse`](/reference/desktop#screen-mouse) sends physical
-`move`, `down`, and `up` input in window points when
-`desktop({ physicalInput: true })` is enabled.
 
 ```ts
+// Web and Electron
 await screen.keyboard.down('Shift');
 await screen.mouse.move(120, 300);
 await screen.mouse.down();
@@ -502,6 +500,10 @@ await screen.mouse.move(420, 300);
 await screen.mouse.up();
 await screen.keyboard.up('Shift');
 ```
+
+On desktop, [`screen.mouse`](/reference/desktop#screen-mouse) sends physical
+`move`, `down`, and `up` input in window points when
+`desktop({ physicalInput: true })` is enabled.
 
 ## Which screen a call goes to
 
