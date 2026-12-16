@@ -794,6 +794,8 @@ function applySerialClosure(pairs: readonly TestTargetPair[]): TestTargetPair[] 
     if (!selectedSerialUnits.has(key)) return pair;
     if (pair.disposition === 'run') return pair;
     if (pair.disposition === 'filtered' && pair.skip?.cause === 'filtered') {
+      if (pair.options.platforms !== undefined && !pair.options.platforms.includes(pair.target.platform)) return pair;
+      if (pair.options.targets !== undefined && !pair.options.targets.includes(pair.target.name)) return pair;
       return { ...pair, disposition: 'run' as const, skip: undefined };
     }
     return pair;

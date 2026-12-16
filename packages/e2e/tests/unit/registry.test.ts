@@ -1060,10 +1060,10 @@ describe('collectFromRegistration', () => {
       });
     });
     const collectedPlatform = collectFromRegistration('/root', '/root/tests/native.e2e.ts', byPlatform);
-    expect(collectedPlatform.tests.map((item) => item.id)).toEqual([
-      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=ios]',
-      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=android]',
-    ]);
+    const [iosId, androidId] = collectedPlatform.tests.map((item) => item.id);
+    expect(iosId).toMatch(/^tests\/native\.e2e\.ts::Legacy%20native%20module::returns%20the%20expected%20value::#[0-9a-f]{12}$/);
+    expect(androidId).toMatch(/^tests\/native\.e2e\.ts::Legacy%20native%20module::returns%20the%20expected%20value::#[0-9a-f]{12}$/);
+    expect(iosId).not.toBe(androidId);
 
     // Order-independent canonical disambiguator: reversing declaration order or platform list order keeps the same IDs.
     const reversed = await collectModule(async () => {
@@ -1072,11 +1072,16 @@ describe('collectFromRegistration', () => {
         test('returns the expected value', { platforms: ['ios'] }, noop);
       });
     });
+    const forward = await collectModule(async () => {
+      test.describe('Legacy native module', () => {
+        test('returns the expected value', { platforms: ['ios'] }, noop);
+        test('returns the expected value', { platforms: ['android', 'web'] }, noop);
+      });
+    });
     const collectedReversed = collectFromRegistration('/root', '/root/tests/native.e2e.ts', reversed);
-    expect(collectedReversed.tests.map((item) => item.id)).toEqual([
-      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=android,web]',
-      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=ios]',
-    ]);
+    const collectedForward = collectFromRegistration('/root', '/root/tests/native.e2e.ts', forward);
+    expect(collectedReversed.tests[1]!.id).toBe(iosId);
+    expect(collectedReversed.tests[0]!.id).toBe(collectedForward.tests[1]!.id);
 
     // Inherited from describe layers (innermost wins).
     const byDescribe = await collectModule(async () => {
@@ -1088,10 +1093,7 @@ describe('collectFromRegistration', () => {
       });
     });
     const collectedDescribe = collectFromRegistration('/root', '/root/tests/native.e2e.ts', byDescribe);
-    expect(collectedDescribe.tests.map((item) => item.id)).toEqual([
-      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=ios]',
-      'tests/native.e2e.ts::Legacy%20native%20module::returns%20the%20expected%20value::[platforms=android]',
-    ]);
+    expect(collectedDescribe.tests.map((item) => item.id)).toEqual([iosId, androidId]);
 
     // Disjoint targets.
     const byTargets = await collectModule(async () => {
@@ -1099,10 +1101,9 @@ describe('collectFromRegistration', () => {
       test('same title', { targets: ['b'] }, noop);
     });
     const collectedTargets = collectFromRegistration('/root', '/root/tests/targets.e2e.ts', byTargets);
-    expect(collectedTargets.tests.map((item) => item.id)).toEqual([
-      'tests/targets.e2e.ts::same%20title::[targets=a]',
-      'tests/targets.e2e.ts::same%20title::[targets=b]',
-    ]);
+    expect(collectedTargets.tests[0]!.id).toMatch(/^tests\/targets\.e2e\.ts::same%20title::#[0-9a-f]{12}$/);
+    expect(collectedTargets.tests[1]!.id).toMatch(/^tests\/targets\.e2e\.ts::same%20title::#[0-9a-f]{12}$/);
+    expect(collectedTargets.tests[0]!.id).not.toBe(collectedTargets.tests[1]!.id);
 
     // Disjoint setup tests with distinct sessions.
     const bySetup = await collectModule(async () => {
@@ -1110,10 +1111,9 @@ describe('collectFromRegistration', () => {
       test.setup('auth', { sessions: ['android-auth'], platforms: ['android'] }, noop);
     });
     const collectedSetup = collectFromRegistration('/root', '/root/tests/auth.setup.e2e.ts', bySetup);
-    expect(collectedSetup.tests.map((item) => item.id)).toEqual([
-      'setup::tests/auth.setup.e2e.ts::auth::[platforms=ios]',
-      'setup::tests/auth.setup.e2e.ts::auth::[platforms=android]',
-    ]);
+    expect(collectedSetup.tests[0]!.id).toMatch(/^setup::tests\/auth\.setup\.e2e\.ts::auth::#[0-9a-f]{12}$/);
+    expect(collectedSetup.tests[1]!.id).toMatch(/^setup::tests\/auth\.setup\.e2e\.ts::auth::#[0-9a-f]{12}$/);
+    expect(collectedSetup.tests[0]!.id).not.toBe(collectedSetup.tests[1]!.id);
   });
 
   it('keeps single-test IDs unchanged when platforms or targets are set', async () => {
@@ -1142,12 +1142,13 @@ describe('collectFromRegistration', () => {
       });
     });
     const collected = collectFromRegistration('/root', '/root/tests/checkout.e2e.ts', registration);
-    expect(collected.tests.map((item) => [item.id, item.serialId])).toEqual([
-      ['tests/checkout.e2e.ts::Checkout::step%201::[platforms=ios]', 'serial::tests/checkout.e2e.ts::Checkout::[platforms=ios]'],
-      ['tests/checkout.e2e.ts::Checkout::step%202::[platforms=ios]', 'serial::tests/checkout.e2e.ts::Checkout::[platforms=ios]'],
-      ['tests/checkout.e2e.ts::Checkout::step%201::[platforms=android]', 'serial::tests/checkout.e2e.ts::Checkout::[platforms=android]'],
-      ['tests/checkout.e2e.ts::Checkout::step%202::[platforms=android]', 'serial::tests/checkout.e2e.ts::Checkout::[platforms=android]'],
-    ]);
+    expect(collected.tests[0]!.serialId).toMatch(/^serial::tests\/checkout\.e2e\.ts::Checkout::#[0-9a-f]{12}$/);
+    expect(collected.tests[0]!.serialId).toBe(collected.tests[1]!.serialId);
+    expect(collected.tests[2]!.serialId).toMatch(/^serial::tests\/checkout\.e2e\.ts::Checkout::#[0-9a-f]{12}$/);
+    expect(collected.tests[2]!.serialId).toBe(collected.tests[3]!.serialId);
+    expect(collected.tests[0]!.serialId).not.toBe(collected.tests[2]!.serialId);
+    expect(collected.tests[0]!.id).not.toBe(collected.tests[2]!.id);
+    expect(collected.tests[1]!.id).not.toBe(collected.tests[3]!.id);
     expect(collected.tests[0]!.parallel.ordered).not.toBe(collected.tests[2]!.parallel.ordered);
   });
 
@@ -1221,16 +1222,24 @@ describe('collectFromRegistration', () => {
     const collectedTwo = collectFromRegistration('/root', '/root/tests/two.e2e.ts', twoComponents);
     expect(collectedTwo.tests[0]!.serialId).toBe(collectedTwo.tests[1]!.serialId);
     expect(collectedTwo.tests[0]!.serialId).not.toBe(collectedTwo.tests[2]!.serialId);
-    expect(collectedTwo.tests[2]!.serialId).toBe('serial::tests/two.e2e.ts::flow::[platforms=android]');
+    expect(collectedTwo.tests[2]!.serialId).toMatch(/^serial::tests\/two\.e2e\.ts::flow::#[0-9a-f]{12}$/);
   });
 
-  it('preserves exact platform spelling in scope disambiguators without NFC collisions and rejects empty platform duplicates', async () => {
+  it('keeps scope values opaque in derived IDs without NFC collisions and rejects empty platform duplicates', async () => {
     const unicode = await collectModule(async () => {
       test('same', { platforms: ['caf\u00e9'] }, noop);
       test('same', { platforms: ['cafe\u0301'] }, noop);
     });
     const collectedUnicode = collectFromRegistration('/root', '/root/tests/unicode.e2e.ts', unicode);
     expect(collectedUnicode.tests[0]!.id).not.toBe(collectedUnicode.tests[1]!.id);
+    expect(collectedUnicode.tests[0]!.id).not.toContain('caf');
+
+    const secretLike = await collectModule(async () => {
+      test('same', { platforms: ['super-secret-token-value'] }, noop);
+      test('same', { platforms: ['other'] }, noop);
+    });
+    const collectedSecret = collectFromRegistration('/root', '/root/tests/secret.e2e.ts', secretLike);
+    expect(collectedSecret.tests[0]!.id).not.toContain('super-secret-token-value');
 
     const empty = await collectModule(async () => {
       test('same', { platforms: [] }, noop);

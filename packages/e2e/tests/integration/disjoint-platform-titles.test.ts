@@ -351,4 +351,42 @@ test('same', async () => {});
     },
     120_000,
   );
+
+  it(
+    'does not promote an off-platform member inside a serial group when file:line selects an eligible sibling',
+    async () => {
+      const { outcome, project } = await runProject(
+        {
+          'tests/serial-nested.e2e.ts': `import { describe, test } from 'e2e';
+describe('flow', { serial: true }, () => {
+  describe('variant', { platforms: ['ios'] }, () => {
+    test('checks value', async () => {});
+  });
+  describe('variant', { platforms: ['android'] }, () => {
+    test('checks value', async () => {
+      throw new Error('android-only test must not run on ios');
+    });
+  });
+});
+`,
+        },
+        {
+          config: { targets: mobileTargets() },
+          runOptions: { targetIds: ['ios-sim'], files: ['tests/serial-nested.e2e.ts:4'] },
+        },
+      );
+      try {
+        assertValidReport(outcome.report);
+        expect(outcome.exitCode).toBe(0);
+        const passed = outcome.report.run.results.filter((result) => result.selected && result.status === 'passed');
+        const unselected = outcome.report.run.results.filter((result) => !result.selected);
+        expect(passed).toHaveLength(1);
+        expect(passed[0]!.targetId).toBe('ios-sim');
+        expect(unselected).toHaveLength(1);
+      } finally {
+        project.cleanup();
+      }
+    },
+    120_000,
+  );
 });

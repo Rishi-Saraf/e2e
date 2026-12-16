@@ -5,7 +5,7 @@ import path from 'node:path';
 import { compareCodePoints, compileGlob, compileGlobList, discoverFiles, GLOB_SYNTAX, literalPrefix, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
 import { CollectionError, ConfigurationError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { isVersionSkewError } from '@e2e-dev/core/lib/internal/realm-slot';
-import { setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
+import { canonicalDigest, setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
 import { explainModuleError } from '../config/diagnose.ts';
 import { collectFile } from './collect-file.ts';
 import { realPath } from './real-path.ts';
@@ -186,45 +186,26 @@ function scopesDisjoint(a: TargetScope, b: TargetScope): boolean {
   return disjointLists(a.platforms, b.platforms) || disjointLists(a.targets, b.targets);
 }
 
-/**
- * Losslessly percent-encodes a platform or target name without Unicode
- * normalization, so strings that compare unequal under `===` (such as NFC vs
- * NFD forms) keep distinct disambiguated IDs.
- */
-function encodeScopeValue(value: string): string {
-  const bytes = new TextEncoder().encode(value);
-  let out = '';
-  for (const byte of bytes) {
-    const ch = String.fromCharCode(byte);
-    if (
-      (byte >= 0x41 && byte <= 0x5a) ||
-      (byte >= 0x61 && byte <= 0x7a) ||
-      (byte >= 0x30 && byte <= 0x39) ||
-      ch === '-' ||
-      ch === '.' ||
-      ch === '_' ||
-      ch === '~'
-    ) {
-      out += ch;
-    } else {
-      out += `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
-    }
-  }
-  return out;
+/** Canonical, order-independent representation of a target scope with exact string preservation. */
+function canonicalScope(scope: TargetScope): {
+  readonly platforms?: readonly string[];
+  readonly targets?: readonly string[];
+} {
+  return {
+    ...(scope.platforms === undefined ? {} : { platforms: [...new Set(scope.platforms)].toSorted(compareCodePoints) }),
+    ...(scope.targets === undefined ? {} : { targets: [...new Set(scope.targets)].toSorted(compareCodePoints) }),
+  };
 }
 
-/** Canonical, order-independent disambiguator for a target scope. */
-function scopeDisambiguator(scope: TargetScope): string {
-  const parts: string[] = [];
-  if (scope.platforms !== undefined) {
-    const sorted = [...new Set(scope.platforms)].toSorted(compareCodePoints);
-    parts.push(`platforms=${sorted.map(encodeScopeValue).join(',')}`);
-  }
-  if (scope.targets !== undefined) {
-    const sorted = [...new Set(scope.targets)].toSorted(compareCodePoints);
-    parts.push(`targets=${sorted.map(encodeScopeValue).join(',')}`);
-  }
-  return parts.join('&');
+/**
+ * Canonical, opaque, order-independent digest for one target scope or a
+ * connected component of overlapping scopes. Hashing avoids Unicode
+ * normalization collisions and keeps raw scope strings out of reported IDs.
+ */
+function scopeDisambiguator(scopes: readonly TargetScope[]): string {
+  const unique = [...new Set(scopes.map((scope) => canonicalDigest(canonicalScope(scope))))].toSorted(compareCodePoints);
+  const digest = unique.length === 1 ? unique[0]! : canonicalDigest(unique);
+  return digest.slice(0, 12);
 }
 
 /** Derives the serial unit source ID. */
@@ -269,7 +250,7 @@ export function deriveTestIds(file: string, tests: readonly RegisteredTest[]): s
     const rawId = entry.registered.kind === 'setup'
       ? setupTestId(file, entry.registered.titlePath)
       : entry.baseId;
-    return groups.get(entry.baseId)!.length === 1 ? rawId : `${rawId}::[${scopeDisambiguator(entry.scope)}]`;
+    return groups.get(entry.baseId)!.length === 1 ? rawId : `${rawId}::#${scopeDisambiguator([entry.scope])}`;
   });
 }
 
@@ -331,10 +312,7 @@ function deriveSerialIds(
       continue;
     }
     for (const component of components) {
-      const suffix = [...new Set(component.map((entry) => scopeDisambiguator(entry.scope)))]
-        .toSorted(compareCodePoints)
-        .join('|');
-      const id = `${baseId}::[${suffix}]`;
+      const id = `${baseId}::#${scopeDisambiguator(component.map((entry) => entry.scope))}`;
       for (const entry of component) resolved.set(entry.group, id);
     }
   }
