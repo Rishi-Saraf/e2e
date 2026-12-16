@@ -268,11 +268,11 @@ describe('screen.keyboard.type', () => {
 describe('ElectronSurface.activateWindow', () => {
   it('calls app.focusApp only when foreground is requested, propagates foreground failures, and honors cancellation', async () => {
     const surface = testSurface();
-    const focusApp = vi.fn(async () => undefined);
+    const focusApp = vi.fn(async (_page: PageTarget, _budget: unknown) => undefined);
     const bringToFront = vi.fn(async () => undefined);
     const page = Object.assign(new FakePage(), { bringToFront, targetId: 't-1' }) as unknown as PageTarget;
     const window = (surface as unknown as { windowList: Windows }).windowList.add(page)!;
-    const app = (surface as unknown as { app: { focusApp: typeof focusApp; app?: { main: Promise<unknown> } } }).app;
+    const app = (surface as unknown as { app: { focusApp: typeof focusApp; app: { main: Promise<unknown> } | undefined } }).app;
     const realFocusApp = app.focusApp.bind(app);
     app.focusApp = focusApp;
 
