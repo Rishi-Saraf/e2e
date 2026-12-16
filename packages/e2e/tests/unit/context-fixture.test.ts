@@ -420,7 +420,10 @@ describe('context.waitForScreen', () => {
       return open;
     });
     const trigger = vi.fn(async () => { windows.add('Popup'); });
-    await expect(context.waitForScreen(trigger, { timeout: 60 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(context.waitForScreen(trigger, { timeout: 60 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('initial screen listing timed out before the trigger ran'),
+    });
     expect(trigger).not.toHaveBeenCalled();
   });
 
@@ -441,7 +444,10 @@ describe('context.waitForScreen', () => {
     expect(armed()).toBe(true);
     vi.setSystemTime(Date.now() + delay);
     if (delay === 40) {
-      await expect(wait).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      await expect(wait).rejects.toMatchObject({
+        code: 'ACTION_FAILED',
+        message: expect.stringContaining('trigger did not finish in time'),
+      });
       expect(trigger).not.toHaveBeenCalled();
       expect(await context.screens()).toHaveLength(1);
     } else {
