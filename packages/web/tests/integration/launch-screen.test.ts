@@ -41,6 +41,18 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
 
   const open = (timeout?: number) => launch(web(), { app: { url }, cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
 
+  it('treats screens as closed when the local browser closed before the listing', async () => {
+    await using context = await open(TIMEOUT_MS);
+    await context.app.open();
+    const popup = await context.newScreen();
+    await surfaceOf(context)!.context().browser()!.close();
+    await expect(context.screens()).resolves.toEqual([]);
+    expect(await context.screen.isClosed()).toBe(true);
+    expect(await popup.isClosed()).toBe(true);
+    await popup.close();
+    await context.screen.close();
+  });
+
   it.each(['tab', 'browser'])('distinguishes a closed tab from a lost browser when the %s closes during listing', async (closed) => {
     await using context = await open(TIMEOUT_MS);
     await context.app.open();

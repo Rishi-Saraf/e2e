@@ -59,8 +59,9 @@ function listScreens(surface: PlaywrightSurface, call: EngineCall, bound: 'deadl
     // Check the original browser, since another call may already have reconnected.
     if (!browser.isConnected()) {
       const message = 'the browser disconnected while listing screens';
-      if (identity === undefined) throw new EngineError('ENGINE_FAILURE', message, { retryable: false });
-      throw new EngineError('NODE_STALE', message, { retryable: true });
+      if (identity !== undefined) throw new EngineError('NODE_STALE', message, { retryable: true });
+      // A local browser that was already closed has no tabs to recover.
+      if (tabs.length > 0) throw new EngineError('ENGINE_FAILURE', message, { retryable: false });
     }
     if (call.screenId !== undefined && !listed.some(Boolean)) throw invalidState(NO_PAGE_OPEN);
     return {
