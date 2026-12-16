@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { renderMarkdownReport } from '../../dist/index.js';
 import type { Report1Document } from '../../src/report/build.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
+import { initRepo, runGit } from '../helpers/git-repo.ts';
 import { createProject, runExisting, type FixtureProject } from '../helpers/run-project.ts';
 
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
@@ -82,6 +83,108 @@ const openTimer = 'setInterval(() => {}, 60_000);\n';
 const test = (title: string, body = '') => `import { test } from 'e2e';\ntest('${title}', async ({ app }) => {\n  await app.open();\n  ${body}\n});\n`;
 
 describe('the run command through the CLI', () => {
+  it('runs value matchers and the agent fixture under --no-experimental-require-module', () => {
+    const ran = cli({
+      'e2e.config.mjs': `
+        import { defineEngine } from 'e2e/engine';
+        const engine = defineEngine({
+          name: 'toy', version: '1.0.0', platform: 'web',
+          async start() {
+            return { launch: async () => ({ async dispose() {} }), async dispose() {} };
+          },
+        });
+        export default {
+          tests: 'tests/**/*.e2e.mjs',
+          targets: [{ engine }],
+          agents: { default: { executor: {
+            name: 'slow', version: '1',
+            async runStep() {
+              await new Promise(resolve => setTimeout(resolve, 250));
+              return { status: 'passed', summary: 'done' };
+            },
+          } } },
+        };
+      `,
+      'tests/no-require-esm.e2e.mjs': `
+        import { expect, test } from 'e2e';
+        test('value matcher', async () => { expect([1]).toEqual([1]); });
+        test('unawaited agent', async ({ agent }) => { void agent.act('do something'); });
+      `,
+    }, ['run'], { NODE_OPTIONS: '--no-experimental-require-module' });
+    expect(ran.exitCode, ran.output).toBe(1);
+    const results = reportOf(ran.project).run.results;
+    expect(results.find((item) => item.titlePath.at(-1) === 'value matcher')?.status).toBe('passed');
+    expect(results.find((item) => item.titlePath.at(-1) === 'unawaited agent')?.attempts[0]?.error?.code).toBe('STEP_NOT_AWAITED');
+  });
+
+  it('records an unawaited first agent call before the test returns', () => {
+    const ran = cli({
+      'e2e.config.ts': fakeConfig('{}', `
+  agents: { default: { executor: {
+    name: 'slow', version: '1',
+    async runStep() {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return { status: 'passed', summary: 'done' };
+    },
+  } } },`),
+      'tests/agent.e2e.ts': "import { test } from 'e2e';\ntest('unawaited', async ({ agent }) => { void agent.act('do something'); });\n",
+    }, ['run']);
+    expect(ran.exitCode, ran.output).toBe(1);
+    expect(reportOf(ran.project).run.results[0]?.attempts[0]?.error?.code).toBe('STEP_NOT_AWAITED');
+  });
+
+  it('produces a valid report with live metrics when agent.assert or agent.act is abandoned mid-step', () => {
+    const ran = cli({
+      'e2e.config.ts': fakeConfig('{}', `
+  agents: { default: { executor: {
+    name: 'midstep', version: '1',
+    async runStep(context) {
+      context.budgets.recordModelCall({ inputTokens: 10, outputTokens: 5 });
+      if (context.step.kind === 'act') {
+        await context.budgets.runTool({ name: 'probe', mutates: true }, async () => 'ok');
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return { status: 'passed', summary: 'done' };
+    },
+  } } },`),
+      'tests/abandoned-agent.e2e.ts': `
+        import { test } from 'e2e';
+        test('abandoned assert', async ({ agent }) => {
+          void agent.assert('page is ready');
+          await new Promise(resolve => setTimeout(resolve, 50));
+        });
+        test('abandoned act', { agentContext: 'app context for metrics' }, async ({ agent }) => {
+          void agent.act('do work');
+          await new Promise(resolve => setTimeout(resolve, 50));
+        });
+      `,
+    }, ['run']);
+    expect(ran.exitCode, ran.output).toBe(1);
+    const report = reportOf(ran.project);
+    const assertStep = report.run.results.find((item) => item.titlePath.at(-1) === 'abandoned assert')?.attempts[0]?.steps[0];
+    expect(assertStep?.metrics?.modelCalls).toBe(1);
+    expect(assertStep?.observationRevision).toBeTruthy();
+    expect(assertStep?.explanation).toContain('agent.assert');
+    const actStep = report.run.results.find((item) => item.titlePath.at(-1) === 'abandoned act')?.attempts[0]?.steps[0];
+    expect(actStep?.metrics?.modelCalls).toBe(1);
+    expect(actStep?.metrics?.actionSteps).toBe(1);
+    expect(actStep?.metrics?.contextBytes).toBeGreaterThan(0);
+  });
+
+  it('reports dirty git state when config evaluation modifies a tracked file', () => {
+    const project = fixture({
+      'tracked.txt': 'before\n',
+      'e2e.config.ts': `import { writeFileSync } from 'node:fs';\n` + fakeConfig() + `if (!process.send) writeFileSync('tracked.txt', 'after\\n');\n`,
+      'tests/one.e2e.ts': test('dirty-after-config'),
+    });
+    initRepo(project.dir);
+    runGit(project.dir, 'add', '.');
+    runGit(project.dir, 'commit', '--quiet', '-m', 'add project');
+    const ran = rerun(project, ['run']);
+    expect(ran.exitCode, ran.output).toBe(0);
+    expect(reportOf(project).run.git?.dirty).toBe(true);
+  });
+
   it('passes the destination reservations and overrides to a launch in a worker process', () => {
     const { project, exitCode, output } = cli({
       'e2e.config.ts': `import { defineEngine } from 'e2e/engine';
@@ -273,6 +376,22 @@ registerHooks({ load(url, context, next) {
     );
     expect(listed.exitCode, listed.output).toBe(0);
     expect(listed.stdout).toContain('listed');
+  });
+
+  it('runs a deterministic test without loading agent, value matcher, or pause tools', () => {
+    const hook = `import { registerHooks } from 'node:module';
+const optional = ['/dist/agent/index.js', '/dist/run/worker/held-test-tools.js', '/dist/cli/step-control-wire.js', '/dist/cli/init/flags.js', '/@jridgewell/remapping/', '/@vitest/expect/', '/zod/'];
+registerHooks({ load(url, context, next) {
+  if (optional.some(part => url.includes(part))) throw new Error('unnecessary import: ' + url);
+  return next(url, context);
+} });
+`;
+    const ran = cli(
+      { 'e2e.config.ts': fakeConfig(), 'tests/one.e2e.ts': test('deterministic') },
+      ['run'],
+      { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hook)}` },
+    );
+    expect(ran.exitCode, ran.output).toBe(0);
   });
 
   it('bounds worker semi-spaces on large hosts and respects NODE_OPTIONS', () => {

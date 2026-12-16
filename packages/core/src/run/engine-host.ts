@@ -334,12 +334,12 @@ export class EngineHost {
    * The error is the test's, thrown as it was so `classifyError` keeps its
    * code: `lifecycle` would name every non-engine error an engine failure.
    */
-  settleAttempt(session: TargetSession): Promise<void> {
+  settleAttempt(session: TargetSession, options?: { readonly refreshFacts: boolean }): Promise<void> {
     return withScopedBudget(
       this.config.cleanupTimeout,
       this.interruptSignal,
       () => new InfrastructureError('CLEANUP_TIMEOUT', 'settling the attempt timed out'),
-      (signal) => session.settle(this.op(this.config.cleanupTimeout, signal)),
+      (signal) => session.settle(this.op(this.config.cleanupTimeout, signal), options),
     );
   }
 

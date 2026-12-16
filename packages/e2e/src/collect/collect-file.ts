@@ -3,6 +3,7 @@
 import type { ActiveConfigContext } from '../config/config-identity.ts';
 import { runInLoad } from '../config/esm-hooks.ts';
 import { loadModule } from '../config/load.ts';
+import { preloadVitestExpectIfNeeded } from '../expect/vitest-expect.ts';
 import { collectModule, type ModuleRegistration } from './registry.ts';
 
 /** The key of the fresh load each registration came from. */
@@ -20,6 +21,7 @@ export async function collectFile(
   graph?: string,
   activeConfig?: ActiveConfigContext,
 ): Promise<ModuleRegistration> {
+  await preloadVitestExpectIfNeeded();
   let key: string | undefined;
   const registration = await collectModule(
     () => {

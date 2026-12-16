@@ -1,3 +1,6 @@
+/** The closed step kind set; the type is derived from it, so the two cannot drift. */
+export const STEP_KINDS = ['agent', 'locator', 'assertion', 'screen', 'app', 'session', 'resource', 'step'] as const;
+
 /** Characters of an event's detail the report admits. */
 export const MAX_EVENT_DETAIL_CHARS = 300;
 

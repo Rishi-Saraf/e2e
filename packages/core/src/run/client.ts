@@ -1,7 +1,7 @@
 /** Connect one engine session to the app, screens and agent that drive it. */
 
+import { createRequire } from 'node:module';
 import { BUILT_IN_AGENT, BUILT_IN_CAPABILITIES } from '../agent/agent-brand.ts';
-import { createAgentFixture } from '../agent/index.ts';
 import { prepareObservation, type NodeRedaction } from '../agent/observation.ts';
 import type { AgentContext, AgentSelection } from '../agent/invocation.ts';
 import type { ExecutorAttempt, StepExecutor } from '../agent/executor.ts';
@@ -216,6 +216,20 @@ function clientSurface(environment: EngineMemberEnvironment) {
   return { ledger, secrets, engine, extension, screen, app, context };
 }
 
+let agentFixtureFactory: (typeof import('../agent/index.ts'))['createAgentFixture'] | undefined;
+
+/** Preloads the agent fixture through an ESM import when Node disables synchronous `require(esm)`. */
+export async function preloadAgentIfNeeded(): Promise<void> {
+  if (agentFixtureFactory === undefined && process.features.require_module === false) {
+    ({ createAgentFixture: agentFixtureFactory } = await import('../agent/index.ts'));
+  }
+}
+
+function loadAgentFixture(): (typeof import('../agent/index.ts'))['createAgentFixture'] {
+  agentFixtureFactory ??= (createRequire(import.meta.url)('@e2e-dev/core/lib/agent/index') as typeof import('../agent/index.ts')).createAgentFixture;
+  return agentFixtureFactory;
+}
+
 /** Bind lazily so inspecting the app never selects a model or opens a screen. */
 export function createClient(environment: ClientEnvironment): Client {
   const { ledger, secrets, engine, extension, screen, app, context } = clientSurface(environment);
@@ -290,7 +304,10 @@ export function createClient(environment: ClientEnvironment): Client {
     withEngineTools: (project, label) => withEngineTools(project, extension()?.agentTools, environment.target.engine.name, label),
   };
 
-  const agent = lazily(() => createAgentFixture(agentRuntime));
+  const agent = lazily(() => {
+    // A step must open before the method returns, even if the caller forgets to await it.
+    return loadAgentFixture()(agentRuntime);
+  });
   return {
     agentRuntime,
     get agent() { return agent(); },

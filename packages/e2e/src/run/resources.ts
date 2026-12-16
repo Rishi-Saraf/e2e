@@ -1,4 +1,4 @@
-import { EngineError } from '@e2e-dev/core/engine';
+import { EngineError } from '@e2e-dev/core/lib/engine/contract';
 import { errorMessage, translateProvisioningError } from '@e2e-dev/core/lib/internal/errors';
 import { validateJsonEntries } from '@e2e-dev/core/lib/internal/json-value';
 import type { EngineResources, ProvisionScope } from '@e2e-dev/core/lib/run/provision';

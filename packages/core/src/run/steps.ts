@@ -18,16 +18,13 @@ import type { PhaseTimeout } from './budget.ts';
 import type { AppLogEntry, AppLogSource } from '../engine/surface.ts';
 import { APP_LOG_LIMITS } from '../engine/session-routes.ts';
 import type { AppEvent } from '../engine/surface.ts';
-import { MAX_EVENT_DETAIL_CHARS, type StepEvent } from './step-event.ts';
+import { MAX_EVENT_DETAIL_CHARS, type STEP_KINDS, type StepEvent } from './step-event.ts';
 import { compareScreens, type ScreenText, type StepScreen } from './step-screens.ts';
 import { readSignal } from './operation-scope.ts';
 import { processSecrets, registerProviderKeys } from './secrecy.ts';
 import { AppLogStore } from './log-stream.ts';
 
 export { MAX_EVENT_DETAIL_CHARS, type StepEvent };
-
-/** The closed step kind set; the type is derived from it, so the two cannot drift. */
-export const STEP_KINDS = ['agent', 'locator', 'assertion', 'screen', 'app', 'session', 'resource', 'step'] as const;
 
 /** The api of a step the test names with `test.step`, the one step of kind `step`. */
 export const TEST_STEP_API = 'test.step';
@@ -645,6 +642,7 @@ export class StepRecorder {
       step.abandoned = true;
       step.pending?.catch(() => undefined);
       step.record.status = 'cancelled';
+      this.finalizeAgentRecord(step.record, `${step.record.api} cancelled`);
       step.record.durationMs = Math.max(0, Date.now() - Date.parse(step.record.startedAt));
       this.publishEnd(step.record);
     }
@@ -1017,6 +1015,7 @@ export class StepRecorder {
       this.active.delete(record.id);
       // An abandoned step reported its end when the body returned; what it did since is not the test's.
       if (!step.abandoned) {
+        this.finalizeAgentRecord(record, record.error?.message ?? `${record.api} ${record.status}`);
         this.settleScreen(record, step.seenScreen);
         this.publishEnd(record);
       }
@@ -1076,6 +1075,7 @@ export class StepRecorder {
       first ??= error;
       step.abandoned = true;
       record.status = 'failed';
+      this.finalizeAgentRecord(record, error.message);
       record.durationMs = Math.max(0, Date.now() - Date.parse(record.startedAt));
       record.error = serializeError(error, { projectRoot: this.projectRoot, redact: this.redact });
       if (step.pending !== undefined) {
@@ -1108,6 +1108,32 @@ export class StepRecorder {
   /** Resolves once every abandoned step has settled, however it did; the caller bounds the wait. */
   async settleAbandoned(): Promise<void> {
     await Promise.allSettled(this.abandonedPromises);
+  }
+
+  /**
+   * Freezes live agent metrics before the step ends or is abandoned, and ensures
+   * unfinished `agent.assert` steps with model calls still satisfy the report-1 schema.
+   */
+  private finalizeAgentRecord(record: StepRecord, fallbackExplanation: string): void {
+    if (record.kind !== 'agent') return;
+    record.metrics = record.metrics === undefined
+      ? {
+        modelCalls: record.events.filter((item) => item.kind === 'model').length,
+        actionSteps: 0,
+        observationBytes: record.visionOnly === true
+          ? 0
+          : record.events.reduce(
+            (max, item) => (item.kind === 'observation' && item.bytes !== undefined ? Math.max(max, item.bytes) : max),
+            0,
+          ),
+        contextBytes: 0,
+        ledgerBytes: 0,
+      }
+      : { ...record.metrics };
+    if (record.api === 'agent.assert' && record.metrics.modelCalls >= 1) {
+      record.observationRevision ??= 'abandoned';
+      record.explanation ??= this.redact?.(fallbackExplanation) ?? fallbackExplanation;
+    }
   }
 
   private publishEnd(record: StepRecord): void {

@@ -1,9 +1,13 @@
 /** The runner owns fixture discovery and scope on every platform. */
 import type { ResolvedTarget } from '../config/project.ts';
 import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
+import type { TestContext } from '../types/context.ts';
 import type { FixtureScope, TestFixtures } from '../types/fixtures.ts';
 
 export type BuiltInTarget = Pick<ResolvedTarget, 'name' | 'platform'>;
+
+/** The fixtures the test's own context holds under the same names: an override of one from `test.extend()` is what the context holds too. */
+export const HELD_FIXTURES = ['app', 'screen', 'agent'] as const satisfies readonly (keyof TestContext)[];
 
 const scopes = {
   agent: 'test',

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { unsupportedRuntimeMessage } from '../internal/runtime.ts';
+import nodeModule from 'node:module';
+import { onBun, unsupportedRuntimeMessage } from '../internal/runtime.ts';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { ignoreBrokenPipes } from './broken-pipe.ts';
 import type { DoctorReport } from './doctor.ts';
@@ -25,6 +26,8 @@ if (unsupported !== undefined) {
   }
   process.exit(2);
 }
+
+if (!onBun) nodeModule.enableCompileCache?.();
 
 const { main } = await import('./index.ts');
 await main(process.argv);
