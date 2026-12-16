@@ -811,6 +811,22 @@ describe('DesktopSurface: typing', () => {
     const windowless = await launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }]), ok([])] }, { observe: false });
     await expect(windowless.surface.typeText('ada', { replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/has no window/) });
     expect(inputs(windowless.fake)).toEqual([]);
+
+    const fallbackWindow = screen('w-second', { name: 'Other', bounds: { x: 0, y: 0, width: 200, height: 200 }, children: [] });
+    const twoWindows = windows(() => [
+      { id: 'w-focused', is_focused: true },
+      { id: 'w-second', is_focused: false },
+    ]);
+    const unreadableActive = await launched({ listWindows: [twoWindows] }, { observe: false, options: { physicalInput: true } });
+    unreadableActive.fake.rescript({
+      listWindows: [twoWindows],
+      snapshot: [(_fake, args) => ((args[0] as { windowId: string }).windowId === 'w-focused' ? failure('WINDOW_NOT_FOUND', 'not_delivered', 'window closed') : fallbackWindow)],
+    });
+    await expect(unreadableActive.surface.typeText('12+34', { replace: false }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/active window closed or could not be read/),
+    });
+    expect(inputs(unreadableActive.fake)).toEqual([]);
   });
 
   it('sends no typed text when the handle closed and reopened while reading the screen', async () => {
