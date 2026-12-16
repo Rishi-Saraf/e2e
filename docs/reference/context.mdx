@@ -551,7 +551,8 @@ await agent.act('Pay with the saved card');
 | `title`, `isClosed`, `isActive`, `activate`, `close` on a screen | yes | yes | yes | - |
 | `url`, `waitForURL`, `evaluate` on a screen | yes | yes | - | - |
 | `locator` on a screen | yes | yes | - | yes |
-| `reload`, `keyboard.down`, `keyboard.up`, `mouse` on a screen | yes | yes | - | - |
+| `reload`, `keyboard.down`, `keyboard.up` on a screen | yes | yes | - | - |
+| `mouse` on a screen | yes | yes | yes (`move`, `down`, `up` with `physicalInput`) | - |
 | `keyboard.insertText` on a screen | web | yes | - | - |
 | `forward` on a screen | yes | - | - | - |
 | `logs`, `errors` on a screen | yes | yes | - | - |

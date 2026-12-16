@@ -36,7 +36,8 @@ import {
   type SemanticNode,
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
-import { abortError, call, DriverFailure, loadNativeDriver, translate, type ActOptions, type DesktopDriver, type Envelope, type PointerTarget, type PressOptions, type RawWindow, type Reopened, type RunningCopy } from './driver.ts';
+import { abortError, call, DriverFailure, loadNativeDriver, translate, type ActOptions, type DesktopDriver, type Envelope, type MouseButtonOptions, type MouseMoveOptions, type PointerTarget, type PressOptions, type RawWindow, type Reopened, type RunningCopy } from './driver.ts';
+import type { DesktopMouseButton } from './fixtures.ts';
 import { toCombo } from './keys.ts';
 import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './launch-ownership.ts';
 import { desktopApp, launchArgumentList, type DesktopApp } from './app.ts';
@@ -198,6 +199,14 @@ export class DesktopSurface {
   private notice: (line: string) => void = () => undefined;
   /** Names this engine to the driver's clipboard keeper: a Copy or Cut it presses saves the user's clipboard, and `releaseClipboard` puts it back. */
   private clipboardHolder: number | undefined;
+  /** Names this engine to the driver's physical pointer tracker: held buttons stay tied to it and `releasePointer` releases them on cleanup. */
+  private pointerHolder: number | undefined;
+  /** Where `screen.mouse.move` last positioned the pointer, in window coordinates and screen points. */
+  private pointerPosition: { readonly windowId: string; readonly x: number; readonly y: number; readonly screenX: number; readonly screenY: number } | undefined;
+  /** Physical mouse buttons this session knows it currently holds down. */
+  private readonly heldButtons = new Set<DesktopMouseButton>();
+  /** Physical mouse buttons whose `mouseDown` or `mouseUp` outcome was uncertain, so `mouseUp` and cleanup still release them. */
+  private readonly uncertainButtons = new Set<DesktopMouseButton>();
 
   /** The version of the package the native driver came from, `unknown` before it loaded. */
   get driverVersion(): string {
@@ -228,6 +237,7 @@ export class DesktopSurface {
     this.foreground = this.options.physicalInput || options.headed;
     const driver = (this.driver = this.loadDriver());
     this.clipboardHolder = driver.inputId();
+    this.pointerHolder = driver.inputId();
     this.appEnv = inheritedEnv(options.env, this.platform);
     // A killed process may have left an app running.
     await sweepStateDirectories(driver);
@@ -288,6 +298,7 @@ export class DesktopSurface {
     this.handle = undefined;
     this.copied = undefined;
     this.forget();
+    await this.releasePointer(signal, timeoutMs);
     await this.releaseClipboard(signal, timeoutMs);
     await this.appProcess.quit(signal, timeoutMs);
   }
@@ -295,6 +306,7 @@ export class DesktopSurface {
   async dispose(signal: AbortSignal, timeoutMs = QUIT_CEILING_MS): Promise<void> {
     let quit = false;
     try {
+      await this.releasePointer(signal, timeoutMs);
       await this.releaseClipboard(signal, timeoutMs);
       await this.appProcess.quit(signal, timeoutMs);
       quit = true;
@@ -304,6 +316,32 @@ export class DesktopSurface {
       this.handle = undefined;
       this.copied = undefined;
       this.forget();
+    }
+  }
+
+  /**
+   * Releases any physical mouse buttons still held by this session so a test
+   * that fails, times out, or quits mid-drag never leaves the host's mouse
+   * button stuck down. Runs best-effort before cleanup quits the app.
+   */
+  private async releasePointer(signal: AbortSignal, timeoutMs: number): Promise<void> {
+    const driver = this.driver;
+    const holder = this.pointerHolder;
+    const hadHeld = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
+    this.pointerPosition = undefined;
+    if (driver === undefined || holder === undefined || !hadHeld) {
+      this.heldButtons.clear();
+      this.uncertainButtons.clear();
+      return;
+    }
+    try {
+      await call(() => driver.releasePointer(holder), { label: 'release held mouse buttons', input: false, signal, timeoutMs: Math.min(timeoutMs / 2, 5_000) });
+    } catch (cause) {
+      this.notice(`held mouse buttons could not be released: ${(cause as Error).message}`);
+    } finally {
+      this.heldButtons.clear();
+      this.uncertainButtons.clear();
+      this.pointerHolder = driver.inputId();
     }
   }
 
@@ -395,6 +433,7 @@ export class DesktopSurface {
   private async launchFresh(operation: EngineCall): Promise<void> {
     const target = this.launchTarget;
     if (target === undefined) throw unsupported("launching the app needs the target's app.bundleId or app.appPath");
+    await this.releasePointer(operation.signal, operation.timeoutMs);
     if (this.options.attach) {
       const copy = await this.appProcess.attach(target, operation);
       this.forget();
@@ -577,6 +616,7 @@ export class DesktopSurface {
 
   /** `app.close()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
+    if (!this.appProcess.attached) await this.releasePointer(signal, timeoutMs);
     await this.appProcess.quitLaunched(
       signal,
       timeoutMs,
@@ -588,6 +628,7 @@ export class DesktopSurface {
   private forget(): void {
     this.opened = false;
     this.points.clear();
+    this.pointerPosition = undefined;
     this.chosenWindow = undefined;
     this.openWindows.reset();
     this.bindings.clear();
@@ -1013,6 +1054,7 @@ export class DesktopSurface {
         await this.refCommand('rightClick', binding, operation);
         break;
       case 'doubleTap':
+        this.ensureNoHeldButtons('doubleTap');
         // A double click needs the real pointer; declared with `physicalInput` alone. A node with no ref (a plain view, text) takes it at its center.
         if (binding.ref === undefined) return await this.pointAtNode(binding, 'doubleTap', where, operation);
         await this.refCommand('doubleClick', binding, operation);
@@ -1037,6 +1079,7 @@ export class DesktopSurface {
         await this.refCommand('scrollTo', binding, operation);
         break;
       case 'hover':
+        this.ensureNoHeldButtons('hover');
         if (binding.ref === undefined) return await this.pointAtNode(binding, 'hover', where, operation);
         await this.refCommand('hover', binding, operation);
         break;
@@ -1222,6 +1265,7 @@ export class DesktopSurface {
     if (action.kind !== 'hover' && action.kind !== 'tap' && action.kind !== 'doubleTap' && action.kind !== 'secondaryTap') {
       throw unsupported(`the desktop engine cannot perform ${action.kind} at a point`);
     }
+    this.ensureNoHeldButtons(action.kind);
     // The point is in the observed window's coordinates: find that window where it is now (it may have moved), or the app's own window before any observation.
     const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'lenient' : 'appMustRun');
     const where = this.named(operation, windows);
@@ -1274,6 +1318,225 @@ export class DesktopSurface {
       onCutOff: () => this.driver?.cancelInput(inputId),
     }).catch((cause: unknown) => Promise.reject(translate(cause, kind, true)));
     await this.settle(operation);
+  }
+
+  private requirePhysicalMouse(method: 'move' | 'down' | 'up'): void {
+    if (!this.options.physicalInput) {
+      throw unsupported(`screen.mouse.${method}() requires desktop({ physicalInput: true }), which brings the app forward and uses the real pointer`);
+    }
+  }
+
+  private ensureNoHeldButtons(what: string): void {
+    if (this.heldButtons.size > 0 || this.uncertainButtons.size > 0) {
+      throw notActionable(`cannot ${what} while a mouse button is held down; release it with screen.mouse.up() first`);
+    }
+  }
+
+  private requirePointerHolder(): number {
+    const driver = this.requireDriver();
+    return (this.pointerHolder ??= driver.inputId());
+  }
+
+  /**
+   * Resolves the target window and screen coordinates for `screen.mouse.move` or `screen.mouse.down`.
+   * When no button is held, raises the window and verifies focus and sheet identity; while dragging, keeps the
+   * window undisturbed so floating preview panels or tooltips opened by the drag stay intact.
+   */
+  private async prepareMouseTarget(
+    point: ViewportPoint | ((target: RawWindow) => ViewportPoint),
+    dragging: boolean,
+    operation: EngineCall,
+    what: string,
+  ): Promise<{ readonly windowId: string; readonly point: ViewportPoint; readonly screenX: number; readonly screenY: number; readonly takes: PointerTarget }> {
+    const windows = await this.ownWindows(operation, 'appMustRun');
+    const where = this.named(operation, windows);
+    const observed = this.points.observed(where);
+    const measured = where.kind === 'window' ? where.id : observed?.id;
+    const target = where.kind === 'active' && measured === undefined ? this.activeWindow(windows) : windows.find((candidate) => candidate.id === measured);
+    const window = target?.bounds;
+    if (target === undefined || window === undefined) throw notActionable('the window is no longer on screen; observe again');
+    const resolved = typeof point === 'function' ? point(target) : point;
+    if (resolved.x < 0 || resolved.y < 0 || resolved.x >= window.width || resolved.y >= window.height) {
+      throw notActionable(`(${resolved.x}, ${resolved.y}) is outside the ${window.width}x${window.height} window; ${what} there would land on another app`);
+    }
+    const pid = this.appProcess.pid;
+    if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
+    let bounds = window;
+    let sheetNow = sheetKey(target);
+    if (!dragging) {
+      await this.raise(pid, target.id, operation);
+      const forward = (await this.ownWindows(operation, 'appMustRun')).find((candidate) => candidate.id === target.id);
+      const focused = forward?.bounds;
+      if (forward === undefined || focused === undefined) throw notActionable('the window closed as it was brought forward; observe again');
+      if (forward.is_focused !== true) throw notActionable('another window took focus as the window was brought forward; observe again');
+      const sheetThen = observed === undefined ? sheetKey(target) : observed.sheet;
+      sheetNow = sheetKey(forward);
+      if (!sameSheet(sheetNow, sheetThen)) {
+        const change = sheetThen === undefined ? 'a sheet opened over the window' : sheetNow === undefined ? 'the sheet the point was taken on closed' : 'another sheet took the place of the one the point was taken on';
+        throw notActionable(`${change} since the point was taken; observe again`);
+      }
+      if (resolved.x >= focused.width || resolved.y >= focused.height) {
+        throw notActionable(`(${resolved.x}, ${resolved.y}) is outside the ${focused.width}x${focused.height} window; ${what} there would land on another app`);
+      }
+      bounds = focused;
+    }
+    const takes: PointerTarget = {
+      pid,
+      windowId: target.id,
+      sheet: sheetNow !== undefined,
+      ...((sheetNow === undefined || sheetNow === UNKNOWN_SHEET ? {} : { sheetId: sheetNow }) satisfies Partial<PointerTarget>),
+    };
+    return { windowId: target.id, point: resolved, screenX: bounds.x + resolved.x, screenY: bounds.y + resolved.y, takes };
+  }
+
+  /** Moves the physical pointer to `(x, y)` in the screen's window; sends drag events while a button is held down. */
+  async mouseMove(x: number, y: number, steps: number | undefined, context: EngineCall): Promise<void> {
+    this.requirePhysicalMouse('move');
+    this.requireApp();
+    const operation = withDeadline(context);
+    const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
+    const { windowId, screenX, screenY, takes } = await this.prepareMouseTarget({ x, y }, dragging, operation, 'moving the pointer');
+    const holder = this.requirePointerHolder();
+    const inputId = this.requireDriver().inputId();
+    await this.input(
+      (driver, timeoutMs) =>
+        driver.mouseMove({
+          x: screenX,
+          y: screenY,
+          ...((steps === undefined ? {} : { steps }) satisfies Partial<MouseMoveOptions>),
+          pointerHolder: holder,
+          inputId,
+          timeoutMs,
+          target: takes,
+        }),
+      {
+        label: 'mouse.move',
+        input: true,
+        signal: operation.signal,
+        timeoutMs: operation.timeoutMs,
+        onCutOff: () => this.driver?.cancelInput(inputId),
+      },
+    ).catch((cause: unknown) => Promise.reject(translate(cause, 'mouse.move', true)));
+    this.pointerPosition = { windowId, x, y, screenX, screenY };
+  }
+
+  /** Presses `button` down at the pointer's current position in the screen's window without releasing it. */
+  async mouseDown(button: DesktopMouseButton, context: EngineCall): Promise<void> {
+    this.requirePhysicalMouse('down');
+    this.requireApp();
+    if (this.heldButtons.has(button)) {
+      throw notActionable(`the ${button} mouse button is already held down; release it with screen.mouse.up() first`);
+    }
+    const operation = withDeadline(context);
+    const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
+    const { windowId, point: pos, screenX, screenY, takes } = await this.prepareMouseTarget(
+      (target) => {
+        const position = this.pointerPosition;
+        if (position === undefined || position.windowId !== target.id) {
+          throw notActionable('screen.mouse.down() needs a pointer position in this window first; call screen.mouse.move(x, y) before screen.mouse.down()');
+        }
+        return { x: position.x, y: position.y };
+      },
+      dragging,
+      operation,
+      'pressing the mouse button',
+    );
+    const holder = this.requirePointerHolder();
+    const inputId = this.requireDriver().inputId();
+    let sent = false;
+    try {
+      await this.input(
+        (driver, timeoutMs) => {
+          sent = true;
+          return driver.mouseDown({
+            x: screenX,
+            y: screenY,
+            button,
+            pointerHolder: holder,
+            inputId,
+            timeoutMs,
+            target: takes,
+          });
+        },
+        {
+          label: 'mouse.down',
+          input: true,
+          signal: operation.signal,
+          timeoutMs: operation.timeoutMs,
+          onCutOff: () => this.driver?.cancelInput(inputId),
+        },
+      );
+    } catch (cause) {
+      if (sent && !(cause instanceof DriverFailure && cause.notDelivered)) this.uncertainButtons.add(button);
+      throw translate(cause, 'mouse.down', true);
+    }
+    this.heldButtons.add(button);
+    this.uncertainButtons.delete(button);
+    this.pointerPosition = { windowId, x: pos.x, y: pos.y, screenX, screenY };
+  }
+
+  /** Releases `button` held by this session. A button that is not held does nothing. */
+  async mouseUp(button: DesktopMouseButton, context: EngineCall): Promise<void> {
+    this.requirePhysicalMouse('up');
+    const operation = withDeadline(context);
+    const held = this.heldButtons.has(button) || this.uncertainButtons.has(button);
+    if (!held) {
+      this.requireApp();
+      const windows = await this.ownWindows(operation, 'appMustRun');
+      this.named(operation, windows);
+      return;
+    }
+    let coords: { readonly x: number; readonly y: number } | undefined;
+    const pos = this.pointerPosition;
+    if (pos !== undefined) {
+      let screenX = pos.screenX;
+      let screenY = pos.screenY;
+      if (this.appProcess.pid !== undefined) {
+        try {
+          const windows = await this.ownWindows(operation, 'lenient');
+          const current = windows.find((candidate) => candidate.id === pos.windowId)?.bounds;
+          if (current !== undefined && pos.x >= 0 && pos.y >= 0 && pos.x < current.width && pos.y < current.height) {
+            screenX = current.x + pos.x;
+            screenY = current.y + pos.y;
+          }
+        } catch {
+          // Fall back to the last screen coordinates so the held physical button is still released.
+        }
+      }
+      coords = { x: screenX, y: screenY };
+    }
+    const holder = this.requirePointerHolder();
+    const inputId = this.requireDriver().inputId();
+    try {
+      await this.input(
+        (driver, timeoutMs) =>
+          driver.mouseUp({
+            ...((coords === undefined ? {} : coords) satisfies Partial<MouseButtonOptions>),
+            button,
+            pointerHolder: holder,
+            inputId,
+            timeoutMs,
+          }),
+        {
+          label: 'mouse.up',
+          input: true,
+          signal: operation.signal,
+          timeoutMs: operation.timeoutMs,
+          onCutOff: () => this.driver?.cancelInput(inputId),
+        },
+      );
+    } catch (cause) {
+      if (!(cause instanceof DriverFailure && cause.notDelivered)) {
+        this.heldButtons.delete(button);
+        this.uncertainButtons.add(button);
+      }
+      throw translate(cause, 'mouse.up', true);
+    }
+    this.heldButtons.delete(button);
+    this.uncertainButtons.delete(button);
+    if (pos !== undefined && coords !== undefined) {
+      this.pointerPosition = { ...pos, screenX: coords.x, screenY: coords.y };
+    }
   }
 
   /** The keyboard capability's `type`: keystrokes into the focused field, which a fresh snapshot names. */

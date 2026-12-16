@@ -2,6 +2,7 @@
 //! which must still be the target window's when each click goes.
 
 use super::*;
+use crate::mouse::{self, MouseButton};
 
 /// The real pointer at the center of a control: a double click or a hover, which no pattern stands for.
 pub(super) fn pointer_on(entry: &Entry, kind: Pointer, guard: &Guard) -> Outcome<()> {
@@ -16,6 +17,152 @@ pub(super) fn pointer_on(entry: &Entry, kind: Pointer, guard: &Guard) -> Outcome
 pub fn pointer_at(x: f64, y: f64, kind: &str, input_id: Option<u32>, deadline: Instant, target: Option<PointTarget>) -> Outcome<()> {
     let guard = Guard::new(input_id, deadline);
     point(x, y, Pointer::parse(kind)?, &guard, target)
+}
+
+/// Checks during an active drag that `(x, y)` lies on a window owned by `target.pid` rather than another app.
+fn app_over(x: f64, y: f64, target: &PointTarget) -> Outcome<()> {
+    let under = unsafe { WindowFromPoint(POINT { x: x.round() as i32, y: y.round() as i32 }) };
+    let root = window_list::root(under);
+    if window_list::owner_pid(root) == target.pid {
+        Ok(())
+    } else {
+        Err(Failure::refused(codes::ACTION_FAILED, "another app's window is over the point"))
+    }
+}
+
+/// Moves the real pointer to `(x, y)` on screen, interpolating steps when dragging or when `steps` is given.
+pub fn mouse_move(
+    x: f64,
+    y: f64,
+    steps: Option<u32>,
+    holder: u32,
+    input_id: Option<u32>,
+    deadline: Instant,
+    target: Option<PointTarget>,
+) -> Outcome<()> {
+    let to = mouse::finite_point(x, y)?;
+    let guard = Guard::new(input_id, deadline);
+    let (drag, from) = mouse::snapshot(holder);
+    let points = mouse::waypoints(from, to, steps, drag.is_some())?;
+    let target = match target {
+        Some(target) => {
+            let hwnd = window_list::find(target.pid, target.window)?;
+            guard.go("mouse move")?;
+            if drag.is_none() {
+                bring_forward(hwnd, &guard)?;
+                until((Instant::now() + Duration::from_millis(500)).min(guard.deadline), || over(to.0, to.1, &target, hwnd).is_ok());
+                over(to.0, to.1, &target, hwnd)?;
+            } else {
+                app_over(to.0, to.1, &target)?;
+            }
+            Some((target, hwnd))
+        }
+        None => None,
+    };
+    let last_index = points.len().saturating_sub(1);
+    let mut sent = false;
+    for (index, &(px, py)) in points.iter().enumerate() {
+        let ready = || -> Outcome<()> {
+            if let Some((target, hwnd)) = &target {
+                if drag.is_some() {
+                    app_over(px, py, target)?;
+                } else {
+                    over(px, py, target, *hwnd)?;
+                }
+            }
+            guard.go("mouse move")
+        };
+        ready().map_err(|failure| if sent { failure.delivered() } else { failure })?;
+        input::move_to(px, py).map_err(|failure| if sent { failure.delivered() } else { failure })?;
+        sent = true;
+        mouse::set_last_point(holder, (px, py));
+        sleep(Duration::from_millis(if index == last_index { 20 } else { 8 }));
+    }
+    Ok(())
+}
+
+/// Presses `button` down at `(x, y)` without releasing it, recording the held button under `holder`.
+pub fn mouse_down(
+    x: f64,
+    y: f64,
+    button: &str,
+    holder: u32,
+    input_id: Option<u32>,
+    deadline: Instant,
+    target: Option<PointTarget>,
+) -> Outcome<()> {
+    let to = mouse::finite_point(x, y)?;
+    let button = MouseButton::parse(button)?;
+    if mouse::is_held(holder, button) {
+        return Err(Failure::refused(
+            codes::ACTION_FAILED,
+            format!("the {} mouse button is already down; release it with screen.mouse.up() first", button.as_str()),
+        ));
+    }
+    let guard = Guard::new(input_id, deadline);
+    let dragging = mouse::active_drag(holder).is_some();
+    if let Some(target) = target {
+        let hwnd = window_list::find(target.pid, target.window)?;
+        guard.go("mouse down")?;
+        if dragging {
+            app_over(to.0, to.1, &target)?;
+        } else {
+            bring_forward(hwnd, &guard)?;
+            until((Instant::now() + Duration::from_millis(500)).min(guard.deadline), || over(to.0, to.1, &target, hwnd).is_ok());
+            over(to.0, to.1, &target, hwnd)?;
+        }
+    }
+    guard.go("mouse down")?;
+    input::move_to(to.0, to.1)?;
+    guard.go("mouse down").map_err(Failure::delivered)?;
+    let event_number = mouse::alloc_event_number();
+    input::button_down(button).map_err(Failure::delivered)?;
+    mouse::press(holder, button, event_number, to);
+    sleep(Duration::from_millis(20));
+    Ok(())
+}
+
+/// Releases `button` held by `holder` at `(x, y)` (or `holder`'s last point when omitted). A button not held by `holder`
+/// is a no-op and posts no input.
+pub fn mouse_up(x: Option<f64>, y: Option<f64>, button: &str, holder: u32, input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
+    let button = MouseButton::parse(button)?;
+    let coords = match (x, y) {
+        (Some(x), Some(y)) => Some(mouse::finite_point(x, y)?),
+        (None, None) => None,
+        _ => return Err(Failure::refused(codes::INVALID_ARGS, "mouseUp requires both x and y when giving coordinates")),
+    };
+    let guard = Guard::new(input_id, deadline);
+    if !mouse::is_held(holder, button) {
+        return Ok(());
+    }
+    guard.go("mouse up")?;
+    if let Some((ux, uy)) = coords {
+        if mouse::last_point(holder) != Some((ux, uy)) {
+            input::move_to(ux, uy)?;
+        }
+    }
+    input::button_up(button)?;
+    mouse::release_one(holder, button, coords);
+    sleep(Duration::from_millis(20));
+    Ok(())
+}
+
+/// Releases every mouse button still held by `holder` in reverse press order and clears its pointer state.
+pub fn release_pointer(holder: u32) -> Outcome<u32> {
+    let (held, _) = mouse::held_all(holder);
+    if held.is_empty() {
+        mouse::clear_holder(holder);
+        return Ok(0);
+    }
+    let mut released = 0u32;
+    for item in held {
+        input::button_up(item.button)?;
+        mouse::release_one(holder, item.button, None);
+        released += 1;
+        sleep(Duration::from_millis(10));
+    }
+    mouse::clear_holder(holder);
+    Ok(released)
 }
 
 fn point(x: f64, y: f64, kind: Pointer, guard: &Guard, target: Option<PointTarget>) -> Outcome<()> {

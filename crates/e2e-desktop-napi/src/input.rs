@@ -5,6 +5,7 @@
 //! point on screen.
 
 use crate::failure::{Failure, Outcome, codes};
+use crate::mouse::{HeldButton, MouseButton};
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
@@ -414,6 +415,106 @@ pub fn pointer(x: f64, y: f64, action: Pointer, proceed: &dyn Fn(i64) -> Outcome
             sleep(Duration::from_millis(15));
         }
     }
+    Ok(())
+}
+
+/// CoreGraphics event types and button for a physical mouse button: `(down, dragged, up, button)`.
+fn mouse_types(button: MouseButton) -> (CGEventType, CGEventType, CGEventType, CGMouseButton) {
+    match button {
+        MouseButton::Left => (CGEventType::LeftMouseDown, CGEventType::LeftMouseDragged, CGEventType::LeftMouseUp, CGMouseButton::Left),
+        MouseButton::Right => (CGEventType::RightMouseDown, CGEventType::RightMouseDragged, CGEventType::RightMouseUp, CGMouseButton::Right),
+        MouseButton::Middle => (CGEventType::OtherMouseDown, CGEventType::OtherMouseDragged, CGEventType::OtherMouseUp, CGMouseButton::Center),
+    }
+}
+
+/// Current hardware cursor location on screen, used as a fallback if a held button must be released without a stored point.
+pub fn current_cursor_point() -> Option<(f64, f64)> {
+    let source = source().ok()?;
+    let event = CGEvent::new(source).ok()?;
+    let location = event.location();
+    Some((location.x, location.y))
+}
+
+/// Moves the real pointer through `points`, posting `MouseMoved` when no button is held and `*MouseDragged` when `drag`
+/// holds one. `proceed` runs before each event (with its 0-based index); a stop before the first event sends nothing,
+/// while one after reports that earlier moves already reached the app.
+pub fn mouse_move(
+    points: &[(f64, f64)],
+    start: Option<(f64, f64)>,
+    drag: Option<HeldButton>,
+    proceed: &dyn Fn(usize) -> Outcome<()>,
+    on_sent: &dyn Fn((f64, f64)),
+) -> Outcome<()> {
+    let source = source()?;
+    let mut prev = start.unwrap_or_else(|| points.first().copied().unwrap_or((0.0, 0.0)));
+    let last_index = points.len().saturating_sub(1);
+    let mut sent = false;
+    for (index, &(x, y)) in points.iter().enumerate() {
+        let (kind, cg_button) = match drag {
+            Some(held) => {
+                let (_, dragged, _, button) = mouse_types(held.button);
+                (dragged, button)
+            }
+            None => (CGEventType::MouseMoved, CGMouseButton::Left),
+        };
+        let event = CGEvent::new_mouse_event(source.clone(), kind, CGPoint::new(x, y), cg_button).map_err(|_| {
+            if sent {
+                Failure::unconfirmed(codes::INTERNAL, "could not create a pointer event")
+            } else {
+                Failure::refused(codes::INTERNAL, "could not create a pointer event")
+            }
+        })?;
+        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, (x - prev.0).round() as i64);
+        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, (y - prev.1).round() as i64);
+        if let Some(held) = drag {
+            event.set_integer_value_field(EventField::MOUSE_EVENT_NUMBER, held.event_number);
+            if held.button == MouseButton::Middle {
+                event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, 2);
+            }
+        }
+        proceed(index).map_err(|failure| if sent { failure.delivered() } else { failure })?;
+        event.post(CGEventTapLocation::HID);
+        sent = true;
+        on_sent((x, y));
+        prev = (x, y);
+        sleep(Duration::from_millis(if index == last_index { 20 } else { 8 }));
+    }
+    Ok(())
+}
+
+/// Presses `button` down at `point` without releasing it. `on_sent` runs immediately after the HID event is posted so
+/// the holder records the button before any sleep or cancellation check.
+pub fn mouse_down(point: (f64, f64), button: MouseButton, event_number: i64, proceed: &dyn Fn() -> Outcome<()>, on_sent: &dyn Fn()) -> Outcome<()> {
+    let source = source()?;
+    let (down, _, _, cg_button) = mouse_types(button);
+    let event = CGEvent::new_mouse_event(source, down, CGPoint::new(point.0, point.1), cg_button)
+        .map_err(|_| Failure::refused(codes::INTERNAL, "could not create a pointer event"))?;
+    event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, 1);
+    event.set_integer_value_field(EventField::MOUSE_EVENT_NUMBER, event_number);
+    if button == MouseButton::Middle {
+        event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, 2);
+    }
+    proceed()?;
+    event.post(CGEventTapLocation::HID);
+    on_sent();
+    sleep(Duration::from_millis(20));
+    Ok(())
+}
+
+/// Releases `held` at `point` and runs `on_sent` immediately after posting so the holder drops the button atomically.
+pub fn mouse_up(point: (f64, f64), held: HeldButton, on_sent: &dyn Fn()) -> Outcome<()> {
+    let source = source()?;
+    let (_, _, up, cg_button) = mouse_types(held.button);
+    let event = CGEvent::new_mouse_event(source, up, CGPoint::new(point.0, point.1), cg_button)
+        .map_err(|_| Failure::refused(codes::INTERNAL, "could not create a pointer event"))?;
+    event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, 1);
+    event.set_integer_value_field(EventField::MOUSE_EVENT_NUMBER, held.event_number);
+    if held.button == MouseButton::Middle {
+        event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, 2);
+    }
+    event.post(CGEventTapLocation::HID);
+    on_sent();
+    sleep(Duration::from_millis(20));
     Ok(())
 }
 

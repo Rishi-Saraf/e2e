@@ -32,7 +32,7 @@ use windows::core::{BSTR, Interface, PCWSTR};
 mod pointer;
 mod select;
 
-pub use pointer::pointer_at;
+pub use pointer::{mouse_down, mouse_move, mouse_up, pointer_at, release_pointer};
 use pointer::pointer_on;
 use select::{notify_selection, parent, select};
 
