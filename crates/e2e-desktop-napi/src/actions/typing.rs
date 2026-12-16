@@ -46,6 +46,26 @@ fn element_holds_focus(expected: &Element, app_focused: Option<&Element>) -> Out
     })
 }
 
+/// Resolves which element will receive the next keystroke. When the app supplies `AXFocusedUIElement`, that element is
+/// returned (so `Tab` within the window is followed and `AXEnabled` is checked on the new control). When the app
+/// supplies no `AXFocusedUIElement` and typing targeted a specific control, that control must still report
+/// `AXFocused == true`; if it lost focus, typing stops rather than sending keys to an unverified control.
+fn resolve_live_target<E: Clone>(app_focused: Option<E>, expected: Option<&E>, expected_focused: impl FnOnce() -> Outcome<bool>) -> Outcome<Option<E>> {
+    match app_focused {
+        Some(focused) => Ok(Some(focused)),
+        None => match expected {
+            Some(expected) => {
+                if expected_focused()? {
+                    Ok(Some(expected.clone()))
+                } else {
+                    Err(Failure::refused(codes::ACTION_FAILED, "typing stopped: the control lost keyboard focus and the app reports no focused element"))
+                }
+            }
+            None => Ok(None),
+        },
+    }
+}
+
 /// Whether an accessibility element explicitly reports itself disabled (`AXEnabled == false`).
 /// A stall fails so a busy app does not look enabled; any other read failure treats the element as enabled.
 fn is_disabled(element: &Element) -> Outcome<bool> {
@@ -147,13 +167,10 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
         {
             return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
         }
-        let target = match app_focused {
-            Some(focused) => Some(focused),
-            None => match element {
-                Some(expected) if element_holds_focus(expected, None)? => Some(expected.clone()),
-                _ => None,
-            },
-        };
+        let target = resolve_live_target(app_focused, element, || match element {
+            Some(expected) => element_holds_focus(expected, None),
+            None => Ok(false),
+        })?;
         let count = target.as_ref().and_then(&length);
         if let Some(target) = &target
             && is_disabled(target)?
@@ -199,7 +216,7 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
 
 #[cfg(test)]
 mod tests {
-    use super::{matches_focus, type_window};
+    use super::{matches_focus, resolve_live_target, type_window};
     use crate::failure::{Delivery, Failure, codes};
     use crate::runs::cancel_input;
     use std::time::{Duration, Instant};
@@ -212,6 +229,15 @@ mod tests {
         assert!(!matches_focus(&1, None, || Ok(false)).unwrap());
         let stall = matches_focus(&1, None, || Err(Failure::refused(codes::APP_UNRESPONSIVE, "stalled"))).expect_err("propagates stall");
         assert_eq!(stall.code, codes::APP_UNRESPONSIVE);
+    }
+
+    #[test]
+    fn stops_typing_when_element_only_focus_moves_without_app_focused_element() {
+        assert_eq!(resolve_live_target(Some(2), Some(&1), || panic!("uses app focus")).unwrap(), Some(2));
+        assert_eq!(resolve_live_target(None, Some(&1), || Ok(true)).unwrap(), Some(1));
+        assert_eq!(resolve_live_target::<i32>(None, None, || panic!("no expected element")).unwrap(), None);
+        let lost = resolve_live_target(None, Some(&1), || Ok(false)).expect_err("must stop when element-only focus moves");
+        assert_eq!(lost.code, codes::ACTION_FAILED);
     }
 
     #[test]
