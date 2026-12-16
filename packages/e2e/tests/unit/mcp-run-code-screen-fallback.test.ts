@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineEngine, EngineError, FIRST_SCREEN, resolveExpression, TestError, type EngineCall, type EngineEvent, type SemanticNode } from '@e2e-dev/core/engine';
+import { localArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { launchSession, type AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import { startHost, type StandaloneHost } from '@e2e-dev/core/lib/run/standalone';
 import { openInteractiveSession } from '../../src/agent/interactive-session.ts';
@@ -43,6 +44,9 @@ function createStartupWindowEngine() {
   let activeId: string | undefined;
   let emitEvent: ((event: EngineEvent) => void) | undefined;
   let listDelayMs = 0;
+  let listCalls = 0;
+  let firstDelayMs = 0;
+  let firstInaccessible = false;
   let failCloseKeyAsCommitted = false;
   let extendCalls = 0;
   let storedBlob: Blob = new Blob(['{}'], { type: 'application/json' });
@@ -97,6 +101,9 @@ function createStartupWindowEngine() {
     if (screenId === FIRST_SCREEN) {
       if (firstClosed || firstId === undefined) {
         throw new TestError('ACTION_FAILED', 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones');
+      }
+      if (firstInaccessible) {
+        throw new TestError('ACTION_FAILED', 'the first window is not accessible');
       }
       const first = open.find((each) => each.id === firstId);
       if (first === undefined) {
@@ -178,6 +185,9 @@ function createStartupWindowEngine() {
                 }
               },
               async type({ text, replace }, call: EngineCall) {
+                if (call.screenId === FIRST_SCREEN && firstDelayMs > 0) {
+                  await new Promise((resolve) => setTimeout(resolve, firstDelayMs));
+                }
                 const win = resolveWindow(call.screenId);
                 keyboardEvents.push({ windowId: win.id, method: 'type', value: text });
                 win.text = replace === true ? text : `${win.text}${text}`;
@@ -185,9 +195,11 @@ function createStartupWindowEngine() {
             },
             screens: {
               async list() {
+                listCalls += 1;
                 if (listDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, listDelayMs));
+                const visible = firstInaccessible ? open.filter((win) => win.id !== firstId) : open;
                 return {
-                  screens: open.map((win) => ({ id: win.id, title: win.title, location: `TextEdit › ${win.title}` })),
+                  screens: visible.map((win) => ({ id: win.id, title: win.title, location: `TextEdit › ${win.title}` })),
                   primaryId: firstId,
                   activeId,
                 };
@@ -245,7 +257,11 @@ function createStartupWindowEngine() {
     keyboardEvents,
     videoEvents,
     extendCalls: () => extendCalls,
+    listCalls: () => listCalls,
+    resetListCalls: () => { listCalls = 0; },
     setListDelayMs: (ms: number) => { listDelayMs = ms; },
+    setFirstDelayMs: (ms: number) => { firstDelayMs = ms; },
+    setFirstInaccessible: (value: boolean) => { firstInaccessible = value; },
     setFailCloseKeyAsCommitted: (value: boolean) => { failCloseKeyAsCommitted = value; },
     emit: (event: EngineEvent) => emitEvent?.(event),
     addWindow,
@@ -290,7 +306,8 @@ async function openHarness(
   const attempt = await launchSession(host, {
     signal,
     timeoutMs: 30_000,
-    output: (id) => ({ testId: 'session:desktop', segments: ['mcp', id], artifactsRoot: dir }),
+    test: { testId: 'session:desktop', titlePath: [], index: 0 },
+    output: ({ id, ledger }) => localArtifacts(path.join(dir, 'mcp', id), id, ledger),
   });
   await attempt.client.app.open();
   const commands = openInteractiveSession(attempt.agentRuntime, undefined, 30_000);
@@ -303,7 +320,7 @@ async function openHarness(
     tools: {},
     redaction: { redact: attempt.agentRuntime.redact, redactCut: attempt.agentRuntime.redactCut },
     projectRoot: dir,
-    attemptDir: attempt.artifactsDir,
+    attemptDir: attempt.artifacts.dir,
     recorder: undefined,
     locator: LocatorEngine.create({
       session: attempt.session,
@@ -372,7 +389,7 @@ const tree = await screen.tree();
 return { same, title, custom, closed: await screen.isClosed(), active: await screen.isActive(), hasUntitled: tree.includes('Untitled') };
 `);
     expect(result.failed, result.text).toBe(false);
-    expect(result.text).toContain('Returned: {"same":true,"title":"Untitled","custom":"Untitled","closed":false,"active":true,"hasUntitled":true}');
+    expect(result.text).toContain('Returned: {"same":true,"title":"Untitled","custom":"Untitled","closed":true,"active":false,"hasUntitled":true}');
     expect(fake.open[0]?.text).toBe('Edited body');
 
     // Recorded non-read lines carry guidance for deterministic test files; reads stay excluded.
@@ -499,12 +516,71 @@ return await screen.isClosed();
     expect(fake.open[0]?.text).toBe('');
   });
 
-  it('does not dispatch input past the action timeout when listing windows spends the budget', async () => {
+  it('keeps screen.close() idempotent and screen.isClosed() truthful when another window stays open', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode } = await openHarness(fake.engine);
+
+    fake.addWindow('Document A', 'Save', false);
+    const closedTwice = await runCode(`
+await screen.close();
+const closedAfterFirst = await screen.isClosed();
+await screen.close();
+const remaining = (await context.screens()).map((each) => each);
+return { closedAfterFirst, count: remaining.length, activeTitle: await screen.title() };
+`);
+    expect(closedTwice.failed, closedTwice.text).toBe(false);
+    expect(closedTwice.text).toContain('Returned: {"closedAfterFirst":true,"count":1,"activeTitle":"Document A"}');
+    expect(fake.open.map((win) => win.title)).toEqual(['Document A']);
+
+    // Polling screen.isClosed() resolves to true once the startup window closes while another stays open.
+    const waited = await runCode(`
+await expect.poll(() => screen.isClosed()).toBe(true);
+return await screen.isClosed();
+`);
+    expect(waited.failed, waited.text).toBe(false);
+    expect(waited.text).toContain('Returned: true');
+  });
+
+  it('does not treat an inaccessible open first window as closed or redirect input to a focused popup', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode } = await openHarness(fake.engine);
+
+    fake.addWindow('Popup', 'Dismiss', true);
+    fake.setFirstInaccessible(true);
+    const pressed = await runCode("await screen.keyboard.press('Enter');");
+    expect(pressed.failed).toBe(true);
+    expect(pressed.text).toContain('not accessible');
+    expect(fake.keyboardEvents).toEqual([]);
+
+    const titled = await runCode('return await screen.title();');
+    expect(titled.failed).toBe(true);
+    expect(titled.text).toContain('ACTION_FAILED');
+  });
+
+  it('makes zero extra window listings while the first screen stays open even when listing is slow', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode } = await openHarness(fake.engine);
+
+    fake.resetListCalls();
+    fake.setListDelayMs(150);
+    const result = await runCode(`
+await screen.keyboard.type('Pinned typing');
+await screen.getByRole('textbox', 'Document').fill('Fast fill');
+await expect(screen.getByRole('textbox', 'Document')).toHaveValue('Fast fill');
+return 'ok';
+`, 60);
+    expect(result.failed, result.text).toBe(false);
+    expect(result.text).toContain('Returned: "ok"');
+    expect(fake.open[0]?.text).toBe('Fast fill');
+    expect(fake.listCalls()).toBe(0);
+  });
+
+  it('does not dispatch input past the action timeout when the initial first-screen check spends the budget', async () => {
     const fake = createStartupWindowEngine();
     const { runCode } = await openHarness(fake.engine);
 
     fake.replaceStartupWithDocument('Untitled');
-    fake.setListDelayMs(120);
+    fake.setFirstDelayMs(120);
     const result = await runCode("await screen.keyboard.type('late');", 60);
     expect(result.failed).toBe(true);
     expect(fake.open[0]?.text).toBe('');
@@ -565,7 +641,7 @@ return await screen.isClosed();
     expect(processSecrets.redact(`code=${otp2}`)).toBe('code=<secret:otp2>');
   });
 
-  it('routes screen.logs and screen.errors to the active open window after the first screen closes', async () => {
+  it('preserves immediate screen.logs subscription replay and first-screen log history after close', async () => {
     const fake = createStartupWindowEngine();
     const { runCode } = await openHarness(fake.engine);
 
@@ -573,31 +649,43 @@ return await screen.isClosed();
     fake.emit({ type: 'console', level: 'info', text: 'first-log', screenId: firstId, firstScreen: true });
     fake.emit({ type: 'pageError', error: { name: 'Error', message: 'first-err', stack: '' }, screenId: firstId, firstScreen: true });
 
+    // Immediate microtask replay while the first window is open is preserved.
+    const immediate = await runCode(`
+const streamed = [];
+const stop = screen.logs.subscribe((entry) => streamed.push(entry.text));
+await Promise.resolve();
+stop();
+return streamed;
+`);
+    expect(immediate.failed, immediate.text).toBe(false);
+    expect(immediate.text).toContain('Returned: ["first-log"]');
+
     const doc = fake.replaceStartupWithDocument('Untitled');
     fake.emit({ type: 'console', level: 'info', text: 'second-log', screenId: doc.id, firstScreen: false });
     fake.emit({ type: 'pageError', error: { name: 'Error', message: 'second-err', stack: '' }, screenId: doc.id, firstScreen: false });
 
+    // screen.logs / screen.errors keep the first screen's history; explicit context.screens() reads the replacement.
     const result = await runCode(`
-const logs = (await screen.logs.snapshot()).map((entry) => entry.text);
-const errors = (await screen.errors.snapshot()).map((entry) => entry.message);
-const streamed = [];
-const stop = screen.logs.subscribe((entry) => streamed.push(entry.text));
-await new Promise((resolve) => setTimeout(resolve, 20));
-stop();
-return { logs, errors, streamed };
+const firstLogs = (await screen.logs.snapshot()).map((entry) => entry.text);
+const firstErrors = (await screen.errors.snapshot()).map((entry) => entry.message);
+const [replacement] = await context.screens();
+const replacementLogs = (await replacement.logs.snapshot()).map((entry) => entry.text);
+const replacementErrors = (await replacement.errors.snapshot()).map((entry) => entry.message);
+return { firstLogs, firstErrors, replacementLogs, replacementErrors };
 `);
     expect(result.failed, result.text).toBe(false);
-    expect(result.text).toContain('Returned: {"logs":["second-log"],"errors":["second-err"],"streamed":["second-log"]}');
+    expect(result.text).toContain(
+      'Returned: {"firstLogs":["first-log"],"firstErrors":["first-err"],"replacementLogs":["second-log"],"replacementErrors":["second-err"]}',
+    );
   });
 
-  it('annotates callback-triggered fallbacks and fallback status polls in test_lines', async () => {
+  it('annotates callback-triggered fallbacks in test_lines', async () => {
     const fake = createStartupWindowEngine();
     const { runCode, testLines } = await openHarness(fake.engine);
 
     fake.replaceStartupWithDocument('Untitled');
     const result = await runCode(`
 await expect.poll(() => screen.title()).toBe('Untitled');
-await expect.poll(() => screen.isClosed()).toBe(false);
 const next = await context.waitForScreen(async () => {
   await screen.keyboard.press('ControlOrMeta+n');
 });
@@ -609,7 +697,6 @@ return await next.title();
     const drafted = await testLines();
     const fallbackNote = ' // the first screen closed; in a test take the new screen with context.waitForScreen() or context.screens()';
     expect(drafted).toContain(`await expect.poll(() => screen.title()).toBe('Untitled'); // the function brings none of the variables run_code declared: declare the ones it uses${fallbackNote}`);
-    expect(drafted).toContain(`await expect.poll(() => screen.isClosed()).toBe(false); // the function brings none of the variables run_code declared: declare the ones it uses${fallbackNote}`);
     expect(drafted).toContain(`const waitForScreen1 = await context.waitForScreen(async () => {\n  await screen.keyboard.press('ControlOrMeta+n');\n}); // the function brings none of the variables run_code declared: declare the ones it uses${fallbackNote}`);
   });
 });

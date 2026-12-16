@@ -2,7 +2,7 @@
 
 import { isRegExp } from 'node:util/types';
 import { FIRST_SCREEN } from '../engine/contract.ts';
-import { diagnosticCall, type EngineScreen } from '../engine/surface.ts';
+import type { EngineScreen } from '../engine/surface.ts';
 import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
@@ -13,7 +13,6 @@ import { createScreen, type ScreenContext } from '../locator/screen.ts';
 import type { ActionOptions, Agent, App, Keyboard, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
 import type { Context, ContextStorage, WindowScreens } from '../types/context.ts';
 import type { AppLifecycle } from './app.ts';
-import { firstScreenFallbackHook } from './first-screen-fallback.ts';
 import { pinnedEngine, screenLifecycle } from './screen-lifecycle.ts';
 import { redactOpening } from './redact-opening.ts';
 
@@ -84,16 +83,11 @@ export function addMembers<T extends object>(core: T, members: object, what: str
 function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, keyof Screen> {
   const { engine, steps } = context;
   const { windows } = engine.session;
-  const fallback = id === FIRST_SCREEN ? firstScreenFallbackHook(engine.session) : undefined;
   const status = async (): Promise<'active' | 'background' | 'closed'> => {
     // A closed screen can still report isClosed() and accept close().
     const { screenId: _screen, ...operation } = engine.operation();
     const { screens, primaryId, activeId } = await windows.list(operation);
-    let target = id === FIRST_SCREEN ? primaryId : id;
-    if (fallback !== undefined && screens.length > 0 && (target === undefined || !screens.some((screen) => screen.id === target))) {
-      fallback.notify();
-      target = activeId !== undefined && screens.some((screen) => screen.id === activeId) ? activeId : screens[0]?.id;
-    }
+    const target = id === FIRST_SCREEN ? primaryId : id;
     if (!screens.some((screen) => screen.id === target)) return 'closed';
     return target === activeId ? 'active' : 'background';
   };
@@ -106,13 +100,7 @@ function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, k
       throw translateEngineError(cause);
     }
   };
-  const { logs, errors } = steps.appLogs.streams({
-    owner: 'screen',
-    screen: id,
-    steps,
-    session: engine.session,
-    ...(fallback === undefined ? {} : { resolveFallbackScreen: () => fallback.resolve(diagnosticCall(engine.operation())) }),
-  });
+  const { logs, errors } = steps.appLogs.streams({ owner: 'screen', screen: id, steps, session: engine.session });
   return {
     logs,
     errors,

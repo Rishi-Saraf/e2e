@@ -15,7 +15,7 @@ import { ConfigurationError, TestError } from '../internal/errors.ts';
 import { resolveSecretValue, sessionLedger } from './secrecy.ts';
 import { appLifecycle, createApp, type AppLifecycle } from './app.ts';
 import { engineStepFactory } from './engine-steps.ts';
-import { firstScreenFallbackHook, followClosedFirstScreen } from './first-screen-fallback.ts';
+import { firstScreenFallbackStepWrapper, followClosedFirstScreen } from './first-screen-fallback.ts';
 import { lazily, pinnedEngine } from './screen-lifecycle.ts';
 import { createSessionContext, ownScreen, type OwnerlessContext, type ScreenExtender } from './context.ts';
 import type { AttemptBudget } from './budget.ts';
@@ -215,10 +215,10 @@ function clientSurface(environment: EngineMemberEnvironment, options?: EngineMem
 
   // A test's `screen` and `app` stay on the first screen; the agent and the engine's context members go to the focused one.
   const pinned = pinnedScreenContext(screenContext);
-  const fallbackHook = firstScreenFallbackHook(adaptedSession);
+  const wrapStep = firstScreenFallbackStepWrapper(adaptedSession);
   const stepFor = (over: LocatorEngine): EngineStepFactory => {
     const base = engineStepFactory(environment, over);
-    return fallbackHook === undefined ? base : fallbackHook.wrapStep(base);
+    return wrapStep === undefined ? base : wrapStep(base);
   };
   const screenExtension = engineScreenExtender(extension, stepFor, environment.target);
   const lifecycleOf = (over: LocatorEngine): AppLifecycle => appLifecycle(environment, over);

@@ -28,6 +28,13 @@ interface RunningStep {
   handed?: Entry;
 }
 
+const deliveredPendingErrors = new WeakSet<object>();
+
+/** Whether `cause` was delivered by `PendingErrors` so fallback/retry wrappers never swallow it. */
+export function isPendingError(cause: unknown): boolean {
+  return typeof cause === 'object' && cause !== null && deliveredPendingErrors.has(cause);
+}
+
 /**
  * `error` as a step throws it: a retryable engine error goes out with its
  * code and message but never retryable, so a retry loop (a locator's, or a
@@ -35,8 +42,12 @@ interface RunningStep {
  */
 function delivered(error: unknown): unknown {
   const engineError = asEngineError(error);
-  if (engineError?.retryable !== true) return error;
-  return new EngineError(engineError.code, engineError.message, { retryable: false, cause: error });
+  const out =
+    engineError?.retryable !== true
+      ? error
+      : new EngineError(engineError.code, engineError.message, { retryable: false, cause: error });
+  if (typeof out === 'object' && out !== null) deliveredPendingErrors.add(out);
+  return out;
 }
 
 function mayHaveCommitted(cause: unknown): boolean {
