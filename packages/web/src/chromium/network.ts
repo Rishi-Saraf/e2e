@@ -347,7 +347,12 @@ export class CdpNetworkManager {
   }
 
   private async handlePausedRequest(page: CdpPage, session: CdpSession, event: Protocol.Fetch.RequestPausedEvent): Promise<void> {
-    const { requestId, request, frameId, resourceType } = event;
+    const { requestId, request, frameId, resourceType, redirectedRequestId } = event;
+    // Redirect hops skip user route handlers (matching Playwright's route contract).
+    if (redirectedRequestId !== undefined) {
+      await session.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
+      return;
+    }
     const baseHeaders = lowercaseNames(request.headers as Record<string, string>);
     const webReq: WebRequest = {
       url: request.url,
@@ -406,6 +411,8 @@ export class CdpNetworkManager {
       try {
         await act();
       } catch (cause) {
+        // The page cancelled or closed the request before the route handler settled.
+        if (isInvalidInterceptionId(cause)) return;
         await abort().catch(() => undefined);
         throw cause;
       }
@@ -602,6 +609,10 @@ export class CdpNetworkManager {
         );
     }
   }
+}
+
+function isInvalidInterceptionId(cause: unknown): boolean {
+  return cause instanceof Error && /Invalid InterceptionId|Fetch domain is not enabled|session detached|connection closed/i.test(cause.message);
 }
 
 function normalizeOrigin(raw: string): string | undefined {
