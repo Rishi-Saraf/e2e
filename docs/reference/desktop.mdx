@@ -181,7 +181,7 @@ with your documents and signed-in accounts, instead of launching a fresh one
 
 | Throws | When |
 | --- | --- |
-| `INVALID_STATE` | Launching the app: several copies run and none is in front, or a copy runs and the target declares `launchArguments` or `openFiles`, which `attach` does not pass to a running copy. |
+| `INVALID_STATE` | Launching the app: several copies run and none is in front, or a copy runs and the target declares non-empty `launchArguments` or `openFiles`, which `attach` does not pass to a running copy. |
 | `ENGINE_FAILURE` | Launching the app: the screen is locked, the copy quit while the session waited for its window, or a copy it launched, or one it attached to with windows open, had 10 s to show a window accessibility can read and did not. An attached copy with no window opens on an empty screen instead. |
 | `UNSUPPORTED_CAPABILITY` | `app.close()` on a copy the session attached to. |
 
@@ -231,8 +231,8 @@ export default {
   they pass through LaunchServices rather than raw `--args`, so sandboxed apps
   such as Preview and TextEdit receive security-scoped file access without
   permission dialogs. On Windows they pass as positional arguments after
-  `launchArguments`. Missing or inaccessible files fail before launch with
-  `ENGINE_FAILURE`.
+  `launchArguments`. Paths that do not exist, are not regular files or
+  directories, or cannot be accessed fail before launch with `ENGINE_FAILURE`.
 - On macOS, every launch also gets `-ApplePersistenceIgnoreState YES` first,
   so no window or document the app saved at its last quit comes back.
   Windows has no such switch, so an app that restores its own windows does.
@@ -259,7 +259,7 @@ export default {
 | `INVALID_CONFIG` | At config load: an `app.url`; neither `app.bundleId` nor `app.appPath`; an `app.appPath` that ends in neither `.app` nor `.exe`; a malformed `app.openFiles` (not a list of non-empty strings without NUL characters); or `app.permissions`. |
 | `UNSUPPORTED_CAPABILITY` | The run includes this target on any OS but macOS and Windows. Fails before any test starts. |
 | `ENGINE_FAILURE` | When the worker starts: the app that starts e2e has no Accessibility permission, the native driver could not be loaded, or the `appPath` build is not one the engine can launch: a build for the other OS, a bundle whose bundle id is not `bundleId`, one whose executable is missing from a build cut short or lost its execute permission in a copy, or an `.exe` that is not a file or whose name is not `bundleId`. |
-| `ENGINE_FAILURE` | Launching the app: no app has the target's `bundleId` or is at its `appPath`, an `app.openFiles` path does not exist or cannot be accessed, macOS refused a second copy of an app that always runs, such as Finder (the message says to attach to the running copy), the app quit right after it launched, it listed no window within 10 s (on macOS, for an app with no Dock icon: no window and no status item), the screen is locked, or its window cannot be read through accessibility. |
+| `ENGINE_FAILURE` | Launching the app: no app has the target's `bundleId` or is at its `appPath`, an `app.openFiles` path does not exist, is not a regular file or directory, or cannot be accessed, macOS refused a second copy of an app that always runs, such as Finder (the message says to attach to the running copy), the app quit right after it launched, it listed no window within 10 s (on macOS, for an app with no Dock icon: no window and no status item), the screen is locked, or its window cannot be read through accessibility. |
 
 #### Environment
 
@@ -295,7 +295,7 @@ flag also get `-E2EDesktopLaunch=<token>` as their last launch argument.
 | `accessibility` | macOS only. Fails without the Accessibility permission. |
 | `screen-recording` | macOS only. Warns without the Screen Recording permission. |
 | `app-path` | Fails when `app.appPath` does not exist or is not a build the engine can launch on this OS. |
-| `open-files` | Fails when an `app.openFiles` path does not exist or cannot be accessed. |
+| `open-files` | Fails when an `app.openFiles` path does not exist, is not a regular file or directory, or cannot be accessed. |
 
 #### Capabilities
 

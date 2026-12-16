@@ -147,7 +147,7 @@ On macOS, a session or test can work in the copy you already run instead,
 with [`desktop({ attach: true })`](/reference/desktop#attach). Closing the
 session leaves that copy open. A running copy
 cannot be given launch arguments or `openFiles`, so on a target that declares
-either, the launch fails with `INVALID_STATE` while one runs.
+non-empty `launchArguments` or `openFiles`, the launch fails with `INVALID_STATE` while one runs.
 
 To let a coding agent use a desktop app for you, with no e2e project, see
 [Use a desktop app](/coding-agents#use-a-desktop-app).

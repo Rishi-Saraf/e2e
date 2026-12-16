@@ -576,6 +576,9 @@ describe('DesktopSurface: attaching to a running copy', () => {
 
     const { fake: fresh } = await launched({}, { ...attach, projectRoot: directory, app: { bundleId: 'com.apple.Preview', openFiles: ['sample.png'] }, observe: false });
     expect(last<{ openFiles?: string[] }>(fresh, 'launch')?.openFiles).toEqual([realpathSync(file)]);
+
+    const { fake: emptyAttached } = await launched({ runningCopies: [runningCopy()] }, { ...attach, app: { bundleId: 'com.apple.Preview', openFiles: [] }, observe: false });
+    expect(emptyAttached.of('launch')).toEqual([]);
   });
 
   it('never quits an attached copy on app.close(), and lets it go when the app opens again', async () => {
