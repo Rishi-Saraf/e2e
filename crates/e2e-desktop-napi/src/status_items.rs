@@ -11,6 +11,7 @@ use crate::launch;
 use crate::refs::Home;
 use crate::snapshot::{MAX_CHILDREN, RawNode, RawSnapshot, Request, Walk, still_trusted};
 use crate::windows;
+use std::time::Instant;
 
 /// The level of a status item in its snapshot: under the app, and under the `menubar` that holds the items.
 const ITEM_LEVEL: usize = 3;
@@ -21,16 +22,47 @@ const MENU_BAR_AGENT: &str = "com.apple.MenuBarAgent";
 /// The most `AXParent` hops walked from a hosted status item to reach its owning `AXApplication`.
 const MAX_HOST_ANCESTORS: usize = 8;
 
-/// Status items discovered for an app, and the host process when macOS hosts them in `com.apple.MenuBarAgent`.
-struct StatusBar {
-    items: Vec<Element>,
+/// Status items discovered for an app, together with host and completeness state from discovery.
+#[derive(Debug, PartialEq, Eq)]
+struct StatusBar<T = Element> {
+    items: Vec<T>,
     host_pid: Option<i32>,
+    /// Whether `items` may contain `AXHostingView` wrappers that must be unwrapped lazily during the snapshot walk.
+    unwrap_hosts: bool,
+    /// Discovery stopped early because the snapshot deadline passed.
+    timed_out: bool,
+    /// At least one candidate stalled during discovery and was left unread.
+    lost: bool,
+}
+
+/// Result of reading one of the target app's own menu bars (`AXExtrasMenuBar` or `AXMenuBar`).
+enum OwnBar<T> {
+    Items(T),
+    Absent,
+    Gone,
+}
+
+/// Result of scanning candidate status items from `AXMenuBar` or `com.apple.MenuBarAgent`.
+#[derive(Debug, PartialEq, Eq)]
+struct Scan<T> {
+    items: Vec<T>,
+    timed_out: bool,
+    lost: bool,
+}
+
+/// Ownership decision for one child of `com.apple.MenuBarAgent`'s `AXExtrasMenuBar`.
+#[derive(Debug, PartialEq, Eq)]
+enum HostMatch {
+    Owned,
+    Other,
+    Stalled,
+    TimedOut,
 }
 
 /// Reads the app's status items; `None` for an app that shows none. A read the app did not answer in time fails, and
 /// can be made again: it is no proof the app shows none.
 pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
-    let Some(StatusBar { items, host_pid }) = discover(request.pid)? else {
+    let Some(StatusBar { items, host_pid, unwrap_hosts, timed_out, lost }) = discover(request.pid, request.deadline)? else {
         return Ok(None);
     };
     // A menu on screen is a window of the app (or its MenuBarAgent host) at the menu level: with none, every status
@@ -39,48 +71,45 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
     let mut walk = Walk::begin(&request, Home::StatusItems);
     let mut nodes = Vec::new();
     // Whether an item was left unread: a hole inside one item's menu cuts that item's children, not the menubar's.
-    let mut cut = false;
-    for item in &items {
+    let mut cut = timed_out || lost;
+    if timed_out {
+        walk.out_of_time();
+    }
+    if lost {
+        walk.lose();
+    }
+    'items: for raw in &items {
         // Each read of an item waits on the app, and adds to the node budget: past the deadline, or with the budget
         // spent by an earlier item's menu, the rest are left unread, and the read says so.
         if walk.spent() {
             cut = true;
             break;
         }
-        let holes = walk.holes();
-        let open = match item_menu(item, menus_open) {
-            Ok(Some((menu, false))) => {
-                // A closed menu still lists every item it has, none of them on screen.
-                walk.leave_out(menu);
-                Some(false)
-            }
-            Ok(Some((_, true))) => Some(true),
-            Ok(None) => None,
-            Err(error) => {
-                if leaves_hole(error, || gone(item)) {
+        if unwrap_hosts {
+            match unwrap_item(raw, role_and_subrole, children) {
+                Ok(unwrapped) => {
+                    for item in &unwrapped {
+                        if walk.spent() {
+                            cut = true;
+                            break 'items;
+                        }
+                        if !read_item(item, menus_open, &mut walk, &mut nodes) {
+                            cut = true;
+                        }
+                    }
+                }
+                Err(ax::AX_CANNOT_COMPLETE) => {
                     walk.lose();
                     cut = true;
                 }
-                continue;
+                Err(_) => {}
             }
-        };
-        // Nothing clips a status item: it sits in the menu bar, outside every window.
-        let Some(mut node) = walk.node(item, ITEM_LEVEL, false, None) else {
-            // An item that stalled is still there, unread; one that is gone leaves no hole.
-            cut |= walk.holes() > holes;
-            continue;
-        };
-        // At the depth limit an item's children are counted, not read: its closed menu is none of what was left unread.
-        if open == Some(false) {
-            node.children_count = node.children_count.map(|count| count - 1).filter(|count| *count > 0);
+        } else if !read_item(raw, menus_open, &mut walk, &mut nodes) {
+            cut = true;
         }
-        node.states.extend(open.map(|open| if open { "expanded" } else { "collapsed" }));
-        // An item that shows only an image, and gives it no description, has its tooltip for a name, as on the web a
-        // `title` names a control with no other name.
-        if node.name.is_none() {
-            node.name = node.hint.take();
-        }
-        nodes.push(node);
+    }
+    if nodes.is_empty() && !cut {
+        return still_trusted("the status items").map(|()| None);
     }
     // A menubar that lists only some of the items: one that looks unique may have a twin left unread, so it takes no
     // item's id, as a window's node whose children a hole or the deadline cut does.
@@ -93,56 +122,140 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
     Ok(Some(walk.finish(tree, None)))
 }
 
+/// Reads one status item and appends its node to `nodes`. Returns `false` when the item stalled and left a hole in
+/// the menubar.
+fn read_item(item: &Element, menus_open: bool, walk: &mut Walk, nodes: &mut Vec<RawNode>) -> bool {
+    let holes = walk.holes();
+    let open = match item_menu(item, menus_open) {
+        Ok(Some((menu, false))) => {
+            // A closed menu still lists every item it has, none of them on screen.
+            walk.leave_out(menu);
+            Some(false)
+        }
+        Ok(Some((_, true))) => Some(true),
+        Ok(None) => None,
+        Err(error) => {
+            if leaves_hole(error, || gone(item)) {
+                walk.lose();
+                return false;
+            }
+            return true;
+        }
+    };
+    // Nothing clips a status item: it sits in the menu bar, outside every window.
+    let Some(mut node) = walk.node(item, ITEM_LEVEL, false, None) else {
+        // An item that stalled is still there, unread; one that is gone leaves no hole.
+        return walk.holes() == holes;
+    };
+    // At the depth limit an item's children are counted, not read: its closed menu is none of what was left unread.
+    if open == Some(false) {
+        node.children_count = node.children_count.map(|count| count - 1).filter(|count| *count > 0);
+    }
+    node.states.extend(open.map(|open| if open { "expanded" } else { "collapsed" }));
+    // An item that shows only an image, and gives it no description, has its tooltip for a name, as on the web a
+    // `title` names a control with no other name.
+    if node.name.is_none() {
+        node.name = node.hint.take();
+    }
+    nodes.push(node);
+    true
+}
+
 /// Finds the status items belonging to `pid`: first from its own `AXExtrasMenuBar`, then for non-Dock agents from
 /// `AXMenuExtra` children of its `AXMenuBar` (macOS <= 26 Control Center / SystemUIServer), and finally from items
 /// hosted for `pid` in `com.apple.MenuBarAgent`'s `AXExtrasMenuBar` (macOS 27+ Control Center).
-fn discover(pid: i32) -> Outcome<Option<StatusBar>> {
+fn discover(pid: i32, deadline: Instant) -> Outcome<Option<StatusBar>> {
     let app = Element::application(pid);
-    match app.attribute("AXExtrasMenuBar") {
-        Ok(Value::Element(bar)) => {
-            let raw = match children(&bar) {
-                Ok(items) => items,
-                Err(error) => return answered(error).map(|()| None),
-            };
-            let mut items = Vec::new();
-            for child in &raw {
-                match unwrap_hosted(child) {
-                    Ok(unwrapped) => items.extend(unwrapped),
-                    Err(error) => return answered(error).map(|()| None),
-                }
-            }
-            if !items.is_empty() {
-                return Ok(Some(StatusBar { items, host_pid: None }));
-            }
+    discover_with(
+        || Instant::now() >= deadline,
+        || read_own_extras(&app),
+        || launch::in_dock(pid),
+        || read_menu_bar_extras(&app, deadline),
+        || hosted_in_menu_bar_agent(pid, deadline),
+        || still_trusted("the status items"),
+    )
+}
+
+/// Pure discovery orchestration across an app's own `AXExtrasMenuBar`, its `AXMenuBar` (`AXMenuExtra` fallback), and
+/// `com.apple.MenuBarAgent`'s hosted `AXExtrasMenuBar`.
+fn discover_with<T>(
+    mut expired: impl FnMut() -> bool,
+    own_extras: impl FnOnce() -> Outcome<OwnBar<Vec<T>>>,
+    in_dock: impl FnOnce() -> Option<bool>,
+    menu_bar: impl FnOnce() -> Outcome<OwnBar<Scan<T>>>,
+    hosted: impl FnOnce() -> Outcome<(Option<i32>, Scan<T>)>,
+    check_trusted: impl Fn() -> Outcome<()>,
+) -> Outcome<Option<StatusBar<T>>> {
+    let dock = in_dock();
+    match own_extras()? {
+        OwnBar::Items(items) if !items.is_empty() => {
+            return Ok(Some(StatusBar { items, host_pid: None, unwrap_hosts: search_fallbacks(dock), timed_out: false, lost: false }));
         }
-        Err(ax::AX_INVALID_ELEMENT) => return still_trusted("the status items").map(|()| None),
-        Err(error) => answered(error)?,
-        Ok(_) => {}
+        OwnBar::Gone => return check_trusted().map(|()| None),
+        OwnBar::Items(_) | OwnBar::Absent => {}
     }
     // Regular Dock apps own the main AXMenuBar (Apple, File, Edit, ...) and expose status items via AXExtrasMenuBar;
     // only accessory/background agents put AXMenuExtra items in AXMenuBar or host them through MenuBarAgent.
-    if !search_fallbacks(launch::in_dock(pid)) {
-        return still_trusted("the status items").map(|()| None);
+    if !search_fallbacks(dock) {
+        return check_trusted().map(|()| None);
     }
-    match app.attribute("AXMenuBar") {
-        Ok(Value::Element(bar)) => match menu_bar_extras(&bar) {
-            Ok(items) if !items.is_empty() => return Ok(Some(StatusBar { items, host_pid: None })),
-            Ok(_) => {}
-            Err(error) => answered(error)?,
-        },
-        Err(ax::AX_INVALID_ELEMENT) => return still_trusted("the status items").map(|()| None),
-        Err(error) => answered(error)?,
-        Ok(_) => {}
+    if expired() {
+        return Err(unresponsive());
     }
-    if let Some(hosted) = hosted_in_menu_bar_agent(pid)? {
-        return Ok(Some(hosted));
+    let menu_bar_lost = match menu_bar()? {
+        OwnBar::Items(scan) if !scan.items.is_empty() => {
+            return Ok(Some(StatusBar { items: scan.items, host_pid: None, unwrap_hosts: false, timed_out: scan.timed_out, lost: scan.lost }));
+        }
+        OwnBar::Items(scan) if scan.timed_out => return Err(unresponsive()),
+        OwnBar::Items(scan) => scan.lost,
+        OwnBar::Gone => return check_trusted().map(|()| None),
+        OwnBar::Absent => false,
+    };
+    if expired() {
+        return Err(unresponsive());
     }
-    still_trusted("the status items").map(|()| None)
+    let (host_pid, scan) = hosted()?;
+    if !scan.items.is_empty() {
+        return Ok(Some(StatusBar { items: scan.items, host_pid, unwrap_hosts: true, timed_out: scan.timed_out, lost: scan.lost || menu_bar_lost }));
+    }
+    if scan.timed_out || scan.lost || menu_bar_lost {
+        return Err(unresponsive());
+    }
+    check_trusted().map(|()| None)
 }
 
-/// Whether fallback status-item discovery (`AXMenuBar` extras and `MenuBarAgent` hosted items) should run for an app.
-/// Regular Dock apps (`Some(true)`) own the main application menu bar and always expose status items in
-/// `AXExtrasMenuBar`; skipping fallbacks avoids extra IPC and never touches their regular Apple/File/Edit menus.
+/// Reads the raw children of the app's own `AXExtrasMenuBar` without querying any individual child's attributes.
+fn read_own_extras(app: &Element) -> Outcome<OwnBar<Vec<Element>>> {
+    match app.attribute("AXExtrasMenuBar") {
+        Ok(Value::Element(bar)) => match children(&bar) {
+            Ok(items) => Ok(OwnBar::Items(items)),
+            Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
+            Err(error) => answered(error).map(|()| OwnBar::Absent),
+        },
+        Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
+        Err(error) => answered(error).map(|()| OwnBar::Absent),
+        Ok(_) => Ok(OwnBar::Absent),
+    }
+}
+
+/// Reads `AXMenuExtra` items from the app's `AXMenuBar` within `deadline`.
+fn read_menu_bar_extras(app: &Element, deadline: Instant) -> Outcome<OwnBar<Scan<Element>>> {
+    match app.attribute("AXMenuBar") {
+        Ok(Value::Element(bar)) => match children(&bar) {
+            Ok(raw) => Ok(OwnBar::Items(collect_menu_bar_extras(raw, || Instant::now() >= deadline, role_and_subrole, children))),
+            Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
+            Err(error) => answered(error).map(|()| OwnBar::Absent),
+        },
+        Err(ax::AX_INVALID_ELEMENT) => Ok(OwnBar::Gone),
+        Err(error) => answered(error).map(|()| OwnBar::Absent),
+        Ok(_) => Ok(OwnBar::Absent),
+    }
+}
+
+/// Whether fallback status-item discovery (`AXMenuBar` extras and `MenuBarAgent` hosted items) and `AXHostingView`
+/// unwrapping should run for an app. Regular Dock apps (`Some(true)`) own the main application menu bar and expose
+/// status items directly in `AXExtrasMenuBar`; skipping fallbacks and unwrapping avoids extra IPC and never touches
+/// their regular Apple/File/Edit menus.
 fn search_fallbacks(in_dock: Option<bool>) -> bool {
     in_dock != Some(true)
 }
@@ -168,15 +281,20 @@ fn role_and_subrole(element: &Element) -> Result<(Option<String>, Option<String>
 }
 
 /// Unwraps an `AXHostingView` wrapper to its direct children (`AXMenuBarItem`), or returns the element itself.
-fn unwrap_hosted(element: &Element) -> Result<Vec<Element>, AXError> {
-    let (role, subrole) = match role_and_subrole(element) {
+/// Propagates `AX_CANNOT_COMPLETE` so the caller can record a hole for that item without aborting readable siblings.
+fn unwrap_item<T: Clone>(
+    element: &T,
+    read_role: impl FnOnce(&T) -> Result<(Option<String>, Option<String>), AXError>,
+    read_children: impl FnOnce(&T) -> Result<Vec<T>, AXError>,
+) -> Result<Vec<T>, AXError> {
+    let (role, subrole) = match read_role(element) {
         Ok(pair) => pair,
         Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
         Err(ax::AX_INVALID_ELEMENT) => return Ok(Vec::new()),
         Err(_) => return Ok(vec![element.clone()]),
     };
     if is_hosting_view(role.as_deref(), subrole.as_deref()) {
-        return match children(element) {
+        return match read_children(element) {
             Ok(hosted) => Ok(hosted),
             Err(ax::AX_CANNOT_COMPLETE) => Err(ax::AX_CANNOT_COMPLETE),
             Err(_) => Ok(Vec::new()),
@@ -185,121 +303,217 @@ fn unwrap_hosted(element: &Element) -> Result<Vec<Element>, AXError> {
     Ok(vec![element.clone()])
 }
 
-/// Returns only the `AXMenuExtra` status items inside an app's `AXMenuBar`, ignoring regular application menus.
-fn menu_bar_extras(bar: &Element) -> Result<Vec<Element>, AXError> {
-    let mut extras = Vec::new();
-    for child in children(bar)? {
-        let (role, subrole) = match role_and_subrole(&child) {
+/// Filters `AXMenuBar` children to only `AXMenuExtra` status items (unwrapping `AXHostingView` wrappers), stopping
+/// immediately once `expired()` becomes true and recording `lost` on per-child stalls instead of aborting.
+fn collect_menu_bar_extras<T>(
+    raw: Vec<T>,
+    mut expired: impl FnMut() -> bool,
+    mut read_role: impl FnMut(&T) -> Result<(Option<String>, Option<String>), AXError>,
+    mut read_children: impl FnMut(&T) -> Result<Vec<T>, AXError>,
+) -> Scan<T> {
+    let mut items = Vec::new();
+    let mut timed_out = false;
+    let mut lost = false;
+    'outer: for child in raw {
+        if expired() {
+            timed_out = true;
+            break;
+        }
+        let (role, subrole) = match read_role(&child) {
             Ok(pair) => pair,
-            Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+            Err(ax::AX_CANNOT_COMPLETE) => {
+                lost = true;
+                continue;
+            }
             Err(_) => continue,
         };
         if is_menu_extra(role.as_deref(), subrole.as_deref()) {
-            extras.push(child);
+            items.push(child);
         } else if is_hosting_view(role.as_deref(), subrole.as_deref()) {
-            let hosted = match children(&child) {
-                Ok(items) => items,
-                Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+            if expired() {
+                timed_out = true;
+                break;
+            }
+            let hosted = match read_children(&child) {
+                Ok(hosted) => hosted,
+                Err(ax::AX_CANNOT_COMPLETE) => {
+                    lost = true;
+                    continue;
+                }
                 Err(_) => continue,
             };
             for item in hosted {
-                let (item_role, item_subrole) = match role_and_subrole(&item) {
+                if expired() {
+                    timed_out = true;
+                    break 'outer;
+                }
+                let (item_role, item_subrole) = match read_role(&item) {
                     Ok(pair) => pair,
-                    Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+                    Err(ax::AX_CANNOT_COMPLETE) => {
+                        lost = true;
+                        continue;
+                    }
                     Err(_) => continue,
                 };
                 if is_menu_extra(item_role.as_deref(), item_subrole.as_deref()) {
-                    extras.push(item);
+                    items.push(item);
                 }
             }
         }
     }
-    Ok(extras)
+    Scan { items, timed_out, lost }
+}
+
+/// Filters `MenuBarAgent` bar children to those owned by the target process, stopping immediately once `expired()`
+/// becomes true and recording `lost` on per-child stalls instead of aborting.
+fn collect_hosted_items<T>(raw: Vec<T>, mut expired: impl FnMut() -> bool, mut matches: impl FnMut(&T) -> HostMatch) -> Scan<T> {
+    let mut items = Vec::new();
+    let mut timed_out = false;
+    let mut lost = false;
+    for child in raw {
+        if expired() {
+            timed_out = true;
+            break;
+        }
+        match matches(&child) {
+            HostMatch::Owned => items.push(child),
+            HostMatch::Other => {}
+            HostMatch::Stalled => lost = true,
+            HostMatch::TimedOut => {
+                timed_out = true;
+                break;
+            }
+        }
+    }
+    Scan { items, timed_out, lost }
 }
 
 /// Finds status items hosted for `pid` inside `com.apple.MenuBarAgent`'s `AXExtrasMenuBar` (macOS 27+).
-fn hosted_in_menu_bar_agent(pid: i32) -> Outcome<Option<StatusBar>> {
+fn hosted_in_menu_bar_agent(pid: i32, deadline: Instant) -> Outcome<(Option<i32>, Scan<Element>)> {
+    let mut timed_out = false;
+    let mut lost = false;
     for agent_pid in launch::running_copies(MENU_BAR_AGENT) {
         if agent_pid == pid {
             continue;
         }
+        if Instant::now() >= deadline {
+            timed_out = true;
+            break;
+        }
         let bar = match Element::application(agent_pid).attribute("AXExtrasMenuBar") {
             Ok(Value::Element(bar)) => bar,
+            Err(ax::AX_CANNOT_COMPLETE) => {
+                lost = true;
+                continue;
+            }
             Err(error) => {
                 answered(error)?;
                 continue;
             }
             Ok(_) => continue,
         };
+        if Instant::now() >= deadline {
+            timed_out = true;
+            break;
+        }
         let raw = match children(&bar) {
             Ok(items) => items,
+            Err(ax::AX_CANNOT_COMPLETE) => {
+                lost = true;
+                continue;
+            }
             Err(error) => {
                 answered(error)?;
                 continue;
             }
         };
-        let mut items = Vec::new();
-        for child in &raw {
-            let owned = match hosted_for(child, pid) {
-                Ok(owned) => owned,
-                Err(error) => {
-                    answered(error)?;
-                    continue;
-                }
-            };
-            if !owned {
-                continue;
-            }
-            match unwrap_hosted(child) {
-                Ok(unwrapped) => items.extend(unwrapped),
-                Err(error) => answered(error)?,
-            }
+        let scan = collect_hosted_items(raw, || Instant::now() >= deadline, |child| hosted_for(child, pid, agent_pid, deadline));
+        timed_out |= scan.timed_out;
+        lost |= scan.lost;
+        if !scan.items.is_empty() {
+            return Ok((Some(agent_pid), Scan { items: scan.items, timed_out, lost }));
         }
-        if !items.is_empty() {
-            return Ok(Some(StatusBar { items, host_pid: Some(agent_pid) }));
+        if timed_out {
+            break;
         }
     }
-    Ok(None)
+    Ok((None, Scan { items: Vec::new(), timed_out, lost }))
 }
 
 /// Whether `element` in `MenuBarAgent`'s `AXExtrasMenuBar` belongs to `owner_pid`, determined by checking the element's
 /// own pid or walking `AXParent` up to its owning `AXApplication`.
-fn hosted_for(element: &Element, owner_pid: i32) -> Result<bool, AXError> {
-    let mut current = element.clone();
-    host_owner_matches(owner_pid, element.pid(), || {
-        let parent = match current.attribute("AXParent") {
-            Ok(Value::Element(parent)) => parent,
-            Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
-            _ => return Ok(None),
-        };
-        let role = match parent.attribute("AXRole") {
-            Ok(value) => value.text().map(str::to_owned),
-            Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
-            Err(_) => None,
-        };
-        let pid = parent.pid();
-        current = parent;
-        Ok(Some((role, pid)))
-    })
+fn hosted_for(element: &Element, owner_pid: i32, agent_pid: i32, deadline: Instant) -> HostMatch {
+    host_owner_matches(
+        owner_pid,
+        agent_pid,
+        element.clone(),
+        || Instant::now() >= deadline,
+        Element::pid,
+        |current| match current.attribute("AXParent") {
+            Ok(Value::Element(parent)) => Ok(Some(parent)),
+            Err(ax::AX_CANNOT_COMPLETE) => Err(ax::AX_CANNOT_COMPLETE),
+            _ => Ok(None),
+        },
+        |parent| match parent.attribute("AXRole") {
+            Ok(value) => Ok(value.text().map(str::to_owned)),
+            Err(ax::AX_CANNOT_COMPLETE) => Err(ax::AX_CANNOT_COMPLETE),
+            Err(_) => Ok(None),
+        },
+    )
 }
 
-/// Pure walk that decides whether a hosted status item belongs to `owner_pid` given its own pid and its `AXParent`
-/// chain of `(AXRole, pid)` pairs.
-fn host_owner_matches(
+/// Pure walk that decides whether a hosted status item in `agent_pid` belongs to `owner_pid`.
+/// Stops immediately without querying `AXRole` once the element or any `AXParent` belongs to a third process
+/// (`pid != agent_pid && pid != owner_pid`), so an unrelated hung app cannot stall or fail this read.
+fn host_owner_matches<T>(
     owner_pid: i32,
-    element_pid: Option<i32>,
-    mut next_parent: impl FnMut() -> Result<Option<(Option<String>, Option<i32>)>, AXError>,
-) -> Result<bool, AXError> {
+    agent_pid: i32,
+    mut current: T,
+    mut expired: impl FnMut() -> bool,
+    mut pid_of: impl FnMut(&T) -> Option<i32>,
+    mut next_parent: impl FnMut(&T) -> Result<Option<T>, AXError>,
+    mut role_of: impl FnMut(&T) -> Result<Option<String>, AXError>,
+) -> HostMatch {
+    let element_pid = pid_of(&current);
     if element_pid == Some(owner_pid) {
-        return Ok(true);
+        return HostMatch::Owned;
+    }
+    if element_pid.is_some_and(|pid| pid != agent_pid) {
+        return HostMatch::Other;
     }
     for _ in 0..MAX_HOST_ANCESTORS {
-        let Some((role, pid)) = next_parent()? else { return Ok(false) };
-        if role.as_deref() == Some("AXApplication") {
-            return Ok(pid == Some(owner_pid));
+        if expired() {
+            return HostMatch::TimedOut;
         }
+        let parent = match next_parent(&current) {
+            Ok(Some(parent)) => parent,
+            Ok(None) => return HostMatch::Other,
+            Err(ax::AX_CANNOT_COMPLETE) => return HostMatch::Stalled,
+            Err(_) => return HostMatch::Other,
+        };
+        let pid = pid_of(&parent);
+        if pid.is_some_and(|pid| pid != agent_pid && pid != owner_pid) {
+            return HostMatch::Other;
+        }
+        if expired() {
+            return HostMatch::TimedOut;
+        }
+        let role = match role_of(&parent) {
+            Ok(role) => role,
+            Err(ax::AX_CANNOT_COMPLETE) => return HostMatch::Stalled,
+            Err(_) => None,
+        };
+        if role.as_deref() == Some("AXApplication") {
+            return if pid == Some(owner_pid) { HostMatch::Owned } else { HostMatch::Other };
+        }
+        current = parent;
     }
-    Ok(false)
+    HostMatch::Other
+}
+
+/// Retryable failure when the app or its menu bar host did not answer in time.
+fn unresponsive() -> Failure {
+    Failure::refused(codes::APP_UNRESPONSIVE, "the app did not answer in time").with_details(serde_json::json!({ "retryable": true }))
 }
 
 /// `Ok` for a failed read that is the element's own answer (the app has no such element, or it is gone); the failure
@@ -309,7 +523,7 @@ fn answered(error: AXError) -> Outcome<()> {
         // Without the Accessibility permission every read fails like an element that is not there.
         return still_trusted("the status items");
     }
-    Err(Failure::refused(codes::APP_UNRESPONSIVE, "the app did not answer in time").with_details(serde_json::json!({ "retryable": true })))
+    Err(unresponsive())
 }
 
 /// Whether a failed read of a status item's menu leaves a hole in the read. A menu the app did not answer about is not
@@ -373,7 +587,7 @@ fn placed(frames: &[Option<(f64, f64, f64, f64)>]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_owner_matches, is_hosting_view, is_menu_extra, leaves_hole, placed, search_fallbacks};
+    use super::{HostMatch, host_owner_matches, is_hosting_view, is_menu_extra, leaves_hole, placed, search_fallbacks};
     use crate::ax;
 
     #[test]
@@ -425,29 +639,116 @@ mod tests {
     #[test]
     fn matches_hosted_menu_bar_agent_items_to_their_owning_application() {
         // Direct match on element pid does not walk parents.
-        assert_eq!(host_owner_matches(46618, Some(46618), || panic!("should not walk parents")), Ok(true));
+        assert_eq!(
+            host_owner_matches(
+                46618,
+                46644,
+                (Some(46618), None::<&str>),
+                || false,
+                |(pid, _)| *pid,
+                |_| panic!("should not walk parents"),
+                |_| panic!("should not read role"),
+            ),
+            HostMatch::Owned
+        );
+
+        // An element already belonging to a third process stops immediately without walking parents or reading AXRole.
+        assert_eq!(
+            host_owner_matches(
+                46618,
+                46644,
+                (Some(99999), None::<&str>),
+                || false,
+                |(pid, _)| *pid,
+                |_| panic!("should not walk parents"),
+                |_| panic!("should not read role"),
+            ),
+            HostMatch::Other
+        );
 
         // macOS 27 Control Center: AXHostingView (MenuBarAgent) -> AXHostedViewSceneWindow (MenuBarAgent) -> AXApplication (ControlCenter).
-        let mut chain = vec![(Some("AXWindow".to_owned()), Some(46644)), (Some("AXApplication".to_owned()), Some(46618))].into_iter();
-        assert_eq!(host_owner_matches(46618, Some(46644), || Ok(chain.next())), Ok(true));
+        let mut chain = vec![(Some(46644), Some("AXWindow")), (Some(46618), Some("AXApplication"))].into_iter();
+        assert_eq!(
+            host_owner_matches(
+                46618,
+                46644,
+                (Some(46644), Some("AXGroup")),
+                || false,
+                |(pid, _)| *pid,
+                |_| Ok(chain.next()),
+                |(_, role)| Ok(role.map(str::to_owned)),
+            ),
+            HostMatch::Owned
+        );
 
-        // Another process does not claim Control Center's hosted items.
-        let mut other = vec![(Some("AXWindow".to_owned()), Some(46644)), (Some("AXApplication".to_owned()), Some(46618))].into_iter();
-        assert_eq!(host_owner_matches(94846, Some(46644), || Ok(other.next())), Ok(false));
+        // Another process does not claim Control Center's hosted items, and stops as soon as AXParent crosses into
+        // Control Center without sending an AXRole IPC to Control Center.
+        let mut other = vec![(Some(46644), Some("AXWindow")), (Some(46618), None)].into_iter();
+        assert_eq!(
+            host_owner_matches(
+                94846,
+                46644,
+                (Some(46644), Some("AXGroup")),
+                || false,
+                |(pid, _)| *pid,
+                |_| Ok(other.next()),
+                |(_, role)| match role {
+                    Some(role) => Ok(Some((*role).to_owned())),
+                    None => panic!("must not query AXRole on an unrelated third process"),
+                },
+            ),
+            HostMatch::Other
+        );
 
         // Missing parent stops cleanly.
-        assert_eq!(host_owner_matches(46618, Some(46644), || Ok(None)), Ok(false));
+        assert_eq!(
+            host_owner_matches(46618, 46644, (Some(46644), Some("AXGroup")), || false, |(pid, _)| *pid, |_| Ok(None), |_| panic!("should not read role"),),
+            HostMatch::Other
+        );
 
-        // A stall walking the parent chain propagates as AX_CANNOT_COMPLETE.
-        assert_eq!(host_owner_matches(46618, Some(46644), || Err(ax::AX_CANNOT_COMPLETE)), Err(ax::AX_CANNOT_COMPLETE));
+        // A stall walking the parent chain reports Stalled.
+        assert_eq!(
+            host_owner_matches(
+                46618,
+                46644,
+                (Some(46644), Some("AXGroup")),
+                || false,
+                |(pid, _)| *pid,
+                |_| Err(ax::AX_CANNOT_COMPLETE),
+                |_| panic!("should not read role"),
+            ),
+            HostMatch::Stalled
+        );
+
+        // An expired deadline stops before walking the next parent.
+        assert_eq!(
+            host_owner_matches(
+                46618,
+                46644,
+                (Some(46644), Some("AXGroup")),
+                || true,
+                |(pid, _)| *pid,
+                |_| panic!("must not walk past deadline"),
+                |_| panic!("should not read role"),
+            ),
+            HostMatch::TimedOut
+        );
 
         // Deep chain without AXApplication stops at the ancestor bound.
         let mut steps = 0;
-        let result = host_owner_matches(46618, Some(46644), || {
-            steps += 1;
-            Ok(Some((Some("AXGroup".to_owned()), Some(46644))))
-        });
-        assert_eq!(result, Ok(false));
+        let result = host_owner_matches(
+            46618,
+            46644,
+            (Some(46644), Some("AXGroup")),
+            || false,
+            |(pid, _)| *pid,
+            |_| {
+                steps += 1;
+                Ok(Some((Some(46644), Some("AXGroup"))))
+            },
+            |(_, role)| Ok(role.map(str::to_owned)),
+        );
+        assert_eq!(result, HostMatch::Other);
         assert_eq!(steps, super::MAX_HOST_ANCESTORS);
     }
 }
