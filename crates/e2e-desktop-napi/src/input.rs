@@ -4,7 +4,7 @@
 //! real keyboard. Pointer events are always physical: a click carries only a
 //! point on screen.
 
-use crate::failure::{Failure, Outcome, codes};
+use crate::failure::{codes, Failure, Outcome};
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
@@ -328,7 +328,11 @@ pub fn type_text(text: &str, route: Route, run: &TypingRun, deadline: std::time:
     // A stop before the first key sent nothing; after it, the keys sent stay sent.
     let mut sent = false;
     let stopped = |failure: Failure, sent: bool| {
-        if sent { Failure { message: format!("{}; the text sent before then stays sent", failure.message), ..failure }.delivered() } else { failure }
+        if sent {
+            Failure { message: format!("{}; the text sent before then stays sent", failure.message), ..failure }.delivered()
+        } else {
+            failure
+        }
     };
     for piece in pieces(text) {
         // The focus check reads the app and can take a while: the cancel and the deadline are checked after it, right
@@ -421,11 +425,15 @@ pub fn pointer(x: f64, y: f64, action: Pointer, proceed: &dyn Fn(i64) -> Outcome
 /// Once `LeftMouseDown` is posted, `LeftMouseUp` is always posted before returning—even when
 /// `proceed` fails due to cancellation or timeout—so the user's pointer is never left stuck pressed.
 pub fn drag(from: (f64, f64), to: (f64, f64), steps: Option<u32>, proceed: &dyn Fn(crate::drag::DragPhase) -> Outcome<()>) -> Outcome<()> {
+    crate::drag::validate_points(from, to)?;
     let source = source()?;
     let make = |kind: CGEventType, at: (f64, f64)| {
         CGEvent::new_mouse_event(source.clone(), kind, CGPoint::new(at.0, at.1), CGMouseButton::Left)
             .map_err(|_| Failure::refused(codes::INTERNAL, "could not create a pointer event"))
     };
+    // Pre-allocate the release event before pressing the button so mid-drag cleanup cannot fail to allocate one.
+    let up_event = make(CGEventType::LeftMouseUp, from)?;
+    up_event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, 1);
     crate::drag::run_drag(
         from,
         to,
@@ -454,9 +462,8 @@ pub fn drag(from: (f64, f64), to: (f64, f64), steps: Option<u32>, proceed: &dyn 
             Ok(())
         },
         |at| {
-            let event = make(CGEventType::LeftMouseUp, at)?;
-            event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, 1);
-            event.post(CGEventTapLocation::HID);
+            up_event.set_location(CGPoint::new(at.0, at.1));
+            up_event.post(CGEventTapLocation::HID);
             sleep(Duration::from_millis(15));
             Ok(())
         },
@@ -465,7 +472,7 @@ pub fn drag(from: (f64, f64), to: (f64, f64), steps: Option<u32>, proceed: &dyn 
 
 #[cfg(test)]
 mod tests {
-    use super::{Combo, Key, MENU_CONTROL, MENU_OPTION, MENU_SHIFT, Piece, TypingRun, parse_combo, pieces};
+    use super::{parse_combo, pieces, Combo, Key, Piece, TypingRun, MENU_CONTROL, MENU_OPTION, MENU_SHIFT};
     use crate::runs::cancel_input;
     use core_graphics::event::CGEventFlags;
 
@@ -533,7 +540,7 @@ mod tests {
 
     #[test]
     fn says_nothing_was_sent_when_typing_stops_before_its_first_key() {
-        use crate::failure::{Delivery, Failure, codes};
+        use crate::failure::{codes, Delivery, Failure};
         let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
         // A pid no process has: nothing below may reach it.
         let route = super::Route::Process(-1);

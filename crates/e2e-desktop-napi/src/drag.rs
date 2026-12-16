@@ -5,7 +5,7 @@
 //! released before returning—even when the drag is cancelled, runs out of time,
 //! or an intermediate event fails.
 
-use crate::failure::{Failure, Outcome, codes};
+use crate::failure::{codes, Failure, Outcome};
 
 /// Default number of interpolated drag steps between start and end.
 pub const DEFAULT_DRAG_STEPS: u32 = 10;
@@ -47,6 +47,20 @@ pub(crate) fn validate_points(from: (f64, f64), to: (f64, f64)) -> Outcome<()> {
     Ok(())
 }
 
+/// Combines a mid-drag failure with the outcome of the mandatory mouse-up cleanup,
+/// preserving the original error context and surfacing any failed release.
+fn finish_after_error(primary: Failure, release: Outcome<()>) -> Failure {
+    match release {
+        Ok(()) => primary.delivered(),
+        Err(up_failure) => {
+            let mut failure =
+                Failure::unconfirmed(primary.code, format!("{}; releasing the mouse button also failed: {}", primary.message, up_failure.message));
+            failure.details = primary.details;
+            failure
+        }
+    }
+}
+
 /// Runs a smooth left-button drag from `from` to `to` over caller-supplied event emitters:
 ///
 /// 1. `proceed(DragPhase::Move)` -> `emit_move(from)`
@@ -79,12 +93,10 @@ pub(crate) fn run_drag(
         let step = (index + 1) as u32;
         if let Err(failure) = proceed(DragPhase::Step(step)) {
             // Always release at the last reached point so the mouse button is never stuck pressed.
-            let _ = emit_up(last);
-            return Err(failure.delivered());
+            return Err(finish_after_error(failure, emit_up(last)));
         }
         if let Err(failure) = emit_drag(point, last) {
-            let _ = emit_up(last);
-            return Err(failure.delivered());
+            return Err(finish_after_error(failure, emit_up(last)));
         }
         last = point;
     }
@@ -93,8 +105,8 @@ pub(crate) fn run_drag(
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_DRAG_STEPS, DragPhase, MAX_DRAG_STEPS, drag_points, run_drag};
-    use crate::failure::{Delivery, Failure, codes};
+    use super::{drag_points, run_drag, DragPhase, DEFAULT_DRAG_STEPS, MAX_DRAG_STEPS};
+    use crate::failure::{codes, Delivery, Failure};
     use std::cell::RefCell;
 
     #[derive(Debug, PartialEq)]
@@ -340,10 +352,40 @@ mod tests {
         )
         .expect_err("emit_drag failed");
         assert_eq!((err.code, err.delivery), (codes::INTERNAL, Delivery::Unknown));
-        assert_eq!(
-            *log.borrow(),
-            vec![Event::Move(0.0, 0.0), Event::Down(0.0, 0.0), Event::Drag { to: (10.0, 0.0), from: (0.0, 0.0) }, Event::Up(10.0, 0.0)]
-        );
+        assert_eq!(*log.borrow(), vec![Event::Move(0.0, 0.0), Event::Down(0.0, 0.0), Event::Drag { to: (10.0, 0.0), from: (0.0, 0.0) }, Event::Up(10.0, 0.0)]);
+    }
+
+    #[test]
+    fn reports_mouse_up_failure_during_cleanup() {
+        let err = run_drag(
+            (0.0, 0.0),
+            (20.0, 0.0),
+            Some(2),
+            &|phase| if phase == DragPhase::Step(1) { Err(Failure::refused(codes::TIMEOUT, "cancelled")) } else { Ok(()) },
+            |_| Ok(()),
+            |_| Ok(()),
+            |_, _| Ok(()),
+            |_| Err(Failure::refused(codes::INTERNAL, "SendInput refused")),
+        )
+        .expect_err("step cancel with failing mouse-up");
+        assert_eq!((err.code, err.delivery), (codes::TIMEOUT, Delivery::Unknown));
+        assert!(err.message.contains("cancelled"), "missing primary cause: {}", err.message);
+        assert!(err.message.contains("SendInput refused"), "missing release failure: {}", err.message);
+
+        let err = run_drag(
+            (0.0, 0.0),
+            (20.0, 0.0),
+            Some(2),
+            &|_| Ok(()),
+            |_| Ok(()),
+            |_| Ok(()),
+            |_, _| Err(Failure::refused(codes::INTERNAL, "drag event failed")),
+            |_| Err(Failure::refused(codes::INTERNAL, "up event failed")),
+        )
+        .expect_err("emit_drag failure with failing mouse-up");
+        assert_eq!((err.code, err.delivery), (codes::INTERNAL, Delivery::Unknown));
+        assert!(err.message.contains("drag event failed"), "missing primary cause: {}", err.message);
+        assert!(err.message.contains("up event failed"), "missing release failure: {}", err.message);
     }
 
     #[test]
