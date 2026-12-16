@@ -114,6 +114,16 @@ export class AttemptSession {
   private readonly ownPages = new WeakSet<Page>();
   /** Pages the app opened that are already joining the tabs, from their opener's `popup` or as an orphan. */
   private readonly claimed = new WeakSet<Page>();
+  /** Each page's target, read once (`lookUp`). */
+  private readonly lookups = new WeakMap<Page, Promise<TargetIdentity>>();
+  /** Those reads still running. */
+  private readonly looking = new Set<Promise<TargetIdentity>>();
+  /** The page of each target a read found. */
+  private readonly targetPages = new Map<string, Page>();
+  /** The targets of the attempt's tabs, kept after they close, which a tab opened as its opener closed joins by. */
+  private readonly ownTargets = new Set<string>();
+  /** The sorting of each page nothing claimed when it appeared (`orphaned`), settled once it is sorted. */
+  private readonly deciding = new WeakMap<Page, Promise<void>>();
   /** Which screen each page's console messages and errors name. */
   private readonly pageLogs = new PageLogTracker((page) => this.options.persistent !== undefined && !this.ownPages.has(page) && !this.claimed.has(page));
 
@@ -573,6 +583,7 @@ export class AttemptSession {
       refs: new RefRegistry(this.ids), observed: true, observing: Promise.resolve(),
     };
     this.tabs.add(tab, origin);
+    if (target !== undefined) this.ownTargets.add(target.targetId);
     this.pageLogs.assign(page, { id: this.tabs.idOf(tab), first: this.tabs.isFirst(tab) });
     this.watchTab(tab);
     return tab;
@@ -596,47 +607,101 @@ export class AttemptSession {
    * A page of the attempt's context that neither the attempt opened nor a
    * tab heard open: one whose opener closed before Playwright reported it,
    * such as a window that opens the next one and closes itself. When the
-   * browser says a page opened it, it joins the tabs like any tab the app
-   * opens; a page something else opened in the context does not, and on a
-   * persistent browser what it logs is dropped. Read once
-   * the attempt's own pages being opened are known, and a turn after the
+   * browser says a page of the attempt or the app opened it, it joins the
+   * tabs like any tab the app opens; a page something else opened in the
+   * context does not, and on a persistent browser what it logs is dropped,
+   * as it is for a page whose opener cannot be told. Read once the
+   * attempt's own pages being opened are known, and a turn after the
    * `popup` event, which Playwright emits right after the context's `page`.
    */
   private orphaned(page: Page): void {
-    const unclaimed = (): boolean => !this.ownPages.has(page) && !this.claimed.has(page);
-    void Promise.allSettled(this.creating).then(() => {
-      setImmediate(() => {
-        if (!unclaimed()) return;
-        const decide = (target: TargetIdentity): void => {
-          if (!unclaimed()) return;
-          if (this.state.kind === 'pending') {
-            // A reconnect tells which pages another client opened while the connection was down, and this page's
-            // opener may be one: it is told once the reconnect is done.
-            const after = (): void => { decide(target); };
-            this.state.work.then(after, after);
-            return;
-          }
+    const persistent = this.options.persistent !== undefined;
+    // Started at once so that a popup whose lookup finishes first can wait for its opener's.
+    if (persistent) this.lookUp(page).catch(() => undefined);
+    const deciding = Promise.allSettled(this.creating)
+      .then(() => new Promise<void>((done) => { setImmediate(done); }))
+      .then(() => this.decideOrphan(page, persistent))
+      .catch(() => undefined);
+    this.deciding.set(page, deciding);
+  }
 
-          if (target.openerId === undefined || this.pageLogs.isForeignTarget(target.openerId)) {
-            // A tab another client of a persistent browser opened, or one such a tab opened, which a reconnect finds again by its target.
-            if (this.options.persistent !== undefined) {
-              this.pageLogs.ignore(page, target.targetId);
-            } else {
-              this.pageLogs.release(page);
-            }
-            return;
-          }
-          this.claimed.add(page);
-          this.join(page, undefined, target);
-        };
-        targetIdentity(page).then(decide, () => {
-          // No CDP to ask (Firefox, WebKit): a page the attempt did not open is taken as the app's.
-          if (!unclaimed()) return;
-          this.claimed.add(page);
-          this.join(page, undefined);
-        });
-      });
-    });
+  /** Sorts `page`, which nothing claimed when it appeared, into the app's tabs or another client's pages. */
+  private async decideOrphan(page: Page, persistent: boolean): Promise<void> {
+    const unclaimed = (): boolean => !this.ownPages.has(page) && !this.claimed.has(page);
+    if (!unclaimed()) return;
+    let target: TargetIdentity;
+    try {
+      target = await this.lookUp(page);
+    } catch {
+      if (!unclaimed()) return;
+      if (persistent) {
+        // A persistent browser's page that cannot be read, as one that closed meanwhile: nothing tells it is the app's.
+        this.pageLogs.ignore(page);
+        return;
+      }
+      // No CDP to ask (Firefox, WebKit): a page the attempt did not open is taken as the app's.
+      this.claimed.add(page);
+      this.join(page, undefined);
+      return;
+    }
+    let owner: 'own' | 'other' | 'unknown';
+    for (;;) {
+      if (!unclaimed()) return;
+      const state = this.state;
+      if (state.kind === 'pending') {
+        // A reconnect tells which pages another client opened while the connection was down, and this page's
+        // opener may be one: it is told once the reconnect is done.
+        await state.work.catch(() => undefined);
+        continue;
+      }
+      owner = target.openerId === undefined ? 'other' : await this.ownerOf(target.openerId);
+      if (!unclaimed()) return;
+      // A reconnect that began meanwhile may tell more: ask again once it is done.
+      if (this.state.kind !== 'pending') break;
+    }
+    if (owner === 'own' || (owner === 'unknown' && !persistent)) {
+      this.claimed.add(page);
+      this.join(page, undefined, target);
+      return;
+    }
+    // A tab another client of a persistent browser opened, or one such a tab opened, which a reconnect finds again by its target.
+    if (persistent) {
+      this.pageLogs.ignore(page, target.targetId);
+    } else {
+      this.pageLogs.release(page);
+    }
+  }
+
+  /** The target of `page`, read once; on a persistent browser, the page each target is, for `ownerOf`. */
+  private lookUp(page: Page): Promise<TargetIdentity> {
+    const known = this.lookups.get(page);
+    if (known !== undefined) return known;
+    const lookup = targetIdentity(page);
+    this.lookups.set(page, lookup);
+    this.looking.add(lookup);
+    lookup.then(({ targetId }) => { this.targetPages.set(targetId, page); }, () => undefined).finally(() => { this.looking.delete(lookup); });
+    return lookup;
+  }
+
+  /**
+   * Whether the target `targetId` is a page of the attempt or the app, another
+   * client's, or one that cannot be told, as a page that closed before it was
+   * read. A page still being sorted is waited for, and so is every lookup
+   * still running, since a popup's lookup may finish before its opener's.
+   */
+  private async ownerOf(targetId: string): Promise<'own' | 'other' | 'unknown'> {
+    for (;;) {
+      if (this.pageLogs.isForeignTarget(targetId)) return 'other';
+      if (this.ownTargets.has(targetId)) return 'own';
+      const page = this.targetPages.get(targetId);
+      if (page !== undefined) {
+        await this.deciding.get(page);
+        if (this.ownPages.has(page) || this.claimed.has(page)) return 'own';
+        return this.pageLogs.isLeftOut(page) ? 'other' : 'unknown';
+      }
+      if (this.looking.size === 0) return 'unknown';
+      await Promise.allSettled(this.looking);
+    }
   }
 
   /**
@@ -721,7 +786,10 @@ export class AttemptSession {
     const size = this.requestedViewport ?? (binding.identity === undefined ? null : this.options.viewport);
     if (size !== null) await page.setViewportSize(size);
     await (this.emulated.get(page) ?? this.applyMedia(page));
-    if (binding.identity !== undefined) tab.target ??= await targetIdentity(page);
+    if (binding.identity !== undefined) {
+      tab.target ??= await targetIdentity(page);
+      this.ownTargets.add(tab.target.targetId);
+    }
   }
 
   /** Shows a tab once its page is set up; then the recording moves to it. */

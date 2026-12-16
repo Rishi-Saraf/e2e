@@ -15,8 +15,9 @@ vi.mock('../../src/browser-connection.ts', () => ({ connectCdp: vi.fn() }));
 /** A deferred protocol response or endpoint. */
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (cause: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 interface Contexts { browserContextIds: string[]; defaultBrowserContextId?: string }
@@ -61,9 +62,9 @@ function target(id: string, response?: Promise<{ targetId: string }>) {
   return { page, send };
 }
 
-/** A page target that closes when told, as a tab the app or a test closes; `openerId` makes it one the app opened. */
-function closable(id: string, openerId?: string) {
-  const made = target(id, openerId === undefined ? undefined : Promise.resolve({ targetId: id, openerId }));
+/** A page target that closes when told, as a tab the app or a test closes; `openerId` makes it one the app opened, and `response` answers its lookup instead. */
+function closable(id: string, openerId?: string, response?: Promise<{ targetId: string }>) {
+  const made = target(id, response ?? (openerId === undefined ? undefined : Promise.resolve({ targetId: id, openerId })));
   let closed = false;
   const closing: Array<() => void> = [];
   Object.assign(made.page, {
@@ -258,6 +259,63 @@ describe('AttemptSession', () => {
     await owner.run(operation(), 'read', async () => undefined);
     expect(owner.isLeftOut(popup.page)).toBe(true);
     expect(owner.isLeftOut(other.page)).toBe(true);
+    await owner.close(cleanup());
+  });
+
+  it('sorts a popup whose lookup finishes before its opener\'s by that opener, another client\'s or the app\'s', async () => {
+    for (const opener of ['another client', 'the app'] as const) {
+      const current = remote('current');
+      const first = closable('first');
+      current.pages.push(first.page);
+      vi.mocked(connectCdp).mockResolvedValue(current.browser);
+      const owner = session();
+      await owner.start(new AbortController().signal);
+      await owner.ensurePage();
+      const lookup = deferred<{ targetId: string; openerId?: string }>();
+      const tab = closable('tab', undefined, lookup.promise);
+      const popup = closable('popup', 'tab');
+      current.popup(tab.page);
+      current.popup(popup.page);
+      const delivered: unknown[] = [];
+      owner.withScreen(popup.page, 'network', 10, (screen) => { delivered.push(screen); });
+      await new Promise((done) => { setTimeout(done, 10); });
+      expect(owner.openTabs(), opener).toHaveLength(1);
+      expect(delivered, opener).toEqual([]);
+      lookup.resolve(opener === 'the app' ? { targetId: 'tab', openerId: 'first' } : { targetId: 'tab' });
+      if (opener === 'the app') {
+        await expect.poll(() => owner.openTabs().length).toBe(3);
+        expect(delivered, opener).toHaveLength(1);
+      } else {
+        await expect.poll(() => owner.isLeftOut(popup.page)).toBe(true);
+        expect(owner.isLeftOut(tab.page)).toBe(true);
+        expect(owner.openTabs()).toHaveLength(1);
+        expect(delivered).toEqual([]);
+      }
+      await owner.close(cleanup());
+    }
+  });
+
+  it('leaves out a popup whose opener closed before the browser could tell whose it was', async () => {
+    const current = remote('current');
+    const first = closable('first');
+    current.pages.push(first.page);
+    vi.mocked(connectCdp).mockResolvedValue(current.browser);
+    const owner = session();
+    await owner.start(new AbortController().signal);
+    await owner.ensurePage();
+    const lookup = deferred<{ targetId: string }>();
+    const tab = closable('tab', undefined, lookup.promise);
+    const popup = closable('popup', 'tab');
+    current.popup(tab.page);
+    current.popup(popup.page);
+    const delivered: unknown[] = [];
+    owner.withScreen(popup.page, 'network', 10, (screen) => { delivered.push(screen); });
+    await new Promise((done) => { setTimeout(done, 10); });
+    tab.close();
+    lookup.reject(new Error('Target page, context or browser has been closed'));
+    await expect.poll(() => owner.isLeftOut(popup.page)).toBe(true);
+    expect(owner.openTabs()).toHaveLength(1);
+    expect(delivered).toEqual([]);
     await owner.close(cleanup());
   });
 

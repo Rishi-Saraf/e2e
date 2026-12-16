@@ -157,11 +157,11 @@ export class PageLogTracker {
     for (const { deliver } of held) deliver(screen);
   }
 
-  /** Marks `page`, of the target `targetId`, as a tab a persistent browser had open beside its own. */
-  ignore(page: Page, targetId: string): void {
+  /** Marks `page`, of the target `targetId` when known, as a tab a persistent browser had open beside its own. */
+  ignore(page: Page, targetId?: string): void {
     this.foreign.add(page);
     this.held.delete(page);
-    this.foreignTargets.add(targetId);
+    if (targetId !== undefined) this.foreignTargets.add(targetId);
   }
 
   /** Drops what `page`, the browser's own tab of the target `targetId`, logs until the attempt takes it (`take`). */
