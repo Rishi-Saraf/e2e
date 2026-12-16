@@ -626,49 +626,47 @@ describe('projectSnapshot', () => {
     ]);
   });
 
-  it('maps outline row cells to trailing columnheader nodes by horizontal bounds overlap without altering locator semantics', () => {
-    const { root } = projectSnapshot(
-      {
-        snapshot_id: 's',
-        tree: {
-          role: 'window',
-          name: 'Activity Monitor',
-          bounds: { x: 0, y: 0, width: 800, height: 600 },
-          children: [
-            {
-              role: 'outline',
-              name: 'Processes',
-              children: [
-                {
-                  role: 'treeitem',
-                  ref_id: '@s:r1',
-                  children: [
-                    { role: 'disclosure', ref_id: '@s:d1', bounds: { x: 10, y: 40, width: 14, height: 18 } },
-                    { role: 'image', bounds: { x: 26, y: 40, width: 16, height: 18 } },
-                    { role: 'textfield', ref_id: '@s:c1', value: 'WindowServer', bounds: { x: 46, y: 40, width: 150, height: 18 } },
-                    { role: 'textfield', ref_id: '@s:c2', value: '12.3', bounds: { x: 204, y: 40, width: 52, height: 18 } },
-                    { role: 'textfield', ref_id: '@s:c3', value: '', bounds: { x: 264, y: 40, width: 72, height: 18 } },
-                  ],
-                },
-                {
-                  role: 'treeitem',
-                  ref_id: '@s:r2',
-                  children: [
-                    // Missing middle cell: bounds matching still assigns column 0 and column 2 accurately.
-                    { role: 'textfield', ref_id: '@s:c4', value: 'kernel_task', bounds: { x: 46, y: 60, width: 150, height: 18 } },
-                    { role: 'textfield', ref_id: '@s:c5', value: '42', bounds: { x: 264, y: 60, width: 72, height: 18 } },
-                  ],
-                },
-                { role: 'column', name: 'Process Name', bounds: { x: 0, y: 20, width: 200, height: 20 } },
-                { role: 'column', name: '% CPU', bounds: { x: 200, y: 20, width: 60, height: 20 } },
-                { role: 'column', name: 'Idle Wake Ups', bounds: { x: 260, y: 20, width: 80, height: 20 } },
-              ],
-            },
-          ],
-        },
+  it('maps outline row cells to trailing columnheader nodes in observation mode without altering locator semantics or attributes', () => {
+    const raw: RawSnapshot = {
+      snapshot_id: 's',
+      tree: {
+        role: 'window',
+        name: 'Activity Monitor',
+        bounds: { x: 0, y: 0, width: 800, height: 600 },
+        children: [
+          {
+            role: 'outline',
+            name: 'Processes',
+            children: [
+              {
+                role: 'treeitem',
+                ref_id: '@s:r1',
+                children: [
+                  { role: 'disclosure', ref_id: '@s:d1', bounds: { x: 10, y: 40, width: 14, height: 18 } },
+                  { role: 'image', bounds: { x: 26, y: 40, width: 16, height: 18 } },
+                  { role: 'textfield', ref_id: '@s:c1', value: 'WindowServer', bounds: { x: 46, y: 40, width: 150, height: 18 } },
+                  { role: 'textfield', ref_id: '@s:c2', value: '12.3', bounds: { x: 204, y: 40, width: 52, height: 18 } },
+                  { role: 'textfield', ref_id: '@s:c3', value: '', bounds: { x: 264, y: 40, width: 72, height: 18 } },
+                ],
+              },
+              {
+                role: 'treeitem',
+                ref_id: '@s:r2',
+                children: [
+                  // Missing middle cell: bounds matching still assigns column 0 and column 2 accurately.
+                  { role: 'textfield', ref_id: '@s:c4', value: 'kernel_task', bounds: { x: 46, y: 60, width: 150, height: 18 } },
+                  { role: 'textfield', ref_id: '@s:c5', value: '42', bounds: { x: 264, y: 60, width: 72, height: 18 } },
+                ],
+              },
+              { role: 'column', name: 'Process Name', bounds: { x: 0, y: 20, width: 200, height: 20 } },
+              { role: 'column', name: '% CPU', bounds: { x: 200, y: 20, width: 60, height: 20 } },
+              { role: 'column', name: 'Idle Wake Ups', bounds: { x: 260, y: 20, width: 80, height: 20 } },
+            ],
+          },
+        ],
       },
-      minter(),
-    );
+    };
+    const { root } = projectSnapshot(raw, minter(), { forObservation: true });
     const rows = all(root).filter((node) => node.role === 'treeitem');
     expect(rows[0]?.children?.map((child) => [child.role, child.value, child.attributes?.['column']])).toEqual([
       ['button', undefined, undefined],
@@ -681,12 +679,13 @@ describe('projectSnapshot', () => {
       ['kernel_task', 'Process Name'],
       ['42', 'Idle Wake Ups'],
     ]);
-    // Text queries still match only the columnheader itself, never every cell in that column.
-    const cpuTextMatches = resolveExpression({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: '% CPU', exact: true } } }, [root]);
+    // Default (locator) projection omits observation-only `column` attributes and keeps text/displayValue queries unchanged.
+    const locatorRoot = projectSnapshot(raw, minter()).root;
+    const cpuTextMatches = resolveExpression({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: '% CPU', exact: true } } }, [locatorRoot]);
     expect(cpuTextMatches.map((node) => node.role)).toEqual(['columnheader']);
-    const cpuValueMatches = resolveExpression({ kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: '12.3', exact: true } } }, [root]);
+    const cpuValueMatches = resolveExpression({ kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: '12.3', exact: true } } }, [locatorRoot]);
     expect(cpuValueMatches).toHaveLength(1);
-    expect(cpuValueMatches[0]?.attributes?.['column']).toBe('% CPU');
+    expect(cpuValueMatches[0]?.attributes?.['column']).toBeUndefined();
   });
 
   it('maps cells by positional index when column headers lack bounds, and refuses to guess when counts differ', () => {
@@ -724,6 +723,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
+      { forObservation: true },
     );
     const [, dataRow, shortRow] = all(root).filter((node) => node.role === 'row');
     expect(dataRow?.children?.map((cell) => [cell.text, cell.attributes?.['column']])).toEqual([
@@ -775,6 +775,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
+      { forObservation: true },
     );
     const [parentRow, nestedRow] = all(root).filter((node) => node.role === 'treeitem');
     const parentCells = parentRow?.children?.filter((child) => child.role === 'textbox') ?? [];
@@ -840,6 +841,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
+      { forObservation: true },
     );
     const populatedRow = all(populatedColumns.root).find((node) => node.role === 'treeitem');
     expect(populatedRow?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
@@ -879,12 +881,312 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
-      { interactive: true },
+      { interactive: true, forObservation: true },
     );
     const interactiveRow = all(interactiveTable.root).find((node) => node.role === 'row');
     expect(interactiveRow?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
       ['Safari', 'Process Name'],
       ['4.8', '% CPU'],
+    ]);
+  });
+
+  it('prefers aligned sort strips over action groups, handles concealed header wrappers, partially scrolled rows, row wrappers, and partial AXColumn pruning', () => {
+    // 1. Named Actions group above anonymous sort-button strip must not override the sort buttons (both with and without AXColumns).
+    const actionGroupAboveHeaders = projectSnapshot(
+      {
+        snapshot_id: 's1',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'grid',
+              children: [
+                {
+                  role: 'group',
+                  name: 'Actions',
+                  children: [
+                    { role: 'button', name: 'Add', ref_id: '@s1:a1', bounds: { x: 0, y: 0, width: 40, height: 18 } },
+                    { role: 'button', name: 'Remove', ref_id: '@s1:a2', bounds: { x: 45, y: 0, width: 50, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'group',
+                  children: [
+                    { role: 'button', name: 'Process', ref_id: '@s1:h1', bounds: { x: 0, y: 20, width: 150, height: 18 } },
+                    { role: 'button', name: '% CPU', ref_id: '@s1:h2', bounds: { x: 150, y: 20, width: 60, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'group',
+                  name: 'Rows',
+                  children: [
+                    {
+                      role: 'row',
+                      children: [
+                        { role: 'textfield', ref_id: '@s1:c1', value: 'Finder', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                        { role: 'textfield', ref_id: '@s1:c2', value: '2.1', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    const wrappedRow = all(actionGroupAboveHeaders.root).find((node) => node.role === 'row');
+    expect(wrappedRow?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
+      ['Finder', 'Process'],
+      ['2.1', '% CPU'],
+    ]);
+
+    // 1b. With bounded unnamed AXColumns, vertical overlap with bare sort buttons beats a grouped Actions row above.
+    const actionGroupWithBoundedColumns = projectSnapshot(
+      {
+        snapshot_id: 's1b',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              children: [
+                {
+                  role: 'group',
+                  name: 'Actions',
+                  children: [
+                    { role: 'button', name: 'Add', ref_id: '@s1b:a1', bounds: { x: 0, y: 0, width: 150, height: 18 } },
+                    { role: 'button', name: 'Remove', ref_id: '@s1b:a2', bounds: { x: 150, y: 0, width: 60, height: 18 } },
+                  ],
+                },
+                { role: 'column', bounds: { x: 0, y: 20, width: 150, height: 18 } },
+                { role: 'column', bounds: { x: 150, y: 20, width: 60, height: 18 } },
+                { role: 'button', name: 'Process', ref_id: '@s1b:h1', bounds: { x: 0, y: 20, width: 150, height: 18 } },
+                { role: 'button', name: '% CPU', ref_id: '@s1b:h2', bounds: { x: 150, y: 20, width: 60, height: 18 } },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Finder', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'cell', name: '2.1', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(all(actionGroupWithBoundedColumns.root).find((node) => node.role === 'row')?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Finder', 'Process'],
+      ['2.1', '% CPU'],
+    ]);
+
+    // 1c. Two narrow action buttons sitting above a single wide column in a headerless table must not become column headers.
+    const headerlessActionStrip = projectSnapshot(
+      {
+        snapshot_id: 's1c',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              children: [
+                { role: 'button', name: 'Add', ref_id: '@s1c:a1', bounds: { x: 0, y: 0, width: 40, height: 18 } },
+                { role: 'button', name: 'Remove', ref_id: '@s1c:a2', bounds: { x: 45, y: 0, width: 50, height: 18 } },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Finder', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'cell', name: '2.1', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(all(headerlessActionStrip.root).find((node) => node.role === 'row')?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Finder', undefined],
+      ['2.1', undefined],
+    ]);
+
+    // 2. Data buttons and single data texts inside unnamed AXColumns must not override sibling sort buttons.
+    const dataButtonsInColumns = projectSnapshot(
+      {
+        snapshot_id: 's2',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              children: [
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'statictext', value: 'Finder', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'button', name: 'Retry', ref_id: '@s2:b1', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'column',
+                  bounds: { x: 0, y: 20, width: 150, height: 20 },
+                  children: [{ role: 'statictext', value: 'Finder', bounds: { x: 0, y: 40, width: 150, height: 18 } }],
+                },
+                {
+                  role: 'column',
+                  bounds: { x: 150, y: 20, width: 60, height: 20 },
+                  children: [
+                    { role: 'button', name: 'Open', ref_id: '@s2:cb1', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                    { role: 'button', name: 'Retry', ref_id: '@s2:cb2', bounds: { x: 150, y: 60, width: 60, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'group',
+                  children: [
+                    { role: 'button', name: 'Name', ref_id: '@s2:h1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'button', name: 'Details', ref_id: '@s2:h2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    const dataButtonsRow = all(dataButtonsInColumns.root).find((node) => node.role === 'row');
+    expect(dataButtonsRow?.children?.map((cell) => [cell.text, cell.attributes?.['column']])).toEqual([
+      ['Finder', 'Name'],
+      ['Retry', 'Details'],
+    ]);
+
+    // 3. Offscreen anonymous header group must not supply labels over visible header buttons, and partially scrolled first row keeps fixed headers.
+    const scrolledAndHiddenHeaders = projectSnapshot(
+      {
+        snapshot_id: 's3',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              children: [
+                {
+                  role: 'group',
+                  states: ['offscreen'],
+                  children: [
+                    { role: 'button', name: 'Prior', ref_id: '@s3:oh1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'button', name: 'Status', ref_id: '@s3:oh2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'group',
+                  children: [
+                    { role: 'button', name: 'Name', ref_id: '@s3:h1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'button', name: '% CPU', ref_id: '@s3:h2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  bounds: { x: 0, y: 28, width: 210, height: 18 },
+                  children: [
+                    { role: 'cell', name: 'Row0', bounds: { x: 0, y: 28, width: 150, height: 18 } },
+                    { role: 'cell', name: '1.0', bounds: { x: 150, y: 28, width: 60, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  bounds: { x: 0, y: 48, width: 210, height: 18 },
+                  children: [
+                    { role: 'cell', name: 'Row1', bounds: { x: 0, y: 48, width: 150, height: 18 } },
+                    { role: 'cell', name: '2.0', bounds: { x: 150, y: 48, width: 60, height: 18 } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    const scrolledRows = all(scrolledAndHiddenHeaders.root).filter((node) => node.role === 'row');
+    expect(scrolledRows[0]?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Row0', 'Name'],
+      ['1.0', '% CPU'],
+    ]);
+    expect(scrolledRows[1]?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Row1', 'Name'],
+      ['2.0', '% CPU'],
+    ]);
+
+    // 4. Surviving unnamed unbounded AXColumns or partial interactive pruning still recover all sort-button columns.
+    const partialPruning = projectSnapshot(
+      {
+        snapshot_id: 's4',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              name: 'UnboundedCols',
+              children: [
+                { role: 'column' },
+                { role: 'column' },
+                { role: 'button', name: 'Name', ref_id: '@s4:u1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                { role: 'button', name: '% CPU', ref_id: '@s4:u2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Safari', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'cell', name: '4.8', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+              ],
+            },
+            {
+              role: 'table',
+              name: 'OneSurvivingCol',
+              children: [
+                { role: 'column', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                { role: 'button', name: 'Name', ref_id: '@s4:p1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                { role: 'button', name: '% CPU', ref_id: '@s4:p2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Mail', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'cell', name: '2.3', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    const tables = all(partialPruning.root).filter((node) => node.role === 'table');
+    expect(all(tables[0]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Safari', 'Name'],
+      ['4.8', '% CPU'],
+    ]);
+    expect(all(tables[1]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Mail', 'Name'],
+      ['2.3', '% CPU'],
     ]);
   });
 
@@ -965,6 +1267,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
+      { forObservation: true },
     );
     const tables = all(root).filter((node) => node.role === 'table');
     const partialRow = tables[0]?.children?.[1];
@@ -1010,7 +1313,7 @@ describe('projectSnapshot', () => {
     );
     expect(percentMatches.map((node) => node.text)).toEqual(['74.12%', '16.63%', '9.25%']);
 
-    const namedGroup = projectSnapshot(rawNamed, minter(), { visualSummaryOrder: true });
+    const namedGroup = projectSnapshot(rawNamed, minter(), { forObservation: true });
     expect(namedGroup.root.children?.[0]?.children?.map((child) => child.text)).toEqual(expected);
 
     const anonymousGroup = projectSnapshot(
@@ -1026,7 +1329,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
-      { visualSummaryOrder: true },
+      { forObservation: true },
     );
     expect(anonymousGroup.root.children?.map((child) => child.text)).toEqual(['Quit', ...expected]);
   });
@@ -1051,7 +1354,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
-      { visualSummaryOrder: true },
+      { forObservation: true },
     );
     expect(interactiveGroup.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Right', 'Left']);
 
@@ -1082,7 +1385,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
-      { visualSummaryOrder: true },
+      { forObservation: true },
     );
     const links = resolveExpression(
       { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'link', exact: true } } },
@@ -1109,7 +1412,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
-      { visualSummaryOrder: true },
+      { forObservation: true },
     );
     expect(unboundedGroup.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Second', 'First']);
 
@@ -1136,7 +1439,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
-      { visualSummaryOrder: true },
+      { forObservation: true },
     );
     expect(orderedWithTallIcon.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Capacity:', '500 GB', 'Available:', '200 GB', 'Disk']);
 
@@ -1163,7 +1466,7 @@ describe('projectSnapshot', () => {
         },
       },
       minter(),
-      { visualSummaryOrder: true },
+      { forObservation: true },
     );
     expect(scrambledWithTallIcon.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Disk', 'Capacity:', '500 GB', 'Available:', '200 GB']);
   });

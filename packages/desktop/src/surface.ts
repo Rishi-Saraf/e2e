@@ -619,7 +619,7 @@ export class DesktopSurface {
   private project(
     raw: RawSnapshot,
     scope: string,
-    options: Pick<ProjectOptions, 'minimized' | 'origin' | 'offscreenItems' | 'visualSummaryOrder'> & { readonly interactive: boolean },
+    options: Pick<ProjectOptions, 'minimized' | 'origin' | 'offscreenItems' | 'forObservation'> & { readonly interactive: boolean },
   ): ProjectedScreen {
     // An interactive read prunes the tree, a whole one does not: each keeps its own identities, so one never retires the other's ids.
     const prefix = `${scope}|${options.interactive ? 'i' : 'w'}|`;
@@ -692,7 +692,7 @@ export class DesktopSurface {
     forMask = false,
     whole = false,
     offscreenItems = whole,
-    visualSummaryOrder = false,
+    forObservation = false,
   ): Promise<WindowsRead & { readonly where: CallWindow }> {
     const windows = await this.ownWindows(operation, 'appMustRun');
     const where: CallWindow = windowId === undefined ? this.named(operation, windows) : { kind: 'window', id: windowId };
@@ -730,7 +730,7 @@ export class DesktopSurface {
           minimized: window.minimized === true,
           interactive,
           offscreenItems: offscreen,
-          visualSummaryOrder,
+          forObservation,
         });
         const sheet = sheetKey(window);
         screen = sheet === undefined ? projected : { ...projected, sheet };
@@ -762,7 +762,7 @@ export class DesktopSurface {
           : this.project(raw, STATUS_ITEMS, {
               interactive,
               offscreenItems,
-              visualSummaryOrder,
+              forObservation,
               ...(screen === undefined ? {} : { origin: screen.window }),
             });
       screen = screen === undefined || items === undefined ? (screen ?? items) : withStatusItems(screen, items);
