@@ -196,7 +196,7 @@ describe('DesktopSurface: reading', () => {
 
   it('reports a statusItems deadline timeout as non-retryable OPERATION_TIMEOUT during locate', async () => {
     const { surface } = await launched(
-      { statusItems: [ok(null), failure('TIMEOUT', 'the status items ran out of time')] },
+      { statusItems: [ok(null), failure('TIMEOUT', 'not_delivered', 'the status items ran out of time')] },
       { observe: false },
     );
     await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({
