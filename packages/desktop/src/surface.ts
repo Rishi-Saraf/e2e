@@ -8,7 +8,7 @@
  */
 
 import { constants, existsSync } from 'node:fs';
-import { access, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { access, mkdtemp, open, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -173,17 +173,42 @@ function anchorOpenFile(projectRoot: string, entry: string): string {
 }
 
 /**
- * Resolves one `app.openFiles` entry on disk and verifies it is readable.
- * Fails with `ENGINE_FAILURE`, distinguishing missing paths from unreadable
- * or inaccessible ones.
+ * Resolves one `app.openFiles` entry on disk, verifies it is a regular file or
+ * directory, and verifies read access without blocking on special files such as
+ * FIFOs. Fails with `ENGINE_FAILURE`, distinguishing missing paths from
+ * unsupported or inaccessible ones.
  */
 async function resolveOpenFile(projectRoot: string, entry: string): Promise<string> {
   const target = anchorOpenFile(projectRoot, entry);
   try {
     const resolved = await realpath(target);
-    await access(resolved, constants.R_OK);
+    if (process.platform === 'win32') {
+      const info = await stat(resolved);
+      if (!info.isFile() && !info.isDirectory()) {
+        throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} is not a regular file or directory`, { retryable: false });
+      }
+      if (info.isFile()) {
+        // On Windows `access(R_OK)` ignores ACLs; opening a read handle checks real read access.
+        const handle = await open(resolved, constants.O_RDONLY);
+        await handle.close();
+      } else {
+        await access(resolved, constants.R_OK);
+      }
+    } else {
+      // `O_NONBLOCK` prevents blocking indefinitely on a FIFO before checking the opened descriptor's type.
+      const handle = await open(resolved, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+      try {
+        const info = await handle.stat();
+        if (!info.isFile() && !info.isDirectory()) {
+          throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} is not a regular file or directory`, { retryable: false });
+        }
+      } finally {
+        await handle.close();
+      }
+    }
     return resolved;
   } catch (cause) {
+    if (cause instanceof EngineError) throw cause;
     const code = (cause as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') {
       throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} does not exist`, { retryable: false, cause });

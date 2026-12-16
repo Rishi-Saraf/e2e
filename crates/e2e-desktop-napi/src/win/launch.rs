@@ -165,6 +165,9 @@ fn validate_open_files(open_files: &[String]) -> Outcome<()> {
                 Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}"))
             }
         })?;
+        if !metadata.is_file() && !metadata.is_dir() {
+            return Err(Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" is not a regular file or directory")));
+        }
         if metadata.is_file() {
             std::fs::File::open(path)
                 .map_err(|error| Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}")))?;

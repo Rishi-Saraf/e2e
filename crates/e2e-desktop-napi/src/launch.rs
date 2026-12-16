@@ -9,6 +9,7 @@ use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorks
 use objc2_foundation::{NSDictionary, NSString, NSURL};
 use serde::Serialize;
 use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
@@ -234,8 +235,18 @@ fn validate_open_files(open_files: &[String]) -> Outcome<Vec<String>> {
                 Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}"))
             }
         })?;
-        std::fs::File::open(&resolved)
+        // `O_NONBLOCK` prevents blocking indefinitely on a FIFO before checking the opened descriptor's type.
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&resolved)
             .map_err(|error| Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}")))?;
+        let metadata = opened
+            .metadata()
+            .map_err(|error| Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" cannot be accessed: {error}")))?;
+        if !metadata.is_file() && !metadata.is_dir() {
+            return Err(Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" is not a regular file or directory")));
+        }
         validated.push(resolved.to_string_lossy().into_owned());
     }
     Ok(validated)
@@ -563,6 +574,17 @@ mod tests {
                 assert_eq!(error.code, codes::INVALID_ARGS);
                 assert!(error.message.contains("cannot be accessed"), "unexpected message: {}", error.message);
             }
+
+            // A FIFO with no writer must be rejected immediately rather than blocking on open.
+            let fifo = std::env::temp_dir().join(format!("e2e-open-files-fifo-{}", std::process::id()));
+            let _ = std::fs::remove_file(&fifo);
+            let c_fifo = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+            let fifo_result = validate_open_files(&[fifo.to_string_lossy().into_owned()]);
+            let _ = std::fs::remove_file(&fifo);
+            let error = fifo_result.expect_err("FIFO should be refused");
+            assert_eq!(error.code, codes::INVALID_ARGS);
+            assert!(error.message.contains("not a regular file or directory"), "unexpected message: {}", error.message);
         }
     }
 }

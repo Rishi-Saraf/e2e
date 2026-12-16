@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -97,6 +98,21 @@ describe('DesktopSurface: launching', () => {
       chmodSync(blocked, 0o600);
       chmodSync(lockedDir, 0o700);
     }
+  });
+
+  it('rejects special files such as a FIFO without blocking before launch and in doctor', async () => {
+    if (process.platform === 'win32') return;
+    const directory = scratchDir();
+    const fifo = path.join(directory, 'pipe.txt');
+    execFileSync('mkfifo', [fifo]);
+    const { surface, fake } = await startedSurface({}, { projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: ['pipe.txt'] } });
+    await expect(surface.openApp({ ...operation(), timeoutMs: 1_000 }, true)).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringMatching(/pipe\.txt is not a regular file or directory/),
+    });
+    expect(fake.of('launch')).toEqual([]);
+    const checked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['pipe.txt'] } }, signal });
+    expect(checked).toContainEqual({ id: 'open-files', status: 'fail', message: expect.stringMatching(/pipe\.txt is not a regular file or directory/) });
   });
 
   it('bounds app.openFiles resolution by the operation budget and releases the launch queue on cancellation', async () => {
