@@ -80,6 +80,15 @@ pub type Outcome<T> = Result<T, Failure>;
 /// How many available option labels a missing-option error lists before summarizing the rest.
 pub const MAX_LISTED_OPTIONS: usize = 20;
 
+/// Maximum Unicode scalar values shown for a single listed option label before truncating with `…`.
+pub const MAX_LISTED_OPTION_CHARS: usize = 80;
+
+fn truncate_option_label(label: &str) -> String {
+    let mut chars = label.chars();
+    let prefix: String = chars.by_ref().take(MAX_LISTED_OPTION_CHARS).collect();
+    if chars.next().is_some() { format!("{prefix}…") } else { prefix }
+}
+
 /// Formats a missing-option failure message, appending a deduplicated, bounded list of non-empty
 /// available option labels when any exist.
 pub fn missing_option_message(subject: &str, wanted: &str, available: &[String]) -> String {
@@ -97,7 +106,7 @@ pub fn missing_option_message(subject: &str, wanted: &str, available: &[String])
     if unique.is_empty() {
         return base;
     }
-    let shown: Vec<String> = unique.iter().take(MAX_LISTED_OPTIONS).map(|label| format!("\"{label}\"")).collect();
+    let shown: Vec<String> = unique.iter().take(MAX_LISTED_OPTIONS).map(|label| format!("\"{}\"", truncate_option_label(label))).collect();
     let extra = unique.len().saturating_sub(MAX_LISTED_OPTIONS);
     if extra > 0 { format!("{base} (available: {}, and {extra} more)", shown.join(", ")) } else { format!("{base} (available: {})", shown.join(", ")) }
 }
@@ -126,7 +135,7 @@ pub fn envelope(outcome: Outcome<Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_LISTED_OPTIONS, missing_option_message};
+    use super::{MAX_LISTED_OPTION_CHARS, MAX_LISTED_OPTIONS, missing_option_message};
 
     #[test]
     fn formats_missing_option_without_available_list_when_empty_or_blank() {
@@ -152,5 +161,13 @@ mod tests {
         let overflow_message = missing_option_message("the list", "Missing", &overflow);
         assert!(overflow_message.contains(&format!("\"Opt {MAX_LISTED_OPTIONS}\", and 5 more)")), "{overflow_message}");
         assert!(!overflow_message.contains(&format!("\"Opt {}\"", MAX_LISTED_OPTIONS + 1)), "{overflow_message}");
+    }
+
+    #[test]
+    fn truncates_overlong_option_labels_at_char_boundary() {
+        let long = "é".repeat(MAX_LISTED_OPTION_CHARS + 10);
+        let message = missing_option_message("the list", "Missing", &[long]);
+        let expected_prefix = "é".repeat(MAX_LISTED_OPTION_CHARS);
+        assert_eq!(message, format!("the list has no option \"Missing\" (available: \"{expected_prefix}…\")"));
     }
 }
