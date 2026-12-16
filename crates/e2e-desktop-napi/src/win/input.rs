@@ -317,9 +317,10 @@ pub enum Route {
     Physical,
 }
 
-/// Types text one key at a time. `still` is checked before each key, so a field that lost focus takes no more; a
-/// cancel stops it too, checked again after `still`, which can wait on the app. The failure says whether any key went.
-pub fn type_text(text: &str, route: Route, run: &TypingRun, deadline: Instant, still: &dyn Fn() -> Outcome<()>) -> Outcome<()> {
+/// Types text one key at a time. `still` is called before each key to confirm the target still takes input and return
+/// the route for that key (for example, the window's current focused child HWND); a cancel stops it too, checked again
+/// after `still`, which can wait on the app. The failure says whether any key went.
+pub fn type_text(text: &str, run: &TypingRun, deadline: Instant, still: &dyn Fn() -> Outcome<Route>) -> Outcome<()> {
     let mut sent = false;
     let stop = |failure: Failure, sent: bool| if sent { failure.delivered() } else { failure };
     let going = || -> Outcome<()> {
@@ -333,7 +334,7 @@ pub fn type_text(text: &str, route: Route, run: &TypingRun, deadline: Instant, s
     };
     for piece in pieces(text) {
         going().map_err(|failure| stop(failure, sent))?;
-        still().map_err(|failure| stop(failure, sent))?;
+        let route = still().map_err(|failure| stop(failure, sent))?;
         going().map_err(|failure| stop(failure, sent))?;
         let key = match piece {
             Piece::Return => Some(VK_RETURN),
