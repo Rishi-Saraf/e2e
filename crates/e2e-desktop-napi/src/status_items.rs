@@ -172,7 +172,7 @@ fn read_item(item: &Element, menus_open: bool, walk: &mut Walk, nodes: &mut Vec<
 
 /// Finds the status items belonging to `pid`: first from its own `AXExtrasMenuBar`, then for non-Dock agents from
 /// `AXMenuExtra` children of its `AXMenuBar` (macOS <= 26 Control Center / SystemUIServer), and finally from items
-/// hosted for `pid` in `com.apple.MenuBarAgent`'s `AXExtrasMenuBar` (macOS 27+ Control Center).
+/// hosted for known system agents in `com.apple.MenuBarAgent`'s `AXExtrasMenuBar` (macOS 27+ Control Center).
 fn discover(pid: i32, deadline: Instant) -> Outcome<Option<StatusBar>> {
     let app = Element::application(pid);
     discover_with(
@@ -180,6 +180,7 @@ fn discover(pid: i32, deadline: Instant) -> Outcome<Option<StatusBar>> {
         || read_own_extras(&app, deadline),
         || launch::in_dock(pid),
         || read_menu_bar_extras(&app, deadline),
+        || uses_menu_bar_agent(launch::bundle_id(pid).as_deref()),
         || hosted_in_menu_bar_agent(pid, deadline),
         || still_trusted("the status items"),
     )
@@ -192,6 +193,7 @@ fn discover_with<T>(
     own_extras: impl FnOnce() -> Outcome<OwnBar<Vec<T>>>,
     in_dock: impl FnOnce() -> Option<bool>,
     menu_bar: impl FnOnce() -> Outcome<OwnBar<Scan<T>>>,
+    use_menu_bar_agent: impl FnOnce() -> bool,
     hosted: impl FnOnce() -> Outcome<(Option<i32>, Scan<T>)>,
     check_trusted: impl Fn() -> Outcome<()>,
 ) -> Outcome<Option<StatusBar<T>>> {
@@ -220,6 +222,12 @@ fn discover_with<T>(
         OwnBar::Gone => return check_trusted().map(|()| None),
         OwnBar::Absent => false,
     };
+    if !use_menu_bar_agent() {
+        if menu_bar_lost {
+            return Err(unresponsive("the app did not answer in time"));
+        }
+        return check_trusted().map(|()| None);
+    }
     if expired() {
         return Err(Failure::timeout("the status items"));
     }
@@ -230,8 +238,11 @@ fn discover_with<T>(
     if !scan.items.is_empty() {
         return Ok(Some(StatusBar { items: scan.items, host_pid, unwrap_hosts: true, lost: scan.lost || menu_bar_lost }));
     }
-    if scan.lost || menu_bar_lost {
-        return Err(unresponsive());
+    if scan.lost {
+        return Err(unresponsive("MenuBarAgent did not answer in time"));
+    }
+    if menu_bar_lost {
+        return Err(unresponsive("the app did not answer in time"));
     }
     check_trusted().map(|()| None)
 }
@@ -280,6 +291,13 @@ fn read_menu_bar_extras(app: &Element, deadline: Instant) -> Outcome<OwnBar<Scan
 /// their regular Apple/File/Edit menus.
 fn search_fallbacks(in_dock: Option<bool>) -> bool {
     in_dock != Some(true)
+}
+
+/// Whether `bundle_id` is a macOS system agent whose status items macOS 27+ hosts inside `com.apple.MenuBarAgent`'s
+/// `AXExtrasMenuBar`. Limiting the shared-host lookup to these agents keeps ordinary accessory/LSUIElement apps
+/// independent of `MenuBarAgent`'s latency or stalls.
+fn uses_menu_bar_agent(bundle_id: Option<&str>) -> bool {
+    matches!(bundle_id, Some("com.apple.controlcenter" | "com.apple.systemuiserver"))
 }
 
 /// Whether an element in `AXMenuBar` is a menu bar status item (`AXMenuExtra`) rather than a regular application menu
@@ -539,8 +557,8 @@ fn host_owner_matches<T>(
 }
 
 /// Retryable failure when the app or its menu bar host did not answer in time.
-fn unresponsive() -> Failure {
-    Failure::refused(codes::APP_UNRESPONSIVE, "the app did not answer in time").with_details(serde_json::json!({ "retryable": true }))
+fn unresponsive(message: &str) -> Failure {
+    Failure::refused(codes::APP_UNRESPONSIVE, message).with_details(serde_json::json!({ "retryable": true }))
 }
 
 /// `Ok` for a failed read that is the element's own answer (the app has no such element, or it is gone); the failure
@@ -550,7 +568,7 @@ fn answered(error: AXError) -> Outcome<()> {
         // Without the Accessibility permission every read fails like an element that is not there.
         return still_trusted("the status items");
     }
-    Err(unresponsive())
+    Err(unresponsive("the app did not answer in time"))
 }
 
 /// Whether a failed read of a status item's menu leaves a hole in the read. A menu the app did not answer about is not
@@ -616,7 +634,7 @@ fn placed(frames: &[Option<(f64, f64, f64, f64)>]) -> bool {
 mod tests {
     use super::{
         HostMatch, OwnBar, Scan, StatusBar, Unwrap, collect_hosted_items, collect_menu_bar_extras, discover_with, host_owner_matches, is_hosting_view,
-        is_menu_extra, leaves_hole, placed, search_fallbacks, unwrap_item,
+        is_menu_extra, leaves_hole, placed, search_fallbacks, unwrap_item, uses_menu_bar_agent,
     };
     use crate::ax;
     use crate::failure::codes;
@@ -669,6 +687,15 @@ mod tests {
         assert!(!search_fallbacks(Some(true)));
         assert!(search_fallbacks(Some(false)));
         assert!(search_fallbacks(None));
+    }
+
+    #[test]
+    fn limits_menu_bar_agent_fallback_to_known_system_agents() {
+        assert!(uses_menu_bar_agent(Some("com.apple.controlcenter")));
+        assert!(uses_menu_bar_agent(Some("com.apple.systemuiserver")));
+        assert!(!uses_menu_bar_agent(Some("com.example.AccessoryApp")));
+        assert!(!uses_menu_bar_agent(Some("com.apple.finder")));
+        assert!(!uses_menu_bar_agent(None));
     }
 
     #[test]
@@ -892,6 +919,7 @@ mod tests {
             || Ok(OwnBar::Items(vec!["status-1"])),
             || Some(true),
             || panic!("must not read AXMenuBar"),
+            || panic!("must not check MenuBarAgent eligibility"),
             || panic!("must not read MenuBarAgent"),
             || Ok(()),
         );
@@ -903,6 +931,7 @@ mod tests {
             || Ok(OwnBar::Items(vec!["host-1"])),
             || Some(false),
             || panic!("must not read AXMenuBar"),
+            || panic!("must not check MenuBarAgent eligibility"),
             || panic!("must not read MenuBarAgent"),
             || Ok(()),
         );
@@ -915,9 +944,22 @@ mod tests {
             || Some(true),
             || panic!("Dock app must skip AXMenuBar"),
             || panic!("Dock app must skip MenuBarAgent"),
+            || panic!("Dock app must skip MenuBarAgent"),
             || Ok(()),
         );
         assert_eq!(dock_none.unwrap(), None);
+
+        // Ordinary non-Dock accessory app with no status items skips MenuBarAgent so a MenuBarAgent stall never fails it.
+        let accessory_none = discover_with::<&str>(
+            || false,
+            || Ok(OwnBar::Absent),
+            || Some(false),
+            || Ok(OwnBar::Absent),
+            || false,
+            || panic!("ordinary accessory app must not query MenuBarAgent"),
+            || Ok(()),
+        );
+        assert_eq!(accessory_none.unwrap(), None);
 
         // Non-Dock app falls back to AXMenuBar before MenuBarAgent (macOS <= 26 Control Center).
         let legacy = discover_with(
@@ -926,16 +968,18 @@ mod tests {
             || Some(false),
             || Ok(OwnBar::Items(Scan { items: vec!["battery", "wifi"], timed_out: false, lost: false })),
             || panic!("must not query MenuBarAgent when AXMenuBar has extras"),
+            || panic!("must not query MenuBarAgent when AXMenuBar has extras"),
             || Ok(()),
         );
         assert_eq!(legacy.unwrap(), Some(StatusBar { items: vec!["battery", "wifi"], host_pid: None, unwrap_hosts: false, lost: false }));
 
-        // Non-Dock app with empty own bar and empty AXMenuBar falls back to MenuBarAgent (macOS 27+ Control Center).
+        // Known system agent with empty own bar and empty AXMenuBar falls back to MenuBarAgent (macOS 27+ Control Center).
         let hosted = discover_with(
             || false,
             || Ok(OwnBar::Items(vec![])),
             || Some(false),
             || Ok(OwnBar::Items(Scan { items: vec![], timed_out: false, lost: false })),
+            || true,
             || Ok((Some(46644), Scan { items: vec!["host-battery"], timed_out: false, lost: false })),
             || Ok(()),
         );
@@ -948,21 +992,24 @@ mod tests {
             || Some(false),
             || panic!("must not query AXMenuBar for gone app"),
             || panic!("must not query MenuBarAgent for gone app"),
+            || panic!("must not query MenuBarAgent for gone app"),
             || Ok(()),
         );
         assert_eq!(gone.unwrap(), None);
 
-        // Stall with zero items found reports retryable APP_UNRESPONSIVE instead of falsely returning None.
+        // Stall in MenuBarAgent with zero items found reports retryable APP_UNRESPONSIVE naming MenuBarAgent.
         let stalled = discover_with::<&str>(
             || false,
             || Ok(OwnBar::Absent),
             || Some(false),
             || Ok(OwnBar::Absent),
+            || true,
             || Ok((None, Scan { items: vec![], timed_out: false, lost: true })),
             || Ok(()),
         )
         .expect_err("stall with no items must fail retryably");
         assert_eq!(stalled.code, codes::APP_UNRESPONSIVE);
+        assert!(stalled.message.contains("MenuBarAgent"));
 
         // Expired deadline before fallback discovery reports TIMEOUT (not retryable APP_UNRESPONSIVE).
         let timed_out = discover_with::<&str>(
@@ -970,6 +1017,7 @@ mod tests {
             || Ok(OwnBar::Absent),
             || Some(false),
             || panic!("must not query AXMenuBar past deadline"),
+            || panic!("must not query MenuBarAgent past deadline"),
             || panic!("must not query MenuBarAgent past deadline"),
             || Ok(()),
         )
@@ -983,6 +1031,7 @@ mod tests {
             || Some(false),
             || Ok(OwnBar::Items(Scan { items: vec!["battery"], timed_out: true, lost: false })),
             || panic!("must not query MenuBarAgent after AXMenuBar timeout"),
+            || panic!("must not query MenuBarAgent after AXMenuBar timeout"),
             || Ok(()),
         )
         .expect_err("timed-out AXMenuBar scan must report TIMEOUT");
@@ -993,6 +1042,7 @@ mod tests {
             || Ok(OwnBar::Absent),
             || Some(false),
             || Ok(OwnBar::Absent),
+            || true,
             || Ok((Some(46644), Scan { items: vec!["host-battery"], timed_out: true, lost: false })),
             || Ok(()),
         )

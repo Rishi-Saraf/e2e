@@ -406,6 +406,11 @@ pub fn in_dock(pid: i32) -> Option<bool> {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid).map(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
 }
 
+/// The bundle id of the app running as `pid`; `None` when no app runs as `pid` or it declares none.
+pub fn bundle_id(pid: i32) -> Option<String> {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?.bundleIdentifier().map(|id| id.to_string())
+}
+
 fn launched(pid: i32, bundle: &str, bundle_id: &str, running_before: Vec<i32>) -> Launched {
     let name = NSRunningApplication::runningApplicationWithProcessIdentifier(pid).and_then(|app| app.localizedName()).map(|name| name.to_string());
     let app = name.unwrap_or_else(|| Path::new(bundle).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default());
