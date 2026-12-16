@@ -113,9 +113,12 @@ export interface WindowScreens<S extends WindowScreen> {
    */
   waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
   /**
-   * Resolves with the first open screen `match` picks, waiting for one to
-   * open: for a screen the app opens on its own. It does not become the
-   * active one. Rejects with `ACTION_FAILED` when none is open in time.
+   * Resolves with an open screen `match` picks, waiting for one to open: for
+   * a screen the app opens on its own. When `match` includes `title`, a
+   * screen whose raw title matches verbatim (for a string or RegExp) is
+   * preferred over an earlier whitespace- or NFC-normalized match; otherwise
+   * the first open matching screen is returned. It does not become the active
+   * one. Rejects with `ACTION_FAILED` when none is open in time.
    */
   waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
 }

@@ -47,12 +47,22 @@ option key the query does not take (`{ nam: 'Save' }`) throws
 
 A string passed to `getByRole` as the name, `getByLabel`, `getByPlaceholder`,
 `getByText`, or `getByDisplayValue` matches the whole text, case-sensitive,
-after whitespace and Unicode NFC normalization (collapsing runs of whitespace,
-including non-breaking spaces, to single ASCII spaces so decomposed text from
-platforms such as macOS matches composed queries): `getByRole('button', 'Save')`
+after whitespace normalization (collapsing runs of whitespace, including
+non-breaking spaces, to single ASCII spaces): `getByRole('button', 'Save')`
 does not match `Save changes`. `{ exact: false }` makes it a case-insensitive
-substring match, and a `RegExp` uses its own source and flags, testing the
-whitespace-normalized text and its NFC form.
+substring match.
+
+On desktop, mobile, and Electron (which resolve through core), those queries
+and `filter({ hasText, hasNotText })` also normalize Unicode to NFC so
+decomposed text (such as macOS Accessibility names) matches composed queries.
+A `RegExp` uses its own source and flags, testing the whitespace-normalized
+text and its NFC form; if the pattern source contains literal non-NFC
+characters outside escapes, character classes, group headers, and quantified
+atoms, it also tries an NFC-normalized literal fallback. On the web engine,
+exact string `getByLabel` and `getByDisplayValue` normalize Unicode to NFC,
+while `getByRole`, `getByText`, `getByPlaceholder`, substring or `RegExp`
+`getByLabel`, and `filter({ hasText })` delegate to Playwright and compare
+Unicode code points as written.
 
 Every query accepts `visible: true`; see
 [Hidden duplicates](#hidden-duplicates).
@@ -284,6 +294,9 @@ screen.getByTestId(/total-budgeted$/);
   namespacing, see the mobile engine's
   [Android resource ids](/reference/mobile#capabilities).
 - A string matches the whole id, case-sensitive; a `RegExp` tests it.
+  Accessibility identifiers on desktop and mobile normalize whitespace and
+  Unicode NFC; DOM `testId` attributes on web and Electron keep their Unicode
+  spelling distinct.
 - `visible` is the only option.
 
 #### Hidden duplicates

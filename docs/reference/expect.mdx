@@ -1125,8 +1125,11 @@ timeout.
 - `toHaveText` and `toContainText` read the same rendered text as
   [`textContent()`](/reference/screen#locator-reads), `innerText` on the web.
 - A `TextMatch` string matches exactly. A `RegExp` uses its own source and
-  flags, testing the whitespace-normalized text and its NFC form. Anything
-  else, such as a predicate function, is `INVALID_ARGUMENT`.
+  flags, testing the whitespace-normalized text and its NFC form; if the
+  pattern source contains literal non-NFC characters outside escapes, character
+  classes, group headers, and quantified atoms, it also tries an NFC-normalized
+  literal fallback. Anything else, such as a predicate function, is
+  `INVALID_ARGUMENT`.
 - `ignoreCase: true` on `toHaveText`, `toContainText`, `toHaveAccessibleName`,
   and the value form of `toHaveAttribute` compares a string case-insensitively
   and adds the `i` flag to a `RegExp`; `ignoreCase: false` removes it.

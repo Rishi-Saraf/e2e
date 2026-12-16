@@ -187,10 +187,8 @@ const [receipt] = await context.screens({ title: /^Receipt/ });
 ```
 
 - `title` picks screens by title: a string matches the whole title after
-  whitespace and Unicode NFC normalization (as `toHaveTitle` does), and
-  `waitForScreen` prefers a verbatim title match when one is already open. A
-  `RegExp` tests the raw title first, then the whitespace- and NFC-normalized
-  title.
+  whitespace and Unicode NFC normalization (as `toHaveTitle` does). A `RegExp`
+  tests the raw title first, then the whitespace- and NFC-normalized title.
 - `url` matches the URL verbatim, with a whole-string comparison or a
   `RegExp` tested against the raw URL. A desktop window has no URL, so even
   `{ url: /.*/ }` matches none. Use `title` to find a desktop window.
@@ -226,7 +224,10 @@ const settings = await context.waitForScreen(
 For a screen the app opens on its own, pass a
 [matcher](#screens) instead of a trigger. It resolves with the first open
 screen that matches, one already open included, and waits for one to open.
-On desktop, a matcher with `url` always times out, even if `title` matches.
+When matching by `title`, a screen whose raw title matches verbatim (for a
+string or `RegExp`) is preferred over an earlier whitespace- or NFC-normalized
+match. On desktop, a matcher with `url` always times out, even if `title`
+matches.
 
 ```ts
 const updates = await context.waitForScreen({ title: 'Updates' });
