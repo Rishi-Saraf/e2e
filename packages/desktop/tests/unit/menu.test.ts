@@ -366,7 +366,8 @@ describe('app.menu.click()', () => {
     // Sparse array with a hole (`every` skips holes, `Array.from` does not).
     // oxlint-disable-next-line no-sparse-arrays
     const sparse = ['File', ,] as unknown as readonly string[];
-    for (const invalid of [[], 'File' as unknown as readonly string[], sparse, ['File', 42 as unknown as string]]) {
+    const nullProto = Object.create(null) as unknown as string;
+    for (const invalid of [[], 'File' as unknown as readonly string[], sparse, ['File', 42 as unknown as string], ['File', nullProto]]) {
       await expect(menu.click(invalid)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     }
     await expect(menu.click(['File', 'Save'], { bogus: true } as unknown as { timeout?: number })).rejects.toMatchObject({
@@ -640,5 +641,31 @@ describe('app.menu.click()', () => {
     releaseAttach();
     await expect(pendingAttach).rejects.toMatchObject({ code: 'INVALID_STATE' });
     expect(attached.fake.of('menuClick')).toHaveLength(0);
+  });
+
+  it('snapshots the caller path array so mutating it after calling click does not redirect the click', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = menuLevels([BAR]);
+    const { fake, menu } = await openDesktop({
+      scenario: {
+        menuLevel: [
+          (driver, args) => {
+            const answer = typeof read === 'function' ? read(driver, args) : read;
+            const { path } = args[0] as { readonly path: readonly string[] };
+            return path.length === 0 ? { ...answer, until: held } : answer;
+          },
+        ],
+        menuClick: [{ ok: true, data: {} }],
+      },
+    });
+    const path = ['View', 'Scientific'];
+    const pending = menu.click(path);
+    path[1] = 'Basic';
+    release();
+    await pending;
+    expect(fake.of('menuClick')[0]?.args[0]).toMatchObject({ path: ['View', 'Scientific'] });
   });
 });
