@@ -1,8 +1,8 @@
-import { experimental_decide, generateText, tool, type ModelMessage, type ToolResultPart } from 'ai';
+import { experimental_decide, generateObject, generateText, tool, type ModelMessage, type ToolResultPart } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { scopeStorage } from '@e2e-dev/core/lib/internal/ai-trace';
+import { aiTraceOptions } from '../../src/run/ai-trace.ts';
 import { AiTraceRecorder } from '@e2e-dev/otel';
 import { jsonAttribute, spansOf } from '../helpers/otlp.ts';
 
@@ -10,7 +10,7 @@ type Content = Awaited<ReturnType<MockLanguageModelV4['doGenerate']>>['content']
 
 /** Records one model call over `messages` that answers with `content`, and the tool call in it if any. */
 async function record(messages: ModelMessage[], content: Content = [{ type: 'text', text: 'ok' }], rawOutput: unknown = undefined) {
-  const recorder = new AiTraceRecorder(scopeStorage);
+  const recorder = new AiTraceRecorder(aiTraceOptions);
   const model = new MockLanguageModelV4({
     provider: 'test',
     modelId: 'media',
@@ -41,7 +41,7 @@ async function record(messages: ModelMessage[], content: Content = [{ type: 'tex
 
 describe('AI trace inline media', () => {
   it('distinguishes decision file bytes from text even with the same MIME type', async () => {
-    const recorder = new AiTraceRecorder(scopeStorage, text => text.replaceAll('test-secret', '[secret]'));
+    const recorder = new AiTraceRecorder({ ...aiTraceOptions, redact: text => text.replaceAll('test-secret', '[secret]') });
     const bytes = new TextEncoder().encode('test-secret');
     const encoded = Buffer.from(bytes).toString('base64');
     await experimental_decide({
@@ -68,7 +68,7 @@ describe('AI trace inline media', () => {
   });
 
   it('omits percent-encoded file bytes even when the SDK rejects the decision input', async () => {
-    const recorder = new AiTraceRecorder(scopeStorage);
+    const recorder = new AiTraceRecorder(aiTraceOptions);
     await expect(experimental_decide({
       model: {
         specificationVersion: 'v4', provider: 'test', modelId: 'judge', supportedQuestionTypes: ['boolean'],
@@ -135,6 +135,31 @@ describe('AI trace inline media', () => {
     expect(JSON.stringify(messages)).toBe(before);
     expect(Buffer.byteLength(JSON.stringify(recorded.chat))).toBeLessThan(4_000);
     if (size > 3) expect(JSON.stringify(recorded.chat)).not.toContain(encoded);
+  });
+
+  it('omits tool history bytes on both object generation spans', async () => {
+    const recorder = new AiTraceRecorder(aiTraceOptions);
+    const encoded = 'ZGF0YQ==';
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{ type: 'text', text: '{}' }], finishReason: { unified: 'stop', raw: undefined }, warnings: [],
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+      }),
+    });
+    await generateObject({
+      model, schema: z.object({}), telemetry: { integrations: [recorder.telemetry] },
+      prompt: [
+        { role: 'user', content: 'look' },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 't', toolName: 'inspect', input: {} }] },
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't', toolName: 'inspect', output: { type: 'content', value: [
+          { type: 'file', mediaType: 'image/png', data: { type: 'data', data: encoded } },
+        ] } }] },
+      ],
+    });
+    const spans = spansOf(recorder.drain());
+    expect(spans).toHaveLength(2);
+    for (const span of spans) expect(JSON.stringify(jsonAttribute(span, 'gen_ai.input.messages'))).toContain('[binary 4 bytes omitted]');
+    expect(JSON.stringify(spans)).not.toContain(encoded);
   });
 
   it('omits inline bytes from every media shape a tool result carries', async () => {

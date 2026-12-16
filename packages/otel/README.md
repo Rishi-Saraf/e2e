@@ -1,10 +1,10 @@
 # @e2e-dev/otel
 
 Record AI calls from [e2e](https://e2e.com) tests as OpenTelemetry traces.
-Install this package alongside `e2e` and `ai`.
+Install this package alongside `e2e` and `ai@^7.1.4`.
 
 ```sh
-npm install -D @e2e-dev/otel
+npm install -D @e2e-dev/otel ai@^7.1.4
 npx e2e run --ai-trace
 ```
 

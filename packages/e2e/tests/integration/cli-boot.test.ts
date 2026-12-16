@@ -45,6 +45,12 @@ describe('the CLI without the ai package', () => {
   });
 });
 
+it('loads the recorder without resolving a second copy of core', async () => {
+  await execFileAsync(process.execPath, [
+    ...withoutPeer('@e2e-dev/core'), '--input-type=module', '-e', "await import('@e2e-dev/otel')",
+  ]);
+});
+
 it('runs without @e2e-dev/otel and explains how to install it when tracing is requested', async () => {
   const project = createProject({
     'e2e.config.ts': workerFakeConfigSource(1),
@@ -56,7 +62,7 @@ it('runs without @e2e-dev/otel and explains how to install it when tracing is re
     await execFileAsync(process.execPath, args, options);
     for (const peers of [[], WITHOUT_AI]) {
       await expect(execFileAsync(process.execPath, [...peers, ...args, '--ai-trace'], options)).rejects.toMatchObject({
-        stdout: expect.stringContaining('npm install -D @e2e-dev/otel'),
+        stdout: expect.stringContaining('npm install -D @e2e-dev/otel ai@^7.1.4'),
       });
     }
   } finally {

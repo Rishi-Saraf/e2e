@@ -1014,26 +1014,23 @@ too.
 With `--ai-trace`, the run writes [OpenTelemetry](https://opentelemetry.io)
 traces to `<output>/ai-trace.json` as one line of OTLP JSON. Model calls use the
 [GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai).
-The OpenTelemetry format is available from `e2e` 0.27.0. Earlier releases write
-an AI SDK devtools database.
 
-Install `@e2e-dev/otel` alongside `ai` to use `--ai-trace`. It includes the
-AI SDK's OpenTelemetry integration and the OpenTelemetry SDK. The runner
-loads it only when you enable AI tracing. If the package is missing,
-`--ai-trace` fails before the tests start. When tests run in the same process
-as the caller, the trace excludes unrelated calls made by the host.
+Install `@e2e-dev/otel` and `ai@^7.1.4` to use `--ai-trace`. The runner
+loads the recorder only when you enable AI tracing. If the package is missing,
+the command exits with code 2 before the tests start. In-process runs exclude
+unrelated calls made by the host.
 
 <CodeGroup>
 ```bash npm
-npm install -D @e2e-dev/otel
+npm install -D @e2e-dev/otel ai@^7.1.4
 ```
 
 ```bash pnpm
-pnpm add -D @e2e-dev/otel
+pnpm add -D @e2e-dev/otel ai@^7.1.4
 ```
 
 ```bash bun
-bun add -d @e2e-dev/otel
+bun add -d @e2e-dev/otel ai@^7.1.4
 ```
 </CodeGroup>
 
@@ -1041,12 +1038,19 @@ Each test attempt that calls the model gets one trace.
 
 | Span | Holds |
 | --- | --- |
-| `<test title>` | The attempt. |
+| `<test title>` | The attempt. Named agents add ` · as <agent>`. Retries add ` · attempt <n>`, starting at 2. |
 | `agent.act "<label>"` and other agent steps | One step. |
 | `invoke_agent <model>` | One generation of a step: its first prompt, final output, and total token usage. |
 | `step <n>` | One round of a generation: a model call and the tools it asked for. |
 | `chat <model>` | One model call: system instructions, input and output messages, tool definitions, token usage, finish reason, and provider metadata. |
 | `execute_tool <tool>` | One tool the agent ran, with its arguments and result. |
+
+To list spans in order and read one model response, set `SPAN_ID` to the ID of a `chat` span from the first command.
+
+```bash
+jq -r '[.resourceSpans[].scopeSpans[].spans[]] | sort_by(.startTimeUnixNano | tonumber)[] | [.spanId, .name, (.status.code // 0)] | @tsv' .e2e/ai-trace.json
+jq -r --arg id "$SPAN_ID" '.resourceSpans[].scopeSpans[].spans[] | select(.spanId == $id) | .attributes[] | select(.key == "gen_ai.output.messages") | .value.stringValue' .e2e/ai-trace.json
+```
 
 Every span of a test carries `e2e.test.title`, `e2e.test.id`, `e2e.test.attempt`
 (zero-based), and `e2e.target`. Spans of a step add `e2e.step.api` and

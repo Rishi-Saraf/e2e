@@ -11,8 +11,7 @@ import type { ModuleRegistration } from '../../collect/registry.ts';
 import { loadConfigModule } from '../../config/load.ts';
 import { assignPorts, resolveProjectConfig } from '../../config/project.ts';
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
-import { scopeStorage } from '@e2e-dev/core/lib/internal/ai-trace';
-import { type AiTraceRecorder, loadAiTraceSdk } from '../ai-trace.ts';
+import { aiTraceOptions, type AiTraceRecorder, loadAiTraceSdk } from '../ai-trace.ts';
 import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { classifyError, ConfigurationError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import { StreamRedactor } from '@e2e-dev/core/lib/internal/redact';
@@ -332,7 +331,7 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
           // Config code can make model calls through its own copy of the AI SDK.
           if (message.bootstrap.aiTrace) {
             const { registerWorkerAiTrace } = await loadAiTraceSdk();
-            aiTrace = registerWorkerAiTrace(scopeStorage, processSecrets.redact);
+            aiTrace = registerWorkerAiTrace(aiTraceOptions);
           }
           return bootstrap(message.bootstrap, debug);
         },

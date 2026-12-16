@@ -1,16 +1,23 @@
 /** Loaded only for --ai-trace. The AI SDK owns the GenAI spans and OpenTelemetry owns the wire format. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { OpenTelemetry } from '@ai-sdk/otel';
-import { registerTelemetry, type Telemetry } from 'ai';
+import { APICallError, registerTelemetry, type Telemetry, type TelemetryOptions } from 'ai';
 import { ROOT_CONTEXT, SpanStatusCode, trace, type Attributes, type AttributeValue, type Span } from '@opentelemetry/api';
+import { hrTime, hrTimeDuration } from '@opentelemetry/core';
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, TracerProvider, type ReadableSpan, type Span as SdkSpan } from '@opentelemetry/sdk-trace';
-import { jsonData, promptMessages, readableFile, redactedContent, redactedNumber, setTraceField, type ToolView } from './ai-trace-content.ts';
+import { isRecord, jsonData, promptMessages, readableFile, redactedContent, redactedNumber, setTraceField, traceInput, type ToolView } from './ai-trace-content.ts';
 import type { ActiveScope } from '@e2e-dev/core/lib/internal/ai-trace';
-import { providerFailureMessage } from '@e2e-dev/core/lib/internal/errors';
-import { isRecord } from '@e2e-dev/core/lib/internal/objects';
-import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
+import pkg from '../package.json' with { type: 'json' };
+
+interface RecorderOptions {
+  scopeStorage: AsyncLocalStorage<ActiveScope>;
+  redact: (text: string) => string;
+  providerFailureMessage: (cause: unknown) => string;
+}
+
+type Rejection = { time: ReturnType<typeof hrTime>; statusCode: number | undefined; message: string | undefined };
 
 /** The OTLP serializer owns the contents of each resource. */
 export interface AiTraceDocument {
@@ -72,25 +79,46 @@ function abortSpan(span: Span, message: string): void {
   span.setStatus({ code: SpanStatusCode.ERROR, message });
 }
 
-/** Keep the SDK's error identity and status without mutating the error thrown to the caller. */
-function withProviderMessage<T extends { error: unknown }>(event: T): T {
-  const { error } = event;
-  if (!(error instanceof Error)) return event;
-  const message = providerFailureMessage(error);
-  if (message === error.message) return event;
-  return { ...event, error: Object.create(error, { message: { value: message } }) };
-}
-
 /** Adapt the SDK's hooks before it serializes model content or activates a host context. */
 class Recording extends OpenTelemetry {
   readonly tool = new AsyncLocalStorage<Span>();
   readonly tools = new Map<string, Span>();
   readonly views = new Map<string, ToolView[]>();
+  readonly rejections = new Map<string, Rejection>();
   aborting = false;
 
+  constructor(options: ConstructorParameters<typeof OpenTelemetry>[0], private readonly describeError: RecorderOptions['providerFailureMessage']) {
+    super(options);
+  }
+
+  /** Keep the SDK's error identity and status without mutating the error thrown to the caller. */
+  private withProviderMessage<T extends { error: unknown }>(event: T): T {
+    const { error } = event;
+    const message = this.describeError(error);
+    if (!(error instanceof Error)) return { ...event, error: new Error(message) };
+    if (message === error.message) return event;
+    return { ...event, error: Object.create(error, { message: { value: message } }) };
+  }
+
   // The default wrappers make our private spans active for the host's own instrumentation.
-  override executeLanguageModelCall<T>({ execute }: { execute: () => PromiseLike<T> }): PromiseLike<T> {
-    return execute();
+  override async executeLanguageModelCall<T>(
+    { callId, execute, recordInputs, recordOutputs }: Pick<TelemetryOptions, 'recordInputs' | 'recordOutputs'> & {
+      callId: string; execute: () => PromiseLike<T>;
+    },
+  ): Promise<T> {
+    // generateText retries in the same span. streamText closes it before the next attempt.
+    this.rejections.delete(callId);
+    try {
+      return await execute();
+    } catch (error) {
+      // Capture the time before backoff. The wrapper sees errors even when lifecycle events hide them.
+      this.rejections.set(callId, {
+        time: hrTime(),
+        statusCode: APICallError.isInstance(error) ? error.statusCode : undefined,
+        message: recordInputs === false || recordOutputs === false ? undefined : this.describeError(error),
+      });
+      throw error;
+    }
   }
 
   override executeTool<T>({ callId, toolCallId, execute }: { callId: string; toolCallId: string; execute: () => PromiseLike<T> }): PromiseLike<T> {
@@ -99,7 +127,14 @@ class Recording extends OpenTelemetry {
   }
 
   override onStart(event: Parameters<OpenTelemetry['onStart']>[0]): void {
+    if ('prompt' in event && Array.isArray(event.prompt)) {
+      return super.onStart({ ...event, prompt: promptMessages(event.prompt) });
+    }
     super.onStart('messages' in event && event.messages ? { ...event, messages: promptMessages(event.messages) } : event);
+  }
+
+  override onObjectStepStart(event: Parameters<OpenTelemetry['onObjectStepStart']>[0]): void {
+    super.onObjectStepStart(event.promptMessages ? { ...event, promptMessages: promptMessages(event.promptMessages) } : event);
   }
 
   override onLanguageModelCallStart(event: Parameters<OpenTelemetry['onLanguageModelCallStart']>[0]): void {
@@ -115,11 +150,19 @@ class Recording extends OpenTelemetry {
   }
 
   override onStepError(event: Parameters<OpenTelemetry['onStepError']>[0]): void {
-    super.onStepError(withProviderMessage(event));
+    super.onStepError(this.withProviderMessage(event));
   }
 
   override onError(event: unknown): void {
-    super.onError(event && typeof event === 'object' && 'error' in event ? withProviderMessage(event) : event);
+    super.onError(event && typeof event === 'object' && 'error' in event ? this.withProviderMessage(event) : event);
+  }
+
+  override onLanguageModelCallEnd(event: Parameters<OpenTelemetry['onLanguageModelCallEnd']>[0]): void {
+    super.onLanguageModelCallEnd({ ...event, content: event.content.map(traceInput) });
+  }
+
+  override onToolExecutionStart(event: Parameters<OpenTelemetry['onToolExecutionStart']>[0]): void {
+    super.onToolExecutionStart({ ...event, toolCall: traceInput(event.toolCall) });
   }
 
   override onToolExecutionEnd(event: Parameters<OpenTelemetry['onToolExecutionEnd']>[0]): void {
@@ -131,10 +174,10 @@ class Recording extends OpenTelemetry {
     super.onToolExecutionEnd({ ...event, toolOutput: { ...output, output: data } });
   }
 
-  // The SDK serializes raw tool results again in the generation's final output.
+  // The tool span already holds the result. Keep the call and the final answer on the generation.
   override onEnd(event: Parameters<OpenTelemetry['onEnd']>[0]): void {
     if (!('content' in event)) return super.onEnd(event);
-    const content = event.content.map(part => part.type === 'tool-result' ? { ...part, output: jsonData(part.output) } : part);
+    const content = event.content.filter(part => part.type !== 'tool-result').map(traceInput);
     super.onEnd({ ...event, content });
   }
 
@@ -171,14 +214,10 @@ function unregisterScopedTelemetry(): void {
 
 /** Capture only calls made by this run, including calls in user tests and custom agents. */
 export async function withAiTrace<T>(
-  options: {
-    scopeStorage: AsyncLocalStorage<ActiveScope>;
-    redact: (text: string) => string;
-    onSpans: (snapshot: AiTraceSnapshot) => void;
-  },
+  options: RecorderOptions & { onSpans: (snapshot: AiTraceSnapshot) => void },
   work: () => Promise<T>,
 ): Promise<T> {
-  const recorder = new AiTraceRecorder(options.scopeStorage, options.redact);
+  const recorder = new AiTraceRecorder(options);
   const run: TraceRun = { telemetry: recorder.telemetry };
   if (activeRuns === 0) registerTelemetry(scopedTelemetry);
   activeRuns++;
@@ -196,8 +235,8 @@ export async function withAiTrace<T>(
 }
 
 /** A child worker owns its process, including bootstrap and every subsequent IPC request. */
-export function registerWorkerAiTrace(scopeStorage: AsyncLocalStorage<ActiveScope>, redact: (text: string) => string) {
-  const recorder = new AiTraceRecorder(scopeStorage, redact);
+export function registerWorkerAiTrace(options: RecorderOptions) {
+  const recorder = new AiTraceRecorder(options);
   registerTelemetry(recorder.telemetry);
   return recorder;
 }
@@ -208,7 +247,7 @@ export class AiTraceRecorder {
   private readonly scopeSpans = new WeakMap<ActiveScope, Span>();
   private readonly scopes = new Set<ActiveScope>();
   private readonly open = new Map<string, SdkSpan>();
-  private readonly ended: ReadableSpan[] = [];
+  private readonly ended: { span: ReadableSpan; rejection: Rejection | undefined }[] = [];
   private disposed = false;
   private readonly tracer = new TracerProvider({
     sampler: new AlwaysOnSampler(),
@@ -226,30 +265,41 @@ export class AiTraceRecorder {
         this.open.delete(span.spanContext().spanId);
         const key = spanToolKey(span);
         if (key) this.telemetry.tools.delete(key);
-        if (!this.disposed) this.ended.push(span);
+        const call = span.attributes['e2e.internal.call'];
+        let rejection: Rejection | undefined;
+        if (typeof call === 'string' && span.attributes['gen_ai.operation.name'] === 'chat') {
+          rejection = this.telemetry.rejections.get(call);
+          this.telemetry.rejections.delete(call);
+        }
+        if (!this.disposed) this.ended.push({ span, rejection });
       },
       forceFlush: async () => {},
       shutdown: async () => {},
     }],
-  }).getTracer('@e2e-dev/otel', packageVersion(import.meta.url, '../package.json', '0.0.0'));
+  }).getTracer('@e2e-dev/otel', pkg.version);
 
   readonly telemetry: Recording;
 
-  constructor(
-    private readonly scopeStorage: AsyncLocalStorage<ActiveScope>,
-    private readonly redact: (text: string) => string = text => text,
-  ) {
+  private readonly redact: RecorderOptions['redact'];
+
+  constructor(private readonly options: RecorderOptions) {
+    this.redact = options.redact;
     this.telemetry = new Recording({
       tracer: {
-        startSpan: (name, options, context) => this.tracer.startSpan(name, options, context ?? this.parent()),
+        startSpan: (name, spanOptions, context) => {
+          // Carry the SDK parent alone. Host suppression must not disable local recording.
+          const parent = context && trace.getSpan(context);
+          return this.tracer.startSpan(name, spanOptions, parent ? trace.setSpan(ROOT_CONTEXT, parent) : this.parent());
+        },
         startActiveSpan: this.tracer.startActiveSpan.bind(this.tracer),
       },
-      enrichSpan: ({ callId }) => ({ ...attribution(scopeStorage.getStore()), 'e2e.internal.call': callId }),
+      enrichSpan: ({ callId }) => ({ ...attribution(options.scopeStorage.getStore()), 'e2e.internal.call': callId }),
       agentSpanName: 'functionId',
+      usage: true,
       providerMetadata: true,
       toolChoice: true,
       experimental_decision: true,
-    });
+    }, options.providerFailureMessage);
     Object.defineProperty(this.telemetry, durationHook, { value: () => {} });
   }
 
@@ -257,7 +307,7 @@ export class AiTraceRecorder {
   private parent() {
     const tool = this.telemetry.tool.getStore();
     if (tool) return trace.setSpan(ROOT_CONTEXT, tool);
-    const scope = this.scopeStorage.getStore();
+    const scope = this.options.scopeStorage.getStore();
     return scope ? trace.setSpan(ROOT_CONTEXT, this.scopeSpan(scope)) : ROOT_CONTEXT;
   }
 
@@ -302,7 +352,7 @@ export class AiTraceRecorder {
           span.end();
         }
       }
-      const request = JsonTraceSerializer.serializeRequest(this.ended.map(span => this.redacted(span)));
+      const request = JsonTraceSerializer.serializeRequest(this.ended.map(({ span, rejection }) => this.redacted(span, rejection)));
       const document: unknown = JSON.parse(new TextDecoder().decode(request));
       if (isRecord(document) && Array.isArray(document['resourceSpans'])) {
         return { resourceSpans: document['resourceSpans'] };
@@ -311,7 +361,10 @@ export class AiTraceRecorder {
       // Neither raw spans nor a serialization error containing their contents can cross IPC.
     } finally {
       this.ended.length = 0;
-      if (!this.open.size) this.telemetry.views.clear();
+      if (!this.open.size) {
+        this.telemetry.views.clear();
+        this.telemetry.rejections.clear();
+      }
     }
     return { resourceSpans: [], failed: true };
   }
@@ -322,22 +375,24 @@ export class AiTraceRecorder {
   }
 
   /** Assemble derived fields before redacting. No raw exception fields are added afterwards. */
-  private redacted(span: ReadableSpan): ReadableSpan {
+  private redacted(span: ReadableSpan, rejection?: Rejection): ReadableSpan {
     const attributes = { ...span.attributes };
+    if (rejection?.statusCode !== undefined) attributes['http.response.status_code'] = rejection.statusCode;
     if (span.status.code === SpanStatusCode.ERROR && attributes['error.type'] === undefined) {
       const status = attributes['http.response.status_code'];
       const type = span.events.findLast(event => event.name === 'exception')?.attributes?.['exception.type'];
       attributes['error.type'] = typeof status === 'number' ? String(status) : typeof type === 'string' && type ? type : '_OTHER';
     }
-    const message = span.status.message;
+    const message = span.status.message ?? rejection?.message;
+    const endTime = rejection?.time ?? span.endTime;
     return {
       name: this.redact(span.name),
       kind: span.kind,
       spanContext: () => span.spanContext(),
       ...(span.parentSpanContext && { parentSpanContext: span.parentSpanContext }),
       startTime: span.startTime,
-      endTime: span.endTime,
-      duration: span.duration,
+      endTime,
+      duration: hrTimeDuration(span.startTime, endTime),
       ended: span.ended,
       status: { code: span.status.code, ...(message ? { message: this.redact(message) } : {}) },
       attributes: this.attributes(attributes),

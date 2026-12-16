@@ -32,7 +32,7 @@ Pick the smallest real check that proves the behavior a user sees - don't run an
 
 - Run the built CLI directly from the app directory (`pnpm run <script> -- --flag` forwards `--` as a file arg):
   - Runner / CLI / locator / config / reporters: `cd apps/testbed && node node_modules/e2e/dist/cli/bin.js run tests/<file>.e2e.ts`
-  - `@e2e-dev/web` or agent changes: relevant `apps/web-benchmark` test (build the Next app once if scenarios changed; committed recordings replay read-only under `CI=1`; inspect `--ai-trace` with `npx unbox-ai`).
+  - `@e2e-dev/web` or agent changes: relevant `apps/web-benchmark` test (build the Next app once if scenarios changed; committed recordings replay read-only under `CI=1`; inspect `--ai-trace` with the OTLP queries in `docs/reference/cli.mdx`).
   - `e2e mcp`: drive `.mcp.json` on the testbed (restart the MCP server after rebuilding `dist/`).
   - `e2e init` or packaging: verify `init` with packed tarballs in a scratch project under `/tmp`.
   - Exercise the failure path too, read actual CLI output and artifacts (`.e2e/report.json`, `trace.md`), and `grep -r` secrets under `.e2e/` for secret changes. On `APP_ALREADY_RUNNING`, wait or ask - never kill another process.

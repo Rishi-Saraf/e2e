@@ -1287,8 +1287,6 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     const store = SessionStore.create(runId, layout.sessions);
     sessionStore = store;
 
-    // Both transports are reached through `SpawnUnitRunner`: the scheduler is
-    // the only engine either way.
     // A replacement inherits the slot's resource. Other targets and dedicated clients cannot take it.
     const reservations = new HostReservations((engine, target) => {
       const allocation = allocations.get(target);

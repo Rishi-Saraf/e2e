@@ -32,9 +32,9 @@
     "test:unit": "vitest run tests"
   },
   "dependencies": {
-    "@ai-sdk/otel": "1.0.194",
-    "@e2e-dev/core": "workspace:*",
+    "@ai-sdk/otel": "1.0.196",
     "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/core": "3.1.2",
     "@opentelemetry/otlp-transformer": "0.302.0",
     "@opentelemetry/resources": "3.1.2",
     "@opentelemetry/sdk-trace": "3.1.2"
@@ -43,8 +43,9 @@
     "ai": "^7.1.4"
   },
   "devDependencies": {
+    "@e2e-dev/core": "workspace:*",
     "@types/node": "26.6.12",
-    "ai": "7.1.4",
+    "ai": "7.1.5",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },

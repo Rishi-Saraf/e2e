@@ -54,12 +54,7 @@ const SCOPES: readonly Scope[] = [
   { dir: 'mobile', optionalPeerHomes: { ai: [], e2e: ['runner-test.ts'] } },
   { dir: 'github', optionalPeerHomes: {} },
   { dir: 'otel', optionalPeerHomes: {} },
-  {
-    dir: 'core',
-    optionalPeerHomes: {
-      ai: ['agent/ai-sdk.ts'],
-    },
-  },
+  { dir: 'core', optionalPeerHomes: { ai: ['agent/ai-sdk.ts'] } },
 ];
 
 /** A block comment, a template literal, or a line comment: where an import statement is only quoted. */

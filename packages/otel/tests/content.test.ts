@@ -40,6 +40,7 @@ it('leaves plain text and JSON of other attributes as they are, but for redactio
     expect(redactedContent('gen_ai.input.messages', text, redact)).toBe('"[content omitted]"');
     expect(redactedContent('exception.message', text, redact)).toBeUndefined();
   }
+  expect(redactedContent('ai.response.usage', '{"hu\\u006eter2":42}', redact)).toBe('{"<secret>":42}');
   expect(redactedContent('toString', '{broken', redact)).toBeUndefined();
   expect(redactedContent('ai.decision.state', JSON.stringify([
     { type: 'file', data: 'aGVsbG8=', mediaType: 'image/png' },

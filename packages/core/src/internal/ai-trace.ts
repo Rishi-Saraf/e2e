@@ -1,6 +1,5 @@
 /** Async-local test and step attribution, shared by the runner and the AI trace recorder. */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { AttemptRecord } from '../run/records.ts';
 import type { StepRecord } from '../run/steps.ts';
 
 interface Attribution {
@@ -13,7 +12,10 @@ interface Attribution {
   readonly label?: string;
 }
 
-type Verdict = Pick<AttemptRecord | StepRecord, 'status' | 'error'>;
+interface Verdict {
+  readonly status: string;
+  readonly error?: { readonly code: string; readonly message: string };
+}
 
 /** Shared timing and verdict for an attempt or step. Each recorder owns its spans. */
 export interface ActiveScope {

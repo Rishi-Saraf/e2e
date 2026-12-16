@@ -7,8 +7,11 @@
 
 import { createHash } from 'node:crypto';
 import { isTypedArray } from 'node:util/types';
-import type { ModelMessage } from 'ai';
-import { isRecord } from '@e2e-dev/core/lib/internal/objects';
+
+/** Only records can hold named SDK fields. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 /** Where the SDK will turn a typed array into indexed JSON in a later prompt. */
 export type ToolView = { path: string[]; note: string; length: number; digest: string };
@@ -62,25 +65,24 @@ export function readableFile<T>(part: T): T | { type: 'text'; text: string } {
   return part;
 }
 
-/** Change the telemetry copy only. The provider still receives the original files. */
-export function promptMessages(input: ModelMessage[]): ModelMessage[] {
-  return input.map(message => {
-    if (typeof message.content === 'string') return message;
-    if (message.role === 'user') return { ...message, content: message.content.map(readableFile) };
-    if (message.role === 'assistant') return { ...message, content: message.content.map(readableFile) };
-    return message;
-  });
+/** Parsed inputs can contain bigint and binary views after schema transforms. */
+export function traceInput<T extends { type: string }>(part: T): T {
+  return part.type === 'tool-call' && 'input' in part ? { ...part, input: jsonData(part.input) } : part;
 }
 
-/**
- * A tool result's output with encoded media omitted from its content parts.
- * The output keeps the SDK's shape: the convention leaves a tool response
- * free-form, and user JSON in it is not inspected.
- */
-function toolOutput(output: unknown): unknown {
-  const record = traceObject(output);
-  if (record?.['type'] !== 'content' || !Array.isArray(record['value'])) return output;
-  return { ...record, value: record['value'].map(toolOutputPart) };
+/** Only the original SDK output distinguishes content from user JSON shaped like content. */
+function promptPart<T extends { type: string }>(part: T): T {
+  if (part.type !== 'tool-result' || !('output' in part)) return traceInput(part);
+  const output = traceObject(part.output);
+  if (output?.['type'] !== 'content' || !Array.isArray(output['value'])) return part;
+  return { ...part, output: { ...output, value: output['value'].map(toolOutputPart) } };
+}
+
+/** Handle both model messages and the normalized prompt passed to object generation. */
+export function promptMessages<T extends { content: string | { type: string }[] }>(input: T[]): T[] {
+  return input.map(message => typeof message.content === 'string'
+    ? message
+    : { ...message, content: message.content.map(part => readableFile(promptPart(part))) });
 }
 
 /** Tools return media in the message part shapes as well as the tool output ones. */
@@ -114,6 +116,8 @@ function traceObject(value: unknown): Record<string, unknown> | undefined {
 
 /** Keeps remote URLs and references while omitting inline binary data without decoding it. */
 function omitInlineData(value: unknown): unknown {
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return binaryNote(value.byteLength);
+  if (value instanceof URL) return omitDataUrl(value.href);
   if (typeof value !== 'string') return value;
   let encoded = value;
   if (/^data:/i.test(value)) {
@@ -128,7 +132,8 @@ function omitInlineData(value: unknown): unknown {
 
 /** Only data URLs carry the file itself. */
 function omitDataUrl(value: unknown): unknown {
-  return typeof value === 'string' && /^data:/i.test(value) ? omitInlineData(value) : value;
+  const url = value instanceof URL ? value.href : value;
+  return typeof url === 'string' && /^data:/i.test(url) ? omitInlineData(url) : url;
 }
 
 /** The marker that stands for omitted media. */
@@ -226,7 +231,6 @@ function messagePart(part: unknown, views?: ToolViews): unknown {
   if (record?.['type'] === 'tool_call_response') {
     const id = record['id'];
     if (views && typeof id === 'string') for (const view of views(id) ?? []) omitView(record, view);
-    return { ...record, response: toolOutput(record['response']) };
   }
   return part;
 }
@@ -262,7 +266,7 @@ const WITHOUT_MEDIA: ReadonlyMap<string, typeof messages> = new Map([
 /** Only parse known JSON fields. Error messages, names and labels are always plain text. */
 const JSON_ATTRIBUTES = new Set([
   'gen_ai.system_instructions', 'gen_ai.tool.definitions', 'gen_ai.tool.call.arguments', 'gen_ai.tool.call.result',
-  'ai.response.providerMetadata', 'ai.prompt.toolChoice', 'ai.decision.questions', 'ai.decision.answers',
+  'ai.response.providerMetadata', 'ai.response.usage', 'ai.prompt.toolChoice', 'ai.decision.questions', 'ai.decision.answers',
 ]);
 
 /** Redact after unescaping each value. Never fall back to raw content on malformed or overly deep JSON. */
