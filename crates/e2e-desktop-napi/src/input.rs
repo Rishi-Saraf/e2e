@@ -4,7 +4,7 @@
 //! real keyboard. Pointer events are always physical: a click carries only a
 //! point on screen.
 
-use crate::failure::{codes, Failure, Outcome};
+use crate::failure::{Failure, Outcome, codes};
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
@@ -328,11 +328,7 @@ pub fn type_text(text: &str, route: Route, run: &TypingRun, deadline: std::time:
     // A stop before the first key sent nothing; after it, the keys sent stay sent.
     let mut sent = false;
     let stopped = |failure: Failure, sent: bool| {
-        if sent {
-            Failure { message: format!("{}; the text sent before then stays sent", failure.message), ..failure }.delivered()
-        } else {
-            failure
-        }
+        if sent { Failure { message: format!("{}; the text sent before then stays sent", failure.message), ..failure }.delivered() } else { failure }
     };
     for piece in pieces(text) {
         // The focus check reads the app and can take a while: the cancel and the deadline are checked after it, right
@@ -472,7 +468,7 @@ pub fn drag(from: (f64, f64), to: (f64, f64), steps: Option<u32>, proceed: &dyn 
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_combo, pieces, Combo, Key, Piece, TypingRun, MENU_CONTROL, MENU_OPTION, MENU_SHIFT};
+    use super::{Combo, Key, MENU_CONTROL, MENU_OPTION, MENU_SHIFT, Piece, TypingRun, parse_combo, pieces};
     use crate::runs::cancel_input;
     use core_graphics::event::CGEventFlags;
 
@@ -540,7 +536,7 @@ mod tests {
 
     #[test]
     fn says_nothing_was_sent_when_typing_stops_before_its_first_key() {
-        use crate::failure::{codes, Delivery, Failure};
+        use crate::failure::{Delivery, Failure, codes};
         let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
         // A pid no process has: nothing below may reach it.
         let route = super::Route::Process(-1);

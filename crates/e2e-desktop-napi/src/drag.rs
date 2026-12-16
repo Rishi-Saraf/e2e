@@ -5,7 +5,7 @@
 //! released before returning—even when the drag is cancelled, runs out of time,
 //! or an intermediate event fails.
 
-use crate::failure::{codes, Failure, Outcome};
+use crate::failure::{Failure, Outcome, codes};
 
 /// Default number of interpolated drag steps between start and end.
 pub const DEFAULT_DRAG_STEPS: u32 = 10;
@@ -105,8 +105,8 @@ pub(crate) fn run_drag(
 
 #[cfg(test)]
 mod tests {
-    use super::{drag_points, run_drag, DragPhase, DEFAULT_DRAG_STEPS, MAX_DRAG_STEPS};
-    use crate::failure::{codes, Delivery, Failure};
+    use super::{DEFAULT_DRAG_STEPS, DragPhase, MAX_DRAG_STEPS, drag_points, run_drag};
+    use crate::failure::{Delivery, Failure, codes};
     use std::cell::RefCell;
 
     #[derive(Debug, PartialEq)]
