@@ -3,7 +3,7 @@
 import { isRegExp } from 'node:util/types';
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { EngineScreen } from '../engine/surface.ts';
-import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
+import { asEngineError, classifyError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
@@ -320,9 +320,12 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
           const expired = new AbortController();
           // A blocking trigger can settle past the deadline before the timer gets a turn.
           const triggerTimeout = (cause?: unknown) => {
-            // When the phase itself cuts the wait, its timeout owns the trigger's
-            // last poll sample whichever timer got a turn first.
-            if (deadline.endsAt < engine.deadline(0).endsAt) expired.abort();
+            // Equal deadlines can still belong to a paused clock. Only an actual
+            // phase timeout keeps the last poll sample from a running trigger.
+            if (steps.timeOutIfDue()) return cancelledError(cause);
+            expired.abort();
+            // A blocked trigger can report an engine failure before the timer gets a turn.
+            if (cause instanceof Error && classifyError(cause).category === 'infrastructure') return cause;
             return new TestError('ACTION_FAILED', 'context.waitForScreen: the trigger did not finish in time; give the action a shorter timeout to see its own error first', cause === undefined ? {} : { cause });
           };
           await withScopedBudget(deadline.remaining(), engine.signal, triggerTimeout, async (signal) => {

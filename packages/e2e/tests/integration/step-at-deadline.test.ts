@@ -219,16 +219,21 @@ for (const name of ['caught', 'uncaught']) {
     }
   });
 
-  it.each(['step', 'pause'])('releases a main-client %s held inside a guest trigger when the phase ends', async (kind) => {
+  it.each([
+    { kind: 'step', timeout: 200 },
+    { kind: 'pause', timeout: 200 },
+    { kind: 'step', timeout: 0 },
+    { kind: 'pause', timeout: 0 },
+  ])('releases a held $kind inside a guest trigger when the wait expires with timeout $timeout', async ({ kind, timeout }) => {
     const held: string[] = [];
     const released: string[] = [];
     const fake = createFakeEngine({ screens: {} });
     const { outcome, project } = await runProject({ 'tests/held.e2e.ts': `import { test } from 'e2e';
 
-test('held trigger', async ({ launch, screen }) => {
+test('held trigger', { timeout: 1_000 }, async ({ launch, screen }) => {
   const guest = await launch({ name: 'reviewer' });
   try {
-    await guest.waitForScreen(() => ${kind === 'step' ? "screen.navigate('/held')" : 'screen.pause()'}, { timeout: 200 });
+    await guest.waitForScreen(() => ${kind === 'step' ? "screen.navigate('/held')" : 'screen.pause()'}, { timeout: ${timeout} });
     throw new Error('the wait resolved');
   } catch (error) {
     if (error.code !== 'ACTION_FAILED' || !error.message.includes('trigger did not finish')) throw error;
@@ -265,13 +270,14 @@ test('held trigger', async ({ launch, screen }) => {
     }
   });
 
-  it('keeps the last poll sample when the attempt cuts the screen trigger at their shared deadline', async () => {
+  it.each(['main', 'guest'])('keeps the last poll sample when the attempt cuts the %s trigger at their shared deadline', async (client) => {
     const fake = createFakeEngine({ screens: {} });
     const { outcome, project } = await runProject({ 'tests/shared.e2e.ts': `import { test, expect } from 'e2e';
 import { setImmediate } from 'node:timers/promises';
 
-test('shared deadline', { timeout: 400 }, async ({ context }) => {
-  await context.waitForScreen(async () => {
+test('shared deadline', { timeout: 400 }, async ({ context, launch }) => {
+  const client = ${client === 'guest' ? "await launch({ name: 'reviewer' })" : 'context'};
+  await client.waitForScreen(async () => {
     test.setTimeout(400);
     const poll = expect.poll(() => 'waiting for payment', { timeout: 0 }).toBe('paid');
     const sibling = setImmediate().then(() => {
@@ -287,6 +293,7 @@ test('shared deadline', { timeout: 400 }, async ({ context }) => {
     try {
       const attempt = resultByTitle(outcome, 'shared deadline').attempts[0]!;
       expect(attempt.error?.code).toBe('TEST_TIMEOUT');
+      expect(attempt.steps.map((step) => [step.api, step.status])).toContainEqual(['context.waitForScreen', 'cancelled']);
       expect(attempt.secondaryErrors).toEqual([
         expect.objectContaining({ code: 'ASSERTION_FAILED', message: expect.stringContaining('waiting for payment') }),
       ]);

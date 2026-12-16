@@ -466,6 +466,16 @@ describe('context.waitForScreen', () => {
     }
   });
 
+  it.each([40, 60, 80])('preserves a terminal engine failure from the trigger at elapsed %i ms', async (elapsed) => {
+    const { context } = await timedWindow();
+    const result = await failure(() => context.waitForScreen(async () => {
+      vi.setSystemTime(Date.now() + elapsed);
+      throw engineFailure('ENGINE_FAILURE', 'lost the window server');
+    }, { timeout: 60 }));
+    expect(result).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('lost the window server') });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each([40, 60, 80])('keeps trigger errors only before the wait expires (elapsed %i ms)', async (elapsed) => {
     const { context } = await timedWindow();
     const problem = new TestError('LOCATOR_NOT_FOUND', 'button missing');

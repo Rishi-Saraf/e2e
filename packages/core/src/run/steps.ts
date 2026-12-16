@@ -600,6 +600,11 @@ export class StepRecorder {
     this.appLogs = options.appLogs ?? new AppLogStore((text) => this.redactText(text));
   }
 
+  /** A guest and the main client share the attempt's running or paused clock. */
+  timeOutIfDue(): boolean {
+    return this.report.phaseTimeout?.timeOutIfDue() === true;
+  }
+
   /** Names what times the running phase out, until the returned function is called. One at a time: a phase has one timeout. */
   timedBy(timeout: PhaseTimeout): () => void {
     this.phaseTimeout = timeout;
@@ -1000,7 +1005,7 @@ export class StepRecorder {
       record.durationMs = Date.now() - startedMs;
       const failed = classifyError(cause);
       // A step that fails as its phase's deadline arrives lost to the deadline: it is cut, as the timeout cuts a step still running.
-      const cut = failed.code !== 'CANCELLED' && this.phaseTimeout?.timeOutIfDue() === true ? cancelledError(failure ?? cause) : undefined;
+      const cut = failed.code !== 'CANCELLED' && this.timeOutIfDue() ? cancelledError(failure ?? cause) : undefined;
       const error = cut ?? failed;
       record.status = failedStatus(error, cause);
       record.error = serializeError(error, { projectRoot: this.projectRoot, redact: this.redact });
