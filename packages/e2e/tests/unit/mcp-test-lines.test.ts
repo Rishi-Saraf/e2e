@@ -79,6 +79,8 @@ async function harness(options: {
   readonly tree?: boolean;
   /** Whether each observation reports `truncated: true`, read anew for each. */
   readonly truncated?: () => boolean;
+  /** Optional error thrown by `resolve` to simulate a failing live probe. */
+  readonly resolveError?: () => Error | undefined;
   readonly hasAgent?: boolean;
   /** The open tabs each observation reports, read anew for each. */
   readonly tabs?: () => ExecutorObservation['tabs'];
@@ -117,6 +119,8 @@ async function harness(options: {
     query: locateQuery,
     resolve: async (expression: LocatorExpression): Promise<readonly SemanticNode[]> => {
       resolves += 1;
+      const failure = options.resolveError?.();
+      if (failure !== undefined) throw failure;
       return (options.matches[describeExpression(expression)] ?? []).map(read);
     },
     redact: (text) => text.replaceAll('sk-live-0000', '<secret:apiKey>'),
@@ -476,14 +480,22 @@ describe('SessionTestLines', () => {
 
   it('still resolves test lines when the current observation is truncated, and reports probe failures immediately', async () => {
     const field: Fake = { id: 'n3', role: 'textbox', name: 'Name', y: 80 };
+    let failure: Error | undefined;
     const session = await harness({
       screen: [save, field],
       matches: { 'getByRole("button", name: "Save")': [save], 'getByRole("textbox", name: "Name")': [field] },
       truncated: () => true,
+      resolveError: () => failure,
     });
     expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe('Test line: await screen.getByRole("button", "Save").tap();');
     expect(noteOf(await session.run('type', { target: 'n3', value: 'hello' }))).toBe('Test line: await screen.getByRole("textbox", "Name").fill("hello");');
     expect(session.resolves()).toBe(2);
+
+    failure = new Error('the window was read only in part (a subtree could not be read whole)');
+    expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe(
+      'No test line: trying its locator failed: the window was read only in part (a subtree could not be read whole).',
+    );
+    expect(session.resolves()).toBe(3);
   });
 
   it('finds an id an earlier screen listed on the newest one, as the step does for the action', async () => {
