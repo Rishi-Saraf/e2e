@@ -280,7 +280,7 @@ function attachmentConnection(client: net.Socket, options: AttachmentSocketOptio
             throw new ConfigurationError('NO_SESSION', options.wire.NO_HELD_TEST);
           }
 
-          const opened = await attach(request.id, connection.signal, request.sessionId);
+          const opened = await attach(request.id, connection.signal, request.sessionId, request.terminal);
 
           if (connection.signal.aborted || client.writableEnded) {
             await opened.detach();
@@ -334,7 +334,7 @@ function attachmentConnection(client: net.Socket, options: AttachmentSocketOptio
 
           requestIdToClear = requestId;
           calls.set(requestId, cancel);
-          const { failure, ...result } = await attached.call(name, args, cancel.signal, request.terminal);
+          const { failure, ...result } = await attached.call(name, args, cancel.signal);
           write({ type: 'result', requestId, result, errorCode: failure?.code, errorCategory: failure?.category });
 
           return;

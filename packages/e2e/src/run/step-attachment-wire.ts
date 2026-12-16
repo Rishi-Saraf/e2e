@@ -18,6 +18,7 @@ export const AttachRequest = z.discriminatedUnion('type', [
     type: z.literal('attach'),
     id: z.string().min(1),
     sessionId: z.uuidv7(),
+    terminal: z.boolean().optional(),
   }),
   z.object({ type: z.literal('detail'), requestId, name: z.string() }),
   z.object({
@@ -25,7 +26,6 @@ export const AttachRequest = z.discriminatedUnion('type', [
     requestId,
     name: z.string(),
     args: z.record(z.string(), z.unknown()),
-    terminal: z.boolean().optional(),
   }),
   z.object({ type: z.literal('cancel'), requestId }),
   z.object({ type: z.literal('detach') }),
@@ -43,6 +43,8 @@ export const AttachReply = z.discriminatedUnion('type', [
       platform: z.string(),
       engine: z.object({ name: z.string(), version: z.string() }),
       headed: z.boolean(),
+      // Older runners only save full-resolution files, which use different coordinates.
+      terminal: z.boolean().optional(),
       projectTools: z.array(z.string()).readonly(),
       summary: z.string(),
       catalog: z.array(z.string()).readonly(),
@@ -101,7 +103,7 @@ export type HeldTestAttachment = {
   detail(name: string): Promise<string>;
 
   /** Calls one tool and returns a redacted MCP result. */
-  call(name: string, args: Record<string, unknown>, signal?: AbortSignal, terminal?: boolean): Promise<AttachmentResult>;
+  call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<AttachmentResult>;
 
   /** Ends the attachment and reports where its recording was saved. */
   detach(): Promise<string | undefined>;

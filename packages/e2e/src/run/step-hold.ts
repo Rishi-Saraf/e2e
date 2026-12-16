@@ -137,7 +137,7 @@ export interface StepHoldContext {
   /** Aborts once the answer no longer matters: the step was abandoned, its attempt ended, or the run was interrupted. */
   readonly signal: AbortSignal;
   /** Attaches to a held test by its pause ID. */
-  attach(id: string, signal?: AbortSignal, sessionId?: string): Promise<HeldTestAttachment>;
+  attach(id: string, signal?: AbortSignal, sessionId?: string, terminal?: boolean): Promise<HeldTestAttachment>;
   /**
    * Tells the reporters the test waits, as a `paused` event, and `resumed`
    * once passed `undefined`. Unless an interactive reporter shows it, a

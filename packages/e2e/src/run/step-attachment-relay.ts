@@ -108,7 +108,7 @@ export class StepAttachmentRelay {
   }
 
   /** Opens an attachment to the worker running the test named by the pause ID. */
-  readonly attach = async (attachId: string, openingSignal?: AbortSignal, sessionId?: string): Promise<HeldTestAttachment> => {
+  readonly attach = async (attachId: string, openingSignal?: AbortSignal, sessionId?: string, terminal?: boolean): Promise<HeldTestAttachment> => {
     const held = [...this.holds].find(([, { attempt }]) => attempt.attachId === attachId);
 
     if (held === undefined || this.interrupting()) {
@@ -171,6 +171,7 @@ export class StepAttachmentRelay {
           holdId,
           attachId,
           sessionId: sessionId ?? attachmentId,
+          terminal,
         },
         openingSignal === undefined ? signal : AbortSignal.any([signal, openingSignal]),
       );
@@ -191,12 +192,12 @@ export class StepAttachmentRelay {
 
           return detail.text;
         },
-        call: async (name, args, cancel, terminal) => {
+        call: async (name, args, cancel) => {
           try {
             const call = await this.requestAttachment(
               worker,
               uuidv7(),
-              { kind: 'call', attachmentId, name, args, terminal },
+              { kind: 'call', attachmentId, name, args },
               cancel === undefined ? signal : AbortSignal.any([signal, cancel]),
             );
 

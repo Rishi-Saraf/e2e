@@ -27,12 +27,13 @@ export async function connectHeldTest(
   sessionId: string,
   signal: AbortSignal,
   onRecording: (text: string) => void,
+  terminal = false,
 ): Promise<HeldTestAttachment> {
   if (signal.aborted) {
     throw abortError(signal, cancelledError);
   }
 
-  const client = new AttachmentClient(stepAddress(cwd).socket, version, { type: 'attach', id, sessionId }, onRecording);
+  const client = new AttachmentClient(stepAddress(cwd).socket, version, { type: 'attach', id, sessionId, terminal }, onRecording);
 
   /** Closes the connection if the client cancels the open request. */
   const cancel = (): void => client.end(abortError(signal, cancelledError));
@@ -50,7 +51,7 @@ export async function connectHeldTest(
       opening,
       signal: client.signal,
       detail: (name) => client.detail(name),
-      call: (name, args, requestSignal, terminal) => client.call(name, args, requestSignal, terminal),
+      call: (name, args, requestSignal) => client.call(name, args, requestSignal),
       detach: () => client.detach(),
     };
   } finally {
@@ -130,8 +131,8 @@ class AttachmentClient {
   }
 
   /** Drives the held test via the runner and returns the worker's MCP result. */
-  async call(name: string, args: Record<string, unknown>, signal?: AbortSignal, terminal?: boolean): ReturnType<HeldTestAttachment['call']> {
-    const reply = await this.request({ type: 'call', requestId: uuidv7(), name, args, terminal }, signal);
+  async call(name: string, args: Record<string, unknown>, signal?: AbortSignal): ReturnType<HeldTestAttachment['call']> {
+    const reply = await this.request({ type: 'call', requestId: uuidv7(), name, args }, signal);
 
     if (reply.type !== 'result') {
       throw new Error('expected a tool call result from the step socket');

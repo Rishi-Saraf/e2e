@@ -14,7 +14,7 @@
  * the testing agent's toolset applies.
  */
 
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
@@ -24,7 +24,7 @@ import { projectTree, redactNode, type NodeRedaction } from '@e2e-dev/core/lib/a
 import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { grammarTools } from '@e2e-dev/core/lib/agent/primitives';
-import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
+import { isScreenOutput, type ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import type { LocatorExpression, SemanticNode, TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { ConfigurationError, type ErrorCategory } from '@e2e-dev/core/lib/internal/errors';
 import { projectEntry } from '@e2e-dev/core/lib/internal/paths';
@@ -59,6 +59,8 @@ export interface SessionCatalog {
 export interface CatalogOptions {
   readonly context: ActionContext;
   readonly screen: ScreenPresenter;
+  /** A terminal sees the saved file instead of the inline point image. */
+  readonly terminal?: boolean;
   readonly locator: Pick<LocatorEngine, 'readAllNow' | 'operation'>;
   readonly session: {
     readonly artifacts: Pick<TargetSession['artifacts'], 'screenshot'>;
@@ -97,6 +99,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const { screen, locator, attemptDir } = options;
   const lines = new SessionTestLines({
     query: locateQuery,
+    terminal: options.terminal,
     resolve: (expression) => locator.readAllNow(expression),
     redact: options.redaction.redact,
     // The point tools read their points off the screenshot the presenter last sent.
@@ -115,9 +118,15 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   // session's shows the whole screen, so it replaces the grammar's.
   const { observe: _diffObserve, ...verbs } = grammarTools(context, {
     screen,
-    onActionFailed: options.onActionFailed,
+    onActionFailed: (cause) => {
+      lines.failed();
+      options.onActionFailed?.(cause);
+    },
     ...(attemptDir === undefined ? {} : { saveScreenshot: (file: string) => saveScreenshot(options, attemptDir, file) }),
   });
+  if (options.terminal && attemptDir !== undefined && verbs['screenshot'] !== undefined) {
+    verbs['screenshot'] = terminalScreenshot(options, attemptDir, verbs['screenshot']);
+  }
   const recording = options.recorder === undefined ? {} : recordingTools(options.recorder);
   const builtIn: ToolSet = {
     observe: fullObserveTool(context, screen),
@@ -141,18 +150,8 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   return { tools: { ...builtIn, ...project }, readOnly, project: new Set(Object.keys(project)), context, lines };
 }
 
-/**
- * Saves the engine's masked screenshot, the one `screen.screenshot` keeps, to
- * `file` resolved against the project root, and returns the absolute path.
- * As with `upload`, the path is checked as the filesystem spells it
- * (`projectEntry`) and the file is written to that spelling; a path outside
- * the project or under a hidden directory is refused.
- */
-async function saveScreenshot(
-  options: Pick<CatalogOptions, 'projectRoot' | 'session' | 'locator' | 'redaction'>,
-  attemptDir: string,
-  file: string,
-): Promise<string> {
+/** Use the spelling checked on disk, including when a path passes through a symlink. */
+function screenshotPath(options: Pick<CatalogOptions, 'projectRoot' | 'redaction'>, file: string): string {
   const found = projectEntry(options.projectRoot, path.resolve(options.projectRoot, file));
   if (found === 'outside') throw new ConfigurationError('POLICY_DENIED', `${JSON.stringify(file)} is outside the project root; screenshots are saved inside the project`);
   if (found === 'unresolvable') {
@@ -166,6 +165,41 @@ async function saveScreenshot(
     throw new ConfigurationError('POLICY_DENIED', 'screenshot paths cannot contain a secret value');
   }
 
+  return destination;
+}
+
+/** Save the exact masked observation the point tools and test lines use, without taking a second capture. */
+function terminalScreenshot(options: CatalogOptions, attemptDir: string, tool: ToolSet[string]): ToolSet[string] {
+  const capture = tool.execute!;
+  return {
+    ...tool,
+    description: 'Save a masked screenshot in the project with the same pixel coordinates as tap_at and other point tools when available.',
+    execute: async (input: { path?: string }, extra: Parameters<typeof capture>[1]) => {
+      const shown = await capture({}, extra);
+      if (input.path === undefined) return shown;
+      if (!isScreenOutput(shown)) {
+        // File apps allow masked artifacts but withhold pixels from the point tools.
+        if (options.screen.latestScreenshot !== undefined) {
+          throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'the session could not refresh its point image');
+        }
+        const saved = await saveScreenshot(options, attemptDir, input.path);
+        return `Saved to ${saved}\nNo point image is available. Use node ids from e2e session snapshot.`;
+      }
+      const destination = screenshotPath(options, input.path);
+      mkdirSync(path.dirname(destination), { recursive: true });
+      writeFileSync(destination, shown.pixels.data);
+      return `${shown.text}\nSaved to ${destination}`;
+    },
+  } as ToolSet[string];
+}
+
+/** MCP shows the point image inline and also lets the caller save a full-resolution screenshot. */
+async function saveScreenshot(
+  options: Pick<CatalogOptions, 'projectRoot' | 'session' | 'locator' | 'redaction'>,
+  attemptDir: string,
+  file: string,
+): Promise<string> {
+  const destination = screenshotPath(options, file);
   const source = artifactFile(
     attemptDir,
     await requireScreenshot(options.session.artifacts, 'the screenshot tool')(

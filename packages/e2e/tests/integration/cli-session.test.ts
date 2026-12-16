@@ -2,6 +2,7 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -99,6 +100,8 @@ describe('e2e session', { timeout: 120_000 }, () => {
       expect(run('snapshot')).toContain('Submitted: Keyboard input submitted');
       expect(run('lines')).toContain('getByRole("button", "Save").tap()');
       expect(run('screenshot', 'result.png')).toContain('result.png');
+      // A file app can save a masked artifact but never exposes pixels to point tools.
+      expect(command(project.dir, ['call', 'tap_at', '{"x":0,"y":0}'], 2)).toContain('no point image');
       expect(readFileSync(path.join(project.dir, 'result.png')).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
       const generated = /screenshot-[a-f0-9-]+\.png/u.exec(run('call', 'screenshot'))?.[0];
       expect(generated).toBeDefined();
@@ -120,6 +123,64 @@ describe('e2e session', { timeout: 120_000 }, () => {
       expect(command(project.dir, ['snapshot'], 2)).toContain('NO_SESSION');
     } finally {
       try { if (live) run('close', '--all'); } finally { project.cleanup(); }
+    }
+  });
+
+  it('saves the same image that point actions use and records the resulting viewport coordinates', async () => {
+    const server = createHttpServer((_request, response) => {
+      response.setHeader('Content-Type', 'text/html');
+      response.end(`<!doctype html><style>button{position:absolute;width:64px;height:32px}</style>
+<button style="left:568px;top:284px" onclick="this.textContent='Selected'">First</button>
+<button style="left:968px;top:484px" onclick="this.textContent='Wrong target'">Second</button>`);
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('expected a listening TCP server');
+    const url = `http://127.0.0.1:${address.port}`;
+    const project = createProject({
+      'e2e.config.ts': CONFIG.replace("new URL('./page.html', import.meta.url).href", JSON.stringify(url)),
+    });
+    const run = async (...args: string[]) => (await promisify(execFile)(process.execPath, [CLI, 'session', ...args], {
+      cwd: project.dir, timeout: 45_000,
+    })).stdout;
+    try {
+      await run('open');
+      await run('resize', '1280', '720');
+      await run('screenshot', 'screen.png');
+      const png = readFileSync(path.join(project.dir, 'screen.png'));
+      const x = 600 * png.readUInt32BE(16) / 1280;
+      const y = 300 * png.readUInt32BE(20) / 720;
+      await run('call', 'tap_at', JSON.stringify({ x, y }));
+      expect(await run('snapshot')).toContain('button "Selected"');
+      expect(await run('lines')).toContain('tapAt({ x: 600, y: 300 })');
+      expect(await run('tools', 'screenshot')).not.toContain('full-resolution');
+    } finally {
+      try { await run('close-all'); } finally {
+        server.close();
+        project.cleanup();
+      }
+    }
+  });
+
+  it('reports a failed multiline selection without recording it as a test step', () => {
+    const project = createProject({
+      'e2e.config.ts': CONFIG.replace('targets:', 'actionTimeout: 2000, targets:'),
+      'page.html': '<select aria-label="Choice"><option>Start</option><option>End</option></select>',
+    });
+    const run = (...args: string[]) => command(project.dir, args);
+    try {
+      run('open');
+      const choice = nodeId(run('snapshot'), '"Choice"');
+      const before = run('lines');
+      const error = command(project.dir, ['select', choice, 'missing\noption', '--json'], 1);
+      expect(JSON.parse(error)).toMatchObject({ ok: false, code: 'ACTION_FAILED', exitCode: 1 });
+      expect(run('snapshot')).toContain('Start');
+      expect(run('lines')).toBe(before);
+      run('select', choice, 'End');
+      expect(run('lines')).toContain('selectOption("End")');
+    } finally {
+      try { run('close-all'); } finally { project.cleanup(); }
     }
   });
 

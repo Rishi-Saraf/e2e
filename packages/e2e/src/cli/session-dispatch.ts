@@ -1,24 +1,32 @@
 /** Adapt terminal requests to the same session host as the MCP server. */
 import { ConfigurationError, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
+import { OperationQueue } from '@e2e-dev/core/lib/internal/operation-queue';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import { onBun } from '../internal/runtime.ts';
 import type { SessionHost } from '../mcp/session.ts';
 import type { SessionInfo, SessionReply, SessionRequest } from './session-wire.ts';
 
+type TerminalHost = Pick<SessionHost, 'openWithInfo' | 'list' | 'call' | 'catalog' | 'close' | 'closeAll'>;
+
 /** One project host owns the names. A name never replaces a session's identity. */
 export class SessionCommands {
+  private readonly queues = new Map<string, OperationQueue>();
   private readonly names = new Map<string, string>();
   private readonly opening = new Set<string>();
 
-  constructor(private readonly host: SessionHost, private readonly limit: number) {}
+  constructor(private readonly host: TerminalHost, private readonly limit: number) {}
 
-  /** Prune aliases when the host itself expired a session. */
+  /** Drop queues and aliases for sessions that expired between requests. */
   private list(): SessionInfo[] {
     const live = this.host.list();
+    for (const id of this.queues.keys()) {
+      if (!live.some((session) => session.sessionId === id)) this.queues.delete(id);
+    }
     for (const [name, id] of this.names) {
       if (!live.some((session) => session.sessionId === id)) this.names.delete(name);
     }
     return live.map((session) => {
+      if (!this.queues.has(session.sessionId)) this.queues.set(session.sessionId, new OperationQueue());
       const entry = [...this.names].find(([, id]) => id === session.sessionId);
       return entry === undefined ? session : { ...session, name: redactError(entry[0]) };
     });
@@ -53,14 +61,16 @@ export class SessionCommands {
   private async call(session: string | undefined, request: Extract<SessionRequest, { action: 'call' }>, signal: AbortSignal): Promise<SessionReply> {
     const output: string[] = [];
     for (const { tool, args } of request.calls) {
-      let status = { code: 'ERROR', exitCode: 1 };
+      let failure: { code: string; exitCode: number } | undefined;
       const result = await this.host.call(session, tool, args, { signal }, (code, category) => {
-        status = { code: redactError(code), exitCode: exitCodeForCategory(category) };
+        failure = { code: redactError(code), exitCode: exitCodeForCategory(category) };
       });
       for (const part of result.content) {
         if (part.type === 'text') output.push(redactError(part.text));
       }
-      if (result.isError) return { ok: false, text: output.join('\n'), ...status };
+      if (failure !== undefined || result.isError) {
+        return { ok: false, text: output.join('\n'), ...(failure ?? { code: 'ERROR', exitCode: 1 }) };
+      }
     }
     return { ok: true, text: output.join('\n') };
   }
@@ -77,8 +87,12 @@ export class SessionCommands {
     switch (request.action) {
       case 'tools':
         return { ok: true, text: redactError(await this.host.catalog(session, request.tool)) };
-      case 'call':
-        return this.call(session, request, signal);
+      case 'call': {
+        // The host queues individual tools. Keep typing and Enter together across clients.
+        const queue = session === undefined ? undefined : this.queues.get(session);
+        const invoke = () => this.call(session, request, signal);
+        return queue === undefined ? invoke() : queue.run(invoke, signal);
+      }
       case 'close': {
         const message = request.all
           ? await this.host.closeAll('closed by the user')

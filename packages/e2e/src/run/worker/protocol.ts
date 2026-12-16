@@ -188,6 +188,7 @@ export type StepAttachmentRequest =
       readonly holdId: string;
       readonly attachId: string;
       readonly sessionId: string;
+      readonly terminal?: boolean | undefined;
     }
   | { readonly kind: 'detail'; readonly attachmentId: string; readonly name: string }
   | {
@@ -195,7 +196,6 @@ export type StepAttachmentRequest =
       readonly attachmentId: string;
       readonly name: string;
       readonly args: Record<string, unknown>;
-      readonly terminal?: boolean | undefined;
     }
   | { readonly kind: 'detach'; readonly attachmentId: string };
 

@@ -25,6 +25,7 @@ import type { StepAttachmentRequest, StepAttachmentResponse, StepHoldMessage } f
 
 type Attachment = {
   readonly id: string;
+  readonly terminal: boolean;
   catalog: SessionCatalog | undefined;
   readonly signal: AbortSignal;
   readonly controller: AbortController;
@@ -89,7 +90,7 @@ export class HeldTestTools {
     try {
       switch (request.kind) {
         case 'attach':
-          return await this.attach(requestId, request.attachId, request.sessionId);
+          return await this.attach(requestId, request.attachId, request.sessionId, request.terminal);
 
         case 'detach':
           if (this.attachment?.id === request.attachmentId) {
@@ -119,7 +120,7 @@ export class HeldTestTools {
 
           try {
             return await this.run(requestId, attachment, async (signal) => {
-              const result = await invokeTool(request.name, this.tool(catalog, request.name), request.args, { signal, terminal: request.terminal });
+              const result = await invokeTool(request.name, this.tool(catalog, request.name), request.args, { signal, terminal: attachment.terminal });
               const output = GRAMMAR_TOOL_NAMES.has(request.name) ? actionResult(request.name, result) : result;
               const failure = heldTestToolCallScope.getStore()?.failure;
 
@@ -143,7 +144,7 @@ export class HeldTestTools {
   }
 
   /** Opens an attachment with a catalog and the screen at the hold. */
-  private async attach(requestId: string, attachId: string, sessionId: string): Promise<Extract<StepAttachmentResponse, { kind: 'attach' }>> {
+  private async attach(requestId: string, attachId: string, sessionId: string, terminal = false): Promise<Extract<StepAttachmentResponse, { kind: 'attach' }>> {
     if (this.attachment !== undefined) {
       throw new ConfigurationError('INVALID_ARGUMENT', 'this test already has an attachment');
     }
@@ -155,6 +156,7 @@ export class HeldTestTools {
 
     const attachment: Attachment = {
       id: requestId,
+      terminal,
       catalog: undefined,
       signal,
       controller,
@@ -197,6 +199,7 @@ export class HeldTestTools {
             version: redact(engine.version),
           },
           headed: this.options.headed,
+          terminal,
           projectTools: [...catalog.project].map(redact),
           summary: redact(summary),
           catalog: Object.entries(catalog.tools).map(([name, tool]) =>
@@ -438,6 +441,7 @@ export class HeldTestTools {
       recorder: attachment.recorder,
       fills: sessionFills(config),
       attached: true,
+      terminal: attachment.terminal,
       onActionFailed: (cause) => {
         const call = heldTestToolCallScope.getStore();
 

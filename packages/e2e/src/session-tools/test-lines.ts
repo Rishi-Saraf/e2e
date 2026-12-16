@@ -31,7 +31,7 @@ import { typedThroughKeyboard } from '@e2e-dev/core/lib/agent/primitives';
 import { SAMPLE_PREFIX } from '@e2e-dev/core/lib/agent/sample-files';
 import type { ScreenOutput } from '@e2e-dev/core/lib/agent/screen-update';
 import type { LocatorExpression, SemanticNode, ViewportPoint } from '@e2e-dev/core/lib/engine/surface';
-import { codedMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
+import { codedMessage, ConfigurationError, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
 import { filterExpression, indexExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
@@ -86,6 +86,7 @@ interface Located {
 
 /** What a line needs of the session around it. */
 export interface TestLineOptions {
+  readonly terminal?: boolean | undefined;
   /** Builds a query's expression and `screen.*` code, as `locate` does (`locateQuery`). */
   readonly query: (query: LineQuery) => Located;
   /** Every node an expression matches on the live screen now, without waiting (`LocatorEngine.readAllNow`). */
@@ -192,6 +193,7 @@ export class SessionTestLines {
   /** The screens before the newest one, oldest first. */
   private readonly earlier: Screen[] = [];
   private readonly entries: Entry[] = [];
+  private actionFailed = false;
   /** The tab the newest observation showed, numbered as `switch_tab` counts them; undefined with one tab open. */
   private tab: number | undefined;
   /** The step context `watch` wrapped, whose hit test places a point tool's target. */
@@ -217,6 +219,11 @@ export class SessionTestLines {
     return new Proxy(context, {
       get: (target, key) => (key === 'observe' ? observe : Reflect.get(target, key, target)),
     });
+  }
+
+  /** A multiline label can put the failure marker beyond the result's first line. */
+  failed(): void {
+    this.actionFailed = true;
   }
 
   /** Records the session's first navigation or launch. */
@@ -367,8 +374,12 @@ export class SessionTestLines {
             ? { reason: `it ran on tab ${String(tab)}, and a test's screen and app stay on the first tab; take that tab from context.screens() and call it on that screen` }
             : planned;
         if (options.abortSignal?.aborted === true) throw new InfrastructureError('CANCELLED', 'the tool call was cancelled');
+        if (plan === undefined && this.options.terminal) {
+          throw new ConfigurationError('INVALID_ARGUMENT', 'no point image is available. Take an e2e session screenshot first or use a node id from snapshot.');
+        }
+        this.actionFailed = false;
         const output = (await execute(input, options)) as ScreenOutput;
-        return this.annotate(name, output, plan);
+        return this.actionFailed ? output : this.annotate(name, output, plan);
       },
     } as ToolSet[string];
   }

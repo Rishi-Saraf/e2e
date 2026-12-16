@@ -702,9 +702,15 @@ Run `lines` to print the test steps the session could reproduce.
   `type` to press Enter afterwards. The `type` and `press` shortcuts use the
   keyboard. If your engine needs a node id, use `fill n3 "Buy milk"` or
   `call press '{"target":"n3","key":"Enter"}'`. Tabs count from 1.
-- `screenshot [path]`,
-  `screenshot --filename <path>`, and `call screenshot --out <path>` save inside
-  the project. A bare `screenshot` picks a PNG filename. `run-code` takes
+- Run `screenshot [path]`, `screenshot --filename <path>`, or
+  `call screenshot --out <path>` to save a masked PNG in the project.
+  A bare `screenshot` picks a filename. The PNG matches the image that
+  `tap_at` and the other point tools use. It may be smaller than the app
+  window. Measure pixels from the top left and take a new screenshot after
+  the screen changes. If the session reports no point image, as it does for
+  a `file:` app, use node ids from `snapshot`. To save a screenshot when
+  attached to an older runner, restart the test with this version of e2e.
+- `run-code` takes
   JavaScript or `--filename <file>`. Only run trusted code. It has the
   [same access as a test](/reference/mcp#run_code). The runner can mask
   only secrets it knows. Values from a secret provider can appear in

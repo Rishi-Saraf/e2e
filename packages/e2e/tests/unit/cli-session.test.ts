@@ -7,6 +7,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { exchange, readRequest, sendReply } from '../../src/cli/session-channel.ts';
 import { newEndpoint, type Endpoint } from '../../src/cli/session-endpoint.ts';
+import { SessionCommands } from '../../src/cli/session-dispatch.ts';
 import { SessionRequest } from '../../src/cli/session-wire.ts';
 import { beginList } from '../helpers/session-peer.ts';
 
@@ -24,6 +25,41 @@ async function withPeer(accept: (socket: Socket, at: Endpoint) => void, run: (at
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+describe('terminal session commands', () => {
+  it('keeps submit together on one session while another session runs independently', async () => {
+    let signalStart!: () => void;
+    let finishTyping!: () => void;
+    const started = new Promise<void>((resolve) => { signalStart = resolve; });
+    const release = new Promise<void>((resolve) => { finishTyping = resolve; });
+    const order: string[] = [];
+    const commands = new SessionCommands({
+      list: () => ['one', 'two'].map((sessionId) => ({ sessionId, kind: 'standalone', target: 'web', platform: 'web', headed: false })),
+      call: async (id, tool) => {
+        order.push(`${id} ${tool}`);
+        if (tool === 'type') {
+          signalStart();
+          await release;
+        }
+        return { content: [] };
+      },
+      openWithInfo: async () => { throw new Error('unexpected open'); },
+      catalog: () => '',
+      close: async () => '',
+      closeAll: async () => undefined,
+    }, 2);
+    const send = (session: string, ...tools: string[]) => commands.dispatch({
+      action: 'call', session, calls: tools.map((tool) => ({ tool, args: {} })),
+    }, new AbortController().signal);
+    const submit = send('one', 'type', 'press');
+    await started;
+    const competing = send('one', 'tap');
+    await send('two', 'tap');
+    finishTyping();
+    await Promise.all([submit, competing]);
+    expect(order).toEqual(['one type', 'two tap', 'one press', 'one tap']);
+  });
+});
 
 describe('terminal session transport', () => {
   it('delivers a multi-chunk request and reply intact', async () => {

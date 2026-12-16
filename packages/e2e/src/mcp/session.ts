@@ -341,7 +341,10 @@ export class SessionHost {
     if (live.kind === 'attached') {
       live.usage.called(name, live.attachment.opening.projectTools.includes(name));
 
-      return live.attachment.call(name, args, extra.signal, this.terminal).then(
+      if (this.terminal && name === 'screenshot' && !live.attachment.opening.terminal) {
+        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'restart the paused test with this version of e2e to save a screenshot for point actions');
+      }
+      return live.attachment.call(name, args, extra.signal).then(
         ({ failure, ...result }) => {
           if (result.isError === true || failure !== undefined) {
             live.usage.failed(failure?.code);
@@ -522,6 +525,7 @@ export class SessionHost {
       const recorder = this.recorder(id, config, attempt);
       const catalog = createSessionCatalog({
         context: commands.context,
+        terminal: this.terminal,
         screen,
         session: attempt.session,
         tools: attempt.agentRuntime.withEngineTools(resolveAgentTools(config.agent.tools, attempt.client.services, `agents.${config.agentNames[0]}`), `agents.${config.agentNames[0]}`),

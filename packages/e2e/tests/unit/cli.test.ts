@@ -1371,6 +1371,9 @@ describe('e2e telemetry', () => {
   });
 
   it('keeps session usage errors out of telemetry even after a root argument separator', async () => {
+    await invoke('session', 'list', '--json');
+    expect(process.exitCode).toBe(0);
+    expect(printedEvents()).toEqual([]);
     await invoke('--', 'session', 'list', '--json');
     expect(process.exitCode).toBe(2);
     expect(printedEvents()).toEqual([]);
