@@ -488,9 +488,9 @@ pub fn mouse_move(
     Ok(())
 }
 
-/// Presses `button` down at `point` without releasing it. `on_sent` runs immediately after the HID event is posted so
-/// the holder records the button before any sleep or cancellation check.
-pub fn mouse_down(point: (f64, f64), button: MouseButton, event_number: i64, proceed: &dyn Fn() -> Outcome<()>, on_sent: &dyn Fn()) -> Outcome<()> {
+/// Posts a physical mouse-down event at `point` without sleeping so callers can hold the tracker lock across the
+/// cancellation check, HID post, and state update and sleep after unlocking.
+pub fn post_mouse_down(point: (f64, f64), button: MouseButton, event_number: i64) -> Outcome<()> {
     let source = source()?;
     let (down, _, _, cg_button) = mouse_types(button);
     let event = CGEvent::new_mouse_event(source, down, CGPoint::new(point.0, point.1), cg_button)
@@ -500,15 +500,12 @@ pub fn mouse_down(point: (f64, f64), button: MouseButton, event_number: i64, pro
     if button == MouseButton::Middle {
         event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, 2);
     }
-    proceed()?;
     event.post(CGEventTapLocation::HID);
-    on_sent();
-    sleep(Duration::from_millis(20));
     Ok(())
 }
 
-/// Releases `held` at `point` and runs `on_sent` immediately after posting so the holder drops the button atomically.
-pub fn mouse_up(point: (f64, f64), held: HeldButton, on_sent: &dyn Fn()) -> Outcome<()> {
+/// Posts a physical mouse-up event for `held` at `point` without sleeping.
+pub fn post_mouse_up(point: (f64, f64), held: HeldButton) -> Outcome<()> {
     let source = source()?;
     let (_, _, up, cg_button) = mouse_types(held.button);
     let event = CGEvent::new_mouse_event(source, up, CGPoint::new(point.0, point.1), cg_button)
@@ -519,8 +516,6 @@ pub fn mouse_up(point: (f64, f64), held: HeldButton, on_sent: &dyn Fn()) -> Outc
         event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, 2);
     }
     event.post(CGEventTapLocation::HID);
-    on_sent();
-    sleep(Duration::from_millis(20));
     Ok(())
 }
 

@@ -314,16 +314,27 @@ pub fn mouse_down(x: f64, y: f64, button: &str, holder: u32, input_id: Option<u3
     }
     guarded(input_id, deadline, || {
         go("mouse down")?;
+        // Every new button press verifies target window and sheet ownership so a second button cannot land on an overlay window.
         if let Some(target) = target.as_ref() {
-            if mouse::active_drag(holder).is_some() {
-                app_on_point(target, point.0, point.1)?;
-            } else {
-                window_takes_point(target, point.0, point.1)?;
+            window_takes_point(target, point.0, point.1)?;
+        }
+        // Hold the tracker lock across the final cancel check, HID post, and state update so a concurrent release never
+        // observes an empty tracker right before a timed-out press posts.
+        mouse::with_tracker(|tracker| {
+            if tracker.is_held(holder, button) {
+                return Err(Failure::refused(
+                    codes::ACTION_FAILED,
+                    format!("the {} mouse button is already down; release it with screen.mouse.up() first", button.as_str()),
+                ));
             }
             go("mouse down")?;
-        }
-        let event_number = mouse::alloc_event_number();
-        input::mouse_down(point, button, event_number, &|| go("mouse down"), &|| mouse::press(holder, button, event_number, point))
+            let event_number = tracker.alloc_event_number();
+            input::post_mouse_down(point, button, event_number)?;
+            tracker.press(holder, button, event_number, point);
+            Ok(())
+        })?;
+        sleep(Duration::from_millis(20));
+        Ok(())
     })
 }
 
@@ -337,35 +348,46 @@ pub fn mouse_up(x: Option<f64>, y: Option<f64>, button: &str, holder: u32, input
         _ => return Err(Failure::refused(codes::INVALID_ARGS, "mouseUp requires both x and y when giving coordinates")),
     };
     guarded(input_id, deadline, || {
-        let Some(held) = mouse::held_button(holder, button) else { return Ok(()) };
-        go("mouse up")?;
-        let point = coords
-            .or_else(|| mouse::last_point(holder))
-            .or_else(input::current_cursor_point)
-            .ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "could not read the pointer location to release the mouse button"))?;
-        input::mouse_up(point, held, &|| {
-            mouse::release_one(holder, button, Some(point));
-        })
+        let posted = mouse::with_tracker(|tracker| -> Outcome<bool> {
+            let Some(held) = tracker.held_button(holder, button) else { return Ok(false) };
+            go("mouse up")?;
+            let point = coords
+                .or_else(|| tracker.last_point(holder))
+                .or_else(input::current_cursor_point)
+                .ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "could not read the pointer location to release the mouse button"))?;
+            input::post_mouse_up(point, held)?;
+            tracker.release_one(holder, button, Some(point));
+            Ok(true)
+        })?;
+        if posted {
+            sleep(Duration::from_millis(20));
+        }
+        Ok(())
     })
 }
 
 /// Releases every mouse button still held by `holder` in reverse press order and clears its pointer state.
 pub fn release_pointer(holder: u32) -> Outcome<u32> {
-    let (held, last) = mouse::held_all(holder);
-    if held.is_empty() {
-        mouse::clear_holder(holder);
-        return Ok(0);
+    let released = mouse::with_tracker(|tracker| -> Outcome<u32> {
+        let (held, last) = tracker.held_all(holder);
+        if held.is_empty() {
+            tracker.clear_holder(holder);
+            return Ok(0);
+        }
+        let point = last
+            .or_else(input::current_cursor_point)
+            .ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "could not read the pointer location to release the mouse button"))?;
+        let mut count = 0u32;
+        for item in held {
+            input::post_mouse_up(point, item)?;
+            tracker.release_one(holder, item.button, Some(point));
+            count += 1;
+        }
+        tracker.clear_holder(holder);
+        Ok(count)
+    })?;
+    if released > 0 {
+        sleep(Duration::from_millis(20));
     }
-    let point = last
-        .or_else(input::current_cursor_point)
-        .ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "could not read the pointer location to release the mouse button"))?;
-    let mut released = 0u32;
-    for item in held {
-        input::mouse_up(point, item, &|| {
-            mouse::release_one(holder, item.button, Some(point));
-        })?;
-        released += 1;
-    }
-    mouse::clear_holder(holder);
     Ok(released)
 }
