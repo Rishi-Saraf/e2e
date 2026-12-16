@@ -372,11 +372,6 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
     let element = &entry.element;
     let editable = settable(element, "AXValue", "select")?;
     let already_open = combo_list(element).map_err(|error| unread(error, "read the combo box's list"))?;
-    // A non-editable combo box already showing the label needs no interaction. An editable combo box still checks
-    // its preset list so free text already in the field never passes for a valid preset option.
-    if already_open.is_none() && !editable && value_text(element).as_deref() == Some(label) {
-        return Ok(());
-    }
     let (list, list_role) = if let Some(list) = already_open {
         list
     } else {
@@ -474,11 +469,6 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
     let Some(item) = found.into_iter().next() else {
         return Err(unchosen(Failure::refused(codes::ELEMENT_NOT_FOUND, combo_missing_message(label, &available, editable))));
     };
-    // Preset verified; if the combo box already shows this option and we opened the list ourselves, just close it.
-    if value_text(element).as_deref() == Some(label) {
-        let _ = close_combo(element);
-        return Ok(());
-    }
     if settable(&list, "AXSelectedChildren", "select").map_err(unchosen)? {
         go("select").map_err(unchosen)?;
         list.set_elements("AXSelectedChildren", std::slice::from_ref(&item))
