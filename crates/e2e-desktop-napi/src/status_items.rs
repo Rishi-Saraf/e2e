@@ -1,9 +1,13 @@
 //! The app's status items: what it puts at the right of the menu bar (an `NSStatusItem`). Accessibility lists them
-//! under the app's `AXExtrasMenuBar`, in no window: each item, the menu it has, and a popover it shows. They are read
-//! as a snapshot of their own, a `menubar` of one node per item, which `surface.ts` puts beside the window's.
+//! under the app's `AXExtrasMenuBar`, in no window: each item, the menu it has, and a popover it shows. System agents
+//! such as Control Center and SystemUIServer have no `AXExtrasMenuBar` of their own: on earlier macOS versions they
+//! expose `AXMenuExtra` items directly under `AXMenuBar`, and on macOS 27+ `com.apple.MenuBarAgent` hosts them in its
+//! `AXExtrasMenuBar` inside `AXHostingView` wrappers whose ancestor `AXApplication` is the owning process. They are
+//! read as a snapshot of their own, a `menubar` of one node per item, which `surface.ts` puts beside the window's.
 
 use crate::ax::{self, AXError, Element, Value};
 use crate::failure::{Failure, Outcome, codes};
+use crate::launch;
 use crate::refs::Home;
 use crate::snapshot::{MAX_CHILDREN, RawNode, RawSnapshot, Request, Walk, still_trusted};
 use crate::windows;
@@ -11,24 +15,27 @@ use crate::windows;
 /// The level of a status item in its snapshot: under the app, and under the `menubar` that holds the items.
 const ITEM_LEVEL: usize = 3;
 
+/// The macOS 27+ system agent that hosts Control Center's status items in its `AXExtrasMenuBar`.
+const MENU_BAR_AGENT: &str = "com.apple.MenuBarAgent";
+
+/// The most `AXParent` hops walked from a hosted status item to reach its owning `AXApplication`.
+const MAX_HOST_ANCESTORS: usize = 8;
+
+/// Status items discovered for an app, and the host process when macOS hosts them in `com.apple.MenuBarAgent`.
+struct StatusBar {
+    items: Vec<Element>,
+    host_pid: Option<i32>,
+}
+
 /// Reads the app's status items; `None` for an app that shows none. A read the app did not answer in time fails, and
 /// can be made again: it is no proof the app shows none.
 pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
-    let app = Element::application(request.pid);
-    let bar = match app.attribute("AXExtrasMenuBar") {
-        Ok(Value::Element(bar)) => bar,
-        Err(error) => return answered(error).map(|()| None),
-        Ok(_) => return Ok(None),
+    let Some(StatusBar { items, host_pid }) = discover(request.pid)? else {
+        return Ok(None);
     };
-    let items = match children(&bar) {
-        // A list that could not be read is an empty one here, which a lost permission also gives.
-        Ok(items) if items.is_empty() => return still_trusted("the status items").map(|()| None),
-        Ok(items) => items,
-        Err(error) => return answered(error).map(|()| None),
-    };
-    // A menu on screen is a window of the app at the menu level: with none, every status menu is closed, and no
-    // item's menu is asked where it is.
-    let menus_open = windows::open_menus(request.pid) > 0;
+    // A menu on screen is a window of the app (or its MenuBarAgent host) at the menu level: with none, every status
+    // menu is closed, and no item's menu is asked where it is.
+    let menus_open = windows::open_menus(request.pid) > 0 || host_pid.is_some_and(|pid| windows::open_menus(pid) > 0);
     let mut walk = Walk::begin(&request, Home::StatusItems);
     let mut nodes = Vec::new();
     // Whether an item was left unread: a hole inside one item's menu cuts that item's children, not the menubar's.
@@ -84,6 +91,215 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
     // After every read, the late one too: a permission lost during it reads like elements that are not there.
     still_trusted("the status items")?;
     Ok(Some(walk.finish(tree, None)))
+}
+
+/// Finds the status items belonging to `pid`: first from its own `AXExtrasMenuBar`, then for non-Dock agents from
+/// `AXMenuExtra` children of its `AXMenuBar` (macOS <= 26 Control Center / SystemUIServer), and finally from items
+/// hosted for `pid` in `com.apple.MenuBarAgent`'s `AXExtrasMenuBar` (macOS 27+ Control Center).
+fn discover(pid: i32) -> Outcome<Option<StatusBar>> {
+    let app = Element::application(pid);
+    match app.attribute("AXExtrasMenuBar") {
+        Ok(Value::Element(bar)) => {
+            let raw = match children(&bar) {
+                Ok(items) => items,
+                Err(error) => return answered(error).map(|()| None),
+            };
+            let mut items = Vec::new();
+            for child in &raw {
+                match unwrap_hosted(child) {
+                    Ok(unwrapped) => items.extend(unwrapped),
+                    Err(error) => return answered(error).map(|()| None),
+                }
+            }
+            if !items.is_empty() {
+                return Ok(Some(StatusBar { items, host_pid: None }));
+            }
+        }
+        Err(ax::AX_INVALID_ELEMENT) => return still_trusted("the status items").map(|()| None),
+        Err(error) => answered(error)?,
+        Ok(_) => {}
+    }
+    // Regular Dock apps own the main AXMenuBar (Apple, File, Edit, ...) and expose status items via AXExtrasMenuBar;
+    // only accessory/background agents put AXMenuExtra items in AXMenuBar or host them through MenuBarAgent.
+    if !search_fallbacks(launch::in_dock(pid)) {
+        return still_trusted("the status items").map(|()| None);
+    }
+    match app.attribute("AXMenuBar") {
+        Ok(Value::Element(bar)) => match menu_bar_extras(&bar) {
+            Ok(items) if !items.is_empty() => return Ok(Some(StatusBar { items, host_pid: None })),
+            Ok(_) => {}
+            Err(error) => answered(error)?,
+        },
+        Err(ax::AX_INVALID_ELEMENT) => return still_trusted("the status items").map(|()| None),
+        Err(error) => answered(error)?,
+        Ok(_) => {}
+    }
+    if let Some(hosted) = hosted_in_menu_bar_agent(pid)? {
+        return Ok(Some(hosted));
+    }
+    still_trusted("the status items").map(|()| None)
+}
+
+/// Whether fallback status-item discovery (`AXMenuBar` extras and `MenuBarAgent` hosted items) should run for an app.
+/// Regular Dock apps (`Some(true)`) own the main application menu bar and always expose status items in
+/// `AXExtrasMenuBar`; skipping fallbacks avoids extra IPC and never touches their regular Apple/File/Edit menus.
+fn search_fallbacks(in_dock: Option<bool>) -> bool {
+    in_dock != Some(true)
+}
+
+/// Whether an element in `AXMenuBar` is a menu bar status item (`AXMenuExtra`) rather than a regular application menu
+/// (Apple, File, Edit, ...). Regular app menus leave `AXSubrole` unset.
+fn is_menu_extra(ax_role: Option<&str>, subrole: Option<&str>) -> bool {
+    ax_role == Some("AXMenuBarItem") && subrole == Some("AXMenuExtra")
+}
+
+/// Whether an element in a status bar is a `MenuBarAgent` hosting wrapper (`AXGroup` with `AXHostingView`) whose
+/// direct children are the hosted status items (`AXMenuBarItem`).
+fn is_hosting_view(ax_role: Option<&str>, subrole: Option<&str>) -> bool {
+    ax_role == Some("AXGroup") && subrole == Some("AXHostingView")
+}
+
+/// Reads an element's `AXRole` and `AXSubrole` in one request.
+fn role_and_subrole(element: &Element) -> Result<(Option<String>, Option<String>), AXError> {
+    let mut values = element.attributes(&["AXRole", "AXSubrole"])?;
+    let role = values[0].take().and_then(|value| value.text().map(str::to_owned));
+    let subrole = values[1].take().and_then(|value| value.text().map(str::to_owned));
+    Ok((role, subrole))
+}
+
+/// Unwraps an `AXHostingView` wrapper to its direct children (`AXMenuBarItem`), or returns the element itself.
+fn unwrap_hosted(element: &Element) -> Result<Vec<Element>, AXError> {
+    let (role, subrole) = match role_and_subrole(element) {
+        Ok(pair) => pair,
+        Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+        Err(ax::AX_INVALID_ELEMENT) => return Ok(Vec::new()),
+        Err(_) => return Ok(vec![element.clone()]),
+    };
+    if is_hosting_view(role.as_deref(), subrole.as_deref()) {
+        return match children(element) {
+            Ok(hosted) => Ok(hosted),
+            Err(ax::AX_CANNOT_COMPLETE) => Err(ax::AX_CANNOT_COMPLETE),
+            Err(_) => Ok(Vec::new()),
+        };
+    }
+    Ok(vec![element.clone()])
+}
+
+/// Returns only the `AXMenuExtra` status items inside an app's `AXMenuBar`, ignoring regular application menus.
+fn menu_bar_extras(bar: &Element) -> Result<Vec<Element>, AXError> {
+    let mut extras = Vec::new();
+    for child in children(bar)? {
+        let (role, subrole) = match role_and_subrole(&child) {
+            Ok(pair) => pair,
+            Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+            Err(_) => continue,
+        };
+        if is_menu_extra(role.as_deref(), subrole.as_deref()) {
+            extras.push(child);
+        } else if is_hosting_view(role.as_deref(), subrole.as_deref()) {
+            let hosted = match children(&child) {
+                Ok(items) => items,
+                Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+                Err(_) => continue,
+            };
+            for item in hosted {
+                let (item_role, item_subrole) = match role_and_subrole(&item) {
+                    Ok(pair) => pair,
+                    Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+                    Err(_) => continue,
+                };
+                if is_menu_extra(item_role.as_deref(), item_subrole.as_deref()) {
+                    extras.push(item);
+                }
+            }
+        }
+    }
+    Ok(extras)
+}
+
+/// Finds status items hosted for `pid` inside `com.apple.MenuBarAgent`'s `AXExtrasMenuBar` (macOS 27+).
+fn hosted_in_menu_bar_agent(pid: i32) -> Outcome<Option<StatusBar>> {
+    for agent_pid in launch::running_copies(MENU_BAR_AGENT) {
+        if agent_pid == pid {
+            continue;
+        }
+        let bar = match Element::application(agent_pid).attribute("AXExtrasMenuBar") {
+            Ok(Value::Element(bar)) => bar,
+            Err(error) => {
+                answered(error)?;
+                continue;
+            }
+            Ok(_) => continue,
+        };
+        let raw = match children(&bar) {
+            Ok(items) => items,
+            Err(error) => {
+                answered(error)?;
+                continue;
+            }
+        };
+        let mut items = Vec::new();
+        for child in &raw {
+            let owned = match hosted_for(child, pid) {
+                Ok(owned) => owned,
+                Err(error) => {
+                    answered(error)?;
+                    continue;
+                }
+            };
+            if !owned {
+                continue;
+            }
+            match unwrap_hosted(child) {
+                Ok(unwrapped) => items.extend(unwrapped),
+                Err(error) => answered(error)?,
+            }
+        }
+        if !items.is_empty() {
+            return Ok(Some(StatusBar { items, host_pid: Some(agent_pid) }));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `element` in `MenuBarAgent`'s `AXExtrasMenuBar` belongs to `owner_pid`, determined by checking the element's
+/// own pid or walking `AXParent` up to its owning `AXApplication`.
+fn hosted_for(element: &Element, owner_pid: i32) -> Result<bool, AXError> {
+    let mut current = element.clone();
+    host_owner_matches(owner_pid, element.pid(), || {
+        let parent = match current.attribute("AXParent") {
+            Ok(Value::Element(parent)) => parent,
+            Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+            _ => return Ok(None),
+        };
+        let role = match parent.attribute("AXRole") {
+            Ok(value) => value.text().map(str::to_owned),
+            Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+            Err(_) => None,
+        };
+        let pid = parent.pid();
+        current = parent;
+        Ok(Some((role, pid)))
+    })
+}
+
+/// Pure walk that decides whether a hosted status item belongs to `owner_pid` given its own pid and its `AXParent`
+/// chain of `(AXRole, pid)` pairs.
+fn host_owner_matches(
+    owner_pid: i32,
+    element_pid: Option<i32>,
+    mut next_parent: impl FnMut() -> Result<Option<(Option<String>, Option<i32>)>, AXError>,
+) -> Result<bool, AXError> {
+    if element_pid == Some(owner_pid) {
+        return Ok(true);
+    }
+    for _ in 0..MAX_HOST_ANCESTORS {
+        let Some((role, pid)) = next_parent()? else { return Ok(false) };
+        if role.as_deref() == Some("AXApplication") {
+            return Ok(pid == Some(owner_pid));
+        }
+    }
+    Ok(false)
 }
 
 /// `Ok` for a failed read that is the element's own answer (the app has no such element, or it is gone); the failure
@@ -157,7 +373,7 @@ fn placed(frames: &[Option<(f64, f64, f64, f64)>]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{leaves_hole, placed};
+    use super::{host_owner_matches, is_hosting_view, is_menu_extra, leaves_hole, placed, search_fallbacks};
     use crate::ax;
 
     #[test]
@@ -178,5 +394,60 @@ mod tests {
         assert!(placed(&[Some((0.0, 1080.0, 0.0, 0.0)), Some((1406.0, 36.0, 136.0, 24.0))]));
         assert!(!placed(&[None, None]));
         assert!(!placed(&[]));
+    }
+
+    #[test]
+    fn distinguishes_menu_extras_from_regular_application_menu_bar_items() {
+        assert!(is_menu_extra(Some("AXMenuBarItem"), Some("AXMenuExtra")));
+        // Regular app menu bar items (Apple, File, Edit, View, ...) have no AXSubrole.
+        assert!(!is_menu_extra(Some("AXMenuBarItem"), None));
+        assert!(!is_menu_extra(Some("AXMenuBarItem"), Some("AXMenuItem")));
+        assert!(!is_menu_extra(Some("AXMenuItem"), Some("AXMenuExtra")));
+        assert!(!is_menu_extra(Some("AXGroup"), Some("AXHostingView")));
+        assert!(!is_menu_extra(None, None));
+    }
+
+    #[test]
+    fn identifies_menu_bar_agent_hosting_views() {
+        assert!(is_hosting_view(Some("AXGroup"), Some("AXHostingView")));
+        assert!(!is_hosting_view(Some("AXGroup"), None));
+        assert!(!is_hosting_view(Some("AXMenuBarItem"), Some("AXMenuExtra")));
+        assert!(!is_hosting_view(Some("AXWindow"), Some("AXHostedViewSceneWindow")));
+    }
+
+    #[test]
+    fn runs_fallback_discovery_only_for_non_dock_processes() {
+        assert!(!search_fallbacks(Some(true)));
+        assert!(search_fallbacks(Some(false)));
+        assert!(search_fallbacks(None));
+    }
+
+    #[test]
+    fn matches_hosted_menu_bar_agent_items_to_their_owning_application() {
+        // Direct match on element pid does not walk parents.
+        assert_eq!(host_owner_matches(46618, Some(46618), || panic!("should not walk parents")), Ok(true));
+
+        // macOS 27 Control Center: AXHostingView (MenuBarAgent) -> AXHostedViewSceneWindow (MenuBarAgent) -> AXApplication (ControlCenter).
+        let mut chain = vec![(Some("AXWindow".to_owned()), Some(46644)), (Some("AXApplication".to_owned()), Some(46618))].into_iter();
+        assert_eq!(host_owner_matches(46618, Some(46644), || Ok(chain.next())), Ok(true));
+
+        // Another process does not claim Control Center's hosted items.
+        let mut other = vec![(Some("AXWindow".to_owned()), Some(46644)), (Some("AXApplication".to_owned()), Some(46618))].into_iter();
+        assert_eq!(host_owner_matches(94846, Some(46644), || Ok(other.next())), Ok(false));
+
+        // Missing parent stops cleanly.
+        assert_eq!(host_owner_matches(46618, Some(46644), || Ok(None)), Ok(false));
+
+        // A stall walking the parent chain propagates as AX_CANNOT_COMPLETE.
+        assert_eq!(host_owner_matches(46618, Some(46644), || Err(ax::AX_CANNOT_COMPLETE)), Err(ax::AX_CANNOT_COMPLETE));
+
+        // Deep chain without AXApplication stops at the ancestor bound.
+        let mut steps = 0;
+        let result = host_owner_matches(46618, Some(46644), || {
+            steps += 1;
+            Ok(Some((Some("AXGroup".to_owned()), Some(46644))))
+        });
+        assert_eq!(result, Ok(false));
+        assert_eq!(steps, super::MAX_HOST_ANCESTORS);
     }
 }

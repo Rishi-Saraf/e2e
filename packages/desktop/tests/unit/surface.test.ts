@@ -3,7 +3,7 @@ import { decodeSync } from '@swc/anyfiles-image';
 import { FIRST_SCREEN, type SemanticNode } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RawSnapshot } from '../../src/nodes.ts';
-import { failure, fakeDriver, snapshotAnswer, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
+import { failure, fakeDriver, runningCopy, snapshotAnswer, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
 import { cleanUp, last, launched, operation, signal, startedSurface, gone, ok, LOCKED, workerHome, windows, renamed, screen, testId, inputs } from '../helpers/surface.ts';
 
 afterEach(cleanUp);
@@ -137,6 +137,61 @@ describe('DesktopSurface: reading', () => {
     expect(again?.ref.id).toBe(focus!.ref.id);
     expect(again?.states?.expanded).toBe(true);
     expect(await surface.locate(testId('start'), operation())).toHaveLength(1);
+  });
+
+  it('attaches to Control Center and observes its status items instead of an empty window', async () => {
+    const controlCenter: RawSnapshot = {
+      snapshot_id: 'scc',
+      complete: true,
+      tree: {
+        role: 'application',
+        children: [
+          {
+            role: 'menubar',
+            children: [
+              { ref_id: '@scc:e1', role: 'menuitem', name: 'Battery', value: '80%, Charging', native_id: { kind: 'ax_identifier', value: 'com.apple.menuextra.battery' }, available_actions: ['Click', 'RightClick'], bounds: { x: 1413, y: 5.5, width: 26, height: 22 } },
+              { ref_id: '@scc:e2', role: 'menuitem', name: 'Wi-Fi', native_id: { kind: 'ax_identifier', value: 'com.apple.menuextra.wifi' }, available_actions: ['Click', 'RightClick'], bounds: { x: 1455, y: 5.5, width: 22, height: 22 } },
+              { ref_id: '@scc:e3', role: 'menuitem', name: 'Control Center', native_id: { kind: 'ax_identifier', value: 'com.apple.menuextra.controlcenter' }, available_actions: ['Click', 'RightClick'], bounds: { x: 1525, y: 5.5, width: 26, height: 22 } },
+              { ref_id: '@scc:e4', role: 'menuitem', name: 'Clock', value: 'Wed Dec 16 2:56 PM', native_id: { kind: 'ax_identifier', value: 'com.apple.menuextra.clock' }, available_actions: ['Click', 'RightClick'], bounds: { x: 1567, y: 5.5, width: 141, height: 22 } },
+            ],
+          },
+        ],
+      },
+    };
+    const fake = fakeDriver({
+      runningCopies: [runningCopy()],
+      reopen: [ok({ sent: true, window: false })],
+      listWindows: [ok([])],
+      statusItems: [ok(controlCenter)],
+    });
+    fake.dock = false;
+    const { surface } = await launched(fake, { observe: false, options: { attach: true }, app: { bundleId: 'com.apple.controlcenter' } });
+    const observed = await surface.observe(operation(), undefined);
+    expect(observed.root).toMatchObject({
+      role: 'application',
+      children: [
+        {
+          role: 'menubar',
+          children: [
+            { role: 'menuitem', name: 'Battery', value: '80%, Charging', testId: 'com.apple.menuextra.battery' },
+            { role: 'menuitem', name: 'Wi-Fi', testId: 'com.apple.menuextra.wifi' },
+            { role: 'menuitem', name: 'Control Center', testId: 'com.apple.menuextra.controlcenter' },
+            { role: 'menuitem', name: 'Clock', value: 'Wed Dec 16 2:56 PM', testId: 'com.apple.menuextra.clock' },
+          ],
+        },
+      ],
+    });
+    const [wifi] = await surface.locate(testId('com.apple.menuextra.wifi'), operation());
+    expect(wifi).toMatchObject({ role: 'menuitem', name: 'Wi-Fi', rect: { x: 1455, y: 5.5, width: 22, height: 22 } });
+    await surface.perform(wifi!.ref, { kind: 'tap' }, operation());
+    expect(last(fake, 'act')).toMatchObject({ ref: '@scc:e2', action: 'click' });
+  });
+
+  it('keeps a regular app observation free of a menubar when statusItems returns null', async () => {
+    const { surface } = await launched({ statusItems: [ok(null)] }, { observe: false });
+    const observed = await surface.observe(operation(), undefined);
+    expect(observed.root.role).toBe('window');
+    expect(observed.root.children?.some((child) => child.role === 'menubar')).toBe(false);
   });
 
   it('reads the status items beside the window, as its last child, in no window of their own', async () => {
