@@ -445,7 +445,7 @@ The built-in agent offers these tools:
 
 | Tool | What it does |
 | --- | --- |
-| `screenshot()` | Returns a masked viewport screenshot and includes a fresh screenshot after every later action in the step. |
+| `screenshot()` | Returns a masked viewport screenshot and includes a fresh screenshot after later actions, except point tools resolved by id to a listed control or refused before acting. |
 | `tap_at({ x, y })` | Taps the coordinates. On an engine that cannot, taps the listed control at the point by node id. |
 | `hover_at({ x, y })` | Moves the pointer to the coordinates. On an engine that cannot, hovers the listed control at the point by node id. Needs the `hover` action or pointer kind. |
 | `drag_at({ x, y, to_x, to_y })` | Drags from one point to the other, for a shape on a canvas or a pin on a map. On an engine that cannot, drags by node id when the points land on two different listed controls. Needs the `dragTo` action or pointer kind. |
@@ -456,7 +456,9 @@ The built-in agent offers these tools:
 
 - Coordinates refer to the latest screenshot. The model must take a
   screenshot before it uses a point tool, and should prefer node ids for
-  listed controls.
+  listed controls. Point tools resolved by id to a listed control or refused
+  before dispatching input omit a fresh screenshot; call `screenshot` again if
+  a listed control may have redrawn unlisted content.
 - `type_at`, `press_at`, and `select_at` check each point against the tree.
   A point on a listed control gets the same policy checks and
   [replay cache](/cache) recording as an action by id. A `tap_at` or

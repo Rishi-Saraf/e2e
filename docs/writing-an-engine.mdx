@@ -246,7 +246,9 @@ with the exported `parseKey`. The runner rejects invalid spellings with
 
 For a UI without a semantic tree, return a `root` with no children, plus
 `pixels`, from `observe`. Implement `performAt` and declare its kinds in
-`pointerActions: { kinds }`.
+`pointerActions: { kinds }`. When coordinate pointer actions require opt-in
+configuration, implement `pointerActionHint(kind)` so `UNSUPPORTED_CAPABILITY`
+errors tell callers how to enable them.
 
 The agent acts through tools such as `tap_at`, and the runner passes the
 point to `performAt` when no listed node is at it. Coordinate actions replay

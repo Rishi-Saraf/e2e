@@ -438,7 +438,7 @@ The masked viewport as an image.
 { "tool": "screenshot", "args": { "path": "screenshots/checkout.png" } }
 ```
 
-- From then on every action result carries a fresh screenshot.
+- From then on action results carry a fresh screenshot, except point tools resolved by id to a listed control or refused before acting.
 - It masks secure fields only, after a secret fill too.
 - The file is a second, full-resolution capture, masked as `screen.screenshot`
   masks it. The attached image may be scaled down.

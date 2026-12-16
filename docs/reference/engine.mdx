@@ -178,7 +178,7 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 | [`observe`](#observation) | method |
 | `locate` | method |
 | [`perform`, `actions`](#actions) | method, `EngineActions` |
-| [`performAt`, `pointerActions`](#pointer-actions) | method, `EnginePointerActions` |
+| [`performAt`, `pointerActions`, `pointerActionHint`](#pointer-actions) | method, `EnginePointerActions`, optional hint method |
 | [`measureViewportIntersection`](#viewport-intersection) | method |
 | [`info`](#info) | method |
 | [`navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset`](#navigation) | methods |
@@ -199,6 +199,7 @@ export interface EngineSessionHandle<Extension extends EngineExtension = EngineE
   readonly actions?: EngineActions;
   performAt?(point: ViewportPoint, action: PointerAction, call: EngineCall): Promise<void>;
   readonly pointerActions?: EnginePointerActions;
+  pointerActionHint?(kind: PointerActionKind): string | undefined;
   measureViewportIntersection?(ref: NodeRef, call: EngineCall): Promise<ViewportIntersection>;
   info?(call: EngineCall): Promise<Readonly<Record<string, string>>>;
   navigate?(options: EngineNavigateOptions, call: EngineCall): Promise<void>;
@@ -228,7 +229,7 @@ with a `dispose` method fails the attempt with `ENGINE_FAILURE`, and so does
 one that declares half a capability, which the harness closes: `perform`
 without `actions` with at least one kind, `performAt` without
 `pointerActions` with at least one kind (or either group without its
-method), `keyboard` without `type` and `press`, `screens` without `list`,
+method), a `pointerActionHint` that is not a function, `keyboard` without `type` and `press`, `screens` without `list`,
 `focus`, and `close`, `storage` without `get` and `set`, `artifacts` without
 `screenshot`, `startVideo` without `stopVideo`, or a `logs` or `errors`
 that is not a boolean.
@@ -1212,6 +1213,10 @@ Pointer actions use viewport coordinates when no semantic node is available.
   viewport and validated a test's.
 - Throw `UNSUPPORTED_CAPABILITY` for a declared kind the surface cannot
   deliver at this particular point.
+- Declare optional `pointerActionHint(kind)` when an undeclared pointer kind
+  can be enabled with engine configuration (such as `physicalInput: true` on
+  desktop); the runner appends the returned text to `UNSUPPORTED_CAPABILITY`
+  errors.
 - `POINTER_ACTION_KINDS` is the closed list of pointer kinds.
 
 ```ts
