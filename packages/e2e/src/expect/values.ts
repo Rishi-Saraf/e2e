@@ -4,7 +4,6 @@ import { types } from 'node:util';
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
 import { currentAttempt } from './attempt.ts';
 import { errorMessage, TestError } from '@e2e-dev/core/lib/internal/errors';
-import { isOkStatus } from '@e2e-dev/core/lib/internal/http-status';
 import { abortError, cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import { describeIssue, requireStandardSchema } from '@e2e-dev/core/lib/internal/standard-schema';
@@ -19,7 +18,7 @@ import { isCloseTo, validDigits } from './close-to.ts';
 import { withMessage } from './heading.ts';
 import { anySignal, checkOptions, retry, track } from './retry.ts';
 import { describeExpected, isInstance, matchesThrown } from './thrown.ts';
-import { vitestExpect } from './vitest-expect.ts';
+import { isOkStatus } from '../run/http-status.ts';
 
 function fail(message: string): never {
   throw new TestError('ASSERTION_FAILED', message);
