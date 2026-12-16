@@ -221,14 +221,23 @@ describe('app.menu.items()', () => {
     expect(fake.of('menuBar')).toHaveLength(0);
   });
 
-  it('reports an app with no menu bar as NOT_ACTIONABLE, not NODE_STALE', async () => {
-    const { menu } = await openDesktop({
+  it('reports an app with no menu bar or a rebuilt menu as NOT_ACTIONABLE, not NODE_STALE', async () => {
+    const missing = await openDesktop({
       scenario: { menuBar: [failure('ELEMENT_NOT_FOUND', 'not_delivered', 'the app has no menu bar')] },
     });
-    await expect(menu.items()).rejects.toMatchObject({
+    await expect(missing.menu.items()).rejects.toMatchObject({
       code: 'NOT_ACTIONABLE',
       retryable: false,
       message: 'app.menu.items: the app has no menu bar',
+    });
+
+    const rebuilt = await openDesktop({
+      scenario: { menuBar: [failure('STALE_REF', 'not_delivered', 'read a menu item: the element no longer exists')] },
+    });
+    await expect(rebuilt.menu.items()).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      retryable: false,
+      message: 'app.menu.items: read a menu item: the element no longer exists',
     });
   });
 
@@ -494,5 +503,58 @@ describe('app.menu.click()', () => {
     });
     await menu.click(['View', 'Scientific']);
     expect(fake.of('menuClick')).toHaveLength(1);
+  });
+
+  it('retries STALE_REF on menuLevel and unsent menuClick when a menu rebuilds', async () => {
+    const stale = failure('STALE_REF', 'not_delivered', 'read a menu item: the element no longer exists');
+    const levelRetry = await openDesktop({
+      scenario: {
+        menuLevel: [stale, menuLevels([BAR])],
+        menuClick: [{ ok: true, data: {} }],
+      },
+    });
+    await levelRetry.menu.click(['File', 'Autosave']);
+    expect(levelRetry.fake.of('menuClick')).toHaveLength(1);
+
+    const clickRetry = await openDesktop({
+      scenario: {
+        menuLevel: [menuLevels([BAR])],
+        menuClick: [stale, { ok: true, data: {} }],
+      },
+    });
+    await clickRetry.menu.click(['File', 'Autosave']);
+    expect(clickRetry.fake.of('menuClick')).toHaveLength(2);
+  });
+
+  it('preserves ACTION_MAY_HAVE_COMMITTED when a click times out after an earlier disabled poll', async () => {
+    const enabledSave: readonly RawMenuItem[] = BAR.map((item) =>
+      item.title !== 'File' || item.submenu === undefined
+        ? item
+        : { ...item, submenu: item.submenu.map((child) => (child.title === 'Save' ? { ...child, enabled: true } : child)) },
+    );
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const controller = new AbortController();
+    const { fake, menu } = await openDesktop({
+      scenario: {
+        menuLevel: [menuLevels([BAR, enabledSave])],
+        menuClick: [
+          (_fake) => {
+            setTimeout(() => controller.abort(new EngineError('OPERATION_TIMEOUT', 'timed out', { retryable: false })), 20);
+            return { ok: true, data: {}, until: held };
+          },
+        ],
+      },
+      signal: controller.signal,
+      timeoutMs: 2_000,
+    });
+    await expect(menu.click(['File', 'Save'])).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+    });
+    expect(fake.of('menuClick')).toHaveLength(1);
+    release();
   });
 });

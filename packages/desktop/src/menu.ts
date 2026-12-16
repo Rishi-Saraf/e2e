@@ -150,25 +150,27 @@ export async function pressMenuPath({ deadline, signal, path, readLevel, click }
       }
       return true;
     },
-    onTimeout: () =>
-      new EngineError('NOT_ACTIONABLE', reason.startsWith('app.menu.click: ') ? reason : `app.menu.click: ${reason}`, {
-        retryable: false,
-      }),
+    onTimeout: (cause) =>
+      cause instanceof Error && !(cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT')
+        ? cause
+        : new EngineError('NOT_ACTIONABLE', reason.startsWith('app.menu.click: ') ? reason : `app.menu.click: ${reason}`, {
+            retryable: false,
+          }),
   });
 }
 
 /**
  * Translates a driver failure from a menu call. Unlike a window snapshot or
- * locator ref, a missing menu or menu item (`ELEMENT_NOT_FOUND`) or a busy app
- * (`APP_UNRESPONSIVE`) is not a stale locator node: it is `NOT_ACTIONABLE` so
- * `app.menu.click` retries within its budget and `app.menu.items` fails with
- * `ACTION_FAILED` rather than `LOCATOR_NOT_FOUND`.
+ * locator ref, a missing or rebuilt menu element (`ELEMENT_NOT_FOUND`,
+ * `STALE_REF`) or a busy app (`APP_UNRESPONSIVE`) is not a stale locator node:
+ * it is `NOT_ACTIONABLE` so `app.menu.click` retries within its budget and
+ * `app.menu.items` fails with `ACTION_FAILED` rather than `LOCATOR_NOT_FOUND`.
  */
 export function translateMenuError(cause: unknown, label: string, input: boolean): Error {
   if (
     cause instanceof DriverFailure &&
     (!input || cause.notDelivered) &&
-    (cause.code === 'ELEMENT_NOT_FOUND' || (cause.code === 'APP_UNRESPONSIVE' && cause.details.retryable === true))
+    (cause.code === 'STALE_REF' || cause.code === 'ELEMENT_NOT_FOUND' || (cause.code === 'APP_UNRESPONSIVE' && cause.details.retryable === true))
   ) {
     const text = cause.message.startsWith(`${label}: `) ? cause.message : `${label}: ${cause.message}`;
     return new EngineError('NOT_ACTIONABLE', text, { retryable: false, cause });
