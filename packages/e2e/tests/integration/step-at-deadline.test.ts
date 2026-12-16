@@ -219,6 +219,30 @@ for (const name of ['caught', 'uncaught']) {
     }
   });
 
+  it('reports missing awaits when the trigger returns before the screen search times out', async () => {
+    const fake = createFakeEngine({ screens: {}, locate: unanswered });
+    const { outcome, project } = await runProject({ 'tests/search.e2e.ts': `import { expect, test } from 'e2e';
+
+for (const name of ['tap', 'poll']) {
+  test(name, async ({ context, screen }) => {
+    const waiting = context.waitForScreen(async () => {
+      if (name === 'tap') void screen.getByRole('button', 'Pay').tap({ timeout: 5_000 });
+      else void expect.poll(() => false, { timeout: 5_000 }).toBe(true);
+    }, { timeout: 150 });
+    await expect(waiting).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('no new screen') });
+  });
+}
+` }, { config: engineConfig(fake.engine, { retries: 0 }) });
+    try {
+      for (const [name, api] of [['tap', 'locator.tap'], ['poll', 'expect.poll']] as const) {
+        const attempt = resultByTitle(outcome, name).attempts[0]!;
+        expect(attempt.error).toMatchObject({ code: 'STEP_NOT_AWAITED', message: expect.stringContaining(api) });
+      }
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('cancels a timed-out trigger at phase end and still names unrelated missing awaits', async () => {
     const fake = createFakeEngine({ screens: {}, locate: unanswered });
     const { outcome, project } = await runProject({ 'tests/trigger.e2e.ts': `import { test, expect } from 'e2e';

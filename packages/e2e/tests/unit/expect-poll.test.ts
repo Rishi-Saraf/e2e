@@ -9,9 +9,11 @@ import { pollScopesBrand } from '@e2e-dev/core/lib/internal/brands';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
 import { SoftFailures } from '../../src/expect/soft.ts';
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
-import { ConfigurationError, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { ConfigurationError, TestError, TestTimeoutError } from '@e2e-dev/core/lib/internal/errors';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
+import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import { AttemptTimeout } from '../../src/run/attempt-timeout.ts';
 import { useFakeTime } from '../helpers/fake-time.ts';
 
 useFakeTime();
@@ -19,6 +21,7 @@ useFakeTime();
 /** Publishes a fake attempt for one test; `end()` clears it. */
 function attempt(options: { assertionTimeout: number; deadlineMs: number }) {
   const cancel = new AbortController();
+  const secondary = vi.fn<(error: TestError) => void>();
   const end = new AbortController();
   const budget = new AttemptBudget(cancel.signal, new Deadline(options.deadlineMs));
   publishAttempt(
@@ -28,11 +31,11 @@ function attempt(options: { assertionTimeout: number; deadlineMs: number }) {
       assertionTimeout: options.assertionTimeout,
       budget,
       soft: new SoftFailures(),
-      toPass: DEFAULT_PASS_OPTIONS, recordSecondaryError: () => undefined,
+      toPass: DEFAULT_PASS_OPTIONS, recordSecondaryError: secondary,
     },
     end.signal,
   );
-  return { budget, cancel: () => cancel.abort(), end: () => end.abort() };
+  return { budget, secondary, cancel: () => cancel.abort(), end: () => end.abort() };
 }
 
 async function failsWith(run: () => Promise<void>, ...patterns: RegExp[]): Promise<string> {
@@ -353,6 +356,39 @@ describe('expect.poll', () => {
         live.end();
       }
       vexpect(currentAttempt()).toBeUndefined();
+    });
+
+    it('keeps the last poll sample when a failing step times out the attempt one millisecond early', async () => {
+      const live = attempt({ assertionTimeout: 1_000, deadlineMs: 11 });
+      const steps = new StepRecorder('a');
+      const timeout = new AttemptTimeout(live.budget, 11, steps);
+      const scope = new PollScope('the test body');
+      let reads = 0;
+      try {
+        const work = runInPollScope(scope, () => e2eExpect.poll(() => {
+          if (++reads === 1) return 'running';
+          return steps.run('locator', 'locator.waitFor', 'button', async () => {
+            throw new TestError('ACTION_FAILED', 'operation timed out');
+          });
+        }, { intervals: [10], timeout: 0 }).toBe('done'));
+        const race = timeout.race(work, () => {
+          live.cancel();
+          return new TestTimeoutError('test timed out');
+        });
+        const deadline = live.budget.clock;
+        await vexpect(race.finally(() => {
+          scope.close();
+          live.budget.enter(new AbortController().signal, 5_000);
+        })).rejects.toMatchObject({ code: 'TEST_TIMEOUT' });
+        await vexpect(work).rejects.toBeDefined();
+        vexpect(deadline.remaining()).toBe(1);
+        vexpect(live.secondary).toHaveBeenCalledExactlyOnceWith(vexpect.objectContaining({
+          code: 'ASSERTION_FAILED',
+          message: vexpect.stringContaining('last: expected "running" to be "done"'),
+        }));
+      } finally {
+        live.end();
+      }
     });
 
     it('caps the poll at the attempt deadline', async () => {

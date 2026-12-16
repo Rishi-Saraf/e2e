@@ -5,7 +5,7 @@ import { ConfigurationError, errorMessage, TestError } from '@e2e-dev/core/lib/i
 import { isPlainObject, rejectUnknownKeys } from '@e2e-dev/core/lib/internal/options';
 import { abortError, cancelledError, Deadline, MAX_TIMER_MS, sleep, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import type { PublishedAttempt } from './attempt.ts';
-import { readSignal as pollReadSignal } from '@e2e-dev/core/lib/run/operation-scope';
+import { readSignal as pollReadSignal, screenTriggerTimeout } from '@e2e-dev/core/lib/run/operation-scope';
 import { currentPollScope, pollRead } from './poll-scope.ts';
 import { isRuntimeSkip } from '../internal/skip.ts';
 
@@ -184,9 +184,9 @@ export function retry(
       }
     } catch (error) {
       const deadline = currentDeadline();
-      // Phase cleanup gives unfinished work an expired budget. Only a real
-      // attempt deadline should add the last failed sample to the report.
-      if (deadline !== own && budget?.clock.expired() === true && phaseSignal?.aborted === true && last !== undefined) {
+      // A failing step can time out the attempt a millisecond early. Keep its last
+      // sample, but omit polls cancelled when a timed-out screen trigger is cleaned up.
+      if (deadline !== own && deadline.expired() && phaseSignal?.aborted === true && last !== undefined && !screenTriggerTimeout()?.aborted) {
         context?.recordSecondaryError(assertionFailure(deadline, end?.deadline === deadline ? end.at : Date.now()));
       }
       throw error;
