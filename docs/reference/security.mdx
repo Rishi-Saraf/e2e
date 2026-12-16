@@ -65,8 +65,8 @@ larger budget. [How agent steps work](/agent-steps) explains a step in full.
   registered secrets in `run_code` results. It registers static values when
   the config loads. It registers a provider value only when the provider
   returns it. Code that reads a provider value earlier or changes a secret
-  can expose it. Don't connect an agent you
-  don't trust with the project's files and secrets. A client that confines
+  can expose it. Masking is not a security boundary. Only connect agents you
+  trust with the project's files and secrets. A client that confines
   the agent's shell may still run this server outside it. `run_code` is on
   by default, and no flag turns it off: a client that approves the server's
   `call` tool approves `run_code` with it.

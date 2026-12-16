@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "terminal-session-1",
+  "ok": true,
+  "text": "Open sessions",
+  "sessions": [
+    {
+      "sessionId": "01959e32-e23a-7891-8ea5-3d2e047aef9a",
+      "name": "checkout",
+      "target": "store",
+      "platform": "web",
+      "kind": "standalone",
+      "headed": false
+    }
+  ]
+}

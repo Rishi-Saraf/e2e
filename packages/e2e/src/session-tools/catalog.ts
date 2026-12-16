@@ -152,7 +152,25 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     project[name] = tool;
     if (defined[name]?.annotations.mutates === false) readOnly.add(name);
   }
-  return { tools: { ...builtIn, ...project }, readOnly, project: new Set(Object.keys(project)), context, lines };
+  const tools = { ...builtIn, ...project };
+  if (options.terminal) {
+    for (const [name, tool] of Object.entries(tools)) {
+      if (readOnly.has(name) || tool.execute === undefined) continue;
+      // A failed action can also change the viewport. Point verbs need the old image until they execute.
+      const execute = tool.execute;
+      tools[name] = {
+        ...tool,
+        execute: async (input: unknown, extra: Parameters<typeof execute>[1]) => {
+          try {
+            return await execute(input, extra);
+          } finally {
+            savedImage = undefined;
+          }
+        },
+      } as ToolSet[string];
+    }
+  }
+  return { tools, readOnly, project: new Set(Object.keys(project)), context, lines };
 }
 
 /** Use the spelling checked on disk, including when a path passes through a symlink. */
@@ -192,9 +210,6 @@ function terminalScreenshot(
       const shown = await capture({}, extra);
       if (!isScreenOutput(shown)) {
         // File apps allow masked artifacts but withhold pixels from the point tools.
-        if (options.screen.latestScreenshot !== undefined) {
-          throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'the session could not refresh its point image');
-        }
         const saved = await saveScreenshot(options, attemptDir, input.path);
         return `Saved to ${saved}\nNo point image is available. Use node ids from e2e session snapshot.`;
       }
@@ -202,7 +217,7 @@ function terminalScreenshot(
       mkdirSync(path.dirname(destination), { recursive: true });
       writeFileSync(destination, shown.pixels.data);
       setImage(options.screen.latestScreenshot);
-      return `${shown.text}\nSaved to ${destination}`;
+      return `Saved to ${destination} (${String(shown.pixels.width)} by ${String(shown.pixels.height)} pixels).`;
     },
   } as ToolSet[string];
 }

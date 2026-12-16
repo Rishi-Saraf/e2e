@@ -51,6 +51,7 @@ web-crosscheck:
 mobile:
   - *runner
   - '.github/scripts/prepare-android-emulator.mjs'
+  - '.github/scripts/check-mobile-session.sh'
   - 'packages/mobile/**'
   - 'packages/limrun/**'
   - 'packages/argent-cloud/**'

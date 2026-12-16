@@ -20,6 +20,7 @@ import picocolors from 'picocolors';
 import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { escapeRegexpChar } from '@e2e-dev/core/lib/internal/regexp';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
+import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { readSocketLines, stepAddress } from '../../src/run/step-socket.ts';
 import { PAUSE_ID_PATTERN, printedPauseId } from '../helpers/pause-id.ts';
 import { fakeStdin } from '../helpers/fake-stdin.ts';
@@ -27,6 +28,7 @@ import { createProject, workerFakeConfigSource, type FixtureProject } from '../h
 
 const builtStepControl = '../../dist/cli/step-control.js';
 const builtWatch = '../../dist/cli/watch.js';
+const builtAttachment = '../../dist/mcp/step-attachment.js';
 const builtSignals = '../../dist/cli/signals.js';
 const builtProcessOutput = '../../dist/run/process-output.js';
 const { servePauses } = (await import(builtStepControl)) as typeof import('../../src/cli/step-control.ts');
@@ -263,14 +265,26 @@ describe('screen.pause() without a terminal', () => {
     const requests: string[] = [];
     const server = net.createServer((peer) => {
       readSocketLines(peer, (line) => {
-        const request = JSON.parse(line) as { type: string };
+        const request = JSON.parse(line) as { type: string; requestId?: string };
         requests.push(request.type);
-        if (request.type !== 'hello') {
+        if (request.type === 'hello') {
+          // The original protocol 4 hello only supports MCP attachments.
+          peer.write('{"type":"hello","protocol":4,"version":"0.1.0"}\n');
+        } else if (request.type === 'attach') {
+          const opening = {
+            target: 'demo', platform: 'fake', engine: { name: 'mock', version: '1' }, headed: false,
+            projectTools: [], summary: 'Test paused', catalog: [], observation: 'Waiting',
+          };
+          peer.write(`${JSON.stringify({ type: 'opening', opening })}\n`);
+        } else if (request.type === 'call') {
+          const result = { isError: true, content: [{ type: 'text', text: 'unknown tool' }] };
+          peer.write(`${JSON.stringify({ type: 'result', requestId: request.requestId, result, errorCode: 'UNKNOWN_TOOL' })}\n`);
+        } else if (request.type === 'detach') {
+          peer.end('{"type":"detached"}\n');
+        } else {
           peer.destroy();
           return false;
         }
-        // The original protocol 4 hello only supports MCP attachments.
-        peer.write('{"type":"hello","protocol":4,"version":"0.1.0"}\n');
         return true;
       });
     });
@@ -282,6 +296,18 @@ describe('screen.pause() without a terminal', () => {
       expect(JSON.parse(open.stdout())).toMatchObject({ ok: false, code: 'UNSUPPORTED_CAPABILITY', exitCode: 2 });
       expect(open.stdout()).toContain('restart');
       expect(requests).toEqual(['hello']);
+
+      const { connectHeldTest } = (await import(builtAttachment)) as typeof import('../../src/mcp/step-attachment.ts');
+      const mcp = await connectHeldTest(dir, '1.0.0', 'fixture', uuidv7(), AbortSignal.timeout(10_000), () => {});
+      try {
+        expect(mcp.opening.observation).toBe('Waiting');
+        const result = await mcp.call('unknown_tool', {});
+        expect(result).toMatchObject({ isError: true, errorCode: 'UNKNOWN_TOOL' });
+        expect(result.errorCategory).toBeUndefined();
+      } finally {
+        await mcp.detach();
+      }
+      expect(requests).toEqual(['hello', 'hello', 'attach', 'call', 'detach']);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

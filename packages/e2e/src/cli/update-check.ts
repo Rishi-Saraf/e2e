@@ -28,10 +28,10 @@ const CHECK_INTERVAL_MS = 86_400_000;
 const FETCH_TIMEOUT_MS = 1_500;
 const CHANGELOG_URL = `${REPOSITORY_URL}/blob/main/packages/e2e/CHANGELOG.md`;
 /**
- * `mcp` speaks JSON-RPC on stdio to a client, not to a person. `upgrade` is
+ * `mcp` and `session` have machine-readable output. `upgrade` is
  * the step the notice asks for; the version running it is the old one.
  */
-const SILENT_COMMANDS: ReadonlySet<string> = new Set(['mcp', 'upgrade']);
+const SILENT_COMMANDS: ReadonlySet<string> = new Set(['mcp', 'session', 'upgrade']);
 /** Commands that end with a star ask of their own, so the notice leaves its out. */
 const STARRING_COMMANDS: ReadonlySet<string> = new Set(['init']);
 
@@ -121,7 +121,7 @@ export class UpdateCheck {
    * background when that answer is a day old or missing. A no-op when off.
    */
   start(command: string): void {
-    if (!this.enabled || this.started || SILENT_COMMANDS.has(command)) return;
+    if (!this.enabled || this.started || SILENT_COMMANDS.has(command.split(' ', 1)[0]!)) return;
     this.started = true;
     this.command = command;
     const record = readRecord(this.filePath);

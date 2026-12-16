@@ -98,13 +98,21 @@ export function redactResult(result: McpToolResult, redact: (text: string) => st
 const FOLDED_NODES =
   'Lines that start with … stand for nodes not listed. They keep their ids, and action results report their changes; read them with run_code: a locator\'s allTextContents() or count(), or screen.tree().';
 
+/** A terminal saves only explicit captures. Actions return text and never ask for inline pixels. */
+class TerminalScreen extends ScreenPresenter {
+  override get showingPixels(): boolean {
+    return false;
+  }
+}
+
 /**
  * The presenter of a coding agent's session: whole screens folded, since
  * `run_code` reads what folding leaves out, and a large screen listed whole
  * is resent with every later turn.
  */
-export function sessionScreen(): ScreenPresenter {
-  return new ScreenPresenter({ fold: { more: FOLDED_NODES } });
+export function sessionScreen(terminal = false): ScreenPresenter {
+  const Presenter = terminal ? TerminalScreen : ScreenPresenter;
+  return new Presenter({ fold: { more: FOLDED_NODES } });
 }
 
 /**

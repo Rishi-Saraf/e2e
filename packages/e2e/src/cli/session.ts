@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { executeSession } from './session-client.ts';
-import { sessionFailure, SessionRequest, type SessionReply } from './session-wire.ts';
+import { sessionFailure, sessionJson, SessionRequest, type SessionReply } from './session-wire.ts';
 
 interface Flags {
   session?: string;
@@ -150,6 +150,7 @@ function requestFor(command: string, args: string[], flags: Flags): SessionReque
       request = {
         action: command, session, options: opening(args[0], flags), maxSessions: flags.maxSessions,
         attachCwd: flags.attach === undefined ? undefined : process.cwd(),
+        rerunConfig: flags.test === undefined ? undefined : flags.config,
       };
       break;
     case 'list': request = { action: command }; break;
@@ -182,6 +183,6 @@ export async function runSession(command: string, args: string[], flags: Flags):
   }
   if (controller.signal.aborted) return 130;
   const stream = result.ok || flags.json ? process.stdout : process.stderr;
-  stream.write(`${flags.json ? JSON.stringify(result) : result.text}\n`);
+  stream.write(`${flags.json ? sessionJson(result) : result.text}\n`);
   return result.ok ? 0 : result.exitCode;
 }

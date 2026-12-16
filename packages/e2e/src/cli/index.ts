@@ -1248,7 +1248,8 @@ export async function main(argv: readonly string[]): Promise<void> {
     if (cause instanceof CommanderError) {
       if (jsonSession && cause.exitCode !== 0) {
         const text = 'INVALID_ARGUMENT: invalid session arguments; see e2e session --help';
-        process.stdout.write(`${JSON.stringify({ ok: false, code: 'INVALID_ARGUMENT', text, exitCode: 2 })}\n`);
+        const { sessionJson } = await import('./session-wire.ts');
+        process.stdout.write(`${sessionJson({ ok: false, code: 'INVALID_ARGUMENT', text, exitCode: 2 })}\n`);
       }
       // Commander has already written its plain diagnostic. `--help` and
       // `--version` exit 0 and are no session of the command they were asked

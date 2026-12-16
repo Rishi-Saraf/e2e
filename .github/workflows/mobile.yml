@@ -241,6 +241,9 @@ jobs:
           E2E_MOBILE_BENCHMARK_COMMENT: ios${{ matrix.suite == 'agentic' && ' agent' || '' }}
           E2E_RUN: node node_modules/e2e/dist/cli/bin.js run --target ios-simulator ${{ matrix.suite == 'agentic' && '--config e2e.agent.config.ts --output .e2e/agent' || '' }}
         run: $E2E_RUN || $E2E_RUN --last-failed
+      - name: Drive the installed app from a terminal session
+        if: matrix.suite == 'deterministic'
+        run: bash ../../.github/scripts/check-mobile-session.sh ios-simulator
       # The artifact upload below fails whenever the repository's quota is
       # full, so the failure evidence goes into the log as well.
       - name: Failure screens
@@ -343,6 +346,7 @@ jobs:
           script: |
             node ../../.github/scripts/prepare-android-emulator.mjs "${{ matrix.suite }}" emulator-5554
             $E2E_RUN $E2E_SHARD || $E2E_RUN --last-failed
+            if [ "$E2E_SHARD" = "--shard 1/2" ]; then bash ../../.github/scripts/check-mobile-session.sh android-emulator; fi
             E2E_MOBILE_BENCHMARK_COMMENT="android agent live" $E2E_LIVE_RUN || E2E_MOBILE_BENCHMARK_COMMENT="android agent live" $E2E_LIVE_RUN --last-failed
         env:
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}

@@ -35,7 +35,7 @@ export const AttachRequest = z.discriminatedUnion('type', [
 export type AttachRequest = z.infer<typeof AttachRequest>;
 
 export const AttachReply = z.discriminatedUnion('type', [
-  // Protocol 4 predates the terminal's point images and classified tool failures.
+  // Older protocol 4 hosts omit this capability. Only MCP can attach to them.
   AttachHello.extend({ terminal: z.boolean().optional() }),
   z.object({
     type: z.literal('opening'),
@@ -85,7 +85,8 @@ export type AttachReply = z.infer<typeof AttachReply>;
 type AttachmentResult = Omit<Extract<AttachReply, { type: 'result' }>['result'], 'isError'> & {
   readonly isError?: boolean;
   /** The runner failure, separate from the text and screen the tool returns. */
-  readonly failure?: { readonly code: string; readonly category: z.infer<typeof errorCategory> };
+  readonly errorCode?: string;
+  readonly errorCategory?: z.infer<typeof errorCategory>;
 };
 
 /** The summary, catalog, and the line naming the first screen for a new attachment. */

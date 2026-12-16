@@ -149,7 +149,7 @@ const RULES: readonly Rule[] = [
       'packages/e2e/src/mcp/**', 'packages/e2e/src/session-tools/**',
       'packages/web/src/bin.ts', 'packages/web/src/cli.ts',
       'packages/e2e/tests/unit/cli-session.test.ts', 'packages/e2e/tests/integration/cli-pause.test.ts',
-      'packages/*/tests/integration/cli-session.test.ts',
+      'packages/*/tests/integration/cli-session.test.ts', 'packages/e2e/schema/terminal-session-*.schema.json',
     ],
     jobs: ['sessions'],
     owner: true,

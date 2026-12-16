@@ -7,7 +7,7 @@ import { ConfigurationError, InfrastructureError } from '@e2e-dev/core/lib/inter
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { exchange } from './session-channel.ts';
 import { allAddresses, lookup, projectAddress, type SessionAddress } from './session-endpoint.ts';
-import { SessionReply, type SessionInfo, type SessionRequest } from './session-wire.ts';
+import { SESSION_STARTUP_MS, SessionReply, type SessionInfo, type SessionRequest } from './session-wire.ts';
 
 const version = packageVersion(import.meta.url, '../../package.json', '0.0.0');
 
@@ -15,9 +15,9 @@ const version = packageVersion(import.meta.url, '../../package.json', '0.0.0');
 async function launch(project: DiscoveredConfig, maxSessions: number | undefined, signal: AbortSignal): Promise<SessionReply> {
   signal.throwIfAborted();
   const child = fork(new URL('./session-server.js', import.meta.url), [], {
-    detached: true, windowsHide: true, stdio: 'ignore', execArgv: [],
+    cwd: project.projectRoot, detached: true, windowsHide: true, stdio: 'ignore', execArgv: [],
   });
-  const startup = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+  const startup = AbortSignal.any([signal, AbortSignal.timeout(SESSION_STARTUP_MS)]);
   try {
     const reply = await new Promise<unknown>((resolve, reject) => {
       startup.addEventListener('abort', () => reject(new InfrastructureError('SESSION_CLOSED', 'the session host did not start')), { once: true });
@@ -46,11 +46,13 @@ async function ask(at: SessionAddress, request: SessionRequest, signal: AbortSig
   return exchange(endpoint, request, signal);
 }
 
+const EMPTY_PROJECT = 'No sessions open here. Repeat --config if used, or run e2e session list --all.';
+
 /** One session per line in plain mode. Structured callers receive every field separately. */
-function listing(sessions: SessionInfo[]): SessionReply {
+function listing(sessions: SessionInfo[], empty = EMPTY_PROJECT): SessionReply {
   const lines = sessions.map(({ sessionId, name, target, platform, headed }) =>
     [sessionId, name ?? '-', target, platform, headed ? 'headed' : 'headless'].join('\t'));
-  return { ok: true, sessions, text: lines.length ? ['SESSION\tNAME\tTARGET\tPLATFORM\tMODE', ...lines].join('\n') : 'No sessions open.' };
+  return { ok: true, sessions, text: lines.length ? ['SESSION\tNAME\tTARGET\tPLATFORM\tMODE', ...lines].join('\n') : empty };
 }
 
 /** Discovery is best effort. A different project's stopped or busy host cannot hide live sessions. */
@@ -72,7 +74,7 @@ async function list(config: string | undefined, all: boolean, signal: AbortSigna
   }
   const sessions: SessionInfo[] = [];
   for (const address of allAddresses()) sessions.push(...await discover(address, signal));
-  return listing(sessions);
+  return listing(sessions, 'No sessions open.');
 }
 
 /** Prefer the caller's project, but ids also work outside a project or beside an ambiguous config. */
@@ -117,6 +119,6 @@ export async function executeSession(
     const reply = await ask(address, request, signal);
     if (reply !== undefined) return reply;
   }
-  if (request.action === 'close' && request.session === undefined) return { ok: true, text: 'No sessions open.' };
+  if (request.action === 'close' && request.session === undefined) return { ok: true, text: EMPTY_PROJECT };
   throw new ConfigurationError('NO_SESSION', 'no matching session; run e2e session open or e2e session list --all');
 }

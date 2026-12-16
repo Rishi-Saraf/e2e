@@ -56,7 +56,7 @@ $ npx e2e --version
 - When a newer `e2e` is on npm, a command run on a terminal ends with the
   version and the [`e2e upgrade`](#e2e-upgrade) command for the project's
   package manager. The registry is checked once a day. Nothing prints in
-  CI, when stderr is not a terminal, for `e2e mcp` and `e2e upgrade`, or
+  CI, when stderr is not a terminal, for `e2e mcp`, `e2e session`, and `e2e upgrade`, or
   with `E2E_UPDATE_CHECK_DISABLED=1`, `NO_UPDATE_NOTIFIER=1`,
   `E2E_TELEMETRY_DISABLED=1`, or `DO_NOT_TRACK=1` set.
 
@@ -684,22 +684,30 @@ Run `lines` to print the test steps the session could reproduce.
 - Name a session on open or select one later by name or id with `-s` or
   `--session`. Names take 1 to 32 letters (A-Z, a-z), digits, hyphens, or
   underscores. When several sessions are open, choose one. Run `list` to see
-  this project's sessions, or `list --all` to include other projects for this
-  user. An id works from any directory. A name works only inside the project.
+  sessions for this project and config. Pass the same `--config` on each
+  command. Use `list --all` to include other hosts in your registry under
+  `TMPDIR` (`LOCALAPPDATA` on Windows). An id works from any directory
+  using that registry. A name works only inside the project and config.
   `list --all` and lookups by id skip unresponsive hosts. Run `list` in the
   project to diagnose its host.
-- The first open sets the project's environment and `--max-sessions` limit.
+- The host runs in the project root, even when you open a session from a
+  subdirectory. The first open sets the environment and `--max-sessions` limit.
   That limit takes 1 to 16 and defaults to 4. Bun supports only one session
   per project. Run `close --all` or
   `close-all` to close this project's sessions. Close all sessions before
-  changing the environment or the limit. Standalone sessions expire after 30
+  changing the environment or the limit. If cleanup fails, `close` and
+  `close-all` report the failures and exit with a nonzero status. `close-all`
+  finishes cleanup for every session and returns the highest applicable
+  [exit code](/reference/errors). Standalone sessions expire after 30
   minutes idle or 4 hours total.
 - Run `tools [tool]` to inspect the [catalog](/reference/mcp#the-catalog) or
   view one tool's arguments. Run `call <tool> [json]` to invoke a built-in or
   project tool, such as
   `e2e session call locate '{"role":"button","name":"Save"}'`. Repeat
   `--file field=path` to read UTF-8 arguments from files in your shell's working
-  directory. For secrets, call `type_secret` by name.
+  directory. `run-code --filename` reads from the same directory.
+  Upload and screenshot paths resolve from the project root.
+  For secrets, call `type_secret` by name.
   When a project tool returns text and images, `call` prints the text and
   notes that images were omitted. When the result contains only images, the
   tool has already run and `call` exits with `UNSUPPORTED_CAPABILITY`.
@@ -712,16 +720,20 @@ Run `lines` to print the test steps the session could reproduce.
   `call screenshot --out <path>` to save a masked PNG in the project.
   A bare `screenshot` picks a filename. The PNG matches the image that
   `tap_at` and the other point tools use. It may be smaller than the app
-  window. Measure pixels from the top left and take a new screenshot after
-  the screen changes. If a save fails, take a new screenshot before you
-  use point tools. If the session reports no point image, as it does for
+  window. Measure pixels from the top left. Take a new screenshot before
+  each point action. An action, a failed save, or a `run-code` call
+  invalidates the previous image. Even code that fails can change the viewport.
+  If the session reports no point image, as it does for
   a `file:` app, use node ids from `snapshot`.
 - `video-start` records everything on the screen and does not mask any content.
 - `run-code` takes JavaScript or `--filename <file>`. Only run trusted code. It has the
   [same access as a test](/reference/mcp#run_code). The runner can mask
   only secrets it knows. Values from a secret provider can appear in
-  output before the provider returns them.
-- Pass `--json` to write a result with `ok` and `text` to stdout. Open results
+  output before the provider returns them. A loop that never yields can
+  keep every session on the host from responding, even to `close`.
+- Pass `--json` to write a result with `ok` and `text` to stdout. The
+  reply sets `schemaVersion` to `terminal-session-1`. The schema ships
+  in `e2e/schema/terminal-session-v1.schema.json`. Open results
   include `sessionId`, list results include `sessions`, and failed requests
   include `code` and `exitCode`. Without `--json`, failures go to stderr.
   Argument parsing errors exit with code 2.

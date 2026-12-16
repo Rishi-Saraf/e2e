@@ -3,6 +3,7 @@ import { ConfigurationError, exitCodeForCategory } from '@e2e-dev/core/lib/inter
 import { OperationQueue } from '@e2e-dev/core/lib/internal/operation-queue';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import { onBun } from '../internal/runtime.ts';
+import { shellArgument } from './shell-argument.ts';
 import type { SessionHost } from '../mcp/session.ts';
 import type { SessionInfo, SessionReply, SessionRequest } from './session-wire.ts';
 
@@ -49,7 +50,15 @@ export class SessionCommands {
       this.opening.add(name);
     }
     try {
-      const opened = await this.host.openWithInfo(options, signal, request.attachCwd);
+      // Keep a caller's config spelling for the hint only. The host reloads its pinned path.
+      const opened = await this.host.openWithInfo(options, signal, {
+        attachCwd: request.attachCwd,
+        rerun: (test, target) => [
+          'e2e session open',
+          ...(request.rerunConfig === undefined ? [] : ['--config', shellArgument(request.rerunConfig)]),
+          '--target', shellArgument(target), '--test', shellArgument(test),
+        ].join(' '),
+      });
       if (name !== undefined) this.names.set(name, opened.sessionId);
       return { ...opened, ok: true, text: redactError(opened.text), ...(name === undefined ? {} : { name: redactError(name) }) };
     } finally {

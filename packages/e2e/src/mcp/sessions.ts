@@ -9,7 +9,7 @@
  */
 
 import type { Engine } from '@e2e-dev/core/lib/engine/index';
-import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { ConfigurationError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 
 /** How many ended sessions keep the reason they ended, for the error a call naming one gets. */
@@ -21,10 +21,16 @@ export interface NamedSession {
   readonly target: { readonly name: string };
 }
 
+/** Keep the classified cleanup failures with the redacted summary for each waiter. */
+export interface SessionClosure {
+  readonly text: string;
+  readonly failures: readonly Pick<SerializedError, 'code' | 'category'>[];
+}
+
 type Phase<S> =
   | { readonly phase: 'opening' }
   | { readonly phase: 'live'; readonly session: S }
-  | { readonly phase: 'closing'; readonly session: S; readonly reason: string; readonly closed: Promise<string> };
+  | { readonly phase: 'closing'; readonly session: S; readonly reason: string; readonly closed: Promise<SessionClosure> };
 
 interface Entry<S> {
   phase: Phase<S>;
@@ -145,7 +151,7 @@ export class SessionRegistry<S extends NamedSession> {
    * the session leaves, and its claims go, once `teardown` settles. Closing a
    * session already closing returns the same close.
    */
-  close(id: string | undefined, reason: string, teardown: (session: S) => Promise<string>): Promise<string> {
+  close(id: string | undefined, reason: string, teardown: (session: S) => Promise<SessionClosure>): Promise<SessionClosure> {
     const phase = id === undefined ? undefined : this.entries.get(id)?.phase;
     if (phase?.phase === 'closing') return phase.closed;
     const session = this.resolve(id);
@@ -162,13 +168,19 @@ export class SessionRegistry<S extends NamedSession> {
    * admits nothing from then on, so no session starts an app or a browser
    * while the server goes away. Returns what each close it ran reported.
    */
-  async closeAll(reason: string, teardown: (session: S) => Promise<string>): Promise<string[]> {
+  async closeAll(reason: string, teardown: (session: S) => Promise<SessionClosure>): Promise<SessionClosure[]> {
     this.draining = true;
-    await Promise.allSettled([...this.entries.values()].map((entry) => entry.opened));
-    const closing = [...this.entries.values()].map((entry) => entry.phase).filter((phase) => phase.phase === 'closing');
-    const summaries = await Promise.all(this.live().map((session) => this.close(session.id, reason, teardown)));
-    await Promise.allSettled(closing.map((phase) => phase.closed));
-    return summaries;
+    // A concurrent close can release its slot while we wait for another opening.
+    const admitted = [...this.entries.values()];
+    await Promise.allSettled(admitted.map((entry) => entry.opened));
+    const closing = admitted.flatMap(({ phase }) => phase.phase === 'closing' ? [phase.closed] : []);
+    const started = this.live().map((session) => this.close(session.id, reason, teardown));
+    const results = await Promise.allSettled([...started, ...closing]);
+    // The terminal reports the outcome of the whole drain. MCP only logs the closes it initiated.
+    return (this.terminal ? results : results.slice(0, started.length)).map((result) => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
   }
 
   /** Every admitted session but `id`, with its entry. */

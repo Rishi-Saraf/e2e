@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://e2e.dev/schema/terminal-session-v1.schema.json",
+  "title": "e2e terminal-session-1",
+  "description": "One reply from e2e session --json. Open includes a session, list includes a sessions array, and failures include the process exit code.",
+  "type": "object",
+  "required": ["schemaVersion", "ok", "text"],
+  "properties": {
+    "schemaVersion": { "const": "terminal-session-1" },
+    "ok": { "type": "boolean" },
+    "text": { "type": "string" }
+  },
+  "oneOf": [
+    {
+      "properties": { "ok": { "const": false }, "code": { "type": "string" }, "exitCode": { "enum": [1, 2, 3, 4, 130] } },
+      "required": ["code", "exitCode"]
+    },
+    {
+      "properties": { "ok": { "const": true } },
+      "oneOf": [
+        { "$ref": "#/$defs/session" },
+        { "required": ["sessions"], "properties": { "sessions": { "type": "array", "items": { "$ref": "#/$defs/listedSession" } } } },
+        { "not": { "anyOf": [{ "required": ["sessionId"] }, { "required": ["sessions"] }] } }
+      ]
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "session": {
+      "type": "object",
+      "required": ["sessionId", "target", "platform", "kind", "headed"],
+      "properties": {
+        "sessionId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+        "name": { "type": "string" },
+        "target": { "type": "string" },
+        "platform": { "type": "string" },
+        "kind": { "enum": ["standalone", "attached"] },
+        "headed": { "type": "boolean" }
+      }
+    },
+    "listedSession": {
+      "$ref": "#/$defs/session",
+      "unevaluatedProperties": false
+    }
+  }
+}

@@ -143,7 +143,8 @@ class AttachmentClient {
       content,
       ...(isError === undefined ? {} : { isError }),
       // Only MCP can attach to older protocol-4 runners, where telemetry uses just the code.
-      ...(reply.errorCode === undefined ? {} : { failure: { code: reply.errorCode, category: reply.errorCategory ?? 'test' } }),
+      ...(reply.errorCode === undefined ? {} : { errorCode: reply.errorCode }),
+      ...(reply.errorCategory === undefined ? {} : { errorCategory: reply.errorCategory }),
     };
   }
 

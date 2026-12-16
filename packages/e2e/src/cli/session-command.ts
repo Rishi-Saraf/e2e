@@ -37,7 +37,7 @@ export function registerSessionCommand(program: Command, parseLimit: (value: str
   add('close-all', 'close every session for this project');
   add('tools [tool]', 'describe the session tools or the arguments of one tool');
   add('call <tool> [json]', 'run a session tool with a JSON object')
-    .option('--file <field=path>', 'read a UTF-8 argument from a file (repeatable)', (value: string, files: string[] = []) => [...files, value])
+    .option('--file <field=path>', 'read a UTF-8 argument from a file in the calling directory (repeatable)', (value: string, files: string[] = []) => [...files, value])
     .option('--out <path>', 'save a screenshot inside the project');
   add('snapshot', 'show the current screen and its node ids');
   add('click <target> [button]', 'tap a node or right-click it (left or right)');
@@ -50,7 +50,7 @@ export function registerSessionCommand(program: Command, parseLimit: (value: str
   add('select <target> <value>', 'select an option');
   add('check <target>', 'check a box');
   add('uncheck <target>', 'clear a checkbox');
-  add('upload <target> <files...>', 'set files on an input');
+  add('upload <target> <files...>', 'set files on an input using paths from the project root');
   add('goto <url>', 'navigate to a URL');
   add('go-back', 'go back');
   add('resize <width> <height>', 'set the viewport in pixels');
@@ -59,6 +59,6 @@ export function registerSessionCommand(program: Command, parseLimit: (value: str
   add('screenshot [path]', 'save a masked screenshot inside the project').option('--filename <path>', 'screenshot path');
   add('video-start [name]', 'start recording the app without masking any content');
   add('video-stop', 'finish recording');
-  add('run-code [code]', 'run trusted JavaScript against the test fixtures').option('--filename <file>', 'read the code from a file');
+  add('run-code [code]', 'run trusted JavaScript against the test fixtures').option('--filename <file>', 'read the code from a file in the calling directory');
   add('lines', 'print the test lines collected so far');
 }

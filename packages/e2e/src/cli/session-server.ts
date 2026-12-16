@@ -14,12 +14,9 @@ import { claimRunCodeStray } from '../session-tools/code-strays.ts';
 import { readRequest, sendReply } from './session-channel.ts';
 import { SessionCommands } from './session-dispatch.ts';
 import { hostAddress, lookup, newEndpoint, publish } from './session-endpoint.ts';
-import { sessionFailure, type SessionReply } from './session-wire.ts';
+import { SESSION_STARTUP_MS, sessionFailure, type SessionReply } from './session-wire.ts';
 
 const version = packageVersion(import.meta.url, '../../package.json', '0.0.0');
-
-/** Give a parent that died during startup no permanent hold on a new daemon. */
-const STARTUP_MS = 30_000;
 
 /** The parent's IPC channel is gone before we load project code. */
 function started(reply: SessionReply): void {
@@ -90,7 +87,7 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
     stopping = true;
     clearTimeout(grace);
     try {
-      if (lookup(at)?.token === endpoint.token) fs.rmSync(at.file, { force: true });
+      if (lookup(at, true)?.token === endpoint.token) fs.rmSync(at.file, { force: true });
     } finally {
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       await Promise.all([closed, host.closeAll('the session host is shutting down')]);
@@ -126,7 +123,7 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
   const grace = setTimeout(() => {
     opened = true;
     finishIfEmpty();
-  }, STARTUP_MS);
+  }, SESSION_STARTUP_MS);
   server.on('error', () => stop(1));
   process.once('SIGINT', () => stop(130));
   process.once('SIGTERM', () => stop(143));

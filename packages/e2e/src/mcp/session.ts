@@ -19,10 +19,10 @@ import { openInteractiveSession } from '../agent/interactive-session.ts';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
 import { isAgentError } from '@e2e-dev/core/lib/agent/error';
-import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, combineExitCodes, ConfigurationError, E2EError, errorMessage, exitCodeForCategory, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { openInitialApp } from '@e2e-dev/core/lib/run/app';
 import { resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
-import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
+import { abortError, cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { hasResidualSensitiveUrl, navigationLabel, redactUrlsInText } from '@e2e-dev/core/lib/internal/urls';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { allocateTargetPorts } from '../run/app-ports.ts';
@@ -42,9 +42,9 @@ import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 import type { EngineSession, LoadedConfig } from './config.ts';
 import type { FactoryRef } from './default-engine.ts';
 import { SessionRecorder } from '../session-tools/recording.ts';
-import { SessionRegistry } from './sessions.ts';
+import { SessionRegistry, type SessionClosure } from './sessions.ts';
 import { OpenSessionSchema } from './open-options.ts';
-import { describeTestOutcome } from './test-outcome.ts';
+import { describeTestOutcome, type TerminalRerun } from './test-outcome.ts';
 import { SessionUsage, type McpSessionSummary, type SessionEndedBy } from './usage.ts';
 import { runCodeApi } from '../session-tools/run-code.ts';
 import { actionResult, catalogLine, catalogTool, toolSignature, defineMcpTool, describeToolDetail, errorResult, firstScreenLine, invokeTool, redacting, redactResult, sessionScreen, textResult, unavailableSessionTool, type McpToolCallExtra, type McpToolResult, type McpToolSpec } from '../session-tools/tools.ts';
@@ -233,7 +233,11 @@ export class SessionHost {
   }
 
   /** Return the admitted id alongside the human-readable opening, including for concurrent opens. */
-  openWithInfo(options: OpenSessionOptions, signal?: AbortSignal, attachCwd?: string): Promise<SessionOpening> {
+  openWithInfo(
+    options: OpenSessionOptions,
+    signal?: AbortSignal,
+    terminal?: { readonly attachCwd?: string | undefined; readonly rerun: TerminalRerun },
+  ): Promise<SessionOpening> {
     const { attach, target, config, test, engine, app } = options;
     const headed = attach === undefined ? options.headed ?? this.options.headed : false;
     const usage = new SessionUsage(this.sessions.liveCount, headed, attach !== undefined);
@@ -242,8 +246,8 @@ export class SessionHost {
 
     const opening = clash === undefined
       ? this.sessions.admit((id) => attach === undefined
-        ? this.openSession(id, options, headed, usage, signal)
-        : this.openAttachment(id, attach, usage, signal, attachCwd))
+        ? this.openSession(id, options, headed, usage, signal, terminal?.rerun)
+        : this.openAttachment(id, attach, usage, signal, terminal?.attachCwd))
       : Promise.reject(new ConfigurationError('INVALID_ARGUMENT', `${this.openCommand}: attach cannot be combined with ${clash}`));
 
     return opening.catch((cause: unknown) => {
@@ -255,7 +259,8 @@ export class SessionHost {
   /** Closes one session, the only one when `session` is omitted, and returns what happened; a session already closing returns that close. */
   async close(reason: string, session?: string, endedBy: SessionEndedBy = 'agent'): Promise<string> {
     if (session === undefined && !this.sessions.hasLive) return 'No session is open.';
-    return this.sessions.close(session, reason, (live) => this.teardown(live, reason, endedBy));
+    const summary = await this.sessions.close(session, reason, (live) => this.teardown(live, reason, endedBy));
+    return this.closeSummary([summary]);
   }
 
   /** Closes every session, for a server that is shutting down; undefined when none was open. */
@@ -266,29 +271,44 @@ export class SessionHost {
     // process must not exit before that cleanup stops what it started.
     await this.apps.drained();
     await this.services.drained();
-    return summaries.length === 0 ? undefined : summaries.join('\n');
+    return summaries.length === 0 ? undefined : this.closeSummary(summaries);
+  }
+
+  /** Keep MCP's summary. A terminal command also needs a failing exit status once every session has closed. */
+  private closeSummary(summaries: readonly SessionClosure[]): string {
+    const text = summaries.map((summary) => summary.text).join('\n');
+    if (this.terminal) {
+      const failures = summaries.flatMap((summary) => summary.failures);
+      const status = combineExitCodes(failures.map((failure) => exitCodeForCategory(failure.category)));
+      const worst = failures.find((failure) => exitCodeForCategory(failure.category) === status);
+      if (worst !== undefined) throw new E2EError(worst.category, processSecrets.redact(worst.code), text);
+    }
+    return text;
   }
 
   /** Detaches from the test or closes the standalone attempt. Returns a summary. */
-  private async teardown(live: Session, reason: string, endedBy: SessionEndedBy): Promise<string> {
+  private async teardown(live: Session, reason: string, endedBy: SessionEndedBy): Promise<SessionClosure> {
     if (live.kind === 'attached') {
       const recording = await live.attachment.detach().finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
       const summary = `Session ${live.id} closed (${reason}).`;
 
-      return processSecrets.redact(recording === undefined ? summary : `${summary}\n${recording}`);
+      return { text: processSecrets.redact(recording === undefined ? summary : `${summary}\n${recording}`), failures: [] };
     }
 
     if (live.idleTimer !== undefined) clearTimeout(live.idleTimer);
 
     let saved: string | undefined;
     let ended: unknown;
+    const failures: Pick<E2EError, 'code' | 'category'>[] = [];
     let cleanupErrors;
     try {
       await live.commands.close();
       // A recording may still be saving when the session deadline interrupts a call.
-      saved = await live.recorder?.saveOnClose().catch((cause: unknown) =>
-        `The running recording could not be saved: ${errorMessage(cause)}`,
-      );
+      saved = await live.recorder?.saveOnClose().catch((cause: unknown) => {
+        const { code, category } = classifyError(cause);
+        failures.push({ code, category });
+        return `The running recording could not be saved: ${errorMessage(cause)}`;
+      });
       ended = live.commands.signal.reason;
     } finally {
       cleanupErrors = await live.owner.close().finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
@@ -297,12 +317,13 @@ export class SessionHost {
     if (saved !== undefined) lines.push(saved);
     if (ended !== undefined) lines.push(`The session ended with: ${errorMessage(ended)}`);
     for (const error of cleanupErrors) {
+      failures.push({ code: error.code, category: error.category });
       // The teardown a test left (`afterEach`, `afterAll`) says where it failed.
       const hook = error.phase === 'afterEach' || error.phase === 'afterAll' ? ` (${error.phase})` : '';
       lines.push(`Cleanup${hook}: ${error.code}: ${error.message}`);
     }
     // Redacted here, not only at the tool boundary: closeAll writes it to stderr.
-    return processSecrets.redact(lines.join('\n'));
+    return { text: processSecrets.redact(lines.join('\n')), failures };
   }
 
   /** The session's catalog, or one tool's full contract. */
@@ -342,10 +363,10 @@ export class SessionHost {
       live.usage.called(name, live.attachment.opening.projectTools.includes(name));
 
       return live.attachment.call(name, args, extra.signal).then(
-        ({ failure, ...result }) => {
-          if (result.isError === true || failure !== undefined) {
-            live.usage.failed(failure?.code);
-            if (failure !== undefined) failed?.(failure.code, failure.category);
+        ({ errorCode, errorCategory, ...result }) => {
+          if (result.isError === true || errorCode !== undefined) {
+            live.usage.failed(errorCode);
+            if (errorCode !== undefined && errorCategory !== undefined) failed?.(errorCode, errorCategory);
           }
 
           return result;
@@ -437,11 +458,16 @@ export class SessionHost {
     headed: boolean,
     usage: SessionUsage,
     request: AbortSignal | undefined,
+    rerun?: TerminalRerun,
   ): Promise<SessionOpening> {
+    const opening = request === undefined ? this.shutdown.signal : AbortSignal.any([this.shutdown.signal, request]);
+    // A terminal caller can disappear while a project import is still awaiting user code.
+    // Abandon only preparation. Once an app starts, wait for its actual teardown.
+    const prepare = <T>(load: () => Promise<T>): Promise<T> => this.terminal ? withAbort(load, opening, cancelledError) : load();
     // The catalog renders synchronously, so the optional SDK is loaded once
     // here when installed. Without it the catalog reads the tools' Standard
     // Schemas, and only a model-backed call needs the package.
-    await loadAiSdkIfInstalled();
+    await prepare(loadAiSdkIfInstalled);
     // Claim the config before it evaluates so open sessions stay on one config
     // (credentials resolve through a single process-wide registry).
     const source = this.configSource(options);
@@ -450,7 +476,7 @@ export class SessionHost {
     // The session's own module graph: a test it runs sees every project file as it is now.
     const graph = `mcp-${id}`;
     const loaded = await withhold(async () => {
-      const fresh = 'file' in source ? await this.options.loadConfig(source.file, graph) : await this.options.loadEngineConfig(source.engine);
+      const fresh = await prepare(() => 'file' in source ? this.options.loadConfig(source.file, graph) : this.options.loadEngineConfig(source.engine));
       // Known to the process before anything can fail with one, so an open
       // failure and what the config printed while it loaded are redacted
       // like any other text; a session registers them only once its engine
@@ -469,11 +495,11 @@ export class SessionHost {
     if (options.path !== undefined && options.test !== undefined) {
       throw new ConfigurationError('INVALID_ARGUMENT', `${this.openCommand}: test leaves the session on the screen where the test stopped, so path has nothing to open; pass one or the other`);
     }
-    const test = options.test === undefined ? undefined : await selectStandaloneTest(config, target, options.test, graph);
+    const positional = options.test;
+    const test = positional === undefined ? undefined : await prepare(() => selectStandaloneTest(config, target, positional, graph));
     const ttlMs = this.options.ttlMs ?? SESSION_TTL_MS;
     const abort = new AbortController();
     // Until the session is live, the request and the server's shutdown can abort the open.
-    const opening = AbortSignal.any([this.shutdown.signal, ...(request === undefined ? [] : [request])]);
     const cancel = (): void => abort.abort();
     if (opening.aborted) cancel();
     else opening.addEventListener('abort', cancel, { once: true });
@@ -518,7 +544,7 @@ export class SessionHost {
       }
       const ran = await owner.test?.run();
       commands = openInteractiveSession(attempt.agentRuntime, sessionSecretParams(config), ttlMs);
-      const screen = sessionScreen();
+      const screen = sessionScreen(this.terminal);
       const recorder = this.recorder(id, config, attempt);
       const catalog = createSessionCatalog({
         context: commands.context,
@@ -575,7 +601,7 @@ export class SessionHost {
         usage,
       };
       // The code frame reads the test file as it is on disk, so the text passes the session's ledger like a tool result.
-      const outcome = test === undefined || ran === undefined ? undefined : attempt.agentRuntime.redact(describeTestOutcome(test, ran, config.projectRoot, this.terminal));
+      const outcome = test === undefined || ran === undefined ? undefined : attempt.agentRuntime.redact(describeTestOutcome(test, ran, config.projectRoot, rerun));
       // The screen a test stopped on is the one to show; only a fresh session opens the app.
       const screenLine = await this.firstScreen(live, outcome === undefined, options.path, (active) => {
         openingApp = active;

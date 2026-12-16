@@ -210,7 +210,7 @@ These appear in terminal output and in the report as plain string codes.
 | `INVALID_ARGUMENT` | Argument validation in test code refused an argument | test | 1 |
 | `INVALID_LOCATOR` | Argument validation in test code refused a locator's arguments, or the engine could not parse the selector it was given (a malformed CSS selector, `xpath=`, `text=/(/`, an unknown engine) | test | 1 |
 | `CANCELLED` | A `test.step()`, a `request` call, or a call on what an engine adds to `context` or `screen`, like `screen.evaluate`, cut short while it ran, as at the test timeout. Also a `test.step()` called from work its phase left running, such as a body or hook past its timeout | test | 1 |
-| `ERROR` | A value thrown from test code that no other code classifies | test | 1 |
+| `ERROR` | A value thrown from test code that no other code classifies, or an `e2e session` tool returned an error without a code | test | 1 |
 
 ## Common errors
 

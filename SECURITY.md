@@ -58,7 +58,7 @@ secret and credential, from the config file, the environment, or the app.
 The runner masks exact matches for registered secrets in `run_code` results.
 It registers static values when the config loads. It registers a provider
 value only when the provider returns it. Code that reads a provider value
-earlier or changes a secret can expose it.
+earlier or changes a secret can expose it. Masking is not a security boundary.
 This is the one exception to the rule below, and to the rule that a
 password goes only into a password field. `run_code` is on by default, by
 design: every `e2e mcp` server offers it and no flag turns it off, and a
