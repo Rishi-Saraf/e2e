@@ -188,8 +188,8 @@ const [receipt] = await context.screens({ title: /^Receipt/ });
 
 - `title` picks screens by title: a string matches the whole title, and a
   `RegExp` is tested against it.
-- `url` picks them by URL the same way. A desktop window has no URL and
-  matches none.
+- `url` matches the URL the same way. A desktop window has no URL, so even
+  `{ url: /.*/ }` matches none. Use `title` to find a desktop window.
 - The same screen is the same object for the whole test, so `===` compares
   two results.
 
@@ -222,6 +222,7 @@ const settings = await context.waitForScreen(
 For a screen the app opens on its own, pass a
 [matcher](#screens) instead of a trigger. It resolves with the first open
 screen that matches, one already open included, and waits for one to open.
+On desktop, a matcher with `url` always times out, even if `title` matches.
 
 ```ts
 const updates = await context.waitForScreen({ title: 'Updates' });

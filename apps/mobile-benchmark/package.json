@@ -36,6 +36,7 @@
   },
   "devDependencies": {
     "@e2e-dev/github": "workspace:*",
+    "@e2e-dev/html-reporter": "workspace:*",
     "@e2e-dev/mobile": "workspace:*",
     "@expo/fingerprint": "0.20.17",
     "@expo/repack-app": "0.10.4",

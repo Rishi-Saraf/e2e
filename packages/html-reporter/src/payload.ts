@@ -46,12 +46,20 @@ export const PAYLOAD_PLACEHOLDER = '"__E2E_REPORT_PAYLOAD__"';
 /**
  * The page with the payload in place of the placeholder. `<` is escaped
  * inside the JSON so no value (a test title, an error message) can close the
- * script element or open a comment; `JSON.parse` reads `<` back as `<`.
+ * script element or open a comment, and U+2028/U+2029 are escaped for classic
+ * `<script>` compatibility; both JS and `JSON.parse` read them back unchanged.
  */
 export function embedPayload(template: string, payload: ReportPayload): string {
   const [head, tail, ...rest] = template.split(PAYLOAD_PLACEHOLDER);
   if (head === undefined || tail === undefined || rest.length > 0) {
     throw new Error('the report page template must hold the payload placeholder exactly once');
   }
-  return head + JSON.stringify(payload).replaceAll('<', '\\u003c') + tail;
+  return (
+    head +
+    JSON.stringify(payload)
+      .replaceAll('<', '\\u003c')
+      .replaceAll('\u2028', '\\u2028')
+      .replaceAll('\u2029', '\\u2029') +
+    tail
+  );
 }

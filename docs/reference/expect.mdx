@@ -575,7 +575,6 @@ expect(order).toMatchObject({ customer: { name: 'Ada' }, lines: [{ sku: 'a' }, {
   element, each element again as a subset.
 - A `RegExp` in `expected` matches another `RegExp` with the same source
   and flags. To test a string, use `expect.stringMatching(/^paid$/)`.
-- A `URL` in `expected` matches another `URL` with the same `href`.
 - Both sides must be objects; a primitive on either side is refused.
 
 #### `toBeTruthy` and `toBeFalsy`
@@ -859,8 +858,6 @@ expect(rows).toContain(expect.objectContaining({ status: 'paid' }));
 expect(response).toHaveProperty('body.total', expect.any(Number));
 ```
 
-- You can reuse `expect.stringMatching(/paid/g)` across fields and poll
-  reads. Each comparison starts at index 0, even with `g` or `y`.
 - In a failure message a matcher prints as its description: `Any<Number>`,
   `ObjectContaining {"name":"Ada"}`, `CloseTo 59.99 (2 digits)`.
 - `expect.closeTo` with a `number` that is not a number, or `digits` that is

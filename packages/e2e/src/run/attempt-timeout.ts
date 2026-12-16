@@ -2,6 +2,7 @@ import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import type { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { leftRunning } from '@e2e-dev/core/lib/run/operation-scope';
 import type { StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import { isRuntimeSkip } from '../internal/skip.ts';
 
 /**
  * How long before its time, by `Date.now()`, a timer may fire: it counts
@@ -20,7 +21,7 @@ export class AttemptTimeout {
   private current: number;
   /** What was left when the clock stopped; undefined while it runs. */
   private stoppedMs: number | undefined;
-  private timer: { stop(): void; check(): void } | undefined;
+  private timer: { stop(): void; check(): void; timeOut(): void } | undefined;
   /** Set once the race settled: passed, failed, or timed out with its work still running. */
   private ended = false;
 
@@ -44,16 +45,29 @@ export class AttemptTimeout {
     return this.current;
   }
 
+  /** A blocking setup step can consume the budget before the timer gets a turn. */
+  private expireIfDue(): boolean {
+    if (this.timer === undefined || this.stoppedMs !== undefined || !this.budget.clock.expired()) return false;
+    this.timer.timeOut();
+    return true;
+  }
+
+  /** Keep the timeout on the fixture or hook that spent the budget, before advancing. */
+  checkSetup(): void {
+    // An interrupted run still starts afterAll with its own cleanup deadline.
+    if (this.ended || this.expireIfDue()) this.budget.signal.throwIfAborted();
+  }
+
   /**
    * Gives the attempt a timeout of `timeoutMs`, counted from its start like
    * the one it replaces: the deadline moves by the difference, and one moved
    * into the past times the race out at once. While the clock is stopped,
-   * what it hands back moves instead. False, changing nothing, once the
-   * race settled: code its work left running cannot move the timeout (or
+   * what it hands back moves instead. False once the deadline elapsed or
+   * the race settled: code its work left running cannot move the timeout (or
    * the watchdog) any more.
    */
   set(timeoutMs: number): boolean {
-    if (this.ended) return false;
+    if (this.ended || this.expireIfDue()) return false;
     const deltaMs = timeoutMs - this.current;
     this.current = timeoutMs;
     if (this.stoppedMs !== undefined) {
@@ -134,16 +148,20 @@ export class AttemptTimeout {
       timeOut();
       return true;
     };
-    const timer = { stop, check };
+    const timer = { stop, check, timeOut };
     const untimed = this.steps?.timedBy({ timeOutIfDue });
     const settled = new Promise<T>((resolve, reject) => {
       fail = reject;
       work.then(
         (value) => {
+          // Blocking work can finish past its deadline before the timer gets a turn.
+          if (this.expireIfDue()) return;
           workSettled = true;
           resolve(value);
         },
         (cause: unknown) => {
+          // A runtime skip is a verdict. Keep ordinary failures as the cause.
+          if (isRuntimeSkip(cause) && this.expireIfDue()) return;
           workSettled = true;
           reject(cause);
         },

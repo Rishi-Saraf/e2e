@@ -892,8 +892,7 @@ export interface EngineDisposeOptions {
 - Each runs within `cleanupTimeout`; the `provision` results of every target
   share one. `signal` aborts when the budget is spent or on a second Ctrl+C.
   A close that ignores its signal is abandoned at the deadline with
-  `CLEANUP_TIMEOUT`. A `provision` result's close first gets a brief grace
-  after its signal aborts to reject with its own failure.
+  `CLEANUP_TIMEOUT`.
 - `timeoutMs` is the budget left when the close starts, so a close can
   split it, such as keeping time for a lease release after a slow step.
   Core always gives it.
@@ -1770,10 +1769,7 @@ async locate(expression) {
   matches, in one call, or the whole range without one. `resolve` resolves
   another expression, such as the node's `source`, within each scope match
   on its own, merged in document order (or over the whole range without a
-  scope). When no scope matches or all scope matches are leaves, `resolve`
-  still evaluates the inner expression once against an empty range so an
-  unsupported selector that evaluation reaches still throws. Without the
-  option, a custom node is `UNSUPPORTED_CAPABILITY`.
+  scope). Without the option, a custom node is `UNSUPPORTED_CAPABILITY`.
 - A `union` expression matches either branch in document order, without duplicate nodes.
 
 #### `urlMatches`

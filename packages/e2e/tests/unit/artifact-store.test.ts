@@ -10,11 +10,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ArtifactStore, StoredArtifact } from '@e2e-dev/core/lib/types';
+import type { ArtifactStore, StoredArtifact } from '../../src/types/artifacts.ts';
 import type { ResolvedTarget } from '../../src/config/project.ts';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
-import { createAttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { createAttemptArtifacts } from '../../src/run/artifacts.ts';
 import { buildReport } from '../../src/report/build.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 

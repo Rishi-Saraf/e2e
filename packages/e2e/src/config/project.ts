@@ -12,7 +12,8 @@ import { isRecordingMode, legacyTraceSpelling, RECORDING_MODES, type RecordingKi
 import { compileGlob, compileGlobList, literalPrefix } from '@e2e-dev/core/lib/internal/globs';
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
 import { boundedInt, describeValue, optionalBoolean, timerMs } from '@e2e-dev/core/lib/config/validate';
-import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions } from '@e2e-dev/core/lib/types';
+import type { ArtifactStore, ArtifactsConfig } from '../types/artifacts.ts';
+import type { CacheMode, ModelInstance, PassOptions } from '@e2e-dev/core/lib/types';
 import type { ProjectConfig, RecordingMode } from '../types/project.ts';
 import { resolveSnapshotPathTemplate } from './snapshot-path.ts';
 import { isModelInstance, runLimits } from '@e2e-dev/core/lib/config/agent';

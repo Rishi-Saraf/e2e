@@ -4,17 +4,17 @@ import path from 'node:path';
 import type { FinishedRun, Report } from 'e2e';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PAYLOAD_PLACEHOLDER, embedPayload, type ReportPayload } from '../../src/payload.ts';
-import { htmlReporter, renderReport } from '../../src/reporter.ts';
+import { htmlReport, htmlReporter, renderReport } from '../../src/reporter.ts';
 
 const REPORT = JSON.parse(
   await readFile(new URL('../../../e2e/schema/fixtures/report-v1.valid.json', import.meta.url), 'utf8'),
 ) as Report;
 
-const TEMPLATE = `<!doctype html><script id="e2e-report" type="application/json">${PAYLOAD_PLACEHOLDER}</script>`;
+const TEMPLATE = `<!doctype html><script id="e2e-app">window.e2eReportPayload=${PAYLOAD_PLACEHOLDER};\n</script>`;
 
 /** The payload the page would parse back out of a filled template. */
 function parsePayload(page: string): ReportPayload {
-  const match = /<script id="e2e-report" type="application\/json">(.*?)<\/script>/su.exec(page);
+  const match = /window\.e2eReportPayload=([^\n]*?);\n/u.exec(page);
   if (match?.[1] === undefined) throw new Error('no payload script in the page');
   return JSON.parse(match[1]) as ReportPayload;
 }
@@ -145,6 +145,69 @@ describe('renderReport', () => {
       },
     });
     expect(file.note).toMatch(/^\(one file, \d+ KB\)$/u);
+  });
+
+  it('embeds screenshots only in screenshots mode, skipping videos, downloads, and app logs', async () => {
+    root = await mkdtemp(path.join(tmpdir(), 'e2e-html-'));
+    const results = path.join(root, '.e2e', 'results');
+    await mkdir(path.join(results, 'a'), { recursive: true });
+    await writeFile(path.join(results, 'a', 'shot.png'), 'png bytes');
+    await writeFile(path.join(results, 'a', 'video.webm'), 'video bytes');
+    await writeFile(path.join(results, 'a', 'app.log'), 'unredacted log');
+    await writeFile(path.join(results, 'a', 'vector.svg'), '<svg/>');
+    const report = withArtifacts([
+      { ...artifact, id: 'shot', kind: 'screenshot', mediaType: 'image/png', path: 'a/shot.png' },
+      { ...artifact, id: 'vid', kind: 'video', mediaType: 'video/webm', path: 'a/video.webm' },
+      { ...artifact, id: 'log', kind: 'log', mediaType: 'text/plain', path: 'a/app.log' },
+      { ...artifact, id: 'svg', kind: 'screenshot', mediaType: 'image/svg+xml', path: 'a/vector.svg' },
+    ]);
+
+    const file = await renderReport({ ...finishedRun(root), report }, { media: 'screenshots' }, TEMPLATE);
+    expect(parsePayload(file.content).media).toEqual({
+      mode: 'embed',
+      files: {
+        'a/shot.png': `data:image/png;base64,${Buffer.from('png bytes').toString('base64')}`,
+      },
+    });
+    expect(file.note).toMatch(/^\(one file, \d+ KB\)$/u);
+  });
+
+  it('htmlReport renders a self-contained HTML document in memory and skips when no report was written', async () => {
+    root = await mkdtemp(path.join(tmpdir(), 'e2e-html-'));
+    const results = path.join(root, '.e2e', 'results');
+    await mkdir(path.join(results, 'a'), { recursive: true });
+    await writeFile(path.join(results, 'a', 'shot.png'), 'png bytes');
+    await writeFile(path.join(results, 'a', 'video.webm'), 'video bytes');
+    const report = withArtifacts([
+      { ...artifact, id: 'shot', kind: 'screenshot', mediaType: 'image/png', path: 'a/shot.png' },
+      { ...artifact, id: 'vid', kind: 'video', mediaType: 'video/webm', path: 'a/video.webm' },
+    ]);
+
+    expect(await htmlReport()({ ...finishedRun(root), reportPath: undefined })).toBeUndefined();
+
+    // Verify against the built dist template when present; skip template read test only if dist has not been built.
+    const distTemplate = new URL('../../dist/app/index.html', import.meta.url);
+    const hasDist = await readFile(distTemplate, 'utf8').then(
+      () => true,
+      () => false,
+    );
+    if (hasDist) {
+      const builtHtml = await readFile(distTemplate, 'utf8');
+      // GitHub's embedded_html sandbox injects HTML via innerHTML (leaving <script> inert),
+      // so the built page uses one classic <script id="e2e-app"> plus an onload bootstrapper.
+      expect(builtHtml.match(/<\/script>/gu)).toHaveLength(1);
+      expect(builtHtml).toContain('<script id="e2e-app">');
+      expect(builtHtml).toContain("document.getElementById('e2e-app')");
+      expect(builtHtml).not.toMatch(/<script\b[^>]*\btype=/u);
+      expect(builtHtml.match(/<style\b[^>]*>/gu)).toEqual(['<style>']);
+      const { htmlReport: distHtmlReport } = (await import('../../dist/index.js')) as { htmlReport: typeof htmlReport };
+      const doc = await distHtmlReport({ name: 'Checkout E2E' })({ ...finishedRun(root), report });
+      expect(doc).toMatchObject({ format: 'html', name: 'Checkout E2E' });
+      expect(parsePayload(doc!.body).media).toEqual({
+        mode: 'embed',
+        files: { 'a/shot.png': `data:image/png;base64,${Buffer.from('png bytes').toString('base64')}` },
+      });
+    }
   });
 
   it('leaves media out for text only', async () => {

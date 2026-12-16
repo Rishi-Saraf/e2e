@@ -16,8 +16,8 @@ import { storedRecordingsFor, type StoredRecordings } from '@e2e-dev/core/lib/ca
 import { inLoadOf } from '../collect/collect-file.ts';
 import type { ModuleRegistration, RegisteredTest } from '../collect/registry.ts';
 import { consumedSessions, pairRecordings, type TestTargetPair } from '../collect/select.ts';
-import type { ArtifactStore } from '@e2e-dev/core/lib/types';
-import { createAttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import type { ArtifactStore } from '../types/artifacts.ts';
+import { createAttemptArtifacts } from './artifacts.ts';
 import { attemptSegments, resultSegment } from './result-paths.ts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { AttemptTimeout } from './attempt-timeout.ts';
@@ -91,6 +91,8 @@ export interface ExecutionEvents {
    * recorded once for the run, not against the test that met it.
    */
   onRunAbort?(error: RunError): void;
+  /** Report a failed worker fixture before another teardown can stall shutdown. */
+  onWorkerFixtureError?(error: RunError): void | Promise<void>;
 }
 
 /** Options for holding an attempt at steps and pauses. */
@@ -273,7 +275,7 @@ export class TargetExecutor implements SerialHost {
   async dispose(options: { readonly reuseSignal?: AbortSignal } = {}): Promise<void> {
     await Promise.all([
       this.activeGuests && waitAtMost(this.activeGuests.closeAll(), this.config.cleanupTimeout),
-      this.suiteHooks.tearDownWorkerFixtures().then(() => this.disposeEngine(options)),
+      this.suiteHooks.tearDownWorkerFixtures(this.options.events?.onWorkerFixtureError).then(() => this.disposeEngine(options)),
     ]);
   }
 
@@ -1018,6 +1020,7 @@ export class TargetExecutor implements SerialHost {
       const mainWork = async (): Promise<void> => {
         try {
           await fixtures.run((next, owner) => {
+            timeout.checkSetup();
             enter(next);
             steps.owner = owner;
           }, attemptAbort.signal);
