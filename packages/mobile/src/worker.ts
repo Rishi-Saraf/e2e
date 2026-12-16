@@ -38,8 +38,8 @@ interface FreeDeviceStart {
   readonly session: string;
   readonly runId: string;
   readonly targetName: string;
-  /** Whether this is the worker's own device, which follows `E2E_DEVICE`; see `DevicePool.acquire`. */
-  readonly primary: boolean;
+  /** Absent for the worker's own device, which follows `E2E_DEVICE`. */
+  readonly extra?: Set<AgentDeviceSurface>;
   readonly device?: string | undefined;
   readonly getReservedResources: ReadReservations;
 }
@@ -64,9 +64,9 @@ async function startOnFreeDevice(
   for (;;) {
     const reserved = runtime.pool.reservations(await start.getReservedResources?.(signal));
     const skip = new Set([...excluded, ...reserved]);
-    const binding = await runtime.pool.acquire(start.session, skip, signal, notice, { primary: start.primary, device: start.device, ...(reserve === undefined ? {} : { reserve }) });
+    const binding = await runtime.pool.acquire(start.session, skip, signal, notice, { primary: start.extra === undefined, device: start.device, ...(reserve === undefined ? {} : { reserve }) });
     if (binding === undefined) return undefined;
-    const surface = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings, start.primary);
+    const surface = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings, start.extra);
     try {
       await surface.start({ app: start.app, projectRoot: start.projectRoot, resource: { binding, session: start.session, runId: start.runId, targetName: start.targetName }, signal });
       return surface;
@@ -74,7 +74,7 @@ async function startOnFreeDevice(
       await surface.dispose({ signal: AbortSignal.timeout(CLEANUP_MS), timeoutMs: CLEANUP_MS }).catch(() => undefined);
       const holder = deviceHolder(cause);
       const refused = deviceKey(binding);
-      if (holder === undefined || refused === undefined || skip.has(refused)) throw cause;
+      if (surface.drives !== undefined || holder === undefined || refused === undefined || skip.has(refused)) throw cause;
       notice(`${refused} is held by agent-device session "${holder}"; trying the next free device`);
       excluded.add(refused);
     }
@@ -111,7 +111,7 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
 async function startUnprepared(runtime: MobileRuntime, app: MobileAppDeclaration, projectRoot: string, signal: AbortSignal, notice: (line: string) => void, getReservedResources: ReadReservations): Promise<MobileWorkerScope> {
   const runId = randomUUID();
   const own = { session: runtime.pool.sessionFor(runId, 0, 'unprepared'), runId, targetName: 'unprepared' };
-  const primary = await startOnFreeDevice(runtime, { ...own, app, projectRoot, primary: true, getReservedResources }, new Set(), signal, notice);
+  const primary = await startOnFreeDevice(runtime, { ...own, app, projectRoot, getReservedResources }, new Set(), signal, notice);
   if (primary === undefined) {
     throw new EngineError(
       'ENGINE_FAILURE',
@@ -125,7 +125,7 @@ async function startUnprepared(runtime: MobileRuntime, app: MobileAppDeclaration
 export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
   /** Whether the worker's own surface carries a handle, set before its open settles so two opens never share it. */
   private primaryTaken = false;
-  /** Surfaces on further devices, one per handle opened beside the first. */
+  /** Extra devices still in use, including any whose launch failed to close its session. */
   private readonly extra = new Set<AgentDeviceSurface>();
   /** Devices an open beside the first is acquiring, by configured name and by id, until its surface is in `extra`, so two such opens never boot the same one. */
   private readonly reserving = new Set<string>();
@@ -213,7 +213,7 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
       session: this.runtime.pool.contextSessionFor(this.own.session),
       runId: this.own.runId,
       targetName: this.own.targetName,
-      primary: false,
+      extra: this.extra,
       getReservedResources: this.getReservedResources,
       device,
     };
@@ -243,8 +243,7 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
         await surface.open(options);
         if (this.disposed) throw disposedWorker();
       } catch (cause) {
-        this.extra.add(surface);
-        await this.disposeExtra(surface, { signal: AbortSignal.timeout(CLEANUP_MS), timeoutMs: CLEANUP_MS }).catch(() => undefined);
+        await surface.dispose({ signal: AbortSignal.timeout(CLEANUP_MS), timeoutMs: CLEANUP_MS }).catch(() => undefined);
         throw cause;
       }
       this.extra.add(surface);
@@ -259,19 +258,10 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
         try {
           await surface.close(signal);
         } finally {
-          await this.disposeExtra(surface, { signal });
+          await surface.dispose({ signal });
         }
       }, 'mobile handle'),
     );
-  }
-
-  /** Keep the device reserved until the daemon confirms its session is gone. */
-  private async disposeExtra(surface: AgentDeviceSurface, options: EngineDisposeOptions): Promise<void> {
-    try {
-      await surface.dispose(options);
-    } finally {
-      if (surface.drives === undefined) this.extra.delete(surface);
-    }
   }
 
   /**
@@ -287,32 +277,25 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
     return devices;
   }
 
-  /**
-   * Ends every device this worker drove; `reuseSignal` keeps a leased
-   * session open for the replacement worker. An open under way is stopped
-   * and waited for, within the dispose's budget, so no boot outlives the
-   * worker.
-   */
+  /** Stop launches and close devices under one deadline, keeping a leased session for a replacement worker. */
   async dispose(options: EngineDisposeOptions): Promise<void> {
     this.disposed = true;
     this.closing.abort(disposedWorker());
-    for (const surface of [this.primary, ...this.extra]) this.runtime.open.delete(surface);
+    const known = [this.primary, ...this.extra];
+    for (const surface of known) this.runtime.open.delete(surface);
     const signal = options.timeoutMs === undefined ? options.signal : AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs)]);
-    // An interrupted launch can leave a surface in extra if its own close fails.
-    let drainFailure: { cause: unknown } | undefined;
-    if (this.pending.size > 0) {
-      await raceAbort(Promise.allSettled(this.pending), signal, 'stopping an open under way').catch((cause: unknown) => {
-        drainFailure = { cause };
-      });
-    }
     const cleanup = { ...options, signal };
     const results = await Promise.allSettled([
-      ...[...this.extra].map((surface) => this.disposeExtra(surface, cleanup)),
-      this.primary.dispose(cleanup),
+      ...known.map((surface) => surface.dispose(cleanup)),
+      this.pending.size === 0 ? undefined : raceAbort(Promise.allSettled(this.pending), signal, 'stopping an open under way'),
     ]);
-    const failure = results.find((result) => result.status === 'rejected');
+    // An interrupted launch can add a session, even one we closed before its boot landed.
+    // Leave failures we already report for the next dispose.
+    const failed = new Set(known.filter((_, index) => results[index]?.status === 'rejected'));
+    const added = [...this.extra].filter((surface) => !failed.has(surface));
+    const remaining = await Promise.allSettled(added.map((surface) => surface.dispose(cleanup)));
+    const failure = [...results, ...remaining].find((result) => result.status === 'rejected');
     if (failure !== undefined) throw failure.reason;
-    if (drainFailure !== undefined) throw drainFailure.cause;
   }
 }
 

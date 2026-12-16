@@ -332,13 +332,89 @@ describe('lifecycle', () => {
     expect(close).toHaveBeenCalledTimes(3);
   });
 
-  it('still closes the primary session when a pending launch exhausts the worker budget', async () => {
+  /** Interrupt only the extra session's boot, after the pool has identified the device. */
+  async function bootingDevice(close: () => Promise<unknown>) {
     const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    await openHandle(h);
+    const started = deferred();
+    const boot = deferred<object>();
+    const extra = createFakeClient({
+      'devices.boot': () => {
+        started.resolve();
+        return boot.promise;
+      },
+      'sessions.close': close,
+    });
+    vi.spyOn(h.runtime, 'createClient').mockReturnValueOnce(extra.client);
+    const cancel = new AbortController();
+    const opening = h.open({ signal: cancel.signal });
+    await started.promise;
+    return { h, opening, boot, cancel };
+  }
+
+  it('retries a failed close when worker teardown interrupts an extra device boot', async () => {
+    const close = vi.fn().mockRejectedValue(new Error('boot cleanup failed'));
+    const { h, opening, boot } = await bootingDevice(close);
+    const stopping = h.worker.dispose(cleanup());
+    await expect(opening).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(stopping).rejects.toThrow('boot cleanup failed');
+    expect(close).toHaveBeenCalledTimes(2);
+    close.mockResolvedValue({});
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(3);
+    boot.resolve({});
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(4));
+  });
+
+  it('keeps a device reserved when a cancelled boot lands after cleanup and its close fails', async () => {
+    const close = vi.fn().mockResolvedValueOnce({}).mockRejectedValue(new Error('late boot cleanup failed'));
+    const { h, opening, boot, cancel } = await bootingDevice(close);
+    cancel.abort();
+    await expect(opening).rejects.toThrow();
+    expect(close).toHaveBeenCalledTimes(1);
+    boot.resolve({});
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+    await expect(h.open()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await expect(h.worker.dispose(cleanup())).rejects.toThrow('late boot cleanup failed');
+    expect(close).toHaveBeenCalledTimes(3);
+    close.mockResolvedValue({});
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not let a close sent before a late boot hide a failure after it', async () => {
+    const early = deferred();
+    const started = deferred();
+    const close = vi.fn().mockRejectedValueOnce(new Error('initial refusal')).mockImplementationOnce(() => {
+      started.resolve();
+      return early.promise;
+    }).mockRejectedValue(new Error('post-boot refusal'));
+    const { h, opening, boot, cancel } = await bootingDevice(close);
+    cancel.abort();
+    await expect(opening).rejects.toThrow();
+    const stopping = h.worker.dispose(cleanup());
+    await started.promise;
+    boot.resolve({});
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(3));
+    early.resolve();
+    await expect(stopping).rejects.toThrow('post-boot refusal');
+    expect(close).toHaveBeenCalledTimes(4);
+  });
+
+  it('restores the primary locale and closes known sessions while a pending launch exhausts the worker budget', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro', 'iPhone Air'] });
     const reservations = deferred<string[]>();
-    await openHandle(h, { getReservedResources: () => reservations.promise });
+    const getReservedResources = vi.fn().mockResolvedValueOnce([]).mockReturnValue(reservations.promise);
+    await openHandle(h, { getReservedResources });
+    await contextOn(h.handle).setLocale('fr-FR');
+    const extra = createFakeClient();
+    vi.spyOn(h.runtime, 'createClient').mockReturnValueOnce(extra.client);
+    await h.open();
     const opening = h.open();
     await expect(h.worker.dispose({ ...cleanup(), timeoutMs: 1 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
-    expect(h.fake.methods()).toContain('sessions.close');
+    expect(h.fake.lastArgs('settings.update')).toMatchObject({ setting: 'locale', state: 'reset' });
+    expect(h.fake.methods().slice(-2)).toEqual(['settings.update', 'sessions.close']);
+    expect(extra.methods()).toEqual(['devices.boot', 'sessions.close']);
     reservations.resolve([]);
     await expect(opening).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });

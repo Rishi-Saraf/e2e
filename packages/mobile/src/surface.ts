@@ -611,7 +611,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     /** The target's devices; the worker's surface records through its provider. */
     readonly pool: DevicePool,
     settings: SurfaceSettings = surfaceSettings(options),
-    private readonly primary = true,
+    /** The worker keeps extra devices reserved until their sessions close, even if startup failed. */
+    private readonly extra?: Set<AgentDeviceSurface>,
   ) {
     this.settleOptions = settings.settleOptions;
     this.transitionMs = settings.transitionMs;
@@ -765,11 +766,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     try {
       booted = await this.command('boot', (client) => (boot = client.devices.boot(bootRequest(this.selection()))), signal);
     } catch (cause) {
-      // A boot cancelled before it settled can claim the device for the session as it lands or fails late, under this
-      // live process, which no later run reclaims and the dispose that follows has already closed: it is closed again then.
+      // A late boot can claim the session again even if the first close succeeded.
       const client = this.client;
+      const driving = this.driving;
       if (signal.aborted && boot !== undefined && client !== undefined) {
-        const close = (): Promise<unknown> => client.sessions.close().catch(() => undefined);
+        const close = (): Promise<void> => {
+          this.driving = driving;
+          return this.closeSession(client, undefined).catch(() => undefined);
+        };
         void boot.then(close, close);
       }
       throw cause;
@@ -1058,8 +1062,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const keepSession = restoreFailure === undefined && reuseSignal !== undefined && !reuseSignal.aborted && this.device?.leaseId !== undefined && recording?.kind !== 'screen';
     this.client = undefined;
     this.bound = undefined;
-    if (this.primary) this.driving = undefined;
-    else this.pendingClose = client;
+    if (this.extra === undefined || client === undefined) this.driving = undefined;
     this.handle = undefined;
     this.generation = new Map();
     this.located.clear();
@@ -1072,12 +1075,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let closeFailure: Error | undefined;
     const close = (): void => {
       if (client === undefined) return;
-      this.closingSession ??= this.closeSession(client, recording).finally(() => {
-        this.closingSession = undefined;
-      });
-      closing ??= this.closingSession.catch((cause: unknown) => {
+      const session = this.closingSession ?? this.closeSession(client, recording);
+      closing ??= session.catch((cause: unknown) => {
         // Extra sessions have no provision cleanup to fall back on.
-        if (!this.primary) closeFailure = translateError(cause, `close ${this.where}`);
+        if (this.extra !== undefined) closeFailure = translateError(cause, `close ${this.where}`);
       });
     };
     if (keepSession) reuseSignal.addEventListener('abort', close, { once: true });
@@ -1098,16 +1099,25 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (restoreFailure !== undefined) throw restoreFailure.cause;
   }
 
-  /** A missing session also confirms that the device is free. */
-  private async closeSession(client: AgentDeviceClient, recording: Recording | undefined): Promise<void> {
-    try {
-      await client.sessions.close();
-    } catch (cause) {
-      if (!isNoSession(cause)) throw cause;
+  /** Only a close issued after the last boot can release the device. */
+  private closeSession(client: AgentDeviceClient, recording: Recording | undefined): Promise<void> {
+    if (this.extra !== undefined) {
+      this.extra.add(this);
+      this.pendingClose = client;
     }
-    this.pendingClose = undefined;
-    this.driving = undefined;
-    if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
+    const closing = client.sessions.close().catch((cause: unknown) => {
+      if (!isNoSession(cause)) throw cause;
+    }).then(() => {
+      if (this.closingSession !== closing) return;
+      this.pendingClose = undefined;
+      this.driving = undefined;
+      this.extra?.delete(this);
+      if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
+    }).finally(() => {
+      if (this.closingSession === closing) this.closingSession = undefined;
+    });
+    this.closingSession = closing;
+    return closing;
   }
 
   /**
