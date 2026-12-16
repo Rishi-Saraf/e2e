@@ -300,6 +300,7 @@ export class Recorder {
       return items.every((item, index) => item === value[index]) ? value : items;
     }
     if (!isPlainObject(value)) return value;
+    if (requestOptions && hasHeaderGetter(value)) return value;
     // Rebuilding headers from enumerable properties would lose a custom iterator or conversion hook.
     const entries = Object.entries(value).map(([key, item]) => [key, requestOptions && key === 'headers' ? item : this.real(item, depth + 1)] as const);
     return entries.every(([key, item]) => item === Reflect.get(value, key)) ? value : Object.fromEntries(entries);
@@ -363,6 +364,7 @@ export class Recorder {
     }
     // An object only its maker can write, such as a FormData or bytes. Written as `undefined`, the line would run in a test and act without it, so it throws there instead.
     if (!isPlainObject(value)) return `(() => { throw new Error('run_code passed ${describeClass(value)} here: build it in the test'); })()`;
+    if (kind === 'request' && hasHeaderGetter(value)) return REBUILD_HEADERS;
     // Unlike an omitted option, an undefined header sends the literal text "undefined".
     const entries = Object.entries(value).filter(([, item]) => kind === 'headers' || item !== undefined);
     // `__proto__: x`, quoted or not, sets the prototype of a literal; only a computed key makes it an own property.
@@ -377,26 +379,52 @@ export class Recorder {
 
   /** Leave a one-shot iterator for the real call. Reading it to draft a line could empty it. */
   private spellHeaders(value: unknown, depth: number, byName: boolean): string {
-    const rebuild = `(() => { throw new Error('run_code passed custom headers here: build them in the test'); })()`;
-    // Replaying an object literal would lose a custom string conversion or invoke a getter again.
-    const opaque = (item: unknown): boolean => (typeof item === 'object' && item !== null) || typeof item === 'function';
     if (Array.isArray(value)) {
-      if (value[Symbol.iterator] !== Array.prototype[Symbol.iterator]) return rebuild;
+      if (!dataArray(value)) return REBUILD_HEADERS;
       const pairs: string[] = [];
       for (const entry of value) {
-        if (!Array.isArray(entry) || entry.length !== 2 || opaque(entry[1])) return rebuild;
+        if (!dataArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string' || opaqueHeader(entry[1])) return REBUILD_HEADERS;
         pairs.push(`[${this.spell(entry[0], depth + 2)}, ${this.spell(entry[1], depth + 2, byName)}]`);
       }
       return `[${pairs.join(', ')}]`;
     }
-    if (isPlainObject(value)) {
-      if (Symbol.iterator in value) return rebuild;
-      for (const property of Object.values(Object.getOwnPropertyDescriptors(value))) {
-        if (property.enumerable && (property.get !== undefined || opaque(property.value))) return rebuild;
-      }
-    }
+    if (customHeaders(value)) return REBUILD_HEADERS;
     return this.spell(value, depth, byName, 'headers');
   }
+}
+
+const REBUILD_HEADERS = `(() => { throw new Error('run_code passed custom headers here: build them in the test'); })()`;
+
+/** Leave the options getter for the request itself. */
+function hasHeaderGetter(options: object): boolean {
+  return Object.getOwnPropertyDescriptor(options, 'headers')?.get !== undefined;
+}
+
+/** A plain literal cannot preserve an object's string conversion. */
+function opaqueHeader(value: unknown): boolean {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
+/** Inspect slots without running a getter or consuming a custom iterator. */
+function dataArray(value: unknown): value is readonly unknown[] {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || Object.hasOwn(value, Symbol.iterator)) return false;
+  for (let i = 0; i < value.length; i++) {
+    const slot = Object.getOwnPropertyDescriptor(value, i);
+    if (slot === undefined || !('value' in slot)) return false;
+  }
+  return true;
+}
+
+/** Only ordinary records and built-ins with their original iterator can be spelled as data. */
+function customHeaders(value: unknown): boolean {
+  if (value instanceof Headers || value instanceof URLSearchParams) {
+    const prototype = value instanceof Headers ? Headers.prototype : URLSearchParams.prototype;
+    return Object.getPrototypeOf(value) !== prototype || Object.hasOwn(value, Symbol.iterator);
+  }
+  if (!isPlainObject(value)) return false;
+  if (Symbol.iterator in value) return true;
+  return Object.values(Object.getOwnPropertyDescriptors(value)).some((property) =>
+    property.enumerable && (property.get !== undefined || opaqueHeader(property.value)));
 }
 
 /** A member under a symbol, such as an iterator: called on the real object, whose private fields a wrapper does not have. */

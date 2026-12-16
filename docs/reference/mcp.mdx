@@ -337,9 +337,10 @@ Test lines: 2, 1 failed.
   resolves with, such as a new tab or a `request` call's response, gets a
   `const` line that names it, and that response's `json()`, `text()`, and
   `body()` are reads. An argument a line can't write, such as a `FormData`,
-  bytes, or a one-shot header iterator, is drafted as an expression that throws when the test runs and
-  names what to build. A line that passes a function the server calls, such as a route handler, is
-  drafted with the function's text and a comment: declare the variables it
+  bytes, a `Map`, or a one-shot header iterator, is drafted as an expression
+  that throws when the test runs and names what to build. A line that
+  passes a function the server calls, such as a route handler, is drafted with
+  the function's text and a comment: declare the variables it
   uses in the test. A passing `expect(value)` leaves no line.
 - Each action or matcher on `screen`, `screen.navigate()`, and
   `screen.back()` waits `timeout` by default. A `timeout` in a line's own

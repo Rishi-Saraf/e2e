@@ -572,12 +572,15 @@ test('header inputs', async ({ request }) => {
   let reads = 0;
   const headers = {
     *[Symbol.iterator]() {
-      yield ['X-N', 'a'] as const;
-      yield ['x-n', { toString() { return String(++reads); } }] as const;
+      let n = 1;
+      const value = { toString() { reads++; return String(n); } };
+      yield ['X-N', value];
+      n++;
+      yield ['x-n', value];
     },
   };
-  expect(await sent(headers)).toEqual(['a, 1']);
-  expect(reads).toBe(1);
+  expect(await sent(headers as never)).toEqual(['1, 2']);
+  expect(reads).toBe(2);
 });
 `;
     const { outcome } = await runFixture({ 'tests/api.e2e.ts': file }, { config: onApi() });
@@ -800,6 +803,11 @@ test('a header entry that is not a pair', async ({ request }) => {
   await request.get('/api/refused-shapes', { headers: [['x-trace', 'a', '${PLACEHOLDER}']] as never });
 });
 
+test('a header iterator that throws', async ({ request }) => {
+  const headers = { *[Symbol.iterator]() { yield ['x-n', 1] as const; throw new Error('${PLACEHOLDER}'); } };
+  await request.get('/api/refused-shapes', { headers });
+});
+
 test('a hole in the header entries', async ({ request }) => {
   await request.get('/api/refused-shapes', { headers: [, ['x-trace', 'a']] as never });
 });
@@ -906,6 +914,7 @@ test('a secret as the body', async ({ request }) => {
     const errorOf = (title: string) => resultByTitle(outcome, title).attempts[0]!.error;
     const shape = 'request: headers must be a plain object, a Headers, or an iterable of [name, value] entries';
     expect(errorOf('a header entry that is not a pair')).toMatchObject({ code: 'INVALID_ARGUMENT', message: shape });
+    expect(errorOf('a header iterator that throws')).toMatchObject({ code: 'INVALID_ARGUMENT', message: shape });
     expect(errorOf('a hole in the header entries')).toMatchObject({ code: 'INVALID_ARGUMENT', message: shape });
     expect(errorOf('a header value whose conversion throws')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "x-count" has an invalid name or value' });
     expect(errorOf('a header fetch sets itself, as an entry')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: header "Host" is set by fetch itself; leave it out' });

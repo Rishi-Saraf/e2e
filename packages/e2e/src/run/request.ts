@@ -287,21 +287,40 @@ function headerPair(entry: unknown): readonly [string, unknown] {
 }
 
 /** Prefer the iterator even on a plain object. A foreign Headers implements the same protocol. */
-function headerEntries(given: unknown): readonly (readonly [string, unknown])[] {
-  if (given === undefined) return [];
+function* headerEntries(given: unknown): Generator<readonly [string, unknown]> {
+  if (given === undefined) return;
   if (isSecret(given)) throw new ConfigurationError('POLICY_DENIED', 'request: headers must not be a Secret');
   if (typeof given !== 'object' || given === null) throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
   try {
     if (Symbol.iterator in given) {
-      const pairs: (readonly [string, unknown])[] = [];
-      for (const entry of given as Iterable<unknown>) pairs.push(headerPair(entry));
-      return pairs;
+      // Convert before advancing. The next iteration may mutate a value the previous pair used.
+      for (const entry of given as Iterable<unknown>) yield headerPair(entry);
+      return;
     }
-    if (isPlainObject(given)) return Object.entries(given);
+    if (isPlainObject(given)) {
+      for (const key of Object.keys(given)) yield [key, given[key]];
+      return;
+    }
   } catch {
     // An iterator or getter can throw a message containing a credential.
   }
   throw new TestError('INVALID_ARGUMENT', HEADERS_SHAPE);
+}
+
+/** Convert once, then validate exactly the string that will be sent. */
+function appendHeader(headers: Headers, name: string, value: unknown): void {
+  if (isSecret(value)) throw new TestError('INVALID_ARGUMENT', `request: header "${name}" must not be a Secret`);
+  try {
+    validateHeaderName(name);
+    // String(symbol) would succeed, unlike Fetch's ByteString conversion.
+    if (typeof value === 'symbol') throw new TypeError();
+    const text = String(value);
+    validateHeaderValue(name, text);
+    headers.append(name, text);
+  } catch {
+    // The value is not quoted: it may be a credential.
+    throw new TestError('INVALID_ARGUMENT', `request: header "${name}" has an invalid name or value`);
+  }
 }
 
 /** The fetch init for one call: its method, headers, body, and redirect mode. An option it does not know is refused, never dropped. */
@@ -311,7 +330,6 @@ function requestInit(api: string, method: string, options: APIRequestOptions | u
   let acceptEncodingName: string | undefined;
   let connectionName: string | undefined;
   for (const [name, value] of headerEntries(options?.headers)) {
-    if (isSecret(value)) throw new TestError('INVALID_ARGUMENT', `request: header "${name}" must not be a Secret`);
     const lower = name.toLowerCase();
     if (OVERWRITTEN_HEADERS.has(lower)) {
       throw new TestError('INVALID_ARGUMENT', `request: header "${name}" is set by fetch itself; leave it out`);
@@ -321,17 +339,7 @@ function requestInit(api: string, method: string, options: APIRequestOptions | u
     }
     if (lower === 'connection') connectionName = name;
     if (lower === 'accept-encoding') acceptEncodingName = name;
-    try {
-      validateHeaderName(name);
-      // String(symbol) would succeed, unlike Fetch's ByteString conversion.
-      if (typeof value === 'symbol') throw new TypeError();
-      const text = String(value);
-      validateHeaderValue(name, text);
-      headers.append(name, text);
-    } catch {
-      // The value is not quoted: it may be a credential.
-      throw new TestError('INVALID_ARGUMENT', `request: header "${name}" has an invalid name or value`);
-    }
+    appendHeader(headers, name, value);
   }
   // Read as fetch sends it: a repeated `connection` is one value, which lists more than one.
   if (connectionName !== undefined && !CONNECTION_VALUES.has((headers.get('connection') ?? '').trim().toLowerCase())) {

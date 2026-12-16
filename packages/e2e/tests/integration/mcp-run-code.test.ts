@@ -569,10 +569,16 @@ return { status: created.status, ok: created.ok, statusText: created.statusText,
     const result = await runCode(`let reads = 0;
 const headers = { *[Symbol.iterator]() { reads++; yield ['x-n', 1]; } };
 await request.get('/api/flags', { headers });
+const pair = Object.defineProperty(['x-n', 0], '1', { get() { return ++reads; } });
+await request.get('/api/flags', { headers: [pair] });
+await request.get('/api/flags', { get headers() { return { 'x-n': ++reads }; } });
+const built = new Headers();
+built[Symbol.iterator] = function* () { reads++; yield ['x-n', 'a']; };
+await request.get('/api/flags', { headers: built });
 await request.get('/api/flags', { headers: { 'x-n': undefined } });
 return reads;`);
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain('Returned: 1');
+    expect(result.text).toContain('Returned: 4');
     const draft = (await call('test_lines')).text;
     expect(draft).toContain("throw new Error('run_code passed custom headers here: build them in the test')");
     expect(draft).toContain('headers: { "x-n": undefined }');
