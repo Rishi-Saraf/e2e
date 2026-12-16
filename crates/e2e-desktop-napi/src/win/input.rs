@@ -437,6 +437,7 @@ pub fn click(kind: Pointer, ready: &dyn Fn() -> Outcome<()>) -> Outcome<()> {
     Ok(())
 }
 
+/// Win32 `MOUSEINPUT` down and up flags for `button`.
 fn button_flags(button: MouseButton) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
     match button {
         MouseButton::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),

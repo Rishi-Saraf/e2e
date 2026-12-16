@@ -145,46 +145,57 @@ fn lock() -> MutexGuard<'static, MouseTracker> {
     TRACKER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Whether `holder` currently holds `button` down.
 pub fn is_held(holder: u32, button: MouseButton) -> bool {
     lock().is_held(holder, button)
 }
 
+/// The held entry for `button`, if `holder` currently holds it down.
 pub fn held_button(holder: u32, button: MouseButton) -> Option<HeldButton> {
     lock().held_button(holder, button)
 }
 
+/// The most recently pressed button of `holder`, if any.
 pub fn active_drag(holder: u32) -> Option<HeldButton> {
     lock().active_drag(holder)
 }
 
+/// The last screen point posted for `holder`, if any.
 pub fn last_point(holder: u32) -> Option<(f64, f64)> {
     lock().last_point(holder)
 }
 
+/// Reads `holder`'s active drag button and last screen point together.
 pub fn snapshot(holder: u32) -> (Option<HeldButton>, Option<(f64, f64)>) {
     lock().snapshot(holder)
 }
 
+/// Updates the last screen point posted for `holder`.
 pub fn set_last_point(holder: u32, point: (f64, f64)) {
     lock().set_last_point(holder, point);
 }
 
+/// Allocates the next monotonic mouse event number for a press/drag/release sequence.
 pub fn alloc_event_number() -> i64 {
     lock().alloc_event_number()
 }
 
+/// Records that `holder` pressed `button` at `point`.
 pub fn press(holder: u32, button: MouseButton, event_number: i64, point: (f64, f64)) {
     lock().press(holder, button, event_number, point);
 }
 
+/// Removes `button` from `holder`'s held list and updates `last_point` when `point` is given.
 pub fn release_one(holder: u32, button: MouseButton, point: Option<(f64, f64)>) -> Option<HeldButton> {
     lock().release_one(holder, button, point)
 }
 
+/// Lists all buttons still held by `holder` in LIFO order alongside its last screen point.
 pub fn held_all(holder: u32) -> (Vec<HeldButton>, Option<(f64, f64)>) {
     lock().held_all(holder)
 }
 
+/// Drops `holder`'s tracker entry once cleanup has released all buttons.
 pub fn clear_holder(holder: u32) {
     lock().clear_holder(holder);
 }

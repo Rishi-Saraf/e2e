@@ -435,6 +435,12 @@ pub fn current_cursor_point() -> Option<(f64, f64)> {
     Some((location.x, location.y))
 }
 
+/// Integer pixel delta between two consecutive pointer coordinates, computed from rounded endpoints so accumulated
+/// `NSEvent.deltaX`/`deltaY` equals the total rounded displacement with zero drift across interpolated steps.
+fn rounded_delta(from: f64, to: f64) -> i64 {
+    (to.round() - from.round()) as i64
+}
+
 /// Moves the real pointer through `points`, posting `MouseMoved` when no button is held and `*MouseDragged` when `drag`
 /// holds one. `proceed` runs before each event (with its 0-based index); a stop before the first event sends nothing,
 /// while one after reports that earlier moves already reached the app.
@@ -464,8 +470,8 @@ pub fn mouse_move(
                 Failure::refused(codes::INTERNAL, "could not create a pointer event")
             }
         })?;
-        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, (x - prev.0).round() as i64);
-        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, (y - prev.1).round() as i64);
+        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, rounded_delta(prev.0, x));
+        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, rounded_delta(prev.1, y));
         if let Some(held) = drag {
             event.set_integer_value_field(EventField::MOUSE_EVENT_NUMBER, held.event_number);
             if held.button == MouseButton::Middle {
@@ -652,5 +658,18 @@ mod tests {
         }
         // Control-Q is no quit; whether it resolves depends on the layout this Mac has.
         assert!(parse_combo("ctrl+q").err().is_none_or(|failure| failure.code != crate::failure::codes::POLICY_DENIED));
+    }
+
+    #[test]
+    fn accumulates_exact_rounded_delta_across_small_interpolated_steps() {
+        // 10 pt spread over 30 sub-pixel steps (0.333 pt each) must still sum to 10, not 0.
+        let points = crate::mouse::waypoints(Some((100.0, 20.0)), (110.0, 20.0), Some(30), true).unwrap();
+        let mut prev = 100.0;
+        let mut total = 0;
+        for (x, _) in points {
+            total += super::rounded_delta(prev, x);
+            prev = x;
+        }
+        assert_eq!(total, 10);
     }
 }

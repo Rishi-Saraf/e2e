@@ -487,6 +487,7 @@ pub struct PointerTarget {
     pub content: Option<bool>,
 }
 
+/// Converts an optional NAPI `PointerTarget` into the internal `actions::PointTarget`.
 fn parse_pointer_target(target: Option<PointerTarget>) -> Outcome<Option<actions::PointTarget>> {
     match target {
         Some(target) => {
