@@ -587,6 +587,77 @@ it.each(['closed', 'open'])('tracks whether the window is %s when newScreen sett
   else expect(ref.deref()).toBe((await context.screens())[1]);
 });
 
+it.each(['before', 'after'])('keeps the restart error when navigation fails %s the old tabs close', async (when) => {
+  let builds = 0;
+  let closed = false;
+  const fake = createFakeEngine({
+    screens: {},
+    navigation: true,
+    onNavigate() {
+      closed = when === 'after';
+      throw new EngineError('ENGINE_FAILURE', 'replacement offline', { retryable: false });
+    },
+    extend: () => () => ({ screen: () => ({ serial: ++builds }) }),
+  });
+  fake.screens!.relist((open) => closed ? [] : open);
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  const current = async () => {
+    const screen = (await context.screens())[0] as WindowScreen & { serial: number };
+    return { ref: new WeakRef(screen), serial: screen.serial };
+  };
+  const { ref, serial } = await current();
+  const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' } as const;
+  await expect(session.app.open(operation, { restart: true })).rejects.toMatchObject({
+    code: 'ENGINE_FAILURE', message: expect.stringContaining('replacement offline'),
+  });
+  await collect();
+  if (when === 'after') expect(ref.deref()).toBeUndefined();
+  else expect((await current()).serial).toBe(serial);
+});
+
+it('releases a delayed snapshot from before a restart when navigation fails after closure', async () => {
+  const started = gate();
+  const resume = gate();
+  let closed = false;
+  const fake = createFakeEngine({
+    screens: {},
+    navigation: true,
+    onNavigate() {
+      closed = true;
+      throw new EngineError('ENGINE_FAILURE', 'replacement offline', { retryable: false });
+    },
+  });
+  const windows = fake.screens!;
+  windows.relist((open) => closed ? [] : open);
+  const hooksFor = windows.hooksFor;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        const listing = await hooks.list(call);
+        if (!closed) {
+          started.open();
+          await resume.promise;
+        }
+        return listing;
+      },
+    };
+  };
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  const pending = context.screens().then(([screen]) => new WeakRef(screen!));
+  await started.promise;
+  const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' } as const;
+  await expect(session.app.open(operation, { restart: true })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+  await setImmediate();
+  resume.open();
+  const ref = await pending;
+  await collect();
+  expect(ref.deref()).toBeUndefined();
+});
+
 it('keeps the restart result and the replacement screen when the follow-up listing fails', async () => {
   const navigating = gate();
   const resume = gate();

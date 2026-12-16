@@ -128,7 +128,17 @@ export class WindowStore {
     const inFlight = this.pending.size !== 0;
     const before = this.issued;
     const startedMs = Date.now();
-    await run();
+    try {
+      await run();
+    } catch (error) {
+      // Navigation can fail after the old tabs closed. Confirm what survived
+      // and let any pending discoveries check again when they arrive.
+      this.observedThrough = this.issued;
+      if (inFlight || before !== this.issued || previous.some((id) => id !== ACTIVE_SCREEN && id !== FIRST_SCREEN)) {
+        this.reconcile(operation, startedMs);
+      }
+      throw error;
+    }
     // Without an overlapping open, close, reset and storage restore leave the app closed.
     if (change === 'close' && this.opening === 0 && this.completedOpens === completed) return this.clear();
     this.retire(previous);
