@@ -849,6 +849,12 @@ export class DesktopSurface {
     };
   }
 
+  /** Whether a truncated snapshot has at least one structural cut (not only a transient stall). */
+  private hasStructuralTruncation(screen: ProjectedScreen): boolean {
+    const reasons = screen.truncationReasons;
+    return reasons === undefined || reasons.length === 0 ? screen.truncated : reasons.some((reason) => reason !== 'incomplete');
+  }
+
   /** Explains why a truncated snapshot stopped short, naming only the reason(s) that actually occurred. */
   private truncationDetail(screen: ProjectedScreen): string {
     const reasons = screen.truncationReasons ?? [];
@@ -892,8 +898,7 @@ export class DesktopSurface {
     // A read cut short can leave out a match: no match would not prove a control absent, and one would not prove it the only one.
     // A transient stall (`incomplete`) retries until the deadline; any structural cut (`max_depth`, `node_budget`, or an unreadable subtree on a complete read) repeats identically, so fail immediately with the exact reason even if a stall also occurred.
     if (screen.truncated) {
-      const structural = screen.truncationReasons?.some((reason) => reason !== 'incomplete') === true;
-      const transient = !structural && screen.truncationReasons?.includes('incomplete') === true;
+      const transient = !this.hasStructuralTruncation(screen) && screen.truncationReasons?.includes('incomplete') === true;
       const message = `the window was read only in part (${this.truncationDetail(screen)}), so the matches cannot be counted`;
       throw transient
         ? new EngineError('NODE_STALE', message, { retryable: true })
@@ -1192,11 +1197,11 @@ export class DesktopSurface {
     // With no ref, the driver cannot check the node is still there: the pointer goes where a fresh read of its window finds it now, or nowhere.
     // The box it was read with could hold what replaced it, and a node with a stable id may have moved.
     const now = await this.capture(operation, binding.windowId, false, !binding.interactive, binding.offscreenItems);
-    if (now?.cutShort === true) throw partialRead(`whether node ${binding.id} is still on screen`);
-    // A read stopped at the depth limit left out what is below some nodes: a control at the center may be one of them.
-    if (kind === 'doubleTap' && now?.truncated === true) {
+    // A structural cut (depth limit, node budget, or unreadable subtree) left out part of the window: a control at the center may be one of them.
+    if (kind === 'doubleTap' && now?.truncated === true && this.hasStructuralTruncation(now)) {
       throw new EngineError('ENGINE_FAILURE', `the window was read only in part (${this.truncationDetail(now)}), so what is at the center of node ${binding.id} cannot be told`, { retryable: false });
     }
+    if (now?.cutShort === true) throw partialRead(`whether node ${binding.id} is still on screen`);
     const fresh = [...(now?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, binding));
     if (fresh === undefined) throw new EngineError('NODE_STALE', `node ${binding.id} (${binding.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
     if (fresh.states?.hidden === true) throw notActionable(`node ${binding.id} is not on screen; scroll it into view first`);
