@@ -255,6 +255,21 @@ describe('app.menu.items()', () => {
     });
     await expect(timedOut.menu.items()).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
+
+  it('rejects with INVALID_STATE if app.close() completes while menuBar is in flight', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { handle, menu } = await openDesktop({
+      scenario: { menuBar: [{ ok: true, data: BAR, until: held }] },
+    });
+    const pending = menu.items();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await handle.closeApp!({ signal: new AbortController().signal, timeoutMs: 2_000, origin: 'test' });
+    release();
+    await expect(pending).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
 });
 
 describe('app.menu.click()', () => {

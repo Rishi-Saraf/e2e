@@ -1458,6 +1458,12 @@ export class DesktopSurface {
       if (cause instanceof DriverFailure && cause.code === 'ELEMENT_NOT_FOUND') this.unlessLocked();
       throw translateMenuError(cause, 'app.menu.items', false);
     });
+    if (this.handle !== owner) {
+      throw invalidState('app.menu.items: the context closed while reading the menu');
+    }
+    if (this.appProcess.pid !== pid) {
+      throw invalidState('app.menu.items: the app closed or restarted while reading the menu');
+    }
     return menuItems(raw);
   }
 
