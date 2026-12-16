@@ -164,4 +164,49 @@ describe('SessionHost.listApps', () => {
     expect(vscode).toContain('reuse this engine reference with attach: true merged into its options:');
     expect(vscode).not.toContain('secret-endpoint');
   });
+
+  it('translates synchronous EngineError throws, validates malformed results, and honors cancellation during engine loading', async () => {
+    const syncThrowEngine: Engine = {
+      name: 'sync-fail',
+      version: '1.0.0',
+      platform: 'windows',
+      listApps: () => {
+        throw new EngineError('UNSUPPORTED_CAPABILITY', 'sync unsupported platform', { retryable: false });
+      },
+    };
+    const syncCaught = await createHost(async () => syncThrowEngine).listApps({ engine: '@acme/sync' }).catch((cause: unknown) => cause);
+    expect(isE2EError(syncCaught)).toBe(true);
+    expect(syncCaught).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: 'sync unsupported platform' });
+
+    const malformedMissingId: Engine = {
+      name: 'bad-engine',
+      version: '1.0.0',
+      platform: 'macos',
+      listApps: async () => [{ name: 'Malformed', running: 'false' }] as unknown as readonly EngineDiscoveredApp[],
+    };
+    await expect(createHost(async () => malformedMissingId).listApps({ engine: '@acme/bad' })).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('bundleId'),
+    });
+
+    const malformedRunning: Engine = {
+      name: 'bad-engine',
+      version: '1.0.0',
+      platform: 'macos',
+      listApps: async () => [{ bundleId: 'dev.bad', name: 'Bad', running: 'false' }] as unknown as readonly EngineDiscoveredApp[],
+    };
+    await expect(createHost(async () => malformedRunning).listApps({ engine: '@acme/bad' })).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('running'),
+    });
+
+    // Cancellation while loadEngine is pending rejects with CANCELLED instead of hanging or returning UNSUPPORTED_CAPABILITY.
+    let resolveLoad!: (engine: Engine) => void;
+    const deferredHost = createHost(() => new Promise<Engine>((resolve) => { resolveLoad = resolve; }));
+    const controller = new AbortController();
+    const pending = deferredHost.listApps({ engine: '@e2e-dev/web' }, controller.signal);
+    controller.abort();
+    resolveLoad({ name: 'web', version: '1.0.0', platform: 'web' });
+    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
 });

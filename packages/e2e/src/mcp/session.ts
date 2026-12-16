@@ -22,7 +22,7 @@ import { isAgentError } from '@e2e-dev/core/lib/agent/error';
 import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError, translateEngineError } from '@e2e-dev/core/lib/internal/errors';
 import { openInitialApp } from '@e2e-dev/core/lib/run/app';
 import { resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
-import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
+import { abortError, cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { hasResidualSensitiveUrl, navigationLabel, redactUrlsInText } from '@e2e-dev/core/lib/internal/urls';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { allocateTargetPorts } from '../run/app-ports.ts';
@@ -132,7 +132,7 @@ export interface OpenSessionOptions {
 export interface ListAppsOptions {
   /** The engine to query: a package name or a factory call (`FactoryRef`). */
   readonly engine: string | FactoryRef;
-  /** Optional case-insensitive substring filter across name, localized name, and bundle ID. */
+  /** Optional case-insensitive substring filter across app name, host-locale display name, bundle file name, and bundle ID. */
   readonly query?: string | undefined;
   /** When true, return only currently running apps. */
   readonly runningOnly?: boolean | undefined;
@@ -243,16 +243,26 @@ export class SessionHost {
     if (loader === undefined) {
       throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'list_apps is not configured on this server');
     }
+    const effectiveSignal = signal === undefined ? this.shutdown.signal : AbortSignal.any([this.shutdown.signal, signal]);
+    if (effectiveSignal.aborted) {
+      throw abortError(effectiveSignal, cancelledError);
+    }
     const ref: FactoryRef = typeof options.engine === 'string' ? { package: options.engine } : options.engine;
     const withhold = this.options.withholdOutput ?? ((load) => load());
-    const engine = await withhold(() => loader(ref));
+    const engine = await withAbort(withhold(() => loader(ref)), effectiveSignal, cancelledError);
+    if (effectiveSignal.aborted) {
+      throw abortError(effectiveSignal, cancelledError);
+    }
     if (engine.listApps === undefined) {
       throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `engine "${engine.name}" (${ref.package}) does not support listing apps`);
     }
-    const effectiveSignal = signal === undefined ? this.shutdown.signal : AbortSignal.any([this.shutdown.signal, signal]);
-    const apps = await engine.listApps({ signal: effectiveSignal }).catch((cause: unknown) => {
+    let rawApps: unknown;
+    try {
+      rawApps = await engine.listApps({ signal: effectiveSignal });
+    } catch (cause) {
       throw translateEngineError(cause);
-    });
+    }
+    const apps = validateDiscoveredApps(engine.name, rawApps);
     return formatDiscoveredApps(engine.name, ref, apps, options.query, options.runningOnly === true);
   }
 
@@ -846,7 +856,7 @@ export class SessionHost {
           .string()
           .min(1)
           .optional()
-          .describe('Optional case-insensitive substring filter matched against app name, localized name, and bundle ID'),
+          .describe('Optional case-insensitive substring filter matched against app name, host-locale display name, bundle file name, and bundle ID (other locales are matched at launch resolution, not by query)'),
         runningOnly: z
           .boolean()
           .optional()
@@ -907,6 +917,41 @@ export class SessionHost {
       call: async (args) => textResult(await this.close('closed by the agent', args.session)),
     });
   }
+}
+
+/** Validates the untyped result of a third-party engine's `listApps` hook at the runner boundary. */
+function validateDiscoveredApps(engineName: string, value: unknown): readonly EngineDiscoveredApp[] {
+  if (!Array.isArray(value)) {
+    throw new InfrastructureError('ENGINE_FAILURE', `engine "${engineName}" listApps() must return an array of discovered apps`);
+  }
+  return value.map((item: unknown, index: number) => {
+    if (typeof item !== 'object' || item === null) {
+      throw new InfrastructureError('ENGINE_FAILURE', `engine "${engineName}" listApps()[${index}] must be an object`);
+    }
+    const { bundleId, name, localizedName, appPath, running } = item as Record<string, unknown>;
+    if (typeof bundleId !== 'string' || bundleId === '') {
+      throw new InfrastructureError('ENGINE_FAILURE', `engine "${engineName}" listApps()[${index}].bundleId must be a non-empty string`);
+    }
+    if (typeof name !== 'string' || name === '') {
+      throw new InfrastructureError('ENGINE_FAILURE', `engine "${engineName}" listApps()[${index}].name must be a non-empty string`);
+    }
+    if (typeof running !== 'boolean') {
+      throw new InfrastructureError('ENGINE_FAILURE', `engine "${engineName}" listApps()[${index}].running must be a boolean`);
+    }
+    if (localizedName !== undefined && typeof localizedName !== 'string') {
+      throw new InfrastructureError('ENGINE_FAILURE', `engine "${engineName}" listApps()[${index}].localizedName must be a string when present`);
+    }
+    if (appPath !== undefined && typeof appPath !== 'string') {
+      throw new InfrastructureError('ENGINE_FAILURE', `engine "${engineName}" listApps()[${index}].appPath must be a string when present`);
+    }
+    return {
+      bundleId,
+      name,
+      ...(localizedName === undefined ? {} : { localizedName }),
+      ...(appPath === undefined ? {} : { appPath }),
+      running,
+    };
+  });
 }
 
 /** Normalizes an app name or query with NFC, Unicode whitespace folding (e.g. U+00A0), and Unicode case folding (`ß` -> `ss`, `ς` -> `σ`). */
