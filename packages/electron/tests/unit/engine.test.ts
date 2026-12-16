@@ -74,7 +74,7 @@ describe('electron()', () => {
     expect(handle.artifacts?.startVideo).toBeTypeOf('function');
     expect(handle.artifacts?.stopVideo).toBeTypeOf('function');
     // Its windows are screens a call can name; only the app opens one.
-    expect(Object.keys(handle.screens!).toSorted()).toEqual(['close', 'focus', 'list', 'title', 'url']);
+    expect(Object.keys(handle.screens!).toSorted()).toEqual(['close', 'focus', 'list', 'listForCleanup', 'title', 'url']);
     expect(Object.keys(handle.keyboard!).toSorted()).toEqual(['press', 'type']);
     // The windows' console and uncaught errors reach `app.logs`, `app.errors`, and each window screen's.
     expect(handle.logs).toBe(true);

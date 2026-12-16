@@ -517,16 +517,17 @@ export class DesktopSurface {
   }
 
   /** `screens.list`: the windows a test can name, the first one first and the rest in the order they were first listed. A listing that failed, or a locked screen's, is never none: it would pass for every window having closed. */
-  async screens(operation: Pick<EngineCall, 'signal' | 'timeoutMs' | 'screenId'>): Promise<EngineScreenList> {
+  async screens(operation: Pick<EngineCall, 'signal' | 'timeoutMs' | 'screenId'>, mode: 'whileRunning' | 'cleanup' = 'whileRunning'): Promise<EngineScreenList> {
     if (operation.screenId !== undefined) this.requireApp();
-    const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'whileRunning' : 'appMustRun');
+    const windows = await this.ownWindows(operation, operation.screenId === undefined ? mode : 'appMustRun');
     const listed = this.openWindows.inOrder(windows);
     const { pid } = this.appProcess;
     if (listed.length === 0 && pid !== undefined && (await this.appProcess.running(pid))) this.unlessLocked();
-    const active = this.activeWindow(windows)?.id;
     // URL filters read the listed location. The app and window label belongs only on observations.
     const screens = listed.map((window) => ({ id: window.id, title: window.title ?? '' }));
-    return { screens, primaryId: this.openWindows.firstId, activeId: active };
+    // Resolving the active window can clear a newer choice while an older cleanup read is in flight.
+    if (mode === 'cleanup') return { screens };
+    return { screens, primaryId: this.openWindows.firstId, activeId: this.activeWindow(windows)?.id };
   }
 
   /** `screens.activate`: `activateWindow` on the window a screen id names. */
@@ -783,7 +784,7 @@ export class DesktopSurface {
     try {
       const windows = await this.read((driver) => driver.listWindows(pid), { label: 'list windows', input: false, signal: operation.signal, timeoutMs: operation.timeoutMs });
       const own = windows.filter((window) => window.pid === undefined || window.pid === pid);
-      this.openWindows.see(own);
+      if (listing !== 'cleanup') this.openWindows.see(own);
       return own;
     } catch (cause) {
       if (!(cause instanceof DriverFailure && NO_WINDOW_CODES.has(cause.code))) throw translate(cause, 'list windows', false);
@@ -793,6 +794,7 @@ export class DesktopSurface {
         case 'appMustRun':
           await this.requireRunning();
           break;
+        case 'cleanup':
         case 'whileRunning':
           if (!(await this.appProcess.running(pid))) return [];
       }

@@ -127,9 +127,10 @@ export interface ScreenLock {
  * `lenient`: none, for an app that quit and for a listing that failed.
  * `appMustRun`, for a read of the screen: an app that quit is
  * `INVALID_STATE`, never an empty screen. `whileRunning`: an app that quit
- * has none. The last two take no failed listing of a running app for none.
+ * has none. `cleanup` handles failures like `whileRunning` and leaves the
+ * first window and opening order alone.
  */
-export type WindowListing = 'lenient' | 'appMustRun' | 'whileRunning';
+export type WindowListing = 'lenient' | 'appMustRun' | 'whileRunning' | 'cleanup';
 
 /** The failure of a call that names a window no longer open: never a read of another window, nor an empty screen. */
 export function closedWindow(screen: string): TestError {

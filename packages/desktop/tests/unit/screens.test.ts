@@ -420,6 +420,50 @@ describe('DesktopSurface: screens', () => {
     await surface.close(signal, 2_000);
   });
 
+  it('keeps the new primary and active window when a cleanup listing returns late', async () => {
+    const { app, scenario } = scriptedApp([MAIN]);
+    let hold = false;
+    let started!: () => void;
+    const reading = new Promise<void>((resolve) => { started = resolve; });
+    let release!: () => void;
+    const until = new Promise<void>((resolve) => { release = resolve; });
+    const driver = fakeDriver({
+      ...scenario,
+      listWindows: [(fake) => {
+        const answer = ok(app.open.map((window) => ({ pid: fake.pid, ...window })));
+        if (!hold) return answer;
+        hold = false;
+        started();
+        return { ...answer, until };
+      }],
+    });
+    const engine = defineDesktop(resolveOptions({ settle: false }), 'macos', () => driver);
+    const worker = await engine.start!({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined });
+    try {
+      const handle = await worker.launch({ signal });
+      await handle.openApp!({ restart: true }, operation());
+      const screens = handle.screens!;
+      expect((await screens.list(operation())).primaryId).toBe('101');
+      hold = true;
+      const cleanup = screens.listForCleanup!(operation());
+      await reading;
+      app.open = [];
+      expect((await screens.list(operation())).screens).toEqual([]);
+      const replacement = { ...MAIN, id: '303' };
+      app.open = [replacement, PANEL];
+      expect((await screens.list(operation())).primaryId).toBe('303');
+      await screens.focus({ id: '102' }, operation());
+      app.open = [replacement, PANEL];
+      expect((await screens.list(operation())).activeId).toBe('102');
+      release();
+      expect((await cleanup).screens.map((screen) => screen.id)).toEqual(['101']);
+      expect(await screens.list(operation())).toMatchObject({ primaryId: '303', activeId: '102' });
+    } finally {
+      release();
+      await worker.dispose({ signal });
+    }
+  });
+
   it('declares screens with no open, since only the app opens a window', async () => {
     const engine = defineDesktop(resolveOptions({ settle: false }), 'macos', () => fakeDriver());
     const worker = await engine.start!({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined });

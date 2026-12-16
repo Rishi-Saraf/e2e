@@ -1554,8 +1554,9 @@ export interface EngineScreens {
   successful listing. If a disconnect interrupts a listing, reject the call
   and do not return partial results. Mark the error retryable when another
   read can succeed.
-- The harness retries `list` while it throws a retryable error and the
-  call's budget lasts, such as when a window closes under the read.
+- When the context lists screens, the harness retries `list` on retryable
+  errors within the remaining timeout. When the agent switches or closes
+  a tab by index, the list is read once.
 - The harness uses `listForCleanup` to check which screens remain open
   after a restart, overlapping calls or a failed operation. It receives the
   remaining timeout and no `screenId`. This background read can overlap the

@@ -333,6 +333,60 @@ it('keeps a window the caller holds across an unreadable desktop listing', async
   expect((await context.screens())[1]).toBe(document);
 });
 
+it.each(['unsupported', 'restart', 'navigation', 'navigation still pending'])('keeps a reset authoritative over a delayed listing after a refused reopen (%s)', async (route) => {
+  const captured = gate();
+  const deliver = gate();
+  const navigating = gate();
+  const refuse = gate();
+  let closed = false;
+  let reads = 0;
+  const engine = defineEngine({
+    name: 'reader',
+    platform: 'reader',
+    version: '1.0.0',
+    start: startWith({
+      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      reset: async () => { closed = true; },
+      navigate: async () => {
+        navigating.open();
+        await refuse.promise;
+        throw new EngineError('UNSUPPORTED_CAPABILITY', 'this link cannot reopen the app', { retryable: false });
+      },
+      screens: {
+        async list() {
+          reads++;
+          const screens = closed ? [] : [{ id: 'popup', title: 'Popup' }];
+          captured.open();
+          await deliver.promise;
+          return { screens };
+        },
+        focus: async () => undefined,
+        close: async () => undefined,
+      },
+    }),
+  });
+  const { fixtures } = await attemptFixtures(engine);
+  const context = fixtures.context as TestWindowContext;
+  const listing = context.screens().then(([popup]) => new WeakRef(popup!));
+  await captured.promise;
+  await context.storage.clear();
+  const navigation = route.startsWith('navigation');
+  const reopen = navigation ? context.screen.navigate('https://example.test') : context.app.open({ restart: route === 'restart' });
+  const refused = expect(reopen).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  if (navigation) await navigating.promise;
+  if (route !== 'navigation still pending') {
+    refuse.open();
+    await refused;
+  }
+  deliver.open();
+  const popup = await listing;
+  refuse.open();
+  await refused;
+  await collect();
+  expect(reads).toBe(1);
+  expect(popup.deref()).toBeUndefined();
+});
+
 it('leaves screens alone when the engine does not support resetting storage', async () => {
   const fake = createFakeEngine({ screens: {} });
   const { fixtures } = await attemptFixtures(fake.engine);

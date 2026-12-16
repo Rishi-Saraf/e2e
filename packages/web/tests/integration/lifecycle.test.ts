@@ -185,7 +185,7 @@ describe('web engine lifecycle', () => {
       const hooks = (group: object | undefined) => Object.entries(group ?? {}).filter(([, value]) => typeof value === 'function').map(([name]) => name).toSorted();
       expect(hooks(handle.artifacts)).toEqual(['screenshot', 'startVideo', 'stopVideo']);
       expect(hooks(handle.keyboard)).toEqual(['press', 'type']);
-      expect(hooks(handle.screens)).toEqual(['close', 'focus', 'list', 'open', 'title', 'url']);
+      expect(hooks(handle.screens)).toEqual(['close', 'focus', 'list', 'listForCleanup', 'open', 'title', 'url']);
       expect(hooks(handle.storage)).toEqual(['get', 'set']);
       expect(actions?.modifiers).toBe(true);
       expect(pointerActions?.kinds).toEqual(['tap', 'doubleTap', 'secondaryTap', 'longPress', 'hover', 'dragTo', 'swipe', 'swipeTo']);

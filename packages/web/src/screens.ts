@@ -42,7 +42,9 @@ function listScreens(surface: PlaywrightSurface, call: EngineCall, bound: 'deadl
   return surface.guard(call, 'screens', async (current) => {
     const session = surface.requireSession();
     const { browser, identity } = session.listingConnection();
-    const tabs = session.openTabs().filter((tab) => session.isOpen(tab));
+    const known = session.openTabs();
+    const tabs = known.filter((tab) => session.isOpen(tab));
+    const closing = tabs.length !== known.length;
     const listed = await Promise.all(tabs.map(async (tab) => {
       const { page } = tab;
       try {
@@ -55,6 +57,8 @@ function listScreens(surface: PlaywrightSurface, call: EngineCall, bound: 'deadl
         throw cause;
       }
     }));
+    // Playwright can report a page close before the browser disconnect. Let the session classify it first.
+    if (closing || listed.includes(undefined)) await session.tabsSettled();
     // A transport loss closes Playwright pages even when their tabs survive.
     // Check the original browser, since another call may already have reconnected.
     if (!browser.isConnected()) {

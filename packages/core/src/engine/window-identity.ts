@@ -1,4 +1,4 @@
-import { isE2EError } from '../internal/errors.ts';
+import { asEngineError, isE2EError } from '../internal/errors.ts';
 import { FIRST_SCREEN, type EngineCall, type NodeRef } from './contract.ts';
 import type { EngineScreen, EngineScreenList } from './index.ts';
 import type { SessionCall } from './surface.ts';
@@ -45,6 +45,8 @@ export class WindowStore {
   // A call still in flight when a listing returns can observe either side of a close.
   private observedThrough = 0;
   private closedThrough = 0;
+  // A read issued before reset may discover a replacement while a reopen is pending.
+  private readonly unconfirmed = new Set<string>();
   // A close can overlap both an open still navigating and one that already replied.
   private opening = 0;
   private completedOpens = 0;
@@ -96,6 +98,7 @@ export class WindowStore {
   /** A delayed listing or open cannot undo an acknowledged close. */
   private forget(id: string): void {
     for (const closed of this.pending) closed.add(id);
+    this.unconfirmed.delete(id);
     this.memories.delete(id);
     if (this.primary === id) this.primary = undefined;
   }
@@ -116,16 +119,27 @@ export class WindowStore {
     this.retire(this.memories.keys());
   }
 
+  /** Only an open that could have changed the app can supersede a reset. */
+  private finishOpen(refused: boolean): void {
+    this.opening--;
+    if (refused) {
+      if (this.opening > 0) return;
+      for (const id of this.unconfirmed) this.forget(id);
+    } else {
+      this.closedThrough = 0;
+      this.completedOpens++;
+      this.unconfirmed.clear();
+    }
+  }
+
   /** A queued open can expose its replacement before either operation replies. */
   async changeApp(operation: EngineCall, change: 'open' | 'restart' | 'close', run: () => Promise<void>): Promise<void> {
     const completed = this.completedOpens;
     // An overlapping open may expose its new windows before the close replies.
     const previous = change === 'open' ? [] : [...this.memories.keys()];
     const known = previous.some((id) => id !== ACTIVE_SCREEN && id !== FIRST_SCREEN);
-    if (change !== 'close') {
-      this.closedThrough = 0;
-      this.opening++;
-    }
+    if (change !== 'close') this.opening++;
+    let refused = false;
     const inFlight = this.pending.size !== 0;
     const before = this.issued;
     const startedMs = Date.now();
@@ -133,16 +147,14 @@ export class WindowStore {
       await run();
     } catch (error) {
       // A refused capability such as a persistent browser's storage reset leaves the app untouched.
-      if (isE2EError(error) && error.code === 'UNSUPPORTED_CAPABILITY') throw error;
+      refused = (isE2EError(error) ? error.code : asEngineError(error)?.code) === 'UNSUPPORTED_CAPABILITY';
+      if (refused) throw error;
       if (inFlight || before !== this.issued || known) {
         this.checkAfterFailure(operation, startedMs);
       }
       throw error;
     } finally {
-      if (change !== 'close') {
-        this.opening--;
-        this.completedOpens++;
-      }
+      if (change !== 'close') this.finishOpen(refused);
     }
     if (change === 'open') return;
     // Without an overlapping open, close, reset and storage restore leave the app closed.
@@ -157,7 +169,11 @@ export class WindowStore {
   private identify(screen: EngineScreen, closed: Set<string>, sequence: number): EngineScreen {
     const { id } = this.checkScreen(screen);
     const live = sequence > this.closedThrough && !closed.has(id);
-    return sessionWindow(screen, live ? this.remember(id).identity : this.memories.get(id)?.identity ?? {});
+    if (live) this.unconfirmed.delete(id);
+    else if (this.opening > 0 && !closed.has(id)) {
+      if (!this.memories.has(id)) this.unconfirmed.add(id);
+    } else return sessionWindow(screen, this.memories.get(id)?.identity ?? {});
+    return sessionWindow(screen, this.remember(id).identity);
   }
 
   /** Opening can overlap a restart or a listing that has already seen the new window close. */

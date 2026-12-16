@@ -522,7 +522,7 @@ describe('CDP session recovery', () => {
     expect(reconnectEndpoint).toHaveBeenCalledOnce();
   });
 
-  it.each(['foreground', 'background', 'replaced'])('keeps a live tab when the transport drops during a %s listing', async (route) => {
+  it.each(['foreground', 'background', 'replaced', 'closing'])('keeps a live tab when the transport drops during a %s listing', async (route) => {
     const remote = await host();
     const reconnectEndpoint = vi.fn(() => remote.endpoint);
     const engine = web({ connect: { cdpEndpoint: () => remote.endpoint, reconnectEndpoint } });
@@ -536,10 +536,19 @@ describe('CDP session recovery', () => {
 
     let finish!: () => void;
     const read = new Promise<void>((resolve) => { finish = resolve; });
+    let closing: Promise<void> | undefined;
     const title = page.title.bind(page);
     vi.spyOn(page, 'title').mockImplementationOnce(async () => {
       try {
         const value = await title();
+        if (route === 'closing') {
+          // Playwright can close a page before it reports the browser disconnect.
+          const closed = new Promise<never>((_, reject) => {
+            page.once('close', () => { reject(new Error('title read interrupted')); });
+          });
+          closing = page.context().browser()!.close();
+          return await closed;
+        }
         await page.context().browser()!.close();
         if (route === 'replaced') {
           // Let a different caller reconnect before the stale title arrives.
@@ -561,7 +570,11 @@ describe('CDP session recovery', () => {
         open.mockRestore();
       }
     } else {
-      await expect(context.screens({ title: route === 'replaced' ? 'After' : 'Before' })).resolves.toHaveLength(1);
+      try {
+        await expect(context.screens({ title: route === 'replaced' ? 'After' : 'Before' })).resolves.toHaveLength(1);
+      } finally {
+        await closing;
+      }
     }
 
     // Drop the calling job's references before the next discovery can restore the tab.
