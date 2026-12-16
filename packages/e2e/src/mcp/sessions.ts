@@ -65,6 +65,16 @@ export class SessionRegistry<S extends NamedSession> {
     return this.liveCount > 0;
   }
 
+  /** When nothing is live, an unnamed close can still join a single pending teardown. */
+  pendingClose(): Promise<SessionClosure> | undefined {
+    const closing = [...this.entries.values()].flatMap(({ phase }) => phase.phase === 'closing' ? [phase] : []);
+    if (closing.length > 1) {
+      const sessions = describe(closing.map(({ session }) => session));
+      throw new ConfigurationError('SESSION_REQUIRED', `several sessions are closing. Pass --session to name one: ${sessions}`);
+    }
+    return closing[0]?.closed;
+  }
+
   /** How many sessions are live. */
   get liveCount(): number {
     return this.live().length;

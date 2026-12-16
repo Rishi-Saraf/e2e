@@ -8,6 +8,7 @@ import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { envValue } from '@e2e-dev/core/lib/internal/env';
 import { discoverConfig, type DiscoveredConfig } from '../config/load.ts';
 import { ensurePrivateDir } from '../internal/local-socket.ts';
+import { privateWindowsPath } from './session-windows.ts';
 
 const Metadata = z.strictObject({
   token: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -30,7 +31,11 @@ function sessionDirectory(): string {
   if (process.platform === 'win32') {
     const data = envValue(process.env, 'LOCALAPPDATA') ?? path.join(os.homedir(), 'AppData', 'Local');
     if (!path.isAbsolute(data)) throw new ConfigurationError('POLICY_DENIED', 'LOCALAPPDATA must be an absolute path');
-    return ensurePrivateDir(path.join(data, 'e2e', 'sessions'));
+    const dir = path.join(data, 'e2e', 'sessions');
+    if (!privateWindowsPath(dir, 'directory')) {
+      throw new ConfigurationError('POLICY_DENIED', 'Windows PowerShell could not verify that the session directory is private to this user');
+    }
+    return dir;
   }
   const temp = os.tmpdir();
   if (!path.isAbsolute(temp)) throw new ConfigurationError('POLICY_DENIED', 'TMPDIR must be an absolute path');
@@ -85,7 +90,15 @@ export function newEndpoint(at: SessionAddress, version: string): Endpoint {
 export function publish(at: SessionAddress, { token, nonce, version }: Endpoint): void {
   const temporary = `${at.file}.${nonce}`;
   try {
-    fs.writeFileSync(temporary, JSON.stringify({ token, nonce, version }), { flag: 'wx', mode: 0o600 });
+    const fd = fs.openSync(temporary, 'wx', 0o600);
+    try {
+      if (process.platform === 'win32' && !privateWindowsPath(temporary, 'file')) {
+        throw new ConfigurationError('POLICY_DENIED', 'Windows PowerShell could not verify that the session record is private to this user');
+      }
+      fs.writeFileSync(fd, JSON.stringify({ token, nonce, version }));
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(temporary, at.file);
   } finally {
     fs.rmSync(temporary, { force: true });
@@ -96,8 +109,12 @@ export function publish(at: SessionAddress, { token, nonce, version }: Endpoint)
 export function lookup(at: SessionAddress, scanning = false): Endpoint | undefined {
   try {
     const stat = fs.lstatSync(at.file);
-    const uid = process.getuid?.();
-    if (stat.isFile() && stat.size <= 4096 && (uid === undefined || (stat.uid === uid && (stat.mode & 0o077) === 0))) {
+    const secure = process.platform === 'win32'
+      ? privateWindowsPath(at.file, 'file')
+      : stat.uid === process.getuid?.() && (stat.mode & 0o077) === 0;
+    // A closing host can withdraw its record while Windows verifies the ACL.
+    if (!secure && fs.lstatSync(at.file, { throwIfNoEntry: false }) === undefined) return undefined;
+    if (stat.isFile() && stat.size <= 4096 && secure) {
       const parsed = Metadata.safeParse(JSON.parse(fs.readFileSync(at.file, 'utf8')));
       if (parsed.success) return endpoint(at, parsed.data);
     }

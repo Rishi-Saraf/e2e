@@ -2,7 +2,7 @@ import os from 'node:os';
 
 /** Keep literal paths and option values intact when a user pastes a command. */
 function quote(value: string, shell: 'posix' | 'cmd' | 'powershell'): string {
-  if (/^[A-Za-z0-9_./@%+=:,-]+$/u.test(value) && (shell !== 'powershell' || !value.startsWith('@'))) return value;
+  if (/^[A-Za-z0-9_./@%+=:,-]+$/u.test(value) && (shell !== 'powershell' || (!value.startsWith('@') && !value.includes(',')))) return value;
   if (shell === 'cmd') return `"${value.replaceAll('"', '""')}"`;
   // PowerShell treats typographic single quotes as delimiters too.
   if (shell === 'powershell') return `'${value.replace(/['\u2018-\u201b]/gu, '$&$&')}'`;

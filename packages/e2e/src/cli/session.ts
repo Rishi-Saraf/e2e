@@ -1,7 +1,7 @@
 /** Translate terminal shortcuts into the same tool calls a project exposes over MCP. */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { ConfigurationError, E2EError } from '@e2e-dev/core/lib/internal/errors';
 import { executeSession } from './session-client.ts';
 import { sessionFailure, sessionJson, SessionRequest, type SessionReply } from './session-wire.ts';
 
@@ -177,7 +177,10 @@ export async function runSession(command: string, args: string[], flags: Flags):
   } finally {
     process.off('SIGINT', cancel);
   }
-  if (controller.signal.aborted) return 130;
+  if (controller.signal.aborted) {
+    if (!flags.json) return 130;
+    result = sessionFailure(new E2EError('interrupted', 'INTERRUPTED', 'the session command was interrupted'));
+  }
   const stream = result.ok || flags.json ? process.stdout : process.stderr;
   stream.write(`${flags.json ? sessionJson(result) : result.text}\n`);
   return result.ok ? 0 : result.exitCode;

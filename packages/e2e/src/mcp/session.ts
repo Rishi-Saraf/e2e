@@ -177,14 +177,19 @@ export interface SessionHostOptions {
 /** Owns the live sessions, up to the server's limit, and the fixed MCP tools that drive them. */
 export class SessionHost {
   private readonly sessions: SessionRegistry<Session>;
+  /** A cancelled open can finish cleanup in a shared pool after leaving the registry. */
+  private readonly shutdownCleanup: SessionClosure[] = [];
+  private readonly abandonedCleanup = (cause: unknown): void => {
+    if (this.terminal) this.reportOpenCleanup(classifyError(cause));
+  };
   /** Sessions share app commands and keep their services until an abandoned app start has stopped. */
-  private readonly apps = new SharedProcesses({ waitForAbandonedStart: true });
+  private readonly apps = new SharedProcesses({ waitForAbandonedStart: true, onAbandonedCleanup: this.abandonedCleanup });
   /**
    * Sessions on the same config file share its services, keyed by the file's
    * absolute path. The first session starts them, and the last one to close
    * stops them.
    */
-  private readonly services = new SharedProcesses<RunServices>();
+  private readonly services = new SharedProcesses<RunServices>({ onAbandonedCleanup: this.abandonedCleanup });
   /** Aborts every open still running once the server shuts down, so none leaves a process behind. */
   private readonly shutdown = new AbortController();
 
@@ -263,7 +268,10 @@ export class SessionHost {
 
   /** Closes one session, the only one when `session` is omitted, and returns what happened; a session already closing returns that close. */
   async close(reason: string, session?: string, endedBy: SessionEndedBy = 'agent'): Promise<string> {
-    if (session === undefined && !this.sessions.hasLive) return 'No session is open.';
+    if (session === undefined && !this.sessions.hasLive) {
+      const pending = this.terminal ? this.sessions.pendingClose() : undefined;
+      return pending === undefined ? 'No session is open.' : this.closeSummary([await pending]);
+    }
     const summary = await this.sessions.close(session, reason, (live) => this.teardown(live, reason, endedBy));
     return this.closeSummary([summary]);
   }
@@ -276,7 +284,15 @@ export class SessionHost {
     // process must not exit before that cleanup stops what it started.
     await this.apps.drained();
     await this.services.drained();
+    summaries.push(...this.shutdownCleanup);
     return summaries.length === 0 ? undefined : this.closeSummary(summaries);
+  }
+
+  /** Preserve the opener's error and report cleanup separately to a concurrent terminal shutdown. */
+  private reportOpenCleanup({ code, category, message }: Pick<E2EError, 'code' | 'category' | 'message'>): void {
+    const text = processSecrets.redact(`cleanup after a failed open: ${code}: ${message}`);
+    this.log('warning', text);
+    if (this.terminal && this.shutdown.signal.aborted) this.shutdownCleanup.push({ text, failures: [{ code, category }] });
   }
 
   /** Keep MCP's summary. A terminal command also needs a failing exit status once every session has closed. */
@@ -536,6 +552,7 @@ export class SessionHost {
         signal: abort.signal,
         timeoutMs: ttlMs + CLOSE_GRACE_MS,
         processes: this.apps,
+        ...(this.terminal && { onOpenCleanup: (error) => this.reportOpenCleanup(error) }),
         ...('file' in source && { services: { file: source.file, pool: this.services } }),
         notice: (scope, message, level = 'info') => {
           if (openingApp && scope === target.name) opened.push(message);
@@ -635,10 +652,8 @@ export class SessionHost {
     } catch (cause) {
       opening.removeEventListener('abort', cancel);
 
-      await commands?.close().catch((error: unknown) => this.log('warning', errorMessage(error)));
-      for (const error of await owner?.close() ?? []) {
-        this.log('warning', `cleanup after a failed open: ${error.code}: ${error.message}`);
-      }
+      await commands?.close().catch((error: unknown) => this.reportOpenCleanup(classifyError(error)));
+      for (const error of await owner?.close() ?? []) this.reportOpenCleanup(error);
 
       throw cause;
     }

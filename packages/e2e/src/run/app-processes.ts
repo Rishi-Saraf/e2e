@@ -19,6 +19,7 @@ export interface ProcessHooks extends Omit<ManagedProcessHooks, 'unexpectedExit'
 type DeclaredProcessOptions = {
   readonly services?: Readonly<Record<string, unknown>> | undefined;
   readonly pool?: ProcessPool | undefined;
+  readonly onCleanupFailure?: (cause: unknown) => void;
 };
 
 /**
@@ -36,7 +37,7 @@ export async function startDeclaredProcesses(
   hooks: ProcessHooks,
   signal: AbortSignal,
   debug: DebugTrace,
-  { services = {}, pool = UNSHARED }: DeclaredProcessOptions = {},
+  { services = {}, pool = UNSHARED, onCleanupFailure }: DeclaredProcessOptions = {},
 ): Promise<AppProcesses> {
   const held: AppProcesses[] = [];
   const processes: AppProcesses = {
@@ -44,8 +45,8 @@ export async function startDeclaredProcesses(
       for (const unit of held.splice(0).toReversed()) await unit.stop(onFailure);
     },
   };
-  // A cleanup failure after a failed start is a notice at most: the startup failure is the one reported.
-  const onCleanupFailure = (failure: unknown): void => hooks.notice?.(`cleanup after a failed start: ${String(failure)}`);
+  // The caller still receives the startup failure as the primary error.
+  const cleanup = onCleanupFailure ?? ((failure: unknown) => hooks.notice?.(`cleanup after a failed start: ${String(failure)}`));
 
   // Only await when a target has an `env` function. Otherwise, startup
   // reaches `pool.acquire` in the same tick, so an immediate abort still
@@ -95,7 +96,7 @@ export async function startDeclaredProcesses(
         try {
           await debug.time(`app.start(${label})`, () => app.start(scope));
         } catch (cause) {
-          await stop(onCleanupFailure);
+          await stop(cleanup);
           throw cause;
         }
 
@@ -108,7 +109,7 @@ export async function startDeclaredProcesses(
     return processes;
   } catch (cause) {
     // A process that failed to start must not leave the earlier ones running.
-    await processes.stop(onCleanupFailure);
+    await processes.stop(cleanup);
     throw cause;
   }
 }

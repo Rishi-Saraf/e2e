@@ -160,6 +160,7 @@ describe('e2e session', { timeout: 120_000 }, () => {
       const lines = await run('lines');
       mkdirSync(path.join(project.dir, 'folder.png'));
       for (const invalid of ['.hidden.png', 'folder.png']) {
+        expect(await run('screenshot', 'previous.png')).toContain('pixels)');
         await expect(run('screenshot', invalid)).rejects.toThrow();
         await expect(run('call', 'tap_at', '{"x":360,"y":180}')).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('no point image') });
         expect(await run('snapshot')).toContain('button "First"');
@@ -338,6 +339,59 @@ ${KIOSK.replace('targets:', 'agents: { default: { tools: { preview } } }, target
     }
   });
 
+  it('never saves an artifact when the engine withholds pixels because masking is unproven', () => {
+    const project = createProject({
+      // The artifact capability would otherwise produce a PNG even after the observation denied pixels.
+      'e2e.config.ts': KIOSK.replace("platform: 'kiosk',", "platform: 'kiosk', artifacts: true, pixels: () => ({ maskedRegionCount: 0 }),"),
+    });
+    try {
+      command(project.dir, ['open']);
+      for (const args of [['screenshot', 'screen.png'], ['call', 'screenshot', '--out', 'screen.png']]) {
+        const result = JSON.parse(command(project.dir, [...args, '--json'], 2));
+        expect(result).toMatchObject({ ok: false, code: 'POLICY_DENIED', text: expect.stringContaining('masked') });
+        expect(existsSync(path.join(project.dir, 'screen.png'))).toBe(false);
+      }
+    } finally {
+      try { command(project.dir, ['close-all']); } finally { project.cleanup(); }
+    }
+  });
+
+  it('reports teardown failures during a cancelled open and still releases the session', async () => {
+    const project = createProject({
+      'e2e.config.ts': KIOSK.replace("platform: 'kiosk',", "platform: 'kiosk', onDispose: () => { throw Error('open disposal failed'); },"),
+      'tests/cancel.e2e.ts': `import { test } from 'e2e';
+import { existsSync, writeFileSync } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
+test.afterEach(() => { throw Error('cancelled hook failed'); });
+test('opening', async ({ screen }) => {
+  await screen.navigate('/');
+  writeFileSync('active', '');
+  while (!existsSync('release')) {
+    await wait(25);
+    await screen.navigate('/');
+  }
+});`,
+    });
+    const child = spawn(process.execPath, [CLI, 'session', 'open', '--test', 'tests/cancel.e2e.ts', '--json'], { cwd: project.dir, timeout: 45_000 });
+    const exited = once(child, 'close');
+    let output = '';
+    child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
+    try {
+      await expect.poll(() => existsSync(path.join(project.dir, 'active')), { timeout: 15_000 }).toBe(true);
+      const closed = JSON.parse(command(project.dir, ['close-all', '--json'], 3));
+      expect(closed).toMatchObject({ ok: false, code: 'ENGINE_FAILURE', exitCode: 3 });
+      expect(closed.text).toContain('open disposal failed');
+      expect(closed.text).toContain('cancelled hook failed');
+      expect((await exited)[0]).toBe(3);
+      expect(JSON.parse(output)).toMatchObject({ ok: false, code: 'CANCELLED' });
+      expect(JSON.parse(command(project.dir, ['list', '--json'])).sessions).toEqual([]);
+    } finally {
+      writeFileSync(path.join(project.dir, 'release'), '');
+      await exited;
+      try { command(project.dir, ['close-all']); } finally { project.cleanup(); }
+    }
+  });
+
   it('reports failed cleanup after releasing every session and keeps the highest exit code', () => {
     const suite = (failure: string) => `import { test } from 'e2e';
 import { appendFileSync } from 'node:fs';
@@ -445,16 +499,16 @@ test('draft', async ({ screen }) => {
   it('keeps the selected config and target in the rerun command for a failed test', () => {
     const config = KIOSK.replace('targets: [', "targets: [{ name: 'other', app: FAKE_APP, engine: createFakeEngine({ platform: 'kiosk' }).engine }, ");
     const configPath = "Sam's $checkout.config.ts";
-    const file = 'tests/$draft.e2e.ts';
+    const file = 'tests/$draft,copy.e2e.ts';
     const project = createProject({
       [configPath]: config,
       [file]: "import { test } from 'e2e'; test('draft', () => { throw Error('draft failed'); });",
     });
     const flags = ['--config', configPath];
     try {
-      const opened = command(project.dir, ['open', '-s', 'draft', ...flags, '--target', 'desk', '--test', file]);
+      const opened = command(project.dir, ['open', '-s', 'draft', '--headed', ...flags, '--target', 'desk', '--test', file]);
       const rerun = /run e2e session (open .+)\.\n/u.exec(opened)?.[1];
-      expect(rerun).toContain('open --session=draft --config');
+      expect(rerun).toContain('open --session=draft --headed --config');
       expect(rerun).toContain('--target desk --test');
       command(project.dir, ['close', ...flags]);
 
@@ -462,14 +516,16 @@ test('draft', async ({ screen }) => {
       const win = process.platform === 'win32';
       if (win) expect(opened).toContain('use PowerShell to run');
       const replay = spawnSync(win ? 'powershell.exe' : '/bin/sh', win
-        ? ['-NoProfile', '-NonInteractive', '-Command', `& $env:TEST_NODE $env:TEST_CLI session ${rerun}`]
+        ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `function e2e { & $env:TEST_NODE $env:TEST_CLI @args }; e2e session ${rerun}`]
         : ['-c', `"$TEST_NODE" "$TEST_CLI" session ${rerun}`], {
         cwd: project.dir, encoding: 'utf8', timeout: 45_000,
+        stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
         env: { ...process.env, CI: '', TEST_NODE: process.execPath, TEST_CLI: CLI },
       });
-      expect(replay.error).toBeUndefined();
+      expect(replay.error, replay.stdout + replay.stderr).toBeUndefined();
       expect(replay.status, replay.stderr).toBe(0);
       expect(replay.stdout).toContain('draft failed');
+      expect(JSON.parse(command(project.dir, ['list', ...flags, '--json'])).sessions).toMatchObject([{ name: 'draft', headed: true }]);
       expect(command(project.dir, ['snapshot', ...flags, '-s', 'draft'])).toContain('Start order');
     } finally {
       try { command(project.dir, ['close-all', ...flags]); } finally { project.cleanup(); }
@@ -511,6 +567,7 @@ ${KIOSK}`,
         expect(JSON.parse(output)).toMatchObject({ ok: false, code: 'CANCELLED', exitCode: 3 });
       } else if (process.platform !== 'win32') {
         expect(status).toBe(130);
+        expect(JSON.parse(output)).toMatchObject({ schemaVersion: 'terminal-session-1', ok: false, code: 'INTERRUPTED', exitCode: 130 });
       }
       writeFileSync(config, KIOSK);
       command(project.dir, ['open']);
@@ -762,7 +819,7 @@ export default () => createFakeEngine({
       try {
         // Stay within the handshake deadline even if starting another Node process is slow.
         expect(await exchange(endpoint, { action: 'close' }, new AbortController().signal)).toMatchObject({ ok: true });
-        expect(existsSync(address.file)).toBe(false);
+        await expect.poll(() => existsSync(address.file), { timeout: 5000 }).toBe(false);
         socket.write(frame);
         let reply = Buffer.alloc(0);
         for await (const chunk of socket) reply = Buffer.concat([reply, chunk]);
@@ -775,6 +832,16 @@ export default () => createFakeEngine({
     }
   });
 
+  it('refuses a shared session directory without changing its permissions', () => {
+    const win = process.platform === 'win32';
+    const root = win ? process.env['LOCALAPPDATA']! : tmpdir();
+    const dir = win ? path.join(root, 'e2e', 'sessions') : path.join(root, `e2e-live-${process.getuid?.()}`);
+    mkdirSync(dir, { recursive: true });
+    if (!win) chmodSync(dir, 0o755);
+    expect(command(root, ['list', '--all'], 2)).toContain('POLICY_DENIED');
+    expect(command(root, ['list'], 2)).toContain('POLICY_DENIED');
+  });
+
   it('refuses an exposed record and distinguishes a broken host from an absent one', async () => {
     const project = createProject({ 'e2e.config.ts': KIOSK });
     const { newEndpoint, projectAddress, publish } = await import('../../src/cli/session-endpoint.ts');
@@ -783,7 +850,15 @@ export default () => createFakeEngine({
     const server = createServer((socket) => { socket.resume(); socket.end(); });
     try {
       publish(address, endpoint);
-      if (process.platform !== 'win32') {
+      if (process.platform === 'win32') {
+        // Add an extra reader only to this test's synthetic record, never a live host's token.
+        const extra = spawnSync('icacls.exe', [address.file, '/grant', '*S-1-5-18:R'], { encoding: 'utf8' });
+        expect(extra.status, extra.stderr).toBe(0);
+        expect(command(project.dir, ['list'], 2)).toContain('POLICY_DENIED');
+        expect(command(project.dir, ['list', '--all'])).toContain('No sessions open.');
+        rmSync(address.file);
+        publish(address, endpoint);
+      } else {
         chmodSync(address.file, 0o644);
         expect(command(project.dir, ['list'], 2)).toContain('POLICY_DENIED');
         chmodSync(address.file, 0o600);

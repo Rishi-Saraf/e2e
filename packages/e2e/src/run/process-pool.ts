@@ -59,7 +59,11 @@ export class SharedProcesses<Held extends AppProcesses = AppProcesses> implement
   private readonly draining = new Map<string, Promise<unknown>>();
 
   /** Wait on cancellation when the caller still holds dependencies of the process it abandons. */
-  constructor(private readonly options: { readonly waitForAbandonedStart?: boolean } = {}) {}
+  constructor(private readonly options: {
+    readonly waitForAbandonedStart?: boolean;
+    /** A start abandoned by every caller has no attempt left to receive its stop failures. */
+    readonly onAbandonedCleanup?: (cause: unknown) => void;
+  } = {}) {}
 
   async acquire(key: string, start: (signal: AbortSignal, exited: () => void) => Promise<Held>, signal: AbortSignal): Promise<Held> {
     let entry = this.entries.get(key);
@@ -97,6 +101,7 @@ export class SharedProcesses<Held extends AppProcesses = AppProcesses> implement
     const shared = entry;
     shared.users += 1;
     shared.waiting += 1;
+    const onAbandonedCleanup = this.options.onAbandonedCleanup ?? (() => undefined);
     let abandoned: Promise<unknown> | undefined;
     const giveUp = (): void => {
       shared.waiting -= 1;
@@ -107,7 +112,7 @@ export class SharedProcesses<Held extends AppProcesses = AppProcesses> implement
       if (!shared.startedWork) return;
       // A start that completes despite the abort has nobody left to stop it: it stops here.
       abandoned = this.drain(key, shared.started.then(
-        (started) => started.stop(() => undefined),
+        (started) => started.stop(onAbandonedCleanup).catch(onAbandonedCleanup),
         () => undefined,
       ));
     };
@@ -136,7 +141,7 @@ export class SharedProcesses<Held extends AppProcesses = AppProcesses> implement
         shared.users -= 1;
         throw cause;
       }
-      const released = this.release(key, shared, held, () => undefined).catch(() => undefined);
+      const released = this.release(key, shared, held, onAbandonedCleanup).catch(onAbandonedCleanup);
       if (this.options.waitForAbandonedStart) {
         await released;
       }

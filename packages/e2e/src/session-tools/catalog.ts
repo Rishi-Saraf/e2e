@@ -130,7 +130,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     ...(attemptDir === undefined ? {} : { saveScreenshot: (file: string) => saveScreenshot(options, attemptDir, file) }),
   });
   if (options.terminal && attemptDir !== undefined && verbs['screenshot'] !== undefined) {
-    verbs['screenshot'] = terminalScreenshot(options, attemptDir, verbs['screenshot'], (shot) => {
+    verbs['screenshot'] = terminalScreenshot({ ...options, context }, attemptDir, verbs['screenshot'], (shot) => {
       savedImage = shot;
     });
   }
@@ -201,16 +201,19 @@ function terminalScreenshot(
   tool: ToolSet[string],
   setImage: (image: ScreenPresenter['latestScreenshot']) => void,
 ): ToolSet[string] {
-  const capture = tool.execute!;
   return {
     ...tool,
     description: 'Save a masked screenshot in the project with the same pixel coordinates as tap_at and other point tools when available.',
-    execute: async (input: { path?: string }, extra: Parameters<typeof capture>[1]) => {
+    execute: async (input: { path?: string }) => {
       setImage(undefined);
       if (input.path === undefined) throw new ConfigurationError('INVALID_ARGUMENT', 'a terminal screenshot needs a path');
       // Refuse a denied path before capture. Check it again just before writing since links may have changed.
       screenshotPath(options, input.path);
-      const shown = await capture({}, extra);
+      const observation = await options.context.observe({ pixels: true });
+      if (observation.pixelsWithheld === 'MASKING_UNPROVEN') {
+        throw new ConfigurationError('POLICY_DENIED', 'the engine could not prove every secure field was masked. No screenshot was saved.');
+      }
+      const shown = options.screen.present(observation);
       if (!isScreenOutput(shown)) {
         // File apps allow masked artifacts but withhold pixels from the point tools.
         const saved = await saveScreenshot(options, attemptDir, input.path);

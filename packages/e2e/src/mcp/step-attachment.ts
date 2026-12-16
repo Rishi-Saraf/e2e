@@ -70,7 +70,7 @@ class AttachmentClient {
   private readonly attachmentEnd = new AbortController();
   private opening: PendingReply<HeldTestOpening> | undefined;
   private readonly pending = new Map<string, PendingReply<RequestReply>>();
-  private phase: 'hello' | 'opening' | 'open' = 'hello';
+  private phase: 'hello' | 'opening' | 'open' | 'ending' = 'hello';
   private detachPromise: Promise<AttachmentClosure> | undefined;
   private detachReply: ((reply: AttachmentClosure) => void) | undefined;
 
@@ -209,9 +209,16 @@ class AttachmentClient {
     }
 
     if (reply?.type === 'ended') {
-      this.detachReply?.({ recording: reply.reason });
-      this.detachReply = undefined;
+      // A resume can beat an explicit close to the runner. Its recording reply still belongs to this close.
+      if (this.detachReply !== undefined) {
+        this.phase = 'ending';
+        return;
+      }
       this.end(new ConfigurationError('NO_SESSION', reply.reason), true);
+    } else if (this.phase === 'ending' && reply?.type === 'recording' && this.detachReply !== undefined) {
+      this.detachReply({ recording: reply.text, failure: reply.failure });
+      this.detachReply = undefined;
+      this.end(new ConfigurationError('NO_SESSION', 'the attachment ended'));
     } else if (this.phase === 'opening' && reply?.type === 'opening') {
       this.phase = 'open';
       this.opening?.resolve(reply.opening);

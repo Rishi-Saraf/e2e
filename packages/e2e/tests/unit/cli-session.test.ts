@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { exchange, readRequest, sendReply } from '../../src/cli/session-channel.ts';
 import { newEndpoint, type Endpoint } from '../../src/cli/session-endpoint.ts';
 import { SessionCommands } from '../../src/cli/session-dispatch.ts';
+import { privateWindowsPath } from '../../src/cli/session-windows.ts';
 import { SessionRequest } from '../../src/cli/session-wire.ts';
 import { rerunCommand } from '../../src/cli/shell-argument.ts';
 import { beginList } from '../helpers/session-peer.ts';
@@ -28,10 +29,23 @@ async function withPeer(accept: (socket: Socket, at: Endpoint) => void, run: (at
 }
 
 describe('terminal session commands', () => {
+  it('refuses Windows session paths when the ACL verifier cannot start', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'no-shell-'));
+    try {
+      vi.stubEnv('SystemRoot', dir);
+      expect(privateWindowsPath(dir, 'directory')).toBe(false);
+      expect(privateWindowsPath(path.join(dir, 'file'), 'file')).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('quotes rerun arguments literally for PowerShell on Windows', () => {
     const platform = vi.spyOn(os, 'platform').mockReturnValue('win32');
     try {
       const args = ['e2e', 'session', 'open', '--config', "Sam's $cfg.ts", '--target', 'desk', '--test', 'tests/it’s $draft.e2e.ts'];
+      expect(rerunCommand(['e2e', '--test', 'tests/a,b.e2e.ts'])).toBe("use PowerShell to run e2e --test 'tests/a,b.e2e.ts'");
       expect(rerunCommand(args)).toBe("use PowerShell to run e2e session open --config 'Sam''s $cfg.ts' --target desk --test 'tests/it’’s $draft.e2e.ts'");
     } finally {
       platform.mockRestore();

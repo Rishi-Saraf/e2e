@@ -336,6 +336,50 @@ describe('screen.pause() without a terminal', () => {
     expect(await run.exited).toBe(0);
   }, 90_000);
 
+  it('reports an attached recording failure when resume wins the race with terminal detach', async () => {
+    const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE }, `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+const { engine } = createFakeEngine({
+  video: true,
+  onStopVideo() { throw new Error('resume could not finalize video'); },
+});
+export default { targets: [{ name: 'fake', engine, app: FAKE_APP }] };`);
+    const run = await pausedRun(dir);
+    const id = printedPauseId(run.stdout());
+    const client = project({});
+    // Hold the terminal's detach in transit until the runner has received the resume.
+    const proxy = net.createServer((terminal) => {
+      const runner = net.connect(stepAddress(dir).socket);
+      runner.pipe(terminal);
+      runner.once('error', () => terminal.destroy());
+      terminal.once('error', () => runner.destroy());
+      terminal.once('close', () => runner.destroy());
+      readSocketLines(terminal, (line) => {
+        if (JSON.parse(line).type === 'detach') {
+          start(dir, ['run', '--step', 'next']);
+        } else {
+          runner.write(line + '\n');
+        }
+        return true;
+      });
+    });
+    proxy.listen(stepAddress(client.dir).socket);
+    await once(proxy, 'listening');
+    try {
+      const opened = start(client.dir, ['session', 'open', '--attach', id]);
+      expect(await opened.exited, opened.stderr()).toBe(0);
+      expect(await start(client.dir, ['session', 'video-start', 'demo']).exited).toBe(0);
+      const close = start(client.dir, ['session', 'close', '--json']);
+      expect(await close.exited, close.stdout()).toBe(3);
+      expect(JSON.parse(close.stdout())).toMatchObject({
+        ok: false, code: 'ENGINE_FAILURE', exitCode: 3, text: expect.stringContaining('resume could not finalize video'),
+      });
+      expect(await run.exited).toBe(3);
+    } finally {
+      await start(client.dir, ['session', 'close-all']).exited;
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+  }, 60_000);
+
   it.each([true, false])('reports an attached recording on close and close-all (save fails: %s)', async (fail) => {
     const config = `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 const { engine } = createFakeEngine({

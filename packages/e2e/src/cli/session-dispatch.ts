@@ -57,6 +57,7 @@ export class SessionCommands {
         rerun: (test, target) => rerunCommand([
           'e2e', 'session', 'open',
           ...(name === undefined ? [] : [`--session=${name}`]),
+          ...(options.headed ? ['--headed'] : []),
           ...(request.rerunConfig === undefined ? [] : ['--config', request.rerunConfig]),
           '--target', target, '--test', test,
         ]),

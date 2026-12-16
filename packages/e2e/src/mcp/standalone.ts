@@ -26,6 +26,7 @@ interface SessionOptions {
   readonly processes?: ProcessPool;
   readonly services?: { file: string; pool: SharedProcesses<RunServices> };
   readonly notice?: StandaloneHostOptions['notice'];
+  readonly onOpenCleanup?: (error: SerializedError) => void;
   readonly test?: StandaloneTest | undefined;
 }
 
@@ -46,7 +47,9 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
   let guests: AttemptGuestSessions | undefined;
   let testRun: StandaloneTestRun | undefined;
   const errors: SerializedError[] = [];
-  const failure = (cause: unknown) => errors.push(serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: config.projectRoot, redact: processSecrets.redact }));
+  const cleanupError = (cause: unknown): SerializedError =>
+    serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: config.projectRoot, redact: processSecrets.redact });
+  const failure = (cause: unknown) => errors.push(cleanupError(cause));
   const finish = async () => {
     // Hooks can still drive the app. Guest secrets must cover the last primary download.
     try { if (testRun) errors.push(...await testRun.teardown()); } catch (cause) { failure(cause); }
@@ -61,6 +64,8 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
   };
   let closing: Promise<readonly SerializedError[]> | undefined;
   const close = () => closing ??= finish();
+  const onStartupCleanup = options.onOpenCleanup;
+  const reportCleanup = (cause: unknown): void => onStartupCleanup?.(cleanupError(cause));
   try {
     // Sessions sharing an app must share its services even if the config changed between opens.
     if (options.services) {
@@ -68,7 +73,7 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
         startServices(config.services, scope, NEVER_ABORTS, {
           starting: () => undefined,
           ready: (name, ms) => notice?.('service', `"${name}" started in ${ms} ms`),
-          stopFailed: (cause) => notice?.('service', `cleanup after a failed start: ${errorMessage(cause)}`, 'warning'),
+          stopFailed: onStartupCleanup ? reportCleanup : (cause) => notice?.('service', `cleanup after a failed start: ${errorMessage(cause)}`, 'warning'),
         }, config), signal);
     }
     const values = copyServiceValues(services.wire, services.call);
@@ -77,12 +82,13 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
     host = await startHost({
       config, target, headed, signal, services: values,
       ...(notice && { notice }),
+      ...(onStartupCleanup && { onStartupCleanup }),
       beforeStart: async (starting, debug) => {
         processes = await startDeclaredProcesses([target], config.projectRoot, {
           ci: config.ci, env: options.env,
           notice: (message) => notice?.('app', processSecrets.redact(message)),
           commandExited: (_targets, cause) => notice?.('app', processSecrets.redact(cause.message), 'warning'),
-        }, starting, debug, { services: values, pool: options.processes });
+        }, starting, debug, { services: values, pool: options.processes, ...(onStartupCleanup && { onCleanupFailure: reportCleanup }) });
       },
     });
     automation = await launchSession(host, {
@@ -102,7 +108,10 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
     }
     return { automation, test: testRun, close };
   } catch (cause) {
-    for (const error of await close()) notice?.(target.name, error.message, 'warning');
+    for (const error of await close()) {
+      if (options.onOpenCleanup) options.onOpenCleanup(error);
+      else notice?.(target.name, error.message, 'warning');
+    }
     throw cause;
   }
 }

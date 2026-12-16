@@ -223,6 +223,13 @@ function attachmentConnection(client: net.Socket, options: AttachmentSocketOptio
     client.destroySoon();
   };
 
+  /** Resume and explicit detach finish the same recording and must report the same failure. */
+  const detach = async (attached: HeldTestAttachment): Promise<AttachmentClosure> => {
+    let failure: AttachmentClosure['failure'];
+    const recording = await attached.detach((error) => { failure = error; });
+    return { recording, failure };
+  };
+
   /** Notifies the client when the run ends its attachment. */
   const onAttachmentEnd = (): void => {
     if (attachment === undefined || detachRequested) {
@@ -234,8 +241,8 @@ function attachmentConnection(client: net.Socket, options: AttachmentSocketOptio
       type: 'ended',
       reason: errorMessage(attachment.signal.reason),
     });
-    void attachment.detach().then(
-      (text) => closeWithReply({ type: 'recording', text }),
+    void detach(attachment).then(
+      ({ recording, failure }) => closeWithReply({ type: 'recording', text: recording, failure }),
       (cause: unknown) => {
         const { category, code, message } = classifyError(cause);
 
@@ -307,9 +314,7 @@ function attachmentConnection(client: net.Socket, options: AttachmentSocketOptio
           const attached = requireAttachment();
           detachRequested = true;
 
-          let failure: AttachmentClosure['failure'];
-          const recording = await attached.detach((error) => { failure = error; });
-          closeWithReply({ type: 'detached', recording, failure });
+          closeWithReply({ type: 'detached', ...await detach(attached) });
           return;
         }
 

@@ -55,6 +55,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
   let logs: string[];
 
   interface HostOptions {
+    readonly terminal?: boolean;
     readonly headed?: boolean;
     readonly idleMs?: number;
     readonly ttlMs?: number;
@@ -85,6 +86,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
    */
   const host = (engine: () => FakeEngineHandle, options: HostOptions = {}) =>
     new SessionHost({
+      ...(options.terminal && { terminalOpening: ({ sessionId }) => `Session ${sessionId} open` }),
       locateConfig: (requested) => path.join(dir, requested ?? 'e2e.config.ts'),
       loadConfig: async (configPath) => {
         await options.loaded;
@@ -321,6 +323,66 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await expect(failing).rejects.toThrow(/screen unavailable/);
     expect(await shared.open({})).toContain('\n\nScreen: revision ');
     await shared.close('done');
+  });
+
+  it.each(['engine', 'launch', 'service'])('reports cleanup after cancelling %s startup during terminal shutdown', async (phase) => {
+    const starting = gate();
+    const release = gate();
+    const block = () => {
+      starting.open();
+      return release.promise;
+    };
+    const fail = () => { throw Error(`failed to stop ${phase} with kiosk-pw`); };
+    const fakes = engines({
+      ...(phase === 'engine' && { onStart: block }),
+      ...(phase === 'launch' && { onOpen: block }),
+      onDispose: fail,
+    });
+    const services = {
+      fixture: { async *start() {
+        await block();
+        yield {};
+        fail();
+      } },
+    };
+    const terminal = host(fakes.next, { terminal: true, ...(phase === 'service' && { services }) });
+    const opened = terminal.open({});
+    await starting.promise;
+    const closed = terminal.closeAll('shutdown');
+    release.open();
+    await expect(opened).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(closed).rejects.toMatchObject({
+      code: phase === 'service' ? 'SERVICE_STOP_FAILED' : 'ENGINE_FAILURE',
+      message: expect.stringContaining(`failed to stop ${phase}`),
+    });
+    await expect(closed).rejects.not.toThrow('kiosk-pw');
+    expect(terminal.list()).toEqual([]);
+  });
+
+  it('rejoins a single terminal close without an id and requires an id for two pending closes', async () => {
+    const release = gate();
+    const fakes = engines({ onDispose: async () => {
+      await release.promise;
+      throw Error('could not dispose');
+    } });
+    const terminal = host(fakes.next, { terminal: true, maxSessions: 2 });
+    const first = sessionId(await terminal.open({}));
+    const second = sessionId(await terminal.open({}));
+    const closing = [terminal.close('done', first), terminal.close('done', second)];
+    try {
+      await expect(terminal.close('again')).rejects.toMatchObject({ code: 'SESSION_REQUIRED' });
+    } finally {
+      release.open();
+      await Promise.all(closing.map((result) => expect(result).rejects.toThrow('could not dispose')));
+    }
+
+    const id = sessionId(await terminal.open({}));
+    const byId = terminal.close('done', id);
+    const bare = terminal.close('again');
+    await expect(byId).rejects.toThrow('could not dispose');
+    await expect(bare).rejects.toThrow('could not dispose');
+    expect(await terminal.close('again')).toBe('No session is open.');
+    expect(fakes.made.map((fake) => fake.stats().disposes)).toEqual([1, 1, 1]);
   });
 
   it('holds the slot, the engine, and the config of a closing session until its attempt is disposed', async () => {

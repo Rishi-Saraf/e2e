@@ -563,8 +563,10 @@ jobs:
         run: node packages/web/dist/bin.js install chromium
       - name: Drive a configured target and a custom engine
         run: pnpm --filter e2e exec vitest run tests/unit/cli-session.test.ts tests/integration/cli-session.test.ts
-      - name: Attach to a paused test
-        run: pnpm --filter e2e exec vitest run tests/integration/cli-pause.test.ts -t "lets a CLI session"
+      - name: Check paused tests and cleanup
+        run: >-
+          pnpm --filter e2e exec vitest run tests/integration/cli-pause.test.ts tests/integration/mcp-session-host.test.ts
+          -t "CLI session|reports an attached recording|rejoins a single terminal|startup during terminal shutdown"
       - name: Check Playwright CLI compatibility
         run: pnpm --filter @e2e-dev/web exec vitest run tests/integration/cli-session.test.ts
       - name: Run the CLI's own Chromium build

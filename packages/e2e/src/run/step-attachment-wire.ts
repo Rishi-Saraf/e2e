@@ -34,6 +34,8 @@ export const AttachRequest = z.discriminatedUnion('type', [
 /** Requests on an attachment socket after the handshake. */
 export type AttachRequest = z.infer<typeof AttachRequest>;
 
+const cleanupFailure = z.object({ category: errorCategory, code: z.string() }).optional();
+
 export const AttachReply = z.discriminatedUnion('type', [
   // Older protocol 4 hosts omit this capability. Only MCP can attach to them.
   AttachHello.extend({ terminal: z.boolean().optional() }),
@@ -75,10 +77,10 @@ export const AttachReply = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('detached'),
     recording: z.string().optional(),
-    failure: z.object({ category: errorCategory, code: z.string() }).optional(),
+    failure: cleanupFailure,
   }),
   z.object({ type: z.literal('ended'), reason: z.string() }),
-  z.object({ type: z.literal('recording'), text: z.string().optional() }),
+  z.object({ type: z.literal('recording'), text: z.string().optional(), failure: cleanupFailure }),
 ]);
 
 /** Replies and end notices on an attachment socket. */
