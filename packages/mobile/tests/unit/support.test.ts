@@ -155,9 +155,10 @@ describe('support helpers', () => {
       ]);
     });
 
-    it('sends nothing for a move under a pixel', () => {
-      // A node slightly taller than its container, its top half a pixel below the container's.
-      expect(centringDrags({ x: 0, y: 100.5, width: 200, height: 402 }, list, false)).toEqual([]);
+    it('sends nothing for a move shorter than the touch slop', () => {
+      // A node taller than its container, its top 15 points below the container's.
+      expect(centringDrags({ x: 0, y: 115, width: 200, height: 420 }, list, false)).toEqual([]);
+      expect(centringDrags({ x: 0, y: 116, width: 200, height: 420 }, list, false)).toEqual([{ x: 100, y: 400, dx: 0, dy: -16 }]);
     });
   });
 

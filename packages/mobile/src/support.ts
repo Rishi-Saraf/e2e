@@ -218,6 +218,13 @@ const DRAG_START = 0.25;
 const MAX_SINGLE_DRAG = 0.65;
 
 /**
+ * The shortest centring move, in points, above iOS's touch slop of about
+ * 11 to 12 points and Android's default of 8 dp. A shorter drag is taken as
+ * a tap or moves the content by a pixel or two, for a full pan's duration.
+ */
+const MIN_CENTRING_MOVE = 16;
+
+/**
  * Returns the drags that scroll `box`'s content in `direction` by `distance`
  * of the box. One drag moves `MAX_SINGLE_DRAG` of the box at most, so a
  * longer distance is split into equal drags from the same start
@@ -268,8 +275,9 @@ export function dragWithin(box: Rect, direction: ScrollDirection, distance: numb
  *
  * The drags are vertical only. A node in a vertical list often sits off the
  * list's horizontal middle, and a sideways drag on a row can trigger the
- * row's swipe action. A move under a pixel sends nothing, and a move never
- * scrolls more than the container's height.
+ * row's swipe action. A move shorter than the touch slop
+ * (`MIN_CENTRING_MOVE`) sends nothing, and a move never scrolls more than
+ * the container's height.
  */
 export function centringDrags(rect: Rect, container: ScrollBox, center: boolean): Drag[] {
   const top = container.y;
@@ -288,7 +296,7 @@ export function centringDrags(rect: Rect, container: ScrollBox, center: boolean)
     if (!far || !hidden) return [];
   }
 
-  if (Math.abs(offset) < 1) return [];
+  if (Math.abs(offset) < MIN_CENTRING_MOVE) return [];
   return swipeDrags(container, direction, Math.min(Math.abs(offset) / container.height, 1));
 }
 

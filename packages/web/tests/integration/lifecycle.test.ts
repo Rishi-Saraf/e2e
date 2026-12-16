@@ -736,6 +736,49 @@ describe('web engine lifecycle', () => {
       });
     });
 
+    it('swipes the viewport by its own size when the pane under the centre is at its end, unless the pane stops the scroll from chaining, in either text direction', async () => {
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/` }, operation());
+        const page = surfaceOf(handle)!.page();
+        const swipe = { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 } as const;
+        const atEnd = async (overscroll: string) => {
+          await page.setContent(`
+            <body style="margin: 0; height: 5000px">
+              <div id="pane" style="position: fixed; top: 310px; left: 0; right: 0; height: 100px; overflow: auto; overscroll-behavior: ${overscroll}">
+                <div style="height: 1000px"></div>
+              </div>
+            </body>`);
+          // Replacing the content keeps the window's scroll offset.
+          await page.evaluate(() => {
+            window.scrollTo(0, 0);
+            const pane = document.querySelector('#pane');
+            if (pane !== null) pane.scrollTop = pane.scrollHeight;
+          });
+          return handle.observe({}, operation());
+        };
+
+        // The browser chains the wheel to the window, which scrolls half the viewport rather than half the pane.
+        const chained = await atEnd('auto');
+        await handle.perform(chained.root.ref, swipe, operation());
+        await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(360);
+
+        const contained = await atEnd('contain');
+        await handle.perform(contained.root.ref, swipe, operation());
+        await expect.poll(() => page.evaluate(() => [document.querySelector('#pane')?.scrollTop ?? -1, window.scrollY])).toEqual([900, 0]);
+
+        // A right-to-left pane starts at its right edge, with its content to the left.
+        await page.setContent(`
+          <body style="margin: 0">
+            <div id="pane" dir="rtl" style="position: fixed; top: 0; left: 340px; width: 600px; height: 720px; overflow: auto">
+              <div style="width: 3000px; height: 10px"></div>
+            </div>
+          </body>`);
+        const rtl = await handle.observe({}, operation());
+        await handle.perform(rtl.root.ref, { ...swipe, direction: 'left' }, operation());
+        await expect.poll(() => page.evaluate(() => document.querySelector('#pane')?.scrollLeft)).toBe(-300);
+      });
+    });
+
     it('refuses to swipe a node with no box even when its child is under aim', async () => {
       await inHandle(async (handle) => {
         await handle.navigate({ url: `${app.url}/` }, operation());

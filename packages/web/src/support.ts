@@ -557,8 +557,8 @@ export function staleOr(cause: unknown, operation: string): Error {
 
 /**
  * Sends a wheel event at `point` for `distance` of the scroll container
- * under it. The container is the nearest element there that scrolls on the
- * swipe axis, or the viewport if none does. The event lands on that
+ * under it. The container is the nearest element there that scrolls toward
+ * `direction`, or the viewport if none does. The event lands on that
  * container, scrolling the same element a user's wheel would. Once
  * `signal` aborts, it sends no further input.
  */
@@ -569,7 +569,7 @@ export async function performPointSwipe(
   distance: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  const extent = await page.evaluate(scrollExtent, { vertical: direction === 'up' || direction === 'down', at: point, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY });
+  const extent = await page.evaluate(scrollExtent, { direction, at: point, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY });
   signal?.throwIfAborted();
   await page.mouse.move(point.x, point.y);
   signal?.throwIfAborted();
@@ -696,14 +696,18 @@ function wheelAim(element: Element): WheelAim {
  * Runs in the page and returns the client size along the swipe axis of the
  * container scrolled by a wheel event at `at`. Starting at the element at
  * that point, it finds the nearest ancestor (or itself) that overflows and
- * scrolls on that axis.
+ * scrolls on that axis. A container already at its end in `direction` is
+ * passed over, since the browser chains the wheel to the next one up, unless
+ * its `overscroll-behavior` on that axis stops the chain. More than a pixel
+ * must be left to scroll, as a zoomed page can leave a fractional offset.
  *
  * The element at the point is found inside open and closed shadow roots. On
  * the way up, the walk goes from a slotted element to its slot, and from a
  * shadow root to its host, as `scrollTo` finds its container. The viewport's
  * size is returned when no element scrolls, and for a pane inside an iframe.
  */
-function scrollExtent({ vertical, at, closedRootsKey }: { vertical: boolean; at: ViewportPoint; closedRootsKey: string }): number {
+function scrollExtent({ direction, at, closedRootsKey }: { direction: ScrollDirection; at: ViewportPoint; closedRootsKey: string }): number {
+  const vertical = direction === 'up' || direction === 'down';
   const axis = vertical ? 'overflowY' : 'overflowX';
   const closedRoots = (globalThis as Record<symbol, unknown>)[Symbol.for(closedRootsKey)] as WeakMap<Element, ShadowRoot> | undefined;
   let node = document.elementFromPoint(at.x, at.y);
@@ -743,9 +747,17 @@ function scrollExtent({ vertical, at, closedRootsKey }: { vertical: boolean; at:
 
   while (node !== null && node !== document.documentElement) {
     const clientExtent = vertical ? node.clientHeight : node.clientWidth;
-    const overflows = (vertical ? node.scrollHeight : node.scrollWidth) > clientExtent;
-    const scrolls = !(node === document.body && bodyScrollsViewport) && /auto|scroll|overlay/.test(getComputedStyle(node)[axis]);
-    if (overflows && scrolls && clientExtent > 0) return clientExtent;
+    const scrollSize = vertical ? node.scrollHeight : node.scrollWidth;
+    const style = getComputedStyle(node);
+    const scrolls = !(node === document.body && bodyScrollsViewport) && /auto|scroll|overlay/.test(style[axis]);
+    if (scrollSize > clientExtent && scrolls && clientExtent > 0) {
+      // A right-to-left container's `scrollLeft` runs from 0 at its right
+      // edge to negative values, so its end is to the left.
+      const offset = Math.abs(vertical ? node.scrollTop : node.scrollLeft);
+      const towardEnd = (direction === 'down' || direction === 'right') !== (!vertical && style.direction === 'rtl');
+      const room = towardEnd ? scrollSize - clientExtent - offset : offset;
+      if (room > 1 || style[vertical ? 'overscrollBehaviorY' : 'overscrollBehaviorX'] !== 'auto') return clientExtent;
+    }
     node = parentOf(node);
   }
   return vertical ? window.innerHeight : window.innerWidth;

@@ -1004,6 +1004,29 @@ describe('deterministic actions', () => {
       expect(pans(h)).toEqual([{ x: 195, y: 700, dx: 0, dy: -200, durationMs: 400 }]);
     });
 
+    it('reads the screen again for its containers when the last read is more than half a second old', async () => {
+      const h = await listHarness();
+      const swipe = { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 } as const;
+      // The app moved the list to y 400 to 800 with no input, such as a banner sliding in above it.
+      const moved = {
+        ...LIST_SNAPSHOT,
+        nodes: LIST_SNAPSHOT.nodes.map((node) => (node.ref === '@e2' ? { ...node, rect: { x: 0, y: 400, width: 390, height: 400 } } : node)),
+      };
+
+      const root = await screenRootOf(h);
+      h.fake.respond('capture.snapshot', () => moved);
+      await sleep(500);
+      await h.handle.perform!(root.ref, swipe, operation());
+      expect(pans(h)).toEqual([LIST_DOWN]);
+
+      h.fake.respond('capture.snapshot', () => LIST_SNAPSHOT);
+      await screenRootOf(h);
+      h.fake.respond('capture.snapshot', () => moved);
+      await sleep(501);
+      await h.handle.perform!(root.ref, swipe, operation());
+      expect(pans(h)).toEqual([LIST_DOWN, { x: 195, y: 700, dx: 0, dy: -200, durationMs: 400 }]);
+    });
+
     it('swipes the visible scroll container under the centre, past a hidden one and one with no height', async () => {
       const h = await listHarness({
         ...LIST_SNAPSHOT,

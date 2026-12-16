@@ -291,6 +291,15 @@ const GESTURE_STEADY_MS = 2_000;
 /** Pause between the reads that confirm a control stopped moving after a gesture. */
 const GESTURE_STEADY_POLL_MS = 100;
 
+/**
+ * How long a screen swipe reads its scroll container from the newest capture
+ * instead of capturing again. The app can change the screen with no input,
+ * such as a list that loads or a banner that slides in, so a swipe after an
+ * older capture captures again. It is not `transitionMs`, which a test can
+ * set to 0 while `scrollUntilVisible` still swipes right after each read.
+ */
+const CAPTURE_REUSE_MS = 500;
+
 /** How one screenshot is taken. */
 interface ScreenshotCapture {
   /** The status bar in a fixed state (time, battery, signal), for a screenshot compared against a stored one (`comparable`). */
@@ -638,11 +647,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** The most recent projection of the screen, from any observe or locate. */
   private latestScreen: ProjectedScreen | undefined;
   /**
-   * The newest capture and its projection while no input went out after it,
-   * which a screen swipe reads its scroll container and the keyboard from
-   * instead of capturing again.
+   * The newest capture, its projection, and when it was taken, while no
+   * input went out after it, which a screen swipe reads its scroll container
+   * and the keyboard from instead of capturing again.
    */
-  private unchangedCapture: { readonly raw: RawSnapshot; readonly projected: ProjectedScreen } | undefined;
+  private unchangedCapture: { readonly raw: RawSnapshot; readonly projected: ProjectedScreen; readonly at: number } | undefined;
   /** Budget a control that came with the last action gets to finish arriving; see DEFAULT_TRANSITION_MS. */
   private readonly transitionMs: number;
   /** Whether snapshots keep interactive nodes only, from the `snapshot` option. */
@@ -1702,7 +1711,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       density: raw.coordinates?.unit === 'dp' ? raw.coordinates.pixelDensity : undefined,
     };
     this.latestScreen = projected;
-    this.unchangedCapture = { raw, projected };
+    this.unchangedCapture = { raw, projected, at: Date.now() };
     return projected;
   }
 
@@ -2340,13 +2349,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
-   * The newest capture while no input went out after it, else a fresh one.
-   * A capture of interactive nodes only can leave the scroll containers
-   * out, so the screen is read in full in that mode.
+   * The newest capture while no input went out after it and it is at most
+   * `CAPTURE_REUSE_MS` old, else a fresh one. A capture of interactive nodes
+   * only can leave the scroll containers out, so the screen is read in full
+   * in that mode.
    */
   private async fullCapture(operation: EngineCall, input: InputBudget): Promise<{ raw: RawSnapshot; projected: ProjectedScreen }> {
     const latest = this.interactiveSnapshots ? undefined : this.unchangedCapture;
-    if (latest !== undefined) return latest;
+    if (latest !== undefined && Date.now() - latest.at <= CAPTURE_REUSE_MS) return latest;
     const raw = await this.snapshotOrEmpty(operation, false, input);
     return { raw, projected: this.project(raw) };
   }

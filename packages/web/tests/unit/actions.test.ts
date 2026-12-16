@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ElementHandle, Locator as PwLocator, Page } from 'playwright-core';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { EngineError, TestError, type LocatorAction, type SelectOption } from '@e2e-dev/core/engine';
+import { EngineError, TestError, type LocatorAction, type ScrollDirection, type SelectOption } from '@e2e-dev/core/engine';
 import { classifyActionError, dispatchLocatorAction, dispatchPointerAction } from '../../src/actions.ts';
 import { dispatchedInput, type ActionTarget } from '../../src/support.ts';
 
@@ -484,8 +484,8 @@ describe('dispatchPointerAction', () => {
       wheel: async (dx: number, dy: number) => { calls.push(`wheel ${dx},${dy}`); },
     };
     // Reading the container size passes an argument and returns the viewport size here. The frame wait doesn't pass one.
-    const evaluate = async (_fn: unknown, along?: { vertical: boolean }) => {
-      if (along !== undefined) return along.vertical ? 600 : 800;
+    const evaluate = async (_fn: unknown, along?: { direction: ScrollDirection }) => {
+      if (along !== undefined) return along.direction === 'up' || along.direction === 'down' ? 600 : 800;
       calls.push('frame');
     };
     const page = { mouse, evaluate, viewportSize: () => ({ width: 800, height: 600 }) } as unknown as Page;
