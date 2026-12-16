@@ -425,6 +425,15 @@ describe('SessionHost', { timeout: 60_000 }, () => {
           onStart: () => probe('start'),
           onOpen: () => probe('open'),
           onDispose: () => probe('dispose'),
+          extend: () => () => {
+            probe('extend');
+            return {
+              screen: () => {
+                probe('extendScreen');
+                return {};
+              },
+            };
+          },
         });
         return resolveConfig({ targets: [{ engine: fake.engine, app: FAKE_APP }] } as never, { projectRoot: dir, env: {} });
       },
@@ -444,6 +453,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(errors['load']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     expect(errors['start']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     expect(errors['open']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+    expect(errors['extend']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+    expect(errors['extendScreen']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
 
     const adhocHelper = await isolated.call(
       adhocSession,
@@ -463,10 +474,45 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(projectHelper.isError).not.toBe(true);
     expect(projectHelper.content.map((part) => ('text' in part ? part.text : '')).join('\n')).toContain('"admin"');
 
-    await isolated.close('done', adhocSession);
-    expect(errors['dispose']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
-    expect(credentials.user('admin').username).toBe('admin');
-    await isolated.close('done', projectSession);
+    // Background work spawned by a project config session's run_code loses credential access once the project session closes.
+    const bgSlot = Symbol.for('e2e.test.bg-secret-check');
+    const closeGate = Promise.withResolvers<void>();
+    let afterCloseResult: unknown;
+    (globalThis as Record<PropertyKey, unknown>)[bgSlot] = {
+      waitForClose: closeGate.promise,
+      record: (value: unknown) => {
+        afterCloseResult = value;
+      },
+    };
+    try {
+      const scheduled = await isolated.call(
+        projectSession,
+        'run_code',
+        {
+          code: [
+            `const { username } = await import(${JSON.stringify(helperPath)});`,
+            `const slot = globalThis[Symbol.for('e2e.test.bg-secret-check')];`,
+            `void slot.waitForClose.then(() => {`,
+            `  try { slot.record({ username: username() }); }`,
+            `  catch (cause) { slot.record({ code: cause?.code, message: String(cause) }); }`,
+            `});`,
+            `return 'scheduled';`,
+          ].join('\n'),
+        },
+        { signal: new AbortController().signal },
+      );
+      expect(scheduled.isError).not.toBe(true);
+
+      await isolated.close('done', adhocSession);
+      expect(errors['dispose']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+      expect(credentials.user('admin').username).toBe('admin');
+      await isolated.close('done', projectSession);
+      closeGate.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(afterCloseResult).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+    } finally {
+      delete (globalThis as Record<PropertyKey, unknown>)[bgSlot];
+    }
   });
 
   it.each([
