@@ -1,10 +1,10 @@
 ---
 title: Test iOS apps on Argent Cloud
 sidebarTitle: Argent Cloud
-description: "Run e2e mobile app tests on Argent Cloud's hosted iOS simulators with @e2e-dev/argent, which installs your app and releases each machine."
+description: "Run e2e mobile app tests on Argent Cloud's hosted iOS simulators with @e2e-dev/argent-cloud, which installs your app and releases each machine."
 ---
 
-`@e2e-dev/argent` runs your iOS tests on [Argent Cloud](https://argent.swmansion.com) simulators.
+`@e2e-dev/argent-cloud` runs your iOS tests on [Argent Cloud](https://argent.swmansion.com) simulators.
 Each worker gets its own cloud machine and simulator, with your app installed.
 The machine is released when the run ends.
 
@@ -22,15 +22,15 @@ The machine is released when the run ends.
   <Step title="Install the packages">
   <CodeGroup>
   ```bash npm
-  npm install --save-dev e2e @e2e-dev/mobile @e2e-dev/argent
+  npm install --save-dev e2e @e2e-dev/mobile @e2e-dev/argent-cloud
   ```
 
   ```bash pnpm
-  pnpm add -D e2e @e2e-dev/mobile @e2e-dev/argent
+  pnpm add -D e2e @e2e-dev/mobile @e2e-dev/argent-cloud
   ```
 
   ```bash bun
-  bun add -d e2e @e2e-dev/mobile @e2e-dev/argent
+  bun add -d e2e @e2e-dev/mobile @e2e-dev/argent-cloud
   ```
   </CodeGroup>
   </Step>
@@ -66,7 +66,7 @@ The machine is released when the run ends.
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
 import { mobile } from '@e2e-dev/mobile';
-import { argent } from '@e2e-dev/argent';
+import { argent } from '@e2e-dev/argent-cloud';
 
 export default {
   targets: [{
@@ -170,15 +170,15 @@ To fix it, do one of these:
 The provider talks to Argent Cloud through `argent-cloud`, Argent Cloud's client.
 
 - The client comes from the `argent-cloud` npm package, which installs with
-  `@e2e-dev/argent` at the version it's tested with. Its binary for your
+  `@e2e-dev/argent-cloud` at the version it's tested with. Its binary for your
   platform is an optional dependency, so don't install with
   `--omit=optional`.
-- `@e2e-dev/argent` is Apache-2.0, but `argent-cloud` is proprietary
+- `@e2e-dev/argent-cloud` is Apache-2.0, but `argent-cloud` is proprietary
   software of Software Mansion, licensed only for use with Argent and Argent
   Cloud. See its
   [license](https://www.npmjs.com/package/argent-cloud?activeTab=code).
 - agent-device's iOS runner is downloaded from github.com on first use,
-  checked against the sha256 that `@e2e-dev/argent` pins for its
+  checked against the sha256 that `@e2e-dev/argent-cloud` pins for its
   agent-device version, and kept in the cache directory above.
 - To use another build, set `ARGENT_CLOUD_BIN` to it. The provider doesn't
   look for `argent-cloud` on `PATH`.

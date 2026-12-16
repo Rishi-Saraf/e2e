@@ -1,6 +1,6 @@
 import type { E2EConfig } from 'e2e';
 import { mobile } from '@e2e-dev/mobile';
-import { argent } from '@e2e-dev/argent';
+import { argent } from '@e2e-dev/argent-cloud';
 
 export default {
   targets: [{
