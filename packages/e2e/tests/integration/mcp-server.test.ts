@@ -205,10 +205,10 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(callTool.description).toContain('call {tool: "tap", args: {target: "n42"}, session: "<id>"}');
     expect(callTool.inputSchema).toMatchObject({ type: 'object', required: ['tool'] });
     expect(tools.find((tool) => tool.name === 'tools')?.annotations).toMatchObject({ readOnlyHint: true });
-    expect(tools.find((tool) => tool.name === 'list_apps')?.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+    expect(tools.find((tool) => tool.name === 'list_apps')?.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true });
     expect(tools.find((tool) => tool.name === 'list_apps')?.inputSchema).toMatchObject({ type: 'object', required: ['engine'] });
-    // Only `list_apps` and `tools` stay closed-world: open_session, call, and close_session (via teardown hooks and provider release) reach the app; an omitted hint would mean true.
-    expect(Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations?.openWorldHint]))).toEqual({ open_session: true, list_apps: false, tools: false, call: true, close_session: true });
+    // Only `tools` stays closed-world: open_session, list_apps (via engine factory loading and host/device queries), call, and close_session (via teardown hooks and provider release) reach outside the server; an omitted hint would mean true.
+    expect(Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations?.openWorldHint]))).toEqual({ open_session: true, list_apps: true, tools: false, call: true, close_session: true });
     expect(tools.find((tool) => tool.name === 'open_session')?.inputSchema).toMatchObject({ properties: { target: {}, config: {}, headed: { type: 'boolean' } } });
     expect(client.getInstructions()).toContain('call {tool, args} runs one of those tools');
     expect(client.getInstructions()).toContain('list_apps {engine: "@e2e-dev/desktop"}');

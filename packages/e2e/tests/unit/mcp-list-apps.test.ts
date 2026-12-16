@@ -49,7 +49,7 @@ describe('SessionHost.listApps', () => {
     expect(loadEngine).toHaveBeenCalledWith({ package: '@e2e-dev/desktop' });
     expect(output).toBe(
       [
-        '4 apps on desktop, 2 running. Pass bundleId to open_session; pass options: {attach: true} for a [running] app:',
+        '4 apps on desktop, 2 running. Pass app: {bundleId: "<id>"} to open_session (or set app.bundleId in e2e.config.ts); for a [running] app on engines that support attaching, pass engine: {package: "@e2e-dev/desktop", options: {attach: true}}:',
         '- Finder (com.apple.finder) [running]',
         '- 시스템 설정 / System Settings (com.apple.systempreferences) [running]',
         '- 계산기 / Calculator (com.apple.calculator)',
