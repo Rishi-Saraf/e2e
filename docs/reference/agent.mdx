@@ -387,8 +387,8 @@ click, as a Shift-click extends a selection.
 | `navigate({ url })` | `session.open` | Opens a URL or an app-relative path. |
 | `back()` | `session.back` | Goes back once: browser history on a page, the in-app back on a device. |
 | `resize_viewport({ width, height })` | `session.resize` | Sets the viewport size in CSS pixels, 200 to 4096 per side, to check a layout at another width. The size holds until the next resize. Engines with `session.resize`, such as web. |
-| `switch_tab({ tab })` | `session.switchTab` | Shows another open tab, numbered from 1 in the order the tabs opened. Engines with `session.switchTab`, such as web. |
-| `close_tab({ tab })` | `session.closeTab` | Closes an open tab, numbered as `switch_tab` counts them. The last open tab stays open. Engines with `session.closeTab`, such as web. |
+| `switch_tab({ tab })` | `session.switchTab` | Shows another open tab (or window on desktop and Electron targets), numbered from 1 in the order they opened. Engines with `session.switchTab`, such as web, desktop, and Electron. |
+| `close_tab({ tab })` | `session.closeTab` | Closes an open tab (or window on desktop and Electron targets), numbered as `switch_tab` counts them. The last open tab or window stays open. Engines with `session.closeTab`, such as web, desktop, and Electron. |
 | `observe()` | | Looks again and reports what changed since the last screen the model received. |
 | `dismiss_keyboard()` | `keyboard.dismiss` | Hides an on-screen keyboard. Device engines only. |
 
@@ -425,14 +425,16 @@ Mobile engines declare `hover`, `doubleTap`, `longPress`, `check`,
 pointer kind adds `swipe_at`. They declare no
 `secondaryTap`, `selectOption`, `scrollIntoView`, or `setInputFiles`.
 
-A tab the app opens on the web stays in the background until `switch_tab`
-shows it. While more than one tab is open, every screen header names the tab
-(`tab 1 of 2`). When `close_tab` closes the tab on screen, the screen returns
-to the tab that opened it, or to the tab shown most recently when that one
-is closed too. Both replay
-from the cache by the same tab number. A tab takes its number when its
-first page loads, so when one action opens two tabs whose pages load in
-another order on a later run, the two numbers swap.
+A tab or window the app opens on web or Electron stays in the background until
+`switch_tab` shows it; on native desktop targets, the agent follows the app's
+focused window unless switched. While more than one screen is open, every
+screen header names it (`tab 1 of 2` on web, `window 1 of 2` on desktop and
+Electron). When `close_tab` closes the screen on web or Electron, the screen
+returns to the one that opened it, or to the one shown most recently when that
+one is closed too; on native desktop, it shows the app's focused window. Both
+replay from the cache by the same number. On the web, a tab takes its number
+when its first page loads, so when one action opens two tabs whose pages load
+in another order on a later run, the two numbers swap.
 
 ## Pixel tools: screenshot and the point verbs
 

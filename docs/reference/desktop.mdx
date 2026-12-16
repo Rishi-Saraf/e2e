@@ -448,7 +448,9 @@ await expect(main).toHaveTitle('My App');
   about unsaved changes. Closing a window that already
   closed does nothing.
 - When the active window closes, the focused window is active again.
-- The list excludes system dialogs and windows that accessibility cannot read.
+- The list excludes system dialogs, windows that accessibility cannot read,
+  attached modal sheets, and dialogs already inlined inside their parent
+  window's snapshot tree.
 - Windows on another macOS Space stay readable. On Windows, a window on
   another virtual desktop is not listed.
 
