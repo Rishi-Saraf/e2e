@@ -26,7 +26,7 @@ import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
 import { pollDelay, sleep, withAbort } from '../internal/time.ts';
 import { pixelsProvenMasked, registerProviderKeys } from '../run/secrecy.ts';
-import { sessionWindow } from './window-identity.ts';
+import { WindowStore } from './window-identity.ts';
 import { screenPixels } from './screen-pixels.ts';
 import type {
   Engine,
@@ -267,9 +267,6 @@ function fileLabel(label: string | undefined, fallback: string): string {
   return (label ?? fallback).replaceAll(/[^A-Za-z0-9._-]/g, '_').slice(0, 64).replace(/^\.+/, '') || fallback;
 }
 
-/** The key of what a session remembers for the calls that name no screen; no screen id is empty. */
-const ACTIVE_SCREEN = '';
-
 /**
  * Builds one session over a handle the engine opens on a runtime. One adapter
  * per handle; revisions are minted per adapter, so refs can never leak
@@ -281,71 +278,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   /** What the open handle declared, read once it opens; empty before. */
   let declared: Declared = NOTHING_DECLARED;
   let revision = 0;
-  // What the session remembers of one screen. Each screen an operation names has
-  // its own, and so do the calls that name none: a ref never crosses screens.
-  interface ScreenMemory {
-    readonly identity: object;
-    /** The call that first found this window can finish during a restart of the app. */
-    readonly started: number;
-    /** A listing can rule out windows known when it began or discovered by an earlier listing. */
-    readonly firstListing: number;
-    /** The root ref of the newest observation, the address of a viewport swipe; unset until the first observation. */
-    root: NodeRef | undefined;
-    /** Only the newest revision per id is needed to reject superseded actions. */
-    readonly located: Map<string, string>;
-  }
-  const memories = new Map<string, ScreenMemory>();
-  const pendingWindows = new Map<Set<string>, number>();
-  let issuedWindowCall = 0;
-  let latestListing = 0;
-  let restartListing: AbortController | undefined;
-  let primary: string | undefined;
-  /** The session holds a stable identity for each open screen. */
-  const screenMemory = (key: string, firstListing = issuedWindowCall + 1, started = issuedWindowCall): ScreenMemory => {
-    let held = memories.get(key);
-    if (held === undefined) {
-      held = { identity: {}, started, firstListing, root: undefined, located: new Map() };
-      memories.set(key, held);
-    }
-    return held;
-  };
-
-  const memory = (operation: EngineCall): ScreenMemory => screenMemory(operation.screenId ?? ACTIVE_SCREEN);
-
-  /** A delayed open or listing may return a window that closed while it was in flight. */
-  const windowOf = (screen: EngineScreen, closed: Set<string>, current = true, sequence?: number): EngineScreen => {
-    const { id } = checkScreen(screen);
-    const started = pendingWindows.get(closed);
-    const live = current && started !== undefined && !closed.has(id);
-    return sessionWindow(screen, live ? screenMemory(id, sequence, started).identity : memories.get(id)?.identity ?? {});
-  };
-
-  /** Remember closed ids only until the calls that might still return them finish. */
-  const forget = (id: string): void => {
-    for (const closed of pendingWindows.keys()) closed.add(id);
-    memories.delete(id);
-  };
-
-  /** A restart can expose new windows before navigation completes. Only retire calls from the previous app. */
-  const forgetWindows = (through = issuedWindowCall): void => {
-    restartListing?.abort();
-    for (const [call, started] of pendingWindows) {
-      if (started <= through) pendingWindows.delete(call);
-    }
-    for (const [key, remembered] of memories) {
-      if (remembered.started <= through && key !== ACTIVE_SCREEN && key !== FIRST_SCREEN) forget(key);
-    }
-    if (primary !== undefined && !memories.has(primary)) primary = undefined;
-  };
-
-  /** Drops what is remembered of the screens `listed` no longer holds; the calls that name no screen keep theirs. */
-  const forgetClosedScreens = ({ screens: listed, primaryId }: EngineScreenList, sequence: number, closed: ReadonlySet<string>): void => {
-    const open = new Set(listed.map((screen) => screen.id));
-    if (primaryId !== undefined && open.has(primaryId)) open.add(FIRST_SCREEN);
-    for (const [key, remembered] of memories) {
-      if (remembered.firstListing <= sequence && key !== ACTIVE_SCREEN && !open.has(key) && !closed.has(key)) forget(key);
-    }
-  };
   /** A screen the engine reported, refused when its id is the name of the first screen: a call naming it would go to another screen. */
   const checkScreen = (screen: EngineScreen): EngineScreen => {
     if (screen.id === FIRST_SCREEN) {
@@ -429,12 +361,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    */
   const rejectSupersededLocate = (ref: NodeRef, operation: EngineCall): void => {
     if (!ref.revision.startsWith(LOCATE_REVISION_PREFIX)) return;
-    const known = memory(operation).located.get(ref.id);
+    const known = windows.memory(operation).located.get(ref.id);
     if (known !== undefined && known !== ref.revision) throw stale(ref);
   };
 
   const onHandle = (current: EngineSessionHandle) => current;
   const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list, { bound: true });
+  const windows = new WindowStore(listScreensRaw, checkScreen);
   const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus);
   const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close);
   const openScreenRaw = guard('opening a screen', (h) => h.screens, (screens) => screens.open);
@@ -502,7 +435,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
       if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} are open`);
       await closeScreenRaw(leftSince(operation, startedMs), { id: checkScreen(screen).id });
-      forget(screen.id);
+      windows.forget(screen.id);
     })();
     // A close that gave up in the queue still holds the next one behind those ahead of it.
     tabCloses = Promise.allSettled([ahead, turn]).then(() => undefined);
@@ -517,22 +450,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return handle?.openApp !== undefined;
     },
     async open(operation, openOptions) {
-      const previous = typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true
-        ? issuedWindowCall
-        : undefined;
-      const startedMs = Date.now();
-      await openApp(operation, openOptions);
-      if (previous === undefined) return;
-      forgetWindows(previous);
-      if (issuedWindowCall !== previous && !ended) {
-        // A queued restart can expose both old tabs and replacements while navigation is pending.
-        restartListing = new AbortController();
-        reconcileRestart(operation, startedMs);
+      if (typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true) {
+        return windows.restart(operation, () => openApp(operation, openOptions));
       }
+      await openApp(operation, openOptions);
     },
     async close(operation) {
       await closeApp(operation);
-      forgetWindows();
+      windows.clear();
     },
     navigate: (url, operation, extra) => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra }),
     back: guard('back navigation', onHandle, (h) => h.back),
@@ -545,7 +470,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     closeTab,
     async reset(operation) {
       await resetApp(operation);
-      forgetWindows();
+      windows.clear();
     },
   };
 
@@ -734,46 +659,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     }
   };
 
-  /** The open screens with the first one at the front, the rest in the engine's order. */
-  const readWindows = async (operation: SessionCall): Promise<EngineScreenList> => {
-    // A listing cannot tell us about a window that opened after the call began.
-    const sequence = ++issuedWindowCall;
-    const closed = new Set<string>();
-    pendingWindows.set(closed, sequence);
-    try {
-      const list = await listScreensRaw(operation);
-      // Return stale results to their caller without replacing a newer view of the open windows.
-      const current = sequence > latestListing && pendingWindows.has(closed);
-      const listed = list.screens.map((screen) => windowOf(screen, closed, current, sequence));
-      if (current) {
-        latestListing = sequence;
-        primary = list.primaryId;
-        forgetClosedScreens(list, sequence, closed);
-      }
-      const first = listed.findIndex((screen) => screen.id === list.primaryId);
-      if (first > 0) listed.unshift(...listed.splice(first, 1));
-      return { ...list, screens: listed };
-    } finally {
-      pendingWindows.delete(closed);
-    }
-  };
-
-  /** Recheck overlapping discoveries without delaying a successful restart or consuming the next step's error. */
-  const reconcileRestart = (operation: EngineCall, startedMs: number): void => {
-    const timeoutMs = operation.timeoutMs - (Date.now() - startedMs);
-    if (timeoutMs <= 0 || !restartListing || restartListing.signal.aborted || operation.signal.aborted) return;
-    const signal = AbortSignal.any([operation.signal, restartListing.signal]);
-    // If the engine cannot list windows now, the next successful listing still reconciles them.
-    void readWindows({ ...operation, signal, timeoutMs, diagnostic: true }).catch(() => undefined);
-  };
-
   /** A retry reads a fresh set of windows, so it needs its own place in the listing order. */
-  const listWindows = (operation: SessionCall): Promise<EngineScreenList> => retryListing(readWindows, operation);
+  const listWindows = (operation: SessionCall): Promise<EngineScreenList> => retryListing((call) => windows.list(call), operation);
 
   const captureState = (operation: EngineCall): Promise<EngineStorageData> => storageGetRaw(operation);
   const restoreState = async (state: EngineStorageData, operation: SessionCall): Promise<void> => {
     await storageSetRaw(operation, state);
-    forgetWindows();
+    windows.clear();
   };
 
   const session: TargetSession = {
@@ -851,9 +743,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
           throw new EngineError('INVALID_STATE', 'an unavailable semantic tree must contain only the stable root reference', { retryable: false });
         }
         const pixels = screenPixels(snapshot.pixels, snapshot.viewport);
-        memory(operation).located.clear();
+        windows.memory(operation).located.clear();
         revision += 1;
-        memory(operation).root = metadata.root;
+        windows.memory(operation).root = metadata.root;
         return { ...metadata, kind: 'pixels', pixels };
       }
       // Pixels stay only when their masked regions cover every secure node.
@@ -867,7 +759,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const proven = snapshot.pixels !== undefined && pixelsProvenMasked(metadata.redaction);
       const pixels = proven ? screenPixels(snapshot.pixels, snapshot.viewport) : undefined;
       revision += 1;
-      memory(operation).root = metadata.root;
+      windows.memory(operation).root = metadata.root;
       const observation: Observation = {
         ...metadata,
         kind: 'semantic',
@@ -889,7 +781,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       locateRevision += 1;
       const locateRev = `${LOCATE_REVISION_PREFIX}${locateRevision}`;
       const stamped: SemanticNode[] = [];
-      const { located } = memory(operation);
+      const { located } = windows.memory(operation);
       for (const node of nodes) {
         if (visible && node.states?.hidden === true) continue;
         // Only observations need a tree. A locator can match a parent and its descendants together.
@@ -929,14 +821,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         ...(momentum === undefined ? {} : { momentum }),
         ...(continuation ? { continuation: true } : {}),
       };
-      const { root } = memory(operation);
+      const { root } = windows.memory(operation);
       if (root !== undefined) return performRaw(operation, root, swipe);
       const startedMs = Date.now();
       const observed = (await session.observe(operation)).root;
       await performRaw(leftSince(operation, startedMs), observed, swipe);
     },
     async rootRef(operation) {
-      return memory(operation).root ?? (await session.observe(operation)).root;
+      return windows.memory(operation).root ?? (await session.observe(operation)).root;
     },
     async performAt(point, action, operation) {
       if (!declared.pointerActions.has(action.kind)) unsupported(`the "${action.kind}" action at a point`);
@@ -952,25 +844,12 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       list: listWindows,
       focus: (id, operation) => focusScreenRaw(operation, { id }),
       async close(id, operation) {
-        const physical = id === FIRST_SCREEN ? primary : id;
+        const physical = windows.physical(id);
         await closeScreenRaw(operation, { id });
-        if (physical !== undefined) forget(physical);
-        if (id === FIRST_SCREEN) forget(FIRST_SCREEN);
+        if (physical !== undefined) windows.forget(physical);
+        if (id === FIRST_SCREEN) windows.forget(FIRST_SCREEN);
       },
-      async open(operation) {
-        const closed = new Set<string>();
-        pendingWindows.set(closed, ++issuedWindowCall);
-        const atOpen = restartListing;
-        const startedMs = Date.now();
-        try {
-          const opened = windowOf(await openScreenRaw(operation), closed);
-          // The engine may have acknowledged an old tab after the restart's listing finished.
-          if (atOpen !== restartListing && pendingWindows.has(closed)) reconcileRestart(operation, startedMs);
-          return opened;
-        } finally {
-          pendingWindows.delete(closed);
-        }
-      },
+      open: (operation) => windows.open(operation, () => openScreenRaw(operation)),
       get hasUrl() {
         return handle?.screens?.url !== undefined;
       },
@@ -1025,7 +904,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     close(operation) {
       // Latched before a handle exists too: an open that settles after the close disposes what it opened.
       ended = true;
-      restartListing?.abort();
+      windows.clear();
       closing ??= disposeHandle(operation);
       return closing;
     },

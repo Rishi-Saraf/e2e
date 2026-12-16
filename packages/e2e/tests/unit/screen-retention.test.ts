@@ -1,11 +1,11 @@
 import { Session } from 'node:inspector/promises';
 import { setImmediate } from 'node:timers/promises';
 import { expect, it } from 'vitest';
-import { EngineError, FIRST_SCREEN } from '@e2e-dev/core/lib/engine/index';
+import { defineEngine, EngineError, FIRST_SCREEN } from '@e2e-dev/core/lib/engine/index';
 import type { WindowScreen } from '@e2e-dev/core/lib/types';
 import type { TestWindowContext } from '../../src/types/context.ts';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
-import { createFakeEngine } from '../helpers/fake-engine.ts';
+import { createFakeEngine, startWith } from '../helpers/fake-engine.ts';
 import { gate } from '../helpers/gate.ts';
 
 /** Collect after the job that created the weak references finishes. */
@@ -375,6 +375,7 @@ it.each(['listing', 'open'])('retires a pre-restart %s that returns during repla
     await captured.promise;
     const restart = session.app.open(operation, { restart: true });
     await navigating.promise;
+    windows.relist((open) => open.slice(0, 1));
     release.open();
     const old = await pending;
     resume.open();
@@ -572,4 +573,122 @@ it('keeps a replacement screen listed while a restart finishes navigating', asyn
   await restart;
   await collect();
   expect(ref!.deref()).toBe((await context.screens({ title: 'Replacement' }))[0]);
+});
+
+it('preserves window roles supplied by getters when checking and closing the pinned screen', async () => {
+  const fake = createFakeEngine({ screens: {} });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        const result = await hooks.list(call);
+        return new (class {
+          readonly screens = result.screens;
+          get primaryId() { return result.primaryId; }
+          get activeId() { return result.activeId; }
+        })();
+      },
+    };
+  };
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext;
+  expect(await context.screen.isClosed()).toBe(false);
+  expect(await context.screen.isActive()).toBe(true);
+  await context.screen.close();
+  expect(windows.list()).toHaveLength(0);
+});
+
+it.each([
+  ['listing', 'restart'],
+  ['open', 'restart'],
+  ['listing', 'navigation'],
+  ['open', 'navigation'],
+  ['listing', 'later listing'],
+])('keeps the extension when a delayed %s first observes a new window after a %s', async (route, overlap) => {
+  let builds = 0;
+  const pending = gate();
+  const read = gate();
+  const navigating = gate();
+  const finish = gate();
+  const fake = createFakeEngine({
+    screens: { open: true },
+    navigation: true,
+    extend: () => () => ({ screen: () => ({ serial: ++builds }) }),
+    async onNavigate() {
+      navigating.open();
+      if (overlap === 'navigation') await finish.promise;
+    },
+  });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  let delayed = true;
+  /** Delay discovery itself, so the result can include a window created after the call started. */
+  const beforeRead = async () => {
+    if (!delayed) return;
+    delayed = false;
+    pending.open();
+    await read.promise;
+  };
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        await beforeRead();
+        return hooks.list(call);
+      },
+      async open(call) {
+        await beforeRead();
+        return hooks.open!(call);
+      },
+    };
+  };
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext & { newScreen(): Promise<WindowScreen> };
+  const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' as const };
+  /** Only keep the extension's serial across collection. */
+  const discover = async () => {
+    const result = route === 'listing' ? context.screens().then((list) => list.at(-1)!) : context.newScreen();
+    await pending.promise;
+    const restart = overlap === 'later listing' ? context.screens() : session.app.open(operation, { restart: true });
+    if (overlap === 'navigation') await navigating.promise;
+    else await restart;
+    if (route === 'listing') windows.add('New');
+    read.open();
+    const screen = await result;
+    finish.open();
+    await restart;
+    return (screen as WindowScreen & { serial: number }).serial;
+  };
+  const serial = await discover();
+  await collect();
+  expect(((await context.screens()).at(-1) as WindowScreen & { serial: number }).serial).toBe(serial);
+});
+
+it('releases windows on app close without a subsequent listing', async () => {
+  let open = true;
+  const engine = defineEngine({
+    name: 'reader',
+    platform: 'reader',
+    version: '1.0.0',
+    start: startWith({
+      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      screens: {
+        list: async () => ({ screens: open ? [{ id: 'main', title: 'Main' }] : [] }),
+        focus: async () => undefined,
+        close: async () => undefined,
+      },
+      closeApp: async () => { open = false; },
+    }),
+  });
+  const { session, fixtures } = await attemptFixtures(engine);
+  const context = fixtures.context as TestWindowContext;
+  const [first] = (await context.screens()).map((screen) => new WeakRef(screen));
+  await session.app.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
+  await collect();
+  expect(open).toBe(false);
+  expect(first!.deref()).toBeUndefined();
 });
