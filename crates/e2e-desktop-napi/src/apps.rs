@@ -57,6 +57,12 @@ fn case_fold(text: &str) -> String {
     lower.replace('ß', "ss").replace('ς', "σ")
 }
 
+/// Normalizes a display name preserving literal whitespace (only NFC, `.app` strip, trim, and lowercase),
+/// so exact filename matching prefers literal spacing (e.g. `"Foo Bar"` over `"Foo  Bar"`).
+fn literal_name_key(text: &str) -> String {
+    strip_app_suffix(nfc(text).trim()).to_lowercase()
+}
+
 /// Normalizes a display name for case-insensitive, NFC-aware, whitespace-folded comparison
 /// (folding typographic spaces such as `U+00A0` NBSP into ordinary ASCII spaces).
 fn normalize_name_key(text: &str) -> String {
@@ -94,22 +100,24 @@ fn is_app_bundle_name(name: &str) -> bool {
     bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app")
 }
 
+/// Bundle paths partitioned into top-level application folders and nested subfolders
+/// (`vendor` directories and `Contents/Applications` inside top-level `.app` bundles).
+struct CollectedBundles {
+    top_level: Vec<PathBuf>,
+    nested: Vec<PathBuf>,
+}
+
 /// Collects `.app` bundle paths from `roots` in two phases:
 /// 1. All top-level bundles across every root in folder-priority order, so a vendor subfolder
 ///    under `/Applications` never shadows a standard top-level app in `/System/Applications`.
 /// 2. One level of non-hidden vendor subdirectories and `Contents/Applications` inside
 ///    top-level app bundles (such as Xcode's Instruments and Accessibility Inspector).
-fn collect_bundle_paths_in(roots: &[PathBuf]) -> Vec<PathBuf> {
+fn collect_bundle_paths_in(roots: &[PathBuf]) -> CollectedBundles {
     let root_set: HashSet<PathBuf> = roots.iter().cloned().collect();
-    let mut bundles = Vec::new();
+    let mut top_level_bundles = Vec::new();
+    let mut nested_bundles = Vec::new();
     let mut seen_paths = HashSet::new();
     let mut nested_dirs: Vec<PathBuf> = Vec::new();
-
-    let mut push_bundle = |path: PathBuf| {
-        if path.join("Contents/Info.plist").exists() && seen_paths.insert(path.clone()) {
-            bundles.push(path);
-        }
-    };
 
     // Phase 1: top-level bundles in every root.
     for folder in roots {
@@ -135,7 +143,9 @@ fn collect_bundle_paths_in(roots: &[PathBuf]) -> Vec<PathBuf> {
             if bundled_apps.is_dir() {
                 nested_dirs.push(bundled_apps);
             }
-            push_bundle(path);
+            if path.join("Contents/Info.plist").exists() && seen_paths.insert(path.clone()) {
+                top_level_bundles.push(path);
+            }
         }
 
         subdirs.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
@@ -157,11 +167,22 @@ fn collect_bundle_paths_in(roots: &[PathBuf]) -> Vec<PathBuf> {
         }
         nested.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
         for (_, path) in nested {
-            push_bundle(path);
+            if path.join("Contents/Info.plist").exists() && seen_paths.insert(path.clone()) {
+                nested_bundles.push(path);
+            }
         }
     }
 
-    bundles
+    CollectedBundles { top_level: top_level_bundles, nested: nested_bundles }
+}
+
+/// Finds a bundle by `.app` filename stem, preferring a literal NFC case-insensitive match
+/// before falling back to whitespace- and Unicode-case-folded matching.
+fn find_bundle_by_filename<'a>(bundles: &'a [PathBuf], literal_wanted: &str, folded_wanted: &str) -> Option<&'a PathBuf> {
+    if let Some(found) = bundles.iter().find(|path| path.file_stem().is_some_and(|stem| literal_name_key(&stem.to_string_lossy()) == literal_wanted)) {
+        return Some(found);
+    }
+    bundles.iter().find(|path| path.file_stem().is_some_and(|stem| normalize_name_key(&stem.to_string_lossy()) == folded_wanted))
 }
 
 /// Reads a string value from an `NSDictionary` by key, returning `None` when absent or empty.
@@ -437,7 +458,8 @@ fn discover_entries_in(roots: &[PathBuf], deduplicate_by_id: bool, include_runni
     let mut entries: Vec<AppEntry> = Vec::new();
     let mut indices_by_id: HashMap<String, Vec<usize>> = HashMap::new();
 
-    for bundle_path in collect_bundle_paths_in(roots) {
+    let collected = collect_bundle_paths_in(roots);
+    for bundle_path in collected.top_level.into_iter().chain(collected.nested) {
         let Some(entry) = read_bundle_entry(&bundle_path, &file_manager, &preferred_languages, &preferred_locale_keys) else { continue };
         let key = normalize_id_key(&entry.app.bundle_id);
         if deduplicate_by_id && indices_by_id.contains_key(&key) {
@@ -617,22 +639,22 @@ fn resolve_installed_in(target: &str, roots: &[PathBuf], use_workspace: bool) ->
         return Ok(url);
     }
 
-    // 2. Exact `.app` filename lookup across standard roots (top-level before vendor subfolders)
-    // before metadata aliases or bundle-ID deduplication, so side-by-side and renamed builds stay
-    // directly addressable and preserve folder priority.
+    // 2. Exact `.app` filename lookup across top-level standard roots (preferring literal spacing
+    // before whitespace/Unicode case folding), before LaunchServices or vendor subfolders, so
+    // side-by-side and renamed builds stay directly addressable and preserve folder priority.
+    let literal_wanted = literal_name_key(trimmed);
     let wanted = normalize_name_key(trimmed);
-    if !wanted.is_empty() {
-        for bundle_path in collect_bundle_paths_in(roots) {
-            if bundle_path.file_stem().is_some_and(|stem| normalize_name_key(&stem.to_string_lossy()) == wanted) {
-                return Ok(NSURL::fileURLWithPath(&NSString::from_str(&bundle_path.to_string_lossy())));
-            }
-        }
+    let collected = collect_bundle_paths_in(roots);
+    if !wanted.is_empty()
+        && let Some(bundle_path) = find_bundle_by_filename(&collected.top_level, &literal_wanted, &wanted)
+    {
+        return Ok(NSURL::fileURLWithPath(&NSString::from_str(&bundle_path.to_string_lossy())));
     }
 
-    // 3. LaunchServices name lookup catches exact-named apps outside standard folders (such as
-    // Finder in CoreServices, Xcode's Instruments, or project builds) before metadata aliases
-    // or running-app entries can shadow them. Deprecated for `URLForApplicationWithBundleIdentifier`,
-    // which takes no name.
+    // 3. LaunchServices name lookup catches exact-named apps outside top-level standard folders
+    // (such as Finder in CoreServices, Xcode's Instruments, or project builds) before nested
+    // vendor bundles, metadata aliases, or running-app entries can shadow them. Deprecated for
+    // `URLForApplicationWithBundleIdentifier`, which takes no name.
     if let Some(ref ws) = workspace {
         #[allow(deprecated)]
         if let Some(path) = ws.fullPathForApplication(&NSString::from_str(trimmed))
@@ -642,14 +664,22 @@ fn resolve_installed_in(target: &str, roots: &[PathBuf], use_workspace: bool) ->
         }
     }
 
-    // 4. Tiered metadata match (bundle ID -> canonical name -> host localized name -> aliases).
+    // 4. Exact `.app` filename lookup in nested vendor subfolders and `Contents/Applications`
+    // when LaunchServices did not already resolve the name.
+    if !wanted.is_empty()
+        && let Some(bundle_path) = find_bundle_by_filename(&collected.nested, &literal_wanted, &wanted)
+    {
+        return Ok(NSURL::fileURLWithPath(&NSString::from_str(&bundle_path.to_string_lossy())));
+    }
+
+    // 5. Tiered metadata match (bundle ID -> canonical name -> host localized name -> aliases).
     let mut entries = discover_entries_in(roots, false, use_workspace);
     entries.retain(|entry| Path::new(&entry.app.app_path).join("Contents/Info.plist").exists());
     if let Some(entry) = match_entry(trimmed, &entries) {
         return Ok(NSURL::fileURLWithPath(&NSString::from_str(&entry.app.app_path)));
     }
 
-    // 5. Fallback: match localized names from any locale table inside discovered bundles
+    // 6. Fallback: match localized names from any locale table inside discovered bundles
     // (for example, `"계산기"` on an English-locale macOS host), retaining scanned names
     // so near misses in non-host locales still get close-match suggestions.
     if !wanted.is_empty() {
@@ -691,7 +721,7 @@ fn not_found_message(target: &str, suggestions: &[&AppEntry]) -> String {
             format!("{label} ({})", entry.app.bundle_id)
         })
         .collect();
-    format!("no installed app has the name or bundle id \"{target}\"; did you mean: {}?", formatted.join(", "))
+    format!("no installed app has the name or bundle id \"{target}\"; did you mean: {}", formatted.join(", "))
 }
 
 /// Computes the Levenshtein edit distance between two Unicode scalar slices.
@@ -964,12 +994,23 @@ mod tests {
                 write_lproj_strings(&docs_bundle, locale, "Review Documents", "RevDocs");
             }
 
+            // Literal spacing in exact filename beats double-space sibling that sorts earlier.
+            let single_space = write_fake_bundle(&user_root, "Astra Sample.app", "dev.astra.single", "Astra Sample", Some("Astra Sample"));
+            let double_space = write_fake_bundle(&user_root, "Astra  Sample.app", "dev.astra.double", "Astra  Sample", Some("Astra  Sample"));
+
+            // Nested vendor Finder.app must not shadow LaunchServices' /System/Library/CoreServices/Finder.app.
+            let _vendor_finder = write_fake_bundle(&vendor_dir, "Finder.app", "dev.review.vendor-finder", "Finder", Some("Finder"));
+
             // Standalone accessory vs nested helper check.
             assert!(is_standalone_running_accessory(&stable));
             let nested_helper = write_fake_bundle(&stable.join("Contents/Library/LoginItems"), "Helper.app", "dev.review.helper", "Helper", None);
             assert!(!is_standalone_running_accessory(&nested_helper));
 
             let roots = vec![user_root.clone(), system_root.clone()];
+
+            assert_eq!(resolve_installed_in("Astra Sample", &roots, false).unwrap().path().unwrap().to_string(), single_space.to_string_lossy());
+            assert_eq!(resolve_installed_in("Astra  Sample", &roots, false).unwrap().path().unwrap().to_string(), double_space.to_string_lossy());
+            assert_eq!(resolve_installed_in("Finder", &roots, true).unwrap().path().unwrap().to_string(), "/System/Library/CoreServices/Finder.app",);
 
             assert_eq!(resolve_installed_in("Calculator", &roots, false).unwrap().path().unwrap().to_string(), system_calc.to_string_lossy());
             assert_eq!(resolve_installed_in("Calculator.app", &roots, false).unwrap().path().unwrap().to_string(), system_calc.to_string_lossy());
@@ -1011,7 +1052,7 @@ mod tests {
         let prefix = suggest_apps("계산", &entries, 5);
         assert_eq!(prefix.len(), 1);
         assert_eq!(prefix[0].app.bundle_id, "com.apple.calculator");
-        assert_eq!(not_found_message("계산", &prefix), "no installed app has the name or bundle id \"계산\"; did you mean: 계산기 (com.apple.calculator)?");
+        assert_eq!(not_found_message("계산", &prefix), "no installed app has the name or bundle id \"계산\"; did you mean: 계산기 (com.apple.calculator)");
 
         let substring = suggest_apps("설정", &entries, 5);
         assert_eq!(substring[0].app.bundle_id, "com.apple.systempreferences");
