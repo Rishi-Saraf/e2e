@@ -1,6 +1,7 @@
 /** A project the server serves: its config, loaded fresh on every use. */
 
 import path from 'node:path';
+import { withConfigSecretReferences } from '@e2e-dev/core/lib/secrets';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { resolveConfig, type ResolvedRunConfig } from '../config/resolve-run.ts';
 import type { TargetApp } from '../types/project.ts';
@@ -47,7 +48,7 @@ export async function loadEngineConfig(
   options: EngineLookup & { readonly env: NodeJS.ProcessEnv },
   session: EngineSession,
 ): Promise<ResolvedRunConfig> {
-  const engine = await loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir });
+  const engine = await withConfigSecretReferences(() => loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir }));
   return resolveConfig(
     { targets: [{ engine, ...(session.app === undefined ? {} : { app: session.app as TargetApp }) }] },
     { projectRoot: path.resolve(options.cwd), env: options.env },

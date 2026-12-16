@@ -34,6 +34,9 @@ const registrySlot = realmSlot<SecretRegistry>('e2e.secrets.v1');
 /** Config evaluation hides any active run's registry so `credentials.user()` never reads another host's accounts. */
 const configReferences = realmSlot<AsyncLocalStorage<true>>('e2e.secrets.config-references.v1');
 
+/** Scoped registry override so a session without a process-wide hold resolves credentials against its own config. */
+const scopedRegistry = realmSlot<AsyncLocalStorage<SecretRegistry>>('e2e.secrets.scoped.v1');
+
 /** Async-local and realm-shared: concurrent attempts keep their own registry untouched. */
 export function withConfigSecretReferences<T>(load: () => T): T {
   let scope = configReferences.get(globalThis);
@@ -42,6 +45,16 @@ export function withConfigSecretReferences<T>(load: () => T): T {
     configReferences.set(globalThis, scope);
   }
   return scope.run(true, load);
+}
+
+/** Runs `load` with `credentials.user()` resolving against `registry` instead of the process-wide slot. */
+export function withSecretRegistry<T>(registry: SecretRegistry, load: () => T): T {
+  let scope = scopedRegistry.get(globalThis);
+  if (scope === undefined) {
+    scope = new AsyncLocalStorage<SecretRegistry>();
+    scopedRegistry.set(globalThis, scope);
+  }
+  return scope.run(registry, load);
 }
 
 /** Installed by the runner once config resolution completes. */
@@ -88,10 +101,10 @@ export function unavailableCode(secret: Pick<Secret, 'purpose'>): 'AUTH_CREDENTI
   return secret.purpose === 'password' ? 'AUTH_CREDENTIAL_UNAVAILABLE' : 'SECRET_UNAVAILABLE';
 }
 
-/** The installed registry, unless a config is being evaluated. */
+/** The installed registry, unless a config is being evaluated or an async scope overrides it. */
 function currentRegistry(): SecretRegistry | undefined {
   if (configReferences.get(globalThis)?.getStore() === true) return undefined;
-  return registrySlot.get(globalThis);
+  return scopedRegistry.get(globalThis)?.getStore() ?? registrySlot.get(globalThis);
 }
 
 function requireRegistry(caller: string, code: 'AUTH_CREDENTIAL_UNAVAILABLE' | 'SECRET_UNAVAILABLE'): SecretRegistry {

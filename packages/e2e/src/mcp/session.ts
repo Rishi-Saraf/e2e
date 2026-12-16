@@ -29,6 +29,7 @@ import { NO_HELD_TEST, type HeldTestAttachment } from '../run/step-attachment-wi
 import { SharedProcesses } from '../run/process-pool.ts';
 import { outputLayout } from '../run/output.ts';
 import { processSecrets, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
+import { withConfigSecretReferences, withSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { openStandaloneSession, type StandaloneSession } from './standalone.ts';
 import type { RunServices } from '../run/services.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
@@ -236,19 +237,22 @@ export class SessionHost {
 
     if (live.idleTimer !== undefined) clearTimeout(live.idleTimer);
 
-    let saved: string | undefined;
-    let ended: unknown;
-    let cleanupErrors;
-    try {
-      await live.commands.close();
-      // A recording may still be saving when the session deadline interrupts a call.
-      saved = await live.recorder?.saveOnClose().catch((cause: unknown) =>
-        `The running recording could not be saved: ${errorMessage(cause)}`,
-      );
-      ended = live.commands.signal.reason;
-    } finally {
-      cleanupErrors = await live.owner.close().finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
-    }
+    const { saved, ended, cleanupErrors } = await withSecretRegistry(live.owner.automation.agentRuntime.config, async () => {
+      let saved: string | undefined;
+      let ended: unknown;
+      let cleanupErrors: Awaited<ReturnType<StandaloneSession['close']>> = [];
+      try {
+        await live.commands.close();
+        // A recording may still be saving when the session deadline interrupts a call.
+        saved = await live.recorder?.saveOnClose().catch((cause: unknown) =>
+          `The running recording could not be saved: ${errorMessage(cause)}`,
+        );
+        ended = live.commands.signal.reason;
+      } finally {
+        cleanupErrors = await live.owner.close().finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
+      }
+      return { saved, ended, cleanupErrors };
+    });
     const lines = [`Session ${live.id} closed (${reason}); ${live.actions} tool calls ran.`];
     if (saved !== undefined) lines.push(saved);
     if (ended !== undefined) lines.push(`The session ended with: ${errorMessage(ended)}`);
@@ -400,7 +404,9 @@ export class SessionHost {
     // The session's own module graph: a test it runs sees every project file as it is now.
     const graph = `mcp-${id}`;
     const loaded = await withhold(async () => {
-      const fresh = 'file' in source ? await this.options.loadConfig(source.file, graph) : await this.options.loadEngineConfig(source.engine);
+      const fresh = 'file' in source
+        ? await this.options.loadConfig(source.file, graph)
+        : await withConfigSecretReferences(() => this.options.loadEngineConfig(source.engine));
       // Known to the process before anything can fail with one, so an open
       // failure and what the config printed while it loaded are redacted
       // like any other text; a session registers them only once its engine
@@ -461,7 +467,7 @@ export class SessionHost {
         }
         openingApp = true;
         try {
-          openedApp = await openInitialApp(attempt.client.app);
+          openedApp = await withSecretRegistry(config, () => openInitialApp(attempt.client.app));
         } finally {
           openingApp = false;
         }
@@ -519,9 +525,11 @@ export class SessionHost {
       // The code frame reads the test file as it is on disk, so the text passes the session's ledger like a tool result.
       const outcome = test === undefined || ran === undefined ? undefined : attempt.agentRuntime.redact(describeTestOutcome(test, ran, config.projectRoot));
       // The screen a test stopped on is the one to show; only a fresh session opens the app.
-      const screenLine = await this.firstScreen(live, outcome === undefined, options.path, (active) => {
-        openingApp = active;
-      });
+      const screenLine = await withSecretRegistry(config, () =>
+        this.firstScreen(live, outcome === undefined, options.path, (active) => {
+          openingApp = active;
+        }),
+      );
       const text = this.openingText(live, config, screenLine, outcome);
       // A first screen that came back despite the cancel must not become a live session nobody asked for.
       if (abort.signal.aborted) throw new InfrastructureError('CANCELLED', `opening session ${id} was cancelled`);
@@ -734,7 +742,8 @@ export class SessionHost {
   private run<T>(live: LiveSession, name: string, body: () => Promise<T>): Promise<T> {
     this.touch(live);
     live.actions += 1;
-    return live.commands.run(name, body);
+    const { config } = live.owner.automation.agentRuntime;
+    return withSecretRegistry(config, () => live.commands.run(name, () => withSecretRegistry(config, body)));
   }
 
   // --- the fixed tools ---

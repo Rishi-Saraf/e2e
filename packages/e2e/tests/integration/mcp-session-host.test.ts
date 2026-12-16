@@ -397,6 +397,78 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await mixed.close('done', firstEngine);
   });
 
+  it('isolates an ad-hoc engine session from a coexisting project session\'s credentials', async () => {
+    const errors: Record<string, unknown> = {};
+    const probe = (phase: string): void => {
+      try {
+        credentials.user('admin');
+      } catch (cause) {
+        errors[phase] = cause;
+      }
+    };
+    const isolated = new SessionHost({
+      locateConfig: (requested) => path.join(dir, requested ?? 'e2e.config.ts'),
+      loadConfig: async (configPath) => {
+        const config = resolveConfig(
+          {
+            targets: [{ name: 'kiosk', engine: createFakeEngine({ platform: 'kiosk' }).engine, app: FAKE_APP }],
+            credentials: { admin: { username: 'admin', password: 'kiosk-pw' } },
+          } as never,
+          { projectRoot: dir, env: {}, configPath },
+        );
+        return { ...config, configPath };
+      },
+      loadEngineConfig: async () => {
+        probe('load');
+        const fake = createFakeEngine({
+          platform: 'kiosk',
+          onStart: () => probe('start'),
+          onOpen: () => probe('open'),
+          onDispose: () => probe('dispose'),
+        });
+        return resolveConfig({ targets: [{ engine: fake.engine, app: FAKE_APP }] } as never, { projectRoot: dir, env: {} });
+      },
+      env: {},
+      headed: false,
+      log: (level, message) => logs.push(`${level}: ${message}`),
+      maxSessions: 2,
+    });
+    const helperPath = path.join(dir, 'read-admin.mjs');
+    writeFileSync(
+      helperPath,
+      `import { credentials } from ${JSON.stringify(import.meta.resolve(secretsModule))};\nexport function username() { return credentials.user('admin').username; }\n`,
+    );
+
+    const projectSession = sessionId(await isolated.open({}));
+    const adhocSession = sessionId(await isolated.open({ engine: '@acme/probe', app: FAKE_APP }));
+    expect(errors['load']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+    expect(errors['start']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+    expect(errors['open']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+
+    const adhocHelper = await isolated.call(
+      adhocSession,
+      'run_code',
+      { code: `const { username } = await import(${JSON.stringify(helperPath)}); return username();` },
+      { signal: new AbortController().signal },
+    );
+    expect(adhocHelper.isError).toBe(true);
+    expect(adhocHelper.content.map((part) => ('text' in part ? part.text : '')).join('\n')).toContain('AUTH_CREDENTIAL_UNAVAILABLE');
+
+    const projectHelper = await isolated.call(
+      projectSession,
+      'run_code',
+      { code: `const { username } = await import(${JSON.stringify(helperPath)}); return username();` },
+      { signal: new AbortController().signal },
+    );
+    expect(projectHelper.isError).not.toBe(true);
+    expect(projectHelper.content.map((part) => ('text' in part ? part.text : '')).join('\n')).toContain('"admin"');
+
+    await isolated.close('done', adhocSession);
+    expect(errors['dispose']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+    expect(credentials.user('admin').username).toBe('admin');
+    await isolated.close('done', projectSession);
+  });
+
   it.each([
     [{ engine: '@acme/kiosk', target: 'kiosk' }, 'target names part of a config file'],
     [{ engine: '@acme/kiosk', config: 'e2e.config.ts' }, 'config names part of a config file'],

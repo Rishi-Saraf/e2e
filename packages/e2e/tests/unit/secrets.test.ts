@@ -8,6 +8,8 @@ import {
   requireSecret,
   secrets,
   setSecretRegistry,
+  withConfigSecretReferences,
+  withSecretRegistry,
   type SecretRegistry,
 } from '@e2e-dev/core/lib/secrets';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
@@ -182,5 +184,33 @@ describe('holdSecretRegistry', () => {
     setSecretRegistry(withAdmin);
     release();
     expect(resolves('admin')).toBe(true);
+  });
+});
+
+describe('withSecretRegistry', () => {
+  const withAdmin = registry([admin], []);
+  const empty = registry([], []);
+
+  it('scopes credentials.user() across async work without displacing the process-wide registry', async () => {
+    const release = holdSecretRegistry(withAdmin);
+    try {
+      await withSecretRegistry(empty, async () => {
+        await Promise.resolve();
+        expect(() => credentials.user('admin')).toThrow(/credential "admin" is not configured/);
+      });
+      expect(credentials.user('admin').username).toBe('admin@example.com');
+    } finally {
+      release();
+    }
+  });
+
+  it('still hides the scoped registry inside withConfigSecretReferences', () => {
+    withSecretRegistry(withAdmin, () => {
+      expect(credentials.user('admin').username).toBe('admin@example.com');
+      withConfigSecretReferences(() => {
+        expect(() => credentials.user('admin')).toThrow(/only available while the e2e runner is active/);
+      });
+      expect(credentials.user('admin').username).toBe('admin@example.com');
+    });
   });
 });
