@@ -757,7 +757,7 @@ async function typeIntoNode(
     if (isRuntimeHardStop(cause) || !context.target.verbs.has('typeText') || !context.target.verbs.has('tap') || !isNotFillable(cause)) throw cause;
   }
   await context.actions.tap(target);
-  await context.actions.typeText(value, { replace: replace === true });
+  await context.actions.typeText(value, { replace: false });
   return {
     lead: `${label} ${TYPED_THROUGH_KEYBOARD}. The tree does not list this node's text, so an unchanged listing says nothing about the typing: verify it through the app's reaction or a screenshot.`,
     expectChange: false,

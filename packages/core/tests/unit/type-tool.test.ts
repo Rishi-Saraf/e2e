@@ -154,7 +154,7 @@ describe('grammar type tool replace contract', () => {
     expect(isFailedResult('type', result)).toBe(true);
   });
 
-  it('preserves non-fillable keyboard fallback and passes replace: true when explicitly requested', async () => {
+  it('preserves non-fillable keyboard fallback with replace: false even when replace: true is passed', async () => {
     const { context, calls } = makeContext({
       actions: {
         type: vi.fn(async () => {
@@ -173,7 +173,7 @@ describe('grammar type tool replace contract', () => {
       ['tap', { id: 'n1' }],
       ['typeText', 'a', { replace: false }],
       ['tap', { id: 'n1' }],
-      ['typeText', 'b', { replace: true }],
+      ['typeText', 'b', { replace: false }],
     ]);
   });
 
