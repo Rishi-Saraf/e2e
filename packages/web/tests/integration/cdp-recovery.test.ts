@@ -10,6 +10,7 @@ import { launch } from '@e2e-dev/core';
 import { FIRST_SCREEN, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
 import { surfaceOf, web, type WebConnectOptions, type WebEngine, type WebOptions } from '../../src/index.ts';
 import { PlaywrightSurface } from '../../src/surface.ts';
+import { VideoRecorder } from '../../src/video.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { interceptDocumentReads } from '../helpers/document-reads.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -469,6 +470,57 @@ describe('CDP session recovery', () => {
       await Promise.all(hosts.map(closeRemoteChrome));
     }
   }, 60_000);
+
+  it('joins recovery that began while a screen listing waited for tab activation', async () => {
+    const remote = await host();
+    let resume!: () => void;
+    const reconnect = new Promise<void>((resolve) => { resume = resolve; });
+    const reconnectEndpoint = vi.fn(async () => {
+      await reconnect;
+      return remote.endpoint;
+    });
+    const engine = web({ connect: { cdpEndpoint: () => remote.endpoint, reconnectEndpoint } });
+    await using context = await launch(engine, { app: { url: `${app.url}/login` } });
+    await context.app.open();
+    const browser = surfaceOf(context)!.page().context().browser()!;
+    const state = new WeakMap<object, number>();
+    await context.newScreen().then((screen) => { state.set(screen, 42); });
+    await context.screen.activate();
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const video = vi.spyOn(VideoRecorder.prototype, 'pageOpened').mockReturnValueOnce(hold);
+    try {
+      const activation = context.screens().then(([, popup]) => popup!.activate());
+      await vi.waitFor(() => expect(video).toHaveBeenCalled());
+      // Discovery passes its connection check, then waits for the tab to finish activating.
+      const listing = context.screens().then((screens) => screens.length, (error: unknown) => error);
+      await setImmediate();
+      await browser.close();
+      const recovery = context.screen.title();
+      await vi.waitFor(() => expect(reconnectEndpoint).toHaveBeenCalledOnce());
+      release();
+      await activation;
+      await setImmediate();
+      resume();
+      await recovery;
+      expect(await listing).toBe(2);
+    } finally {
+      video.mockRestore();
+      release();
+      resume();
+    }
+    await setImmediate();
+    const inspector = new Session();
+    inspector.connect();
+    try {
+      await inspector.post('HeapProfiler.collectGarbage');
+    } finally {
+      inspector.disconnect();
+    }
+    const [, current] = await context.screens();
+    expect(state.get(current!)).toBe(42);
+    expect(reconnectEndpoint).toHaveBeenCalledOnce();
+  });
 
   it.each(['foreground', 'background', 'replaced'])('keeps a live tab when the transport drops during a %s listing', async (route) => {
     const remote = await host();

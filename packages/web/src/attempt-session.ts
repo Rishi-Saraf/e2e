@@ -144,7 +144,12 @@ export class AttemptSession {
   /** Storage replacement keeps the browser. Its previous tabs stay readable until restore commits, or disappear when reset starts. */
   listingConnection(): Pick<SessionBinding, 'browser' | 'identity'> {
     const state = this.state;
-    if (state.kind === 'pending' && this.options.persistent === undefined && state.binding !== undefined) return state.binding;
+    if (state.kind === 'pending') {
+      // Recovery may have started while this listing waited for tab activation.
+      // Retrying lets the foreground read join it with its remaining budget.
+      if (this.options.persistent !== undefined) throw new EngineError('NODE_STALE', 'the connection changed before listing screens', { retryable: true });
+      if (state.binding !== undefined) return state.binding;
+    }
     return this.current();
   }
 
