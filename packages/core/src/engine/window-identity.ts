@@ -40,6 +40,7 @@ export class WindowStore {
   private readonly pending = new Set<Set<string>>();
   private issued = 0;
   private latest = 0;
+  private closedThrough = 0;
   private primary: string | undefined;
   private refresh: AbortController | undefined;
 
@@ -54,10 +55,12 @@ export class WindowStore {
   }
 
   /** Only the first observation creates an identity. */
-  private remember(id: string, firstListing = this.issued + 1): ScreenMemory {
+  private remember(id: string): ScreenMemory {
     let held = this.memories.get(id);
     if (held === undefined) {
-      held = { identity: {}, firstListing, root: undefined, located: new Map() };
+      // Discovery can happen at any point before delivery. Only a read started
+      // after delivery is guaranteed to have seen a still-open window.
+      held = { identity: {}, firstListing: this.issued + 1, root: undefined, located: new Map() };
       this.memories.set(id, held);
     }
     return held;
@@ -85,12 +88,16 @@ export class WindowStore {
 
   /** A successful close, reset or storage restore leaves the app closed. */
   clear(): void {
-    this.pending.clear();
+    this.closedThrough = this.issued;
+    this.latest = this.issued;
     this.retire(this.memories.keys());
   }
 
   /** Queued restarts can expose both old windows and replacements before navigation finishes. */
-  async restart(operation: EngineCall, open: () => Promise<void>): Promise<void> {
+  async openApp(operation: EngineCall, restart: boolean, open: () => Promise<void>): Promise<void> {
+    // An earlier request can discover the new app's windows after it reopens.
+    this.closedThrough = 0;
+    if (!restart) return open();
     const previous = [...this.memories.keys()];
     const inFlight = this.pending.size !== 0;
     const before = this.issued;
@@ -102,10 +109,10 @@ export class WindowStore {
   }
 
   /** A result can predate a close even when delivered after a newer listing. */
-  private identify(screen: EngineScreen, closed: Set<string>, sequence?: number): EngineScreen {
+  private identify(screen: EngineScreen, closed: Set<string>, sequence: number): EngineScreen {
     const { id } = this.checkScreen(screen);
-    const live = this.pending.has(closed) && !closed.has(id);
-    return sessionWindow(screen, live ? this.remember(id, sequence).identity : this.memories.get(id)?.identity ?? {});
+    const live = sequence > this.closedThrough && !closed.has(id);
+    return sessionWindow(screen, live ? this.remember(id).identity : this.memories.get(id)?.identity ?? {});
   }
 
   /** Opening can overlap a restart or a listing that has already seen the new window close. */
@@ -115,27 +122,28 @@ export class WindowStore {
     this.pending.add(closed);
     const startedMs = Date.now();
     try {
-      const opened = this.identify(await create(), closed);
-      if (sequence <= this.latest && this.pending.has(closed) && !closed.has(opened.id)) this.reconcile(operation, startedMs);
+      const opened = this.identify(await create(), closed, sequence);
+      if (sequence <= this.latest && sequence > this.closedThrough && !closed.has(opened.id)) this.reconcile(operation, startedMs);
       return opened;
     } finally {
       this.pending.delete(closed);
     }
   }
 
-  /** Retire only windows the listing is recent enough to rule out. */
-  private accept(sequence: number, listed: EngineScreen[], primaryId: string | undefined, closed: Set<string>): void {
-    this.latest = sequence;
-    const present = new Set(listed.map((screen) => screen.id));
-    this.primary = primaryId !== undefined && !closed.has(primaryId) ? primaryId : undefined;
-    if (this.primary !== undefined && present.has(this.primary)) present.add(FIRST_SCREEN);
+  /** A missing window first seen during this read may have opened after the engine took its snapshot. */
+  private retireMissing(sequence: number, screens: readonly EngineScreen[]): boolean {
+    const present = new Set(screens.map((screen) => screen.id));
+    let uncertain = false;
     for (const [key, remembered] of this.memories) {
-      if (remembered.firstListing <= sequence && key !== ACTIVE_SCREEN && !present.has(key) && !closed.has(key)) this.forget(key);
+      if (key === ACTIVE_SCREEN || key === FIRST_SCREEN || present.has(key)) continue;
+      if (remembered.firstListing <= sequence) this.forget(key);
+      else uncertain = true;
     }
+    return uncertain;
   }
 
   /** Order actual engine reads, including retries. Put the primary at the front without changing the other roles. */
-  async list(operation: SessionCall, recheck = true): Promise<EngineScreenList> {
+  async list(operation: SessionCall): Promise<EngineScreenList> {
     const sequence = ++this.issued;
     const closed = new Set<string>();
     this.pending.add(closed);
@@ -143,12 +151,14 @@ export class WindowStore {
     try {
       const { screens, primaryId, activeId } = await this.readScreens(operation);
       const current = sequence > this.latest;
-      const discovered = !current && recheck && screens.some(({ id }) => !closed.has(id) && !this.memories.has(id));
+      const discovered = !current && sequence > this.closedThrough && screens.some(({ id }) => !closed.has(id) && !this.memories.has(id));
       const listed = screens.map((screen) => this.identify(screen, closed, sequence));
-      if (this.pending.has(closed)) {
-        if (current) this.accept(sequence, listed, primaryId, closed);
-        else if (discovered) this.reconcile(operation, startedMs);
-      }
+      if (current) {
+        this.latest = sequence;
+        this.primary = primaryId !== undefined && !closed.has(primaryId) ? primaryId : undefined;
+        if (this.primary === undefined || !listed.some((screen) => screen.id === this.primary)) this.forget(FIRST_SCREEN);
+        if (this.retireMissing(sequence, listed)) this.reconcile(operation, startedMs);
+      } else if (discovered) this.reconcile(operation, startedMs);
       const first = listed.findIndex((screen) => screen.id === primaryId);
       if (first > 0) listed.unshift(...listed.splice(first, 1));
       return { screens: listed, primaryId, activeId };
@@ -165,6 +175,9 @@ export class WindowStore {
     this.refresh = new AbortController();
     const signal = AbortSignal.any([operation.signal, this.refresh.signal]);
     // A failed diagnostic leaves pending engine errors for the next step and cleanup for the next successful listing.
-    void this.list({ ...operation, signal, timeoutMs, diagnostic: true }, false).catch(() => undefined);
+    const sequence = ++this.issued;
+    void this.readScreens({ ...operation, signal, timeoutMs, diagnostic: true }).then(({ screens }) => {
+      if (!signal.aborted && sequence > this.latest) this.retireMissing(sequence, screens);
+    }).catch(() => undefined);
   }
 }

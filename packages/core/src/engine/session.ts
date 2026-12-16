@@ -450,10 +450,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return handle?.openApp !== undefined;
     },
     async open(operation, openOptions) {
-      if (typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true) {
-        return windows.restart(operation, () => openApp(operation, openOptions));
-      }
-      await openApp(operation, openOptions);
+      const restart = typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true;
+      await windows.openApp(operation, restart, () => openApp(operation, openOptions));
     },
     async close(operation) {
       await closeApp(operation);

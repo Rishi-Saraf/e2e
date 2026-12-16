@@ -602,6 +602,8 @@ it('preserves window roles supplied by getters when checking and closing the pin
 });
 
 it.each([
+  ['listing', 'reset'],
+  ['open', 'restore'],
   ['listing', 'restart'],
   ['open', 'restart'],
   ['listing', 'navigation'],
@@ -616,6 +618,7 @@ it.each([
   const fake = createFakeEngine({
     screens: { open: true },
     navigation: true,
+    storage: true,
     extend: () => () => ({ screen: () => ({ serial: ++builds }) }),
     async onNavigate() {
       navigating.open();
@@ -653,7 +656,10 @@ it.each([
   const discover = async () => {
     const result = route === 'listing' ? context.screens().then((list) => list.at(-1)!) : context.newScreen();
     await pending.promise;
-    const restart = overlap === 'later listing' ? context.screens() : session.app.open(operation, { restart: true });
+    if (overlap === 'reset') await session.app.reset(operation);
+    if (overlap === 'restore') await context.storage.set(await context.storage.get());
+    const reopen = overlap === 'reset' || overlap === 'restore';
+    const restart = overlap === 'later listing' ? context.screens() : session.app.open(operation, { restart: !reopen });
     if (overlap === 'navigation') await navigating.promise;
     else await restart;
     if (route === 'listing') windows.add('New');
@@ -691,4 +697,103 @@ it('releases windows on app close without a subsequent listing', async () => {
   await collect();
   expect(open).toBe(false);
   expect(first!.deref()).toBeUndefined();
+});
+
+it.each(['listing', 'open'])('confirms a popup omitted by an overlapping snapshot after %s', async (route) => {
+  const fake = createFakeEngine({ screens: { open: true } });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  const first = gate();
+  const discover = gate();
+  const captured = gate();
+  const deliver = gate();
+  let reads = 0;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        if (++reads === 1 && route === 'listing') {
+          first.open();
+          await discover.promise;
+          return hooks.list(call);
+        }
+        const result = await hooks.list(call);
+        captured.open();
+        await deliver.promise;
+        return result;
+      },
+      async open(call) {
+        const screen = await hooks.open!(call);
+        first.open();
+        await discover.promise;
+        return screen;
+      },
+    };
+  };
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext & { newScreen(): Promise<WindowScreen> };
+  /** The snapshot omits a window either because it was not open yet or because it already closed. */
+  const race = async () => {
+    const pending = route === 'listing' ? context.screens().then((list) => list[1]!) : context.newScreen();
+    await first.promise;
+    if (route === 'open') windows.relist((open) => open.slice(0, 1));
+    const snapshot = context.screens();
+    await captured.promise;
+    if (route === 'listing') windows.add('New');
+    discover.open();
+    const ref = new WeakRef(await pending);
+    deliver.open();
+    expect(await snapshot).toHaveLength(1);
+    return ref;
+  };
+  const popup = await race();
+  await collect();
+  if (route === 'open') expect(popup.deref()).toBeUndefined();
+  else {
+    expect(popup.deref()).toBeDefined();
+    expect((await context.screens())[1]).toBe(popup.deref());
+  }
+});
+
+it('preserves a replacement first discovered by a listing that started before app close', async () => {
+  const started = gate();
+  const resume = gate();
+  let current = 'old';
+  const engine = defineEngine({
+    name: 'reader',
+    platform: 'reader',
+    version: '1.0.0',
+    start: startWith({
+      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      screens: {
+        async list() {
+          started.open();
+          await resume.promise;
+          return { screens: [{ id: current, title: current }] };
+        },
+        focus: async () => undefined,
+        close: async () => undefined,
+      },
+      closeApp: async () => { current = ''; },
+      openApp: async () => { current = 'new'; },
+    }),
+  });
+  const { session, fixtures } = await attemptFixtures(engine);
+  const context = fixtures.context as TestWindowContext;
+  const operation = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' as const };
+  /** Release the pending promise and everything it returns before collecting. */
+  const discover = async () => {
+    const pending = context.screens();
+    await started.promise;
+    await session.app.close(operation);
+    await session.app.open(operation, {});
+    resume.open();
+    return new WeakRef((await pending)[0]!);
+  };
+  const ref = await discover();
+  await collect();
+  expect(current).toBe('new');
+  expect(ref.deref()).toBeDefined();
+  expect((await context.screens())[0]).toBe(ref.deref());
 });
