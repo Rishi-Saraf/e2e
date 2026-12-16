@@ -29,7 +29,7 @@ import type { ExecutorNode, ExecutorObservation, ExecutorObserveOptions, PointHi
 import { isFailedResult } from '@e2e-dev/core/lib/agent/loop-guards';
 import { typedThroughKeyboard } from '@e2e-dev/core/lib/agent/primitives';
 import { SAMPLE_PREFIX } from '@e2e-dev/core/lib/agent/sample-files';
-import type { ScreenOutput } from '@e2e-dev/core/lib/agent/screen-update';
+import { screenKindForPlatform, type ScreenOutput } from '@e2e-dev/core/lib/agent/screen-update';
 import type { LocatorExpression, SemanticNode, ViewportPoint } from '@e2e-dev/core/lib/engine/surface';
 import { codedMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
@@ -361,10 +361,11 @@ export class SessionTestLines {
         const planned = await this.plan(name, isRecord(input) ? input : {}).catch(
           (cause: unknown): Plan => ({ reason: `trying its locator failed: ${codedMessage(cause)}` }),
         );
-        // A test's `screen` and `app` stay on the first tab, so a line for an action on another would run on the wrong one.
+        const kind = screenKindForPlatform(this.context?.target.platform);
+        // A test's `screen` and `app` stay on the first tab/window, so a line for an action on another would run on the wrong one.
         const plan: Plan =
           planned !== undefined && 'line' in planned && tab !== undefined && tab > 1
-            ? { reason: `it ran on tab ${String(tab)}, and a test's screen and app stay on the first tab; take that tab from context.screens() and call it on that screen` }
+            ? { reason: `it ran on ${kind} ${String(tab)}, and a test's screen and app stay on the first ${kind}; take that ${kind} from context.screens() and call it on that screen` }
             : planned;
         if (options.abortSignal?.aborted === true) throw new InfrastructureError('CANCELLED', 'the tool call was cancelled');
         const output = (await execute(input, options)) as ScreenOutput;
@@ -437,10 +438,14 @@ export class SessionTestLines {
         return { line: 'await screen.back();' };
       case 'resize_viewport':
         return { reason: `set ${String(input['width'])}x${String(input['height'])} with the context's viewport method` };
-      case 'switch_tab':
-        return { reason: `a test's screen stays on the first tab; take tab ${String(input['tab'])} from context.screens() and act on that screen` };
-      case 'close_tab':
-        return { reason: `take tab ${String(input['tab'])} from context.screens() and close() it` };
+      case 'switch_tab': {
+        const kind = screenKindForPlatform(this.context?.target.platform);
+        return { reason: `a test's screen stays on the first ${kind}; take ${kind} ${String(input['tab'])} from context.screens() and act on that screen` };
+      }
+      case 'close_tab': {
+        const kind = screenKindForPlatform(this.context?.target.platform);
+        return { reason: `take ${kind} ${String(input['tab'])} from context.screens() and close() it` };
+      }
       case 'tap_at':
       case 'hover_at':
         return this.pointVerb(name, input);

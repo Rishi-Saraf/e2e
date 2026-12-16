@@ -165,6 +165,20 @@ describe('ScreenPresenter', () => {
     expect(closed).toContain('The other tabs closed; the screen shows the one tab still open. Current screen (revision b7, path /, 6 nodes):');
   });
 
+  it('uses window wording when configured for desktop targets while keeping switch_tab as the tool name', () => {
+    const presenter = new ScreenPresenter({ screenKind: 'window' });
+    presenter.initial(screen('b1', HOME, { path: 'TextEdit › Untitled' }));
+    const opened = presenter.update(screen('b2', HOME, { path: 'TextEdit › Untitled', tabs: { count: 2, active: 1 } }), { lead: 'Tapped #n3.', expectChange: true });
+    expect(opened).toContain('The app opened a new window (window 2 of 2). The screen still shows window 1; use switch_tab to see it.');
+    expect(opened).not.toContain('new tab');
+    const switched = presenter.update(screen('b3', HOME, { path: 'TextEdit › Second', tabs: { count: 2, active: 2 } }), { lead: 'Observed.' });
+    expect(switched).toContain('The screen shows window 2 of 2 now. Current screen (revision b3, path TextEdit › Second, window 2 of 2, 6 nodes):');
+    expect(reportsScreenChange(switched)).toBe(true);
+    const closed = presenter.update(screen('b4', HOME, { path: 'TextEdit › Untitled' }), { lead: 'Observed.' });
+    expect(closed).toContain('The other window closed; the screen shows the one window still open.');
+    expect(reportsScreenChange(closed)).toBe(true);
+  });
+
   it('reports a changed and an added line, in document order, keyed by stable ids', () => {
     const presenter = new ScreenPresenter();
     presenter.initial(screen('b1', HOME));

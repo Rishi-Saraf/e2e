@@ -1,7 +1,7 @@
 import { FIRST_SCREEN } from '@e2e-dev/core/engine';
 import { describe, expect, it } from 'vitest';
 import type { RawWindow } from '../../src/driver.ts';
-import { OpenWindows, PointWindows } from '../../src/windows.ts';
+import { OpenWindows, PointWindows, byPreference } from '../../src/windows.ts';
 
 const MAIN: RawWindow = { id: '101', title: 'Main', is_focused: true };
 const PANEL: RawWindow = { id: '102', title: 'Panel' };
@@ -114,6 +114,19 @@ describe('OpenWindows', () => {
     expect(open.firstId).toBeUndefined();
     open.see([PANEL]);
     expect(open.firstId).toBe('102');
+  });
+
+  it('leaves out an attached sheet whose id another readable window names as its focused sheet', () => {
+    const { open } = openWindows();
+    const withSheet: RawWindow = { ...MAIN, sheet_focused: true, sheet_id: '205' };
+    const sheet: RawWindow = { id: '205', title: 'Save', is_focused: true };
+    open.see([MAIN]);
+    open.see([sheet, withSheet]);
+    expect(open.inOrder([sheet, withSheet]).map(({ id }) => id)).toEqual(['101']);
+    expect(byPreference([sheet, withSheet]).map(({ id }) => id)).toEqual(['101']);
+    // A genuine second window beside the sheet stays listed.
+    open.see([sheet, withSheet, PANEL]);
+    expect(open.inOrder([sheet, withSheet, PANEL]).map(({ id }) => id)).toEqual(['101', '102']);
   });
 });
 

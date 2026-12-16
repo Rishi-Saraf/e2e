@@ -21,7 +21,7 @@ import { loadAiSdk, loadAiSdkIfInstalled, loadedAiSdk } from '@e2e-dev/core/lib/
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import type { ExecutorObservation } from '@e2e-dev/core/lib/agent/executor';
 import { isFailedResult } from '@e2e-dev/core/lib/agent/loop-guards';
-import { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
+import { ScreenPresenter, screenKindForPlatform } from '@e2e-dev/core/lib/agent/screen-update';
 import { codedMessage, ConfigurationError, errorMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { describeIssue } from '@e2e-dev/core/lib/internal/standard-schema';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
@@ -100,10 +100,10 @@ const FOLDED_NODES =
 /**
  * The presenter of a coding agent's session: whole screens folded, since
  * `run_code` reads what folding leaves out, and a large screen listed whole
- * is resent with every later turn.
+ * is resent with every later turn. `platform` picks `window` vs `tab` wording.
  */
-export function sessionScreen(): ScreenPresenter {
-  return new ScreenPresenter({ fold: { more: FOLDED_NODES } });
+export function sessionScreen(platform?: string): ScreenPresenter {
+  return new ScreenPresenter({ fold: { more: FOLDED_NODES }, screenKind: screenKindForPlatform(platform) });
 }
 
 /**

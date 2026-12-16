@@ -317,6 +317,63 @@ describe('DesktopSurface: screens', () => {
     expect(await observed()).toBeUndefined();
   });
 
+  it('does not report an attached modal sheet as a second unseen screen', async () => {
+    const { surface, app } = await launched([MAIN]);
+    const sheet: Window = { id: '205', title: '저장', is_focused: true, bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    app.open = [sheet, { ...MAIN, sheet_focused: true, sheet_id: '205' }];
+    const snapshot = await surface.observe(operation(), undefined);
+    expect(snapshot.screens).toBeUndefined();
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101']);
+    // A genuine second window beside the sheet is still reported.
+    app.open = [sheet, { ...MAIN, sheet_focused: true, sheet_id: '205' }, PANEL];
+    expect((await surface.observe(operation(), undefined)).screens).toEqual({ count: 2, active: 0 });
+  });
+
+  it('does not report a dialog or popover window already inlined in the parent snapshot tree as a second unseen screen', async () => {
+    const { surface, fake, app, scenario } = await launched([MAIN]);
+    const withInlinedSheet = (windowId: string): Answer => ({
+      ok: true,
+      data: {
+        snapshot_id: 's-sheet',
+        window: { id: windowId, title: 'Untitled' },
+        tree: {
+          role: 'window',
+          name: 'Untitled',
+          bounds: { x: 100, y: 100, width: 400, height: 300 },
+          children: [
+            {
+              ref_id: '@s-sheet:e1',
+              role: 'sheet',
+              name: '저장',
+              bounds: { x: 140, y: 120, width: 320, height: 220 },
+              children: [
+                { ref_id: '@s-sheet:e2', role: 'button', name: 'Save', bounds: { x: 380, y: 300, width: 60, height: 24 }, available_actions: ['Click'] },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    fake.rescript({
+      ...scenario,
+      snapshot: [(_fake, args) => withInlinedSheet((args[0] as { windowId: string }).windowId)],
+    });
+    // Even when sheet_id is an AX hash (not the window server id), matching bounds/title recognizes the inlined dialog.
+    const inlinedSheet: Window = { id: '206', title: '저장', bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    app.open = [{ ...MAIN, sheet_focused: true, sheet_id: 'ax-deadbeef' }, inlinedSheet];
+    const snapshot = await surface.observe(operation(), undefined);
+    expect(snapshot.screens).toBeUndefined();
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101']);
+    // When a genuine second window opens alongside the inlined sheet, observe and screens stay aligned on both real windows.
+    app.open = [{ ...MAIN, sheet_focused: true, sheet_id: 'ax-deadbeef' }, inlinedSheet, PANEL];
+    expect((await surface.observe(operation(), undefined)).screens).toEqual({ count: 2, active: 0 });
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
+    // A focused sheet whose bounds are omitted is still recognized by its matching inlined dialog title.
+    const untitledBoundsSheet: Window = { id: '207', title: '저장' };
+    app.open = [{ ...MAIN, sheet_focused: true, sheet_id: 'ax-deadbeef' }, untitledBoundsSheet];
+    expect((await surface.observe(operation(), undefined)).screens).toBeUndefined();
+  });
+
   it('places the observed window by the listing that found it when a window closes while its pixels are captured', async () => {
     const OTHER: Window = { id: '103', title: 'Other' };
     const { surface, fake, app, scenario } = await launched([MAIN, PANEL, OTHER]);

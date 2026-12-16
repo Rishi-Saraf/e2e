@@ -7,7 +7,7 @@ import { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
 import { createSessionCatalog } from '../../src/session-tools/catalog.ts';
-import { catalogLine, catalogTool, describeToolDetail, errorResult, firstScreenLine, invokeTool, resultFromOutput, toolJsonSchema } from '../../src/session-tools/tools.ts';
+import { catalogLine, catalogTool, describeToolDetail, errorResult, firstScreenLine, invokeTool, resultFromOutput, sessionScreen, toolJsonSchema } from '../../src/session-tools/tools.ts';
 import { fakeExecutorContext } from '../helpers/fake-executor-context.ts';
 
 const extra = { signal: new AbortController().signal };
@@ -56,6 +56,12 @@ describe('firstScreenLine', () => {
     expect(firstScreenLine(new ScreenPresenter(), { ...observation, text: '[semantic capture unavailable: no nodes were read]', treeUnavailable: true })).toBe(
       'Screen: revision b1, path /, semantic capture unavailable; call {tool: "screenshot"} shows it.',
     );
+  });
+
+  it('uses window wording for desktop session presenters and tab wording for web session presenters', () => {
+    const multi = { ...observation, path: 'TextEdit › Untitled', tabs: { count: 2, active: 1 } };
+    expect(firstScreenLine(sessionScreen('macos'), multi)).toContain('window 1 of 2');
+    expect(firstScreenLine(sessionScreen('web'), multi)).toContain('tab 1 of 2');
   });
 });
 

@@ -16,7 +16,7 @@ import type { ActionContext, ExecutorObservation, ExecutorObserveOptions, Replay
 import { interactiveNodeCount } from './observation.ts';
 import { testTitleLine } from './prompts.ts';
 import { grammarTools } from './primitives.ts';
-import { ScreenPresenter } from './screen-update.ts';
+import { ScreenPresenter, screenKindForPlatform } from './screen-update.ts';
 import { compactScreenHistory, compactScreenshotHistory } from './transcript-compaction.ts';
 import { createToolLoopExecutor, type ToolLoopHelpers } from './tool-loop.ts';
 import { executeProjectTool, replayCheck, toolAppliesTo } from './tool.ts';
@@ -61,7 +61,7 @@ const presenters = new WeakMap<StepExecutorContext, ScreenPresenter>();
 function presenterFor(context: StepExecutorContext): ScreenPresenter {
   let presenter = presenters.get(context);
   if (presenter === undefined) {
-    presenter = new ScreenPresenter();
+    presenter = new ScreenPresenter({ screenKind: screenKindForPlatform(context.target.platform) });
     presenters.set(context, presenter);
   }
   return presenter;

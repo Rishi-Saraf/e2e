@@ -4,26 +4,113 @@
  * the sheet that held a window's focus when a point was taken in it.
  */
 
-import { EngineError, FIRST_SCREEN, TestError } from '@e2e-dev/core/engine';
+import { EngineError, FIRST_SCREEN, TestError, type SemanticNode } from '@e2e-dev/core/engine';
 import type { RawWindow } from './driver.ts';
-import type { ProjectedScreen } from './nodes.ts';
+import type { ProjectedScreen, Rect } from './nodes.ts';
 
 /**
  * The app's windows in the order a command reads them when the test chose
  * none: the focused one, the main one (an app in the background may have no
  * focused window), the visible ones, the rest. A dialog macOS adds (Siri's,
  * which macOS 27 shows over an app after a press in a SwiftUI sheet, and
- * lists first) is left out, though it may take focus: read in place of an
- * unreadable window of the app, it would let a negative assertion pass.
+ * lists first) and a sheet already attached to a readable window are left out,
+ * though they may take focus: read in place of an unreadable window of the
+ * app, a system dialog would let a negative assertion pass, and an attached
+ * sheet is already inlined inside its parent window's snapshot tree.
  */
 export function byPreference(windows: readonly RawWindow[]): RawWindow[] {
+  const sheets = attachedSheetIds(windows);
   const rank = (window: RawWindow): number => (window.is_focused === true ? 0 : window.is_main === true ? 1 : window.visible !== false ? 2 : 3);
-  return windows.filter((window) => window.system !== true).toSorted((a, b) => rank(a) - rank(b));
+  return windows.filter((window) => window.system !== true && !sheets.has(window.id)).toSorted((a, b) => rank(a) - rank(b));
 }
 
 /** Whether a window is one of the app's own that accessibility reads: not a dialog macOS put over the app, nor one only the window server lists. */
 function isReadable(window: RawWindow): boolean {
   return window.system !== true && window.accessible !== false;
+}
+
+/**
+ * Window server ids of sheets already attached to another readable window in
+ * the listing (`sheet_focused` and `sheet_id`). macOS lists an attached modal
+ * sheet both inside its parent window's accessibility tree and in
+ * `AXWindows`; counting it as a separate screen would tell the agent an
+ * unseen window opened when the dialog is already in the parent's snapshot.
+ */
+function attachedSheetIds(windows: readonly RawWindow[]): ReadonlySet<string> {
+  const sheets = new Set<string>();
+  for (const window of windows) {
+    if (isReadable(window) && window.sheet_focused === true && window.sheet_id !== undefined && window.sheet_id !== window.id) {
+      sheets.add(window.sheet_id);
+    }
+  }
+  return sheets;
+}
+
+/** Roles in a projected snapshot tree that represent an inlined modal sheet, dialog, or popover. */
+const INLINED_DIALOG_ROLES = new Set(['dialog', 'alertdialog']);
+
+/** Point tolerance when comparing a window's bounds with an inlined dialog node's bounds. */
+const INLINED_BOUNDS_TOLERANCE = 4;
+
+/**
+ * Whether another window in `listWindows` is already represented by a
+ * `dialog` or `alertdialog` node inside `screen.root` (such as an attached
+ * modal Save sheet or an auxiliary popover inlined in its parent window's
+ * tree). Such a window is already visible and actionable in `screen`, so
+ * counting it in `EngineSnapshot.screens` would falsely tell the agent an
+ * unseen second window opened.
+ */
+export function inlinedInScreen(window: RawWindow, screen: ProjectedScreen): boolean {
+  if (window.id === screen.windowId) return false;
+  if (screen.sheet !== undefined && screen.sheet !== UNKNOWN_SHEET && window.id === screen.sheet) return true;
+  const dialogs = collectDialogs(screen.root);
+  if (dialogs.length === 0) return false;
+  const candidateBounds = window.bounds;
+  const hasCandidateBounds = candidateBounds !== undefined && candidateBounds.width > 0 && candidateBounds.height > 0;
+  if (hasCandidateBounds) {
+    for (const dialog of dialogs) {
+      if (dialog.rect === undefined || dialog.rect.width <= 0 || dialog.rect.height <= 0) continue;
+      const dialogBounds: Rect = {
+        x: screen.window.x + dialog.rect.x,
+        y: screen.window.y + dialog.rect.y,
+        width: dialog.rect.width,
+        height: dialog.rect.height,
+      };
+      if (nearlySameRect(dialogBounds, candidateBounds)) return true;
+    }
+  }
+  const title = window.title?.trim();
+  if (screen.sheet !== undefined && title !== undefined && title !== '') {
+    const overlapsParent = !hasCandidateBounds || screen.window.width <= 0 || screen.window.height <= 0 || rectsOverlap(candidateBounds, screen.window);
+    if (overlapsParent && dialogs.some((dialog) => dialog.name?.trim() === title)) return true;
+  }
+  return false;
+}
+
+/** Descendant `dialog` and `alertdialog` nodes of a window's root (never the root itself). */
+function collectDialogs(root: SemanticNode): SemanticNode[] {
+  const found: SemanticNode[] = [];
+  const walk = (node: SemanticNode): void => {
+    if (node.role !== undefined && INLINED_DIALOG_ROLES.has(node.role)) found.push(node);
+    for (const child of node.children ?? []) walk(child);
+  };
+  for (const child of root.children ?? []) walk(child);
+  return found;
+}
+
+/** Whether two rects match within `INLINED_BOUNDS_TOLERANCE` points on every side. */
+function nearlySameRect(a: Rect, b: Rect): boolean {
+  return (
+    Math.abs(a.x - b.x) <= INLINED_BOUNDS_TOLERANCE &&
+    Math.abs(a.y - b.y) <= INLINED_BOUNDS_TOLERANCE &&
+    Math.abs(a.width - b.width) <= INLINED_BOUNDS_TOLERANCE &&
+    Math.abs(a.height - b.height) <= INLINED_BOUNDS_TOLERANCE
+  );
+}
+
+/** Whether two non-empty rects overlap at all. */
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
 /** The window a screen was read from, and the sheet that held its focus then: where a point taken in it was taken. */
@@ -174,20 +261,22 @@ export class OpenWindows {
       if ((this.first !== undefined || this.ranks.size > 0) && !this.lock.locked()) this.reset();
       return;
     }
-    const open = new Set(windows.map((window) => window.id));
+    const sheets = attachedSheetIds(windows);
+    const topLevel = windows.filter((window) => !sheets.has(window.id));
+    const open = new Set(topLevel.map((window) => window.id));
     for (const id of this.ranks.keys()) if (!open.has(id)) this.ranks.delete(id);
     // The window server numbers windows as they open, which orders the ones one listing shows for the first time.
-    const fresh = windows.filter((window) => !this.ranks.has(window.id)).toSorted((a, b) => Number(a.id) - Number(b.id) || 0);
+    const fresh = topLevel.filter((window) => !this.ranks.has(window.id)).toSorted((a, b) => Number(a.id) - Number(b.id) || 0);
     for (const window of fresh) this.ranks.set(window.id, (this.rank += 1));
     if (this.first !== undefined && !open.has(this.first)) {
       this.missingFirst = this.first;
       this.first = undefined;
     }
     if (this.missingFirst !== undefined) {
-      if (open.has(this.missingFirst) && windows.some((window) => window.id === this.missingFirst && isReadable(window))) {
+      if (open.has(this.missingFirst) && topLevel.some((window) => window.id === this.missingFirst && isReadable(window))) {
         this.first = this.missingFirst;
         this.missingFirst = undefined;
-      } else if (!windows.some(isReadable) && !this.lock.locked()) {
+      } else if (!topLevel.some(isReadable) && !this.lock.locked()) {
         // Only unreadable helpers remain. The next window to open is the first.
         this.missingFirst = undefined;
       }
@@ -221,8 +310,9 @@ export class OpenWindows {
   }
 
   /** The windows a test can name, the first one first and the rest in the order they opened. */
-  inOrder(windows: readonly RawWindow[]): RawWindow[] {
+  inOrder(windows: readonly RawWindow[], exclude?: ReadonlySet<string>): RawWindow[] {
+    const sheets = attachedSheetIds(windows);
     const rank = (window: RawWindow): number => (window.id === this.first ? 0 : (this.ranks.get(window.id) ?? Number.MAX_SAFE_INTEGER));
-    return windows.filter(isReadable).toSorted((a, b) => rank(a) - rank(b));
+    return windows.filter((window) => isReadable(window) && !sheets.has(window.id) && !exclude?.has(window.id)).toSorted((a, b) => rank(a) - rank(b));
   }
 }

@@ -466,7 +466,7 @@ export class SessionHost {
       }
       const ran = await owner.test?.run();
       commands = openInteractiveSession(attempt.agentRuntime, sessionSecretParams(config), ttlMs);
-      const screen = sessionScreen();
+      const screen = sessionScreen(target.platform);
       const recorder = this.recorder(id, config, attempt);
       const catalog = createSessionCatalog({
         context: commands.context,
