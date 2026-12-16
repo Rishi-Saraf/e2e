@@ -164,7 +164,7 @@ export async function prepareAndroidOrientation(
       ineligibleActivity: true,
     };
   }
-  if (managed || state.fixedToUserRotation === true) {
+  if ((managed && state.fixedToUserRotation !== false) || state.fixedToUserRotation === true) {
     return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: false };
   }
   let currentMode: FixedToUserRotationMode | undefined;

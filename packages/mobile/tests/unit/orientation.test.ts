@@ -73,10 +73,12 @@ describe('Android sensor-driven setOrientation', () => {
     ['sensorPortrait (portrait-upside-down)', 7, 'portrait-upside-down', 'default'],
   ])('enables wm fixed-to-user-rotation before orientation for %s and restores %s on close', async (_label, lastOrientation, orientation, priorMode) => {
     const timeline: string[] = [];
+    let fixed = false;
     const adb = scriptedAdb((_serial, args) => {
       timeline.push(`adb:${args.join(' ')}`);
-      if (args[0] === 'dumpsys') return dumpsysDisplays(lastOrientation, false);
-      if (args.length === 2 && args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') return `${priorMode}\n`;
+      if (args[0] === 'dumpsys') return dumpsysDisplays(lastOrientation, fixed);
+      if (args.length === 2 && args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') return `${fixed ? 'enabled' : priorMode}\n`;
+      if (args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') fixed = args[2] === 'enabled';
       return '';
     });
     const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
@@ -445,5 +447,80 @@ describe('Android sensor-driven setOrientation', () => {
     } finally {
       rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  it('fails before sending orientation if restoring wm fixed-to-user-rotation fails for an ineligible activity', async () => {
+    let currentOrientation = 10;
+    const adb = scriptedAdb((_serial, args) => {
+      if (args[0] === 'dumpsys') return dumpsysDisplays(currentOrientation, false);
+      if (args.length === 2 && args[0] === 'wm') return 'default\n';
+      if (args[2] === 'default') throw new Error('adb disconnected');
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    const callsBefore = h.fake.calls.filter((call) => call.method === 'command.orientation').length;
+
+    // Activity switches to portrait-locked (1); restoring the prior mode fails so orientation must not be sent.
+    currentOrientation = 1;
+    await expect(contextFor(h).setOrientation('landscape-right')).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('failed to restore Android wm fixed-to-user-rotation to default: adb disconnected'),
+    });
+    expect(h.fake.calls.filter((call) => call.method === 'command.orientation')).toHaveLength(callsBefore);
+  });
+
+  it('serializes concurrent orientation calls so a concurrent restore cannot leave managed state stale', async () => {
+    let fixed = false;
+    let releaseFirstDump: (() => void) | undefined;
+    let dumpsysCount = 0;
+    const timeline: string[] = [];
+    const adb = scriptedAdb(async (_serial, args) => {
+      timeline.push(`adb:${args.join(' ')}`);
+      if (args[0] === 'dumpsys') {
+        dumpsysCount += 1;
+        // Hold the second dumpsys (started by the concurrent landscape call) until the portrait call is queued behind it.
+        if (dumpsysCount === 2) {
+          await new Promise<void>((resolve) => {
+            releaseFirstDump = resolve;
+          });
+        }
+        return dumpsysDisplays(6, fixed);
+      }
+      if (args.length === 2 && args[0] === 'wm') return fixed ? 'enabled\n' : 'default\n';
+      if (args[2] === 'enabled') fixed = true;
+      if (args[2] === 'default') fixed = false;
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    h.fake.respond('command.orientation', (params) => {
+      timeline.push(`client:${(params as { orientation: string }).orientation}:fixed=${fixed}`);
+      return {};
+    });
+    await openHandle(h);
+
+    // Enable fixed-to-user-rotation for sensorLandscape.
+    await contextFor(h).setOrientation('landscape-left');
+    expect(fixed).toBe(true);
+
+    // Start a landscape call (which pauses in dumpsys) and concurrently start a portrait call (which restores) and another landscape call.
+    const first = contextFor(h).setOrientation('landscape-right');
+    await vi.waitFor(() => expect(releaseFirstDump).toBeDefined());
+    const second = contextFor(h).setOrientation('portrait');
+    const third = contextFor(h).setOrientation('landscape-left');
+    releaseFirstDump!();
+    await Promise.all([first, second, third]);
+
+    // First landscape ran with fixed=true, portrait restored fixed=false before sending, and third landscape re-enabled fixed=true before sending.
+    expect(timeline.filter((entry) => entry.startsWith('client:'))).toEqual([
+      'client:landscape-left:fixed=true',
+      'client:landscape-right:fixed=true',
+      'client:portrait:fixed=false',
+      'client:landscape-left:fixed=true',
+    ]);
   });
 });

@@ -571,6 +571,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private fixedToUserRotationToRestore: { readonly serial: string; readonly mode: FixedToUserRotationMode } | undefined;
   /** `wm fixed-to-user-rotation` changes still pending, including one its caller abandoned past its budget. */
   private readonly orientationModeChanges = new Set<Promise<unknown>>();
+  /** Serializes orientation preparation, restoration, and command dispatch so concurrent calls cannot race over `fixedToUserRotationToRestore`. */
+  private orientationQueue: Promise<void> = Promise.resolve();
+  private orientationInFlight = 0;
   /**
    * SDK requests still pending, including uncancelled commands abandoned
    * by their caller. Cancelled press promises can settle before native
@@ -891,6 +894,29 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (this.localeToRestore === restore) this.localeToRestore = undefined;
   }
 
+  /** Runs one orientation preparation, restoration, or command exclusively on this surface. */
+  private async serializeOrientation<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+    const previous = this.orientationQueue;
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.orientationQueue = previous.then(() => next);
+    try {
+      await raceAbort(previous, signal, 'waiting for an in-flight orientation change');
+    } catch (cause) {
+      release();
+      throw cause;
+    }
+    this.orientationInFlight += 1;
+    try {
+      return await run();
+    } finally {
+      this.orientationInFlight -= 1;
+      release();
+    }
+  }
+
   /**
    * Rotates the device through agent-device's `orientation` command. On a
    * local Android device whose foreground activity follows the sensor
@@ -900,60 +926,71 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * closes or the surface disposes.
    */
   async setOrientation(orientation: DeviceOrientation, signal: AbortSignal): Promise<void> {
-    const isAndroid = this.options.platform === 'android';
-    const localAndroid = isAndroid && this.device !== undefined && isLocal(this.device) && ambientDaemonIsLocal();
-    const serial = this.bound?.deviceId;
-    const canProbeLocalAdb = localAndroid && this.adbShell !== undefined && typeof serial === 'string' && serial.length > 0 && !signal.aborted;
-    let sensorOrientation: Awaited<ReturnType<typeof prepareAndroidOrientation>>['sensorOrientation'];
-    let fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
+    return this.serializeOrientation(signal, async () => {
+      const isAndroid = this.options.platform === 'android';
+      const localAndroid = isAndroid && this.device !== undefined && isLocal(this.device) && ambientDaemonIsLocal();
+      const serial = this.bound?.deviceId;
+      const canProbeLocalAdb = localAndroid && this.adbShell !== undefined && typeof serial === 'string' && serial.length > 0 && !signal.aborted;
+      let sensorOrientation: Awaited<ReturnType<typeof prepareAndroidOrientation>>['sensorOrientation'];
+      let fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
 
-    if (canProbeLocalAdb) {
-      const prepared = await prepareAndroidOrientation(serial, orientation, this.adbShell, signal, {
-        alreadyManaged: this.fixedToUserRotationToRestore !== undefined,
-        trackEnable: (pending) => {
-          const tracked = pending.then((previousMode) => {
-            this.fixedToUserRotationToRestore ??= { serial, mode: previousMode };
-          });
-          this.orientationModeChanges.add(tracked);
-          const settled = (): void => {
-            this.orientationModeChanges.delete(tracked);
-          };
-          tracked.then(settled, settled);
-        },
-      });
-      sensorOrientation = prepared.sensorOrientation;
-      fixedToUserRotationActive = prepared.fixedToUserRotationActive;
-      if (prepared.previousMode !== undefined) {
-        this.fixedToUserRotationToRestore ??= { serial, mode: prepared.previousMode };
-      } else if (prepared.ineligibleActivity && this.fixedToUserRotationToRestore !== undefined) {
-        // The foreground activity no longer follows the sensor for this orientation: put back the prior mode so axis-locked activities stay unchanged.
-        await this.restoreFixedToUserRotation(signal);
-        fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
-      }
-    }
-
-    try {
-      await this.screenCommand('context.setOrientation', (client) => client.command.orientation({ ...this.selection(), orientation }), signal);
-    } catch (cause) {
-      if (isAndroid) {
-        throw enrichAndroidOrientationError(cause, orientation, {
-          sensorOrientation,
-          fixedToUserRotationActive,
-          localAdbAvailable: localAndroid,
+      if (canProbeLocalAdb) {
+        const prepared = await prepareAndroidOrientation(serial, orientation, this.adbShell, signal, {
+          alreadyManaged: this.fixedToUserRotationToRestore !== undefined,
+          trackEnable: (pending) => {
+            const tracked = pending.then((previousMode) => {
+              this.fixedToUserRotationToRestore ??= { serial, mode: previousMode };
+            });
+            this.orientationModeChanges.add(tracked);
+            const settled = (): void => {
+              this.orientationModeChanges.delete(tracked);
+            };
+            tracked.then(settled, settled);
+          },
         });
+        sensorOrientation = prepared.sensorOrientation;
+        fixedToUserRotationActive = prepared.fixedToUserRotationActive;
+        if (prepared.previousMode !== undefined) {
+          this.fixedToUserRotationToRestore ??= { serial, mode: prepared.previousMode };
+        } else if (prepared.ineligibleActivity && this.fixedToUserRotationToRestore !== undefined) {
+          // The foreground activity no longer follows the sensor for this orientation: restore strictly before rotating so axis-locked activities never run under our override.
+          await this.restoreFixedToUserRotationUnlocked(signal, true);
+          fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
+        }
       }
-      throw cause;
-    }
+
+      try {
+        await this.screenCommand('context.setOrientation', (client) => client.command.orientation({ ...this.selection(), orientation }), signal);
+      } catch (cause) {
+        if (isAndroid) {
+          throw enrichAndroidOrientationError(cause, orientation, {
+            sensorOrientation,
+            fixedToUserRotationActive,
+            localAdbAvailable: localAndroid,
+          });
+        }
+        throw cause;
+      }
+    });
   }
 
   /**
    * Puts back the Android `wm fixed-to-user-rotation` mode this surface
    * changed during `context.setOrientation`. Close-time and open-time calls
    * are best-effort (leaving `fixedToUserRotationToRestore` set to retry);
-   * `strict: true` (used on final worker disposal) surfaces failures so a
-   * device left with a leaked setting is reported.
+   * `strict: true` (used on final worker disposal and mid-handle ineligible
+   * activity switches) surfaces failures so a device left with a leaked setting
+   * is reported.
    */
   private async restoreFixedToUserRotation(signal: AbortSignal, strict = false): Promise<void> {
+    try {
+      await this.serializeOrientation(signal, () => this.restoreFixedToUserRotationUnlocked(signal, strict));
+    } catch (cause) {
+      if (strict) throw cause;
+    }
+  }
+
+  private async restoreFixedToUserRotationUnlocked(signal: AbortSignal, strict = false): Promise<void> {
     if (this.orientationModeChanges.size > 0) {
       try {
         await raceAbort(Promise.allSettled(this.orientationModeChanges), signal, 'settling a fixed-to-user-rotation change');
@@ -1145,7 +1182,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // worker's run error once the session is closed.
     let restoreFailure: { readonly cause: unknown } | undefined;
     const hasLocaleRestore = this.localeToRestore !== undefined || this.localeChanges.size > 0;
-    const hasOrientationRestore = this.fixedToUserRotationToRestore !== undefined || this.orientationModeChanges.size > 0;
+    const hasOrientationRestore = this.fixedToUserRotationToRestore !== undefined || this.orientationModeChanges.size > 0 || this.orientationInFlight > 0;
     if (hasLocaleRestore || hasOrientationRestore) {
       const half = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.floor(timeoutMs / 2)))]);
       if (hasLocaleRestore) {
