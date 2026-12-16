@@ -1,4 +1,4 @@
-import { type EngineCall, type SemanticNode } from '@e2e-dev/core/engine';
+import { EngineError, type EngineCall, type SemanticNode } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alive, failure, snapshotAnswer, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
 import { cleanUp, last, launched, operation, signal, gone, ok, windows, renamed, screen, testId, inputs } from '../helpers/surface.ts';
@@ -1079,7 +1079,7 @@ describe('DesktopSurface: mouse', () => {
     expect(fake.of('mouseDown')).toHaveLength(0);
   });
 
-  it('serializes overlapping mouse.down, mouse.up, tapAt, and closeApp calls', async () => {
+  it('serializes overlapping mouse.down, mouse.up, and tapAt calls', async () => {
     let releaseDown!: () => void;
     const downGate = new Promise<void>((resolve) => {
       releaseDown = resolve;
@@ -1099,5 +1099,90 @@ describe('DesktopSurface: mouse', () => {
     expect(fake.of('pointer')).toHaveLength(0);
     expect(fake.of('mouseUp')).toHaveLength(1);
     expect(last<{ pointerHolder: number }>(fake, 'mouseUp')?.pointerHolder).toBe(last<{ pointerHolder: number }>(fake, 'mouseDown')?.pointerHolder);
+  });
+
+  it('preserves ACTION_MAY_HAVE_COMMITTED when a timeout aborts a dispatched pointer call', async () => {
+    let releasePointerCall!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releasePointerCall = resolve;
+    });
+    const { surface, fake } = await launched(
+      { listWindows: [win()], pointer: [{ ok: true, data: {}, until: gate }] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    const controller = new AbortController();
+    const timeoutCause = new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its budget', { retryable: false });
+    const tap = surface.performAt({ x: 50, y: 50 }, { kind: 'tap' }, { ...operation(), signal: controller.signal });
+    // A second call queued behind `tap` that times out before dispatch reports OPERATION_TIMEOUT, not ACTION_MAY_HAVE_COMMITTED.
+    const queuedController = new AbortController();
+    const queuedMove = surface.mouseMove(60, 60, undefined, { ...operation(), signal: queuedController.signal });
+    // Wait until driver.pointer has been dispatched, then abort both.
+    while (fake.of('pointer').length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    queuedController.abort(timeoutCause);
+    await expect(queuedMove).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    controller.abort(timeoutCause);
+    await expect(tap).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(fake.of('mouseMove')).toHaveLength(0);
+    releasePointerCall();
+  });
+
+  it('keeps closeApp ordered before an overlapping openApp and blocks mouseDown mid-close', async () => {
+    const { surface, fake } = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
+    await Promise.all([surface.closeApp(signal, 5_000), surface.openApp(operation(), false)]);
+    // closeApp ran first and openApp relaunched a fresh process.
+    expect(fake.of('launch')).toHaveLength(2);
+    await expect(surface.screens(operation())).resolves.toMatchObject({ screens: [expect.objectContaining({ id: 'w-mine' })] });
+
+    // A mouseDown arriving while closeApp is releasing/quitting is rejected instead of pressing mid-quit.
+    let finishRelease!: () => void;
+    const releaseGate = new Promise<void>((resolve) => {
+      finishRelease = resolve;
+    });
+    fake.rescript({ listWindows: [win()], releasePointer: [{ ok: true, data: { released: 0 }, until: releaseGate }] });
+    await surface.mouseMove(50, 50, undefined, operation());
+    const closing = surface.closeApp(signal, 5_000);
+    while (fake.of('releasePointer').length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const lateDown = expect(surface.mouseDown('left', operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    finishRelease();
+    await closing;
+    await lateDown;
+    expect(fake.of('mouseDown')).toHaveLength(0);
+  });
+
+  it('prioritizes active held-button holders ahead of obsolete position-only holders during cleanup', async () => {
+    const { surface, fake } = await launched(
+      { listWindows: [win()], releasePointer: [{ ok: true, data: { released: 0 }, sleepMs: 40 }] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    for (let i = 0; i < 4; i += 1) {
+      await surface.mouseMove(20 + i, 20, undefined, operation());
+      await surface.performAt({ x: 30, y: 30 }, { kind: 'tap' }, operation());
+    }
+    await surface.mouseMove(50, 50, undefined, operation());
+    await surface.mouseDown('left', operation());
+    const activeHolder = (last<{ pointerHolder: number }>(fake, 'mouseDown')!).pointerHolder;
+    // Tight budget (200ms -> 100ms deadline) can only run ~2 releasePointer calls; the held button's holder must go first.
+    await surface.close(signal, 200);
+    expect(fake.of('releasePointer')[0]?.args).toEqual([activeHolder]);
+  });
+
+  it('allows the source window to release a drag after moving over a sibling window and blocks locator secondaryTap while held', async () => {
+    const pair = windows(() => [
+      { id: 'w-8032', is_focused: true, bounds: { x: 100, y: 100, width: 300, height: 200 } },
+      { id: 'w-b', is_focused: false, bounds: { x: 500, y: 100, width: 300, height: 200 } },
+    ]);
+    const { surface, fake, byTestId } = await launched({ listWindows: [pair] }, { options: { physicalInput: true } });
+    await surface.mouseMove(50, 60, undefined, { ...operation(), screenId: 'w-8032' });
+    await surface.mouseDown('left', { ...operation(), screenId: 'w-8032' });
+    // Locator secondaryTap is refused while a mouse button is held down.
+    await expect(surface.perform(byTestId('sign-in'), { kind: 'secondaryTap' }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/mouse button is held down/),
+    });
+    expect(fake.acted()).toEqual([]);
+    // Moving over sibling w-b preserves w-8032 as the press owner so w-8032 can still release.
+    await surface.mouseMove(50, 60, undefined, { ...operation(), screenId: 'w-b' });
+    await surface.mouseUp('left', { ...operation(), screenId: 'w-8032' });
+    expect(fake.of('mouseUp')).toHaveLength(1);
   });
 });

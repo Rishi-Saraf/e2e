@@ -7,8 +7,10 @@ import { rejectUnknownOptions, TestError, timeoutOption, type EngineStepFactory 
 import type { DesktopMouse, DesktopMouseButton, DesktopMouseButtonOptions, DesktopMouseMoveOptions } from './fixtures.ts';
 import type { DesktopSurface } from './surface.ts';
 
+/** Maximum explicit `steps` accepted by `screen.mouse.move`, matching `MAX_STEPS` in the native driver. */
 const MAX_MOUSE_STEPS = 1_000;
 
+/** Validates `options` for `screen.mouse.down`/`up` and returns the chosen button (default `'left'`). */
 function parseButton(options: DesktopMouseButtonOptions | undefined, method: 'down' | 'up'): DesktopMouseButton {
   rejectUnknownOptions(`screen.mouse.${method}`, options, ['button', 'timeout']);
   const chosen = options?.button === undefined ? 'left' : options.button;
@@ -18,11 +20,13 @@ function parseButton(options: DesktopMouseButtonOptions | undefined, method: 'do
   return chosen;
 }
 
+/** Short step label for a non-default mouse button. */
 function buttonLabel(options: DesktopMouseButtonOptions | undefined): string {
   const button = typeof options === 'object' && options !== null ? options.button : undefined;
   return typeof button === 'string' && button !== 'left' ? button : '';
 }
 
+/** Short step label for finite `(x, y)` coordinates. */
 function pointLabel(x: unknown, y: unknown): string {
   return typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y) ? `(${x}, ${y})` : '';
 }
