@@ -116,8 +116,9 @@ export class WindowStore {
   /** A queued open can expose its replacement before either operation replies. */
   async changeApp(operation: EngineCall, change: 'open' | 'restart' | 'close', run: () => Promise<void>): Promise<void> {
     const completed = this.completedOpens;
-    // Only windows known before a replacement are certainly part of the old app.
+    // An overlapping open may expose its new windows before the close replies.
     const previous = change === 'open' ? [] : [...this.memories.keys()];
+    const known = previous.some((id) => id !== ACTIVE_SCREEN && id !== FIRST_SCREEN);
     if (change !== 'close') {
       this.closedThrough = 0;
       this.opening++;
@@ -128,7 +129,7 @@ export class WindowStore {
     try {
       await run();
     } catch (error) {
-      if (inFlight || before !== this.issued || previous.some((id) => id !== ACTIVE_SCREEN && id !== FIRST_SCREEN)) {
+      if (inFlight || before !== this.issued || known) {
         this.checkAfterFailure(operation, startedMs);
       }
       throw error;
@@ -141,8 +142,10 @@ export class WindowStore {
     if (change === 'open') return;
     // Without an overlapping open, close, reset and storage restore leave the app closed.
     if (change === 'close' && this.opening === 0 && this.completedOpens === completed) return this.clear();
-    this.retire(previous);
-    if (inFlight || before !== this.issued) this.reconcile(operation, startedMs);
+    // A restart can reattach to an existing app. Only a fresh listing tells us which windows survived.
+    if (change === 'restart') this.primary = undefined;
+    this.retire(change === 'close' ? previous : []);
+    if (inFlight || before !== this.issued || (change === 'restart' && known)) this.reconcile(operation, startedMs);
   }
 
   /** A result can predate a close even when delivered after a newer listing. */

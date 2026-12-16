@@ -11,11 +11,12 @@ import { markAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { classifyError, classifyErrors, InfrastructureError, TestError, withHint, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import { keeps, type Keep } from './recording-modes.ts';
 import { withTimeout } from '@e2e-dev/core/lib/internal/time';
-import { artifactFile, type AttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
-import type { SessionReport } from '@e2e-dev/core/lib/run/automation-session';
+import type { SessionOutputOptions } from '@e2e-dev/core/lib/run/automation-session';
+import { artifactFile } from '@e2e-dev/core/lib/run/artifacts';
+import type { AttemptArtifacts, ContextArtifacts } from './artifacts.ts';
 import type { TestArtifacts } from './screenshots.ts';
 import type { AttemptRecord } from './records.ts';
-import type { StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import type { StepRecorder, StepRecorderOptions } from '@e2e-dev/core/lib/run/steps';
 
 /** Where an attempt's videos go, beside its own `video.webm`; a report path, so POSIX. */
 const VIDEO_DIR = 'video';
@@ -200,13 +201,15 @@ export class AttemptGuestSessions {
     const pending: Opening = { onTimeout };
     if (this.closing) opening.abort();
     else this.opening.set(opening, pending);
-    const report: SessionReport = {
-      steps: (own) => {
+    const report = {
+      steps: (own: Pick<StepRecorderOptions, 'redact' | 'signal'>) => {
         const recorder = this.steps.forContext(made.name, own);
         this.recorders.push(recorder);
         return recorder;
       },
-      artifacts: (own) => this.artifactsOf(made, own),
+      output: ({ steps, ledger }: SessionOutputOptions) => ({
+        sink: this.artifactsOf(made, { currentStepId: () => steps.currentStepId, ledger }),
+      }),
     };
     return {
       signal: opening.signal,
@@ -250,7 +253,7 @@ export class AttemptGuestSessions {
    * recording `screen.startRecording` made is kept whatever the test's
    * `video` says, as the test asked for that one by name.
    */
-  private artifactsOf({ name: actor, key, screenshots }: GuestName, own: Parameters<SessionReport['artifacts']>[0]): AttemptArtifacts {
+  private artifactsOf({ name: actor, key, screenshots }: GuestName, own: Pick<ContextArtifacts, 'currentStepId' | 'ledger'>): TestArtifacts {
     const filed = this.artifacts.forContext({ actor, segments: [CONTEXT_DIR, `${this.options.videoPrefix}${key}`], ...own });
     this.dirs.push(filed.dir);
     /** A context the attempt settled without may still be closing: what it produces from then on is in no record. */
@@ -259,21 +262,18 @@ export class AttemptGuestSessions {
     };
     return {
       ...filed,
-      sink: {
-        ...filed.sink,
-        ...(screenshots && { screenshots: { ...screenshots, context: key } }),
-        register: (kind, relativePath, registration) => {
-          refuseLate();
-          if (kind !== 'video' || registration?.recording === true) return filed.sink.register(kind, relativePath, registration);
-          this.videos.push({ actor, key, file: artifactFile(filed.dir, relativePath), startedAt: registration?.startedAt });
-          return '';
-        },
-        link: (url, link) => {
-          refuseLate();
-          if (link.recording === true) return filed.sink.link(url, link);
-          this.videos.push({ actor, url, mediaType: link.mediaType, startedAt: link.startedAt });
-          return '';
-        },
+      ...(screenshots && { screenshots: { ...screenshots, context: key } }),
+      register: (kind, relativePath, registration) => {
+        refuseLate();
+        if (kind !== 'video' || registration?.recording === true) return filed.register(kind, relativePath, registration);
+        this.videos.push({ actor, key, file: artifactFile(filed.dir, relativePath), startedAt: registration?.startedAt });
+        return '';
+      },
+      link: (url, link) => {
+        refuseLate();
+        if (link.recording === true) return filed.link(url, link);
+        this.videos.push({ actor, url, mediaType: link.mediaType, startedAt: link.startedAt });
+        return '';
       },
     };
   }

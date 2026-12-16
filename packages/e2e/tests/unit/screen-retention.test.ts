@@ -165,8 +165,10 @@ it.each(['primary close', 'restart', 'reset', 'storage'])('releases windows on %
       return new WeakRef(first);
     }
     const other = await context.newScreen();
-    if (route === 'restart') await session.app.open(operation, { restart: true });
-    else if (route === 'storage') await context.storage.set(await context.storage.get());
+    if (route === 'restart') {
+      fake.screens!.relist(() => []);
+      await session.app.open(operation, { restart: true });
+    } else if (route === 'storage') await context.storage.set(await context.storage.get());
     else await session.app.reset(operation);
     return new WeakRef(other);
   };
@@ -524,15 +526,25 @@ it.each(['close', 'reset', 'restore'])('checks the whole session after %s queues
   expect(popup.deref()).toBeUndefined();
 });
 
-it('uses no extra listing for a restart without concurrent screen calls', async () => {
-  const fake = createFakeEngine({ screens: {}, navigation: true });
+it('confirms known windows on restart and preserves extensions when the engine reattaches', async () => {
+  let builds = 0;
+  const fake = createFakeEngine({ screens: {}, navigation: true, extend: () => () => ({ screen: () => ({ serial: ++builds }) }) });
   const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
   const context = fixtures.context as TestWindowContext;
-  await context.screens();
   const count = () => fake.operations.filter((call) => call.method === 'screens.list').length;
+  const restart = () => session.app.open({ signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' }, { restart: true });
+  const initial = count();
+  await restart();
+  expect(count()).toBe(initial);
+
+  // A desktop engine can reattach to the same app with its existing windows.
+  const serial = async () => ((await context.screens())[0] as WindowScreen & { serial: number }).serial;
+  const first = await serial();
   const before = count();
-  await session.app.open({ signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' }, { restart: true });
-  expect(count()).toBe(before);
+  await restart();
+  await collect();
+  expect(await serial()).toBe(first);
+  expect(count()).toBe(before + 2);
 });
 
 it('finishes a restart while the follow-up listing is stalled and cancels it on disposal', async () => {

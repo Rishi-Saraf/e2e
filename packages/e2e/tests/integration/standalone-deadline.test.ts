@@ -4,14 +4,15 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Engine } from '@e2e-dev/core/engine';
 import { resolveProjectConfig } from '../../src/config/project.ts';
-import { launchSession } from '@e2e-dev/core/lib/run/automation-session';
+import { localArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { launchSession, type SessionOutputOptions } from '@e2e-dev/core/lib/run/automation-session';
 import { startHost, type StandaloneHost } from '@e2e-dev/core/lib/run/standalone';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 
 const PROJECTS = path.join(import.meta.dirname, '..', 'tmp-projects');
 
 describe('standalone session deadline', { timeout: 30_000 }, () => {
-  const output = (id: string) => ({ testId: id, artifactsRoot: dir, segments: [id] });
+  const output = ({ id, ledger }: SessionOutputOptions) => localArtifacts(path.join(dir, id), id, ledger);
   let dir = '';
   let workers: StandaloneHost[] = [];
 

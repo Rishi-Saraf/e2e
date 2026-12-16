@@ -143,7 +143,7 @@ async function openClient(
       onEvent: (event) => { if (event.type === 'notice') notice(event.message); },
     }, {
       signal, parentBudget: environment.budget, overrides, onSessionOpen, state,
-      output: { ...guest.report, parent: environment.attempt },
+      test: environment.attempt, ...guest.report,
       agent: environment.agent, agentContext: environment.agentContext, models: environment.models,
       createCache: () => hosting.recordings?.cache(name, target, overrides),
       ...(hosting.guests.recordsVideo ? { video: 'best-effort' as const } : {}),

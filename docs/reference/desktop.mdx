@@ -157,6 +157,9 @@ the copy of the app you already run,
 with your documents and signed-in accounts, instead of launching a fresh one
 (in both `e2e mcp` sessions and test runs).
 
+- After `app.open({ restart: true })` reattaches, a window still in the listing
+  keeps its screen object. Keep a reference to that screen object if the
+  window may temporarily disappear from listings.
 - The copy is not brought forward, and no launch argument or environment
   variable reaches it.
 - Closing the session or ending the test leaves the copy running.

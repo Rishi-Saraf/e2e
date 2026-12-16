@@ -1,7 +1,9 @@
 /** MCP owns standalone sessions. Attaching to a worker never starts or stops these resources. */
+import path from 'node:path';
 import { checkAgentTools } from '@e2e-dev/core/lib/config/agent';
 import { classifyError, errorMessage, serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { NEVER_ABORTS } from '@e2e-dev/core/lib/internal/time';
+import { localArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { launchSession, type AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { startHost, type StandaloneHost, type StandaloneHostOptions } from '@e2e-dev/core/lib/run/standalone';
@@ -9,6 +11,7 @@ import { holdSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { ResolvedTarget } from '../config/project.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
 import { startDeclaredProcesses } from '../run/app-processes.ts';
+import { createAttemptArtifacts } from '../run/artifacts.ts';
 import { AttemptGuestSessions } from '../run/guests.ts';
 import type { AppProcesses } from '../run/managed-process.ts';
 import { outputLayout } from '../run/output.ts';
@@ -85,15 +88,25 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
         }, starting, debug, { services: values, pool: options.processes });
       },
     });
+    const testId = test?.pair.test.id ?? `session:${target.name}`;
+    const { runId } = host;
     automation = await launchSession(host, {
       signal, timeoutMs: options.timeoutMs, agent: test?.pair.agent,
-      output: (id) => ({
-        testId: test?.pair.test.id ?? `session:${target.name}`, segments: ['mcp', `${target.name}-${id}`],
-        artifactsRoot: outputLayout(config.output).results, store: config.artifactStore,
-      }),
+      test: { testId, titlePath: [], index: 0 },
+      output: ({ id: attemptId, steps, ledger }) => {
+        const artifactsRoot = outputLayout(config.output).results;
+        const segments = ['mcp', `${target.name}-${attemptId}`];
+        if (!test && !config.artifactStore) return localArtifacts(path.join(artifactsRoot, ...segments), attemptId, ledger);
+        const artifacts = createAttemptArtifacts({
+          artifactsRoot, segments,
+          attemptId, identity: { runId, testId }, currentStepId: () => steps.currentStepId, ledger,
+          ...(config.artifactStore && { store: config.artifactStore }),
+        });
+        if (test) guests = new AttemptGuestSessions(steps, artifacts, { keep: undefined, videoPrefix: '', cleanupTimeout: config.cleanupTimeout });
+        return artifacts;
+      },
     });
-    if (test) {
-      guests = new AttemptGuestSessions(automation.steps, automation.artifacts, { keep: undefined, videoPrefix: '', cleanupTimeout: config.cleanupTimeout });
+    if (test && guests) {
       testRun = createStandaloneTestRun(automation, test, {
         config, target, headed, engine: host.engine, guests,
         onLaunchCleanup: (error) => errors.push(error),
