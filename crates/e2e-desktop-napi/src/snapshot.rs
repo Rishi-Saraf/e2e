@@ -902,6 +902,14 @@ impl Walk {
         Self::focused_on(request, home, focused, focus_unknown)
     }
 
+    /// A walk already stopped by the deadline, without sending `AXFocusedUIElement`.
+    pub(crate) fn timed_out(request: &Request, home: Home) -> Self {
+        let mut walk = Self::focused_on(request, home, None, false);
+        walk.timed_out = true;
+        walk.complete = false;
+        walk
+    }
+
     /// A walk of elements at `home` whose app holds its focus in `focused`, or did not say where (`focus_unknown`).
     fn focused_on(request: &Request, home: Home, focused: Option<Element>, focus_unknown: bool) -> Self {
         Self {

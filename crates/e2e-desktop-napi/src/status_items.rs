@@ -68,15 +68,23 @@ enum HostMatch {
 /// Reads the app's status items; `None` for an app that shows none. A read the app did not answer in time fails, and
 /// can be made again: it is no proof the app shows none.
 pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
-    let Some(StatusBar { items, host_pid, unwrap_hosts, lost }) = discover(request.pid, request.deadline)? else {
+    let discovered = match discover(request.pid, request.deadline) {
+        Err(failure) if failure.code == codes::TIMEOUT => return timed_out_snapshot(&request),
+        other => other?,
+    };
+    let Some(StatusBar { items, host_pid, unwrap_hosts, lost }) = discovered else {
         return Ok(None);
     };
     if Instant::now() >= request.deadline {
-        return Err(Failure::timeout("the status items"));
+        return timed_out_snapshot(&request);
     }
     // A menu on screen is a window of the app (or its MenuBarAgent host) at the menu level: with none, every status
     // menu is closed, and no item's menu is asked where it is.
-    let menus_open = windows::open_menus(request.pid) > 0 || host_pid.is_some_and(|pid| windows::open_menus(pid) > 0);
+    let menus_open = windows::has_open_menu(request.pid, host_pid);
+    // Recheck after the window-server scan so `Walk::begin` does not send `AXFocusedUIElement` past the deadline.
+    if Instant::now() >= request.deadline {
+        return timed_out_snapshot(&request);
+    }
     let mut walk = Walk::begin(&request, Home::StatusItems);
     let mut nodes = Vec::new();
     // Whether an item was left unread: a hole inside one item's menu cuts that item's children, not the menubar's.
@@ -128,6 +136,17 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
     walk.fill(&mut tree);
     // After every read, the late one too: a permission lost during it reads like elements that are not there.
     still_trusted("the status items")?;
+    Ok(Some(walk.finish(tree, None)))
+}
+
+/// Returns an empty, timed-out status-item snapshot without sending any further accessibility requests (including
+/// `AXFocusedUIElement`), so `observe()` preserves an already-read window while `locate()` fails with
+/// `OPERATION_TIMEOUT`.
+fn timed_out_snapshot(request: &Request) -> Outcome<Option<RawSnapshot>> {
+    still_trusted("the status items")?;
+    let walk = Walk::timed_out(request, Home::StatusItems);
+    let menubar = RawNode { role: "menubar", children: Vec::new(), subtree_truncated: true, ..RawNode::default() };
+    let tree = RawNode { role: "application", children: vec![menubar], ..RawNode::default() };
     Ok(Some(walk.finish(tree, None)))
 }
 
@@ -1066,6 +1085,14 @@ mod tests {
             assert_eq!(menubar["role"], "menubar");
             let items = menubar["children"].as_array().expect("menubar children");
             assert!(items.iter().any(|child| child["role"] == "menuitem"), "Control Center menubar should contain menuitem nodes");
+
+            // An already-expired deadline returns an incomplete timed-out snapshot instead of failing with TIMEOUT.
+            let expired = super::snapshot(Request { pid, max_depth: 10, interactive: false, offscreen_items: false, deadline: Instant::now() })
+                .expect("expired deadline should return a partial timed-out snapshot")
+                .expect("timed-out Control Center read should return a snapshot");
+            let expired_value = serde_json::to_value(&expired).expect("timed-out snapshot serializes");
+            assert_eq!(expired_value["complete"], false);
+            assert_eq!(expired_value["timed_out"], true);
         }
         if let Some(&pid) = launch::running_copies("com.apple.finder").first() {
             let shot =

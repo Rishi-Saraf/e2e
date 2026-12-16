@@ -387,6 +387,11 @@ pub fn open_menus(pid: i32) -> usize {
     server_windows().into_iter().filter(|window| window.pid == pid && window.layer == MENU_LAYER && window.onscreen).count()
 }
 
+/// Whether `pid` (or its optional `MenuBarAgent` host) has any menu open on screen, in a single window-server scan.
+pub fn has_open_menu(pid: i32, host_pid: Option<i32>) -> bool {
+    server_windows().into_iter().any(|window| (window.pid == pid || host_pid == Some(window.pid)) && window.layer == MENU_LAYER && window.onscreen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

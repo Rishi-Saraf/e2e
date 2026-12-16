@@ -194,11 +194,20 @@ describe('DesktopSurface: reading', () => {
     expect(observed.root.children?.some((child) => child.role === 'menubar')).toBe(false);
   });
 
-  it('reports a statusItems deadline timeout as non-retryable OPERATION_TIMEOUT during locate', async () => {
+  it('keeps the window on observe and reports non-retryable OPERATION_TIMEOUT on locate when statusItems times out', async () => {
+    const timedOut: RawSnapshot = {
+      snapshot_id: 'sto',
+      complete: false,
+      timed_out: true,
+      tree: { role: 'application', children: [{ role: 'menubar', children: [], subtree_truncated: true }] },
+    };
     const { surface } = await launched(
-      { statusItems: [ok(null), failure('TIMEOUT', 'not_delivered', 'the status items ran out of time')] },
+      { statusItems: [ok(null), ok(timedOut), ok(timedOut)] },
       { observe: false },
     );
+    const observed = await surface.observe(operation(), undefined);
+    expect(observed.root.role).toBe('window');
+    expect(observed.truncated).toBe(true);
     await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({
       code: 'OPERATION_TIMEOUT',
       retryable: false,
