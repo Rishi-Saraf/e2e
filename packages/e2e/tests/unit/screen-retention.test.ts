@@ -389,13 +389,17 @@ it.each(['tab', 'restore'])('releases a screen closed by %s while newScreen is s
   expect(context.screen).toBe(fixtures.screen);
 });
 
-it('reuses the pinned viewport root after a restart', async () => {
+it.each(['restart', 'reset'])('reuses the pinned viewport root after %s', async (route) => {
   let observations = 0;
   const fake = createFakeEngine({ screens: {}, navigation: true, observe: () => { observations++; } });
   const { session } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
   const call = { screenId: FIRST_SCREEN, signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' as const };
   const root = await session.rootRef(call);
-  await session.app.open(call, { restart: true });
+  if (route === 'restart') await session.app.open(call, { restart: true });
+  else {
+    await session.app.reset(call);
+    await session.app.open(call, {});
+  }
   expect(await session.rootRef(call)).toEqual(root);
   expect(observations).toBe(1);
 });
