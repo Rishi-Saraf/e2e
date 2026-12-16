@@ -447,7 +447,7 @@ export function grammarTools(
     tools['type'] = screenTool({
       description:
         canTarget && focused
-          ? 'Type a plain-text value into one input node, or into whatever has focus when target is omitted. With target, the value replaces the node\'s value by default (replace omitted or true); set replace to false to tap the node to focus it and insert at the caret instead of clearing existing text. After tap_at on a field the screen does not list, call type with NO target (not the document or a container id): the value is inserted at the caret of the focused field; set replace to true to clear it first. Several fields can be typed in one turn.'
+          ? 'Type a plain-text value into one input node, or into whatever has focus when target is omitted. With target, the value replaces the node\'s value by default (replace omitted or true); set replace to false to tap the node and insert where the tap places the caret instead of clearing existing text (omit target to insert at the current caret without re-tapping). After tap_at on a field the screen does not list, call type with NO target (not the document or a container id): the value is inserted at the caret of the focused field; set replace to true to clear it first. Several fields can be typed in one turn.'
           : canTarget
             ? 'Type a plain-text value into one input node, replacing its current value. Several fields can be typed in one turn.'
             : 'Type a plain-text value into whatever has focus. The value is inserted at the caret; set replace to clear it first. Several fields can be typed in one turn.',
@@ -461,7 +461,7 @@ export function grammarTools(
                 .optional()
                 .describe(
                   canTarget
-                    ? 'Whether to replace existing text before typing. With target, defaults to true (replaces the node\'s value); set false to tap the target to focus it and insert at the caret without clearing. Without target, defaults to false (inserts at the caret); set true to select all and delete before typing.'
+                    ? 'Whether to replace existing text before typing. With target, defaults to true (replaces the node\'s value); set false to tap the target and insert where the tap places the caret without clearing (omit target to keep the current caret). Without target, defaults to false (inserts at the caret); set true to select all and delete before typing.'
                     : 'Select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.',
                 ),
             }
@@ -948,7 +948,7 @@ function createPointTools(
                 .boolean()
                 .optional()
                 .describe(
-                  'Whether to replace existing text before typing. On a listed control, defaults to true (replaces its value); set false to tap it to focus and insert at the caret. On an unlisted point, defaults to false (inserts at the caret); set true to select all and delete before typing.',
+                  'Whether to replace existing text before typing. On a listed control, defaults to true (replaces its value); set false to tap it and insert where the tap places the caret. On an unlisted point, defaults to false (inserts at the caret); set true to select all and delete before typing.',
                 ),
             }
           : {}),
