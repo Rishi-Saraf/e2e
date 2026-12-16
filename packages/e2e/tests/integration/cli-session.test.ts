@@ -984,9 +984,9 @@ export default () => createFakeEngine({
     const root = process.env['LOCALAPPDATA']!;
     const parent = path.join(root, 'e2e');
     const dir = path.join(parent, 'sessions');
-    // Use a synthetic SID and an empty registry. No real account gets access to a session.
+    // icacls resolves even numeric SIDs. The well-known null SID has no members.
     const grant = (folder: string, rights: string): void => {
-      const acl = spawnSync('icacls.exe', [folder, '/grant:r', `*S-1-5-21-1-2-3-12345:${rights}`], { encoding: 'utf8' });
+      const acl = spawnSync('icacls.exe', [folder, '/grant:r', `*S-1-0-0:${rights}`], { encoding: 'utf8' });
       expect(acl.status, acl.stdout + acl.stderr).toBe(0);
     };
     command(root, ['list']);
