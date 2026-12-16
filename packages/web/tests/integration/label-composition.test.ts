@@ -111,4 +111,28 @@ describe('an exact label query composed as a has filter', () => {
     expect(await testIds(rows)).toEqual(['row-last-name', 'row-quoted', 'row-name-hidden']);
     expect(await testIds(byLabel('Last Name', true))).toHaveLength(1);
   });
+
+  it('matches an NFD and NBSP label with an NFC exact label query, standalone and composed', async () => {
+    const labelNfdNbsp = `Apple\u00A0${'계정'.normalize('NFD')}`;
+    const page = await handle.ensurePage();
+    await page.evaluate((labelText) => {
+      const list = document.querySelector('ul');
+      const li = document.createElement('li');
+      li.setAttribute('data-testid', 'row-unicode-label');
+      const label = document.createElement('label');
+      label.setAttribute('for', 'unicode-label-input');
+      label.textContent = labelText;
+      const input = document.createElement('input');
+      input.id = 'unicode-label-input';
+      input.setAttribute('data-testid', 'unicode-label-input');
+      li.append(label, input);
+      list?.append(li);
+    }, labelNfdNbsp);
+    try {
+      expect(await testIds(byLabel('Apple 계정', true))).toEqual(['unicode-label-input']);
+      expect(await testIds(rowsWith(byLabel('Apple 계정', true)))).toEqual(['row-unicode-label']);
+    } finally {
+      await page.evaluate(() => document.querySelector('[data-testid="row-unicode-label"]')?.remove());
+    }
+  });
 });
