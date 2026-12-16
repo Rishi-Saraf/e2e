@@ -182,6 +182,9 @@ pub(crate) struct Walk {
     page_host: Option<&'static str>,
     /// Whether the read met that view.
     hosts_page: bool,
+    /// Whether the app's Chromium marks an empty element `AXEmptyGroup` (`renderer::Prepared::empty_groups`), so a
+    /// childless group with no subrole in a page is a frame whose page is not connected yet.
+    empty_groups: bool,
     /// The window's own title-bar buttons, as it names them (`AXCloseButton`, ...); `None` when it names none.
     chrome: Option<Vec<Element>>,
     /// The band of the screen, top to bottom, the window's title-bar buttons sit in; `None` when it names none.
@@ -799,7 +802,7 @@ impl Walk {
                 node.children_count = Some(count);
                 self.depth_cut = true;
             }
-            if at.web && unconnected_frame(&read.ax_role, read.subrole.as_deref(), count) {
+            if at.web && self.empty_groups && unconnected_frame(&read.ax_role, read.subrole.as_deref(), count) {
                 node.states.push("unconnected");
             }
         } else if self.out_of_time() {
@@ -841,7 +844,7 @@ impl Walk {
                 node.subtree_truncated = true;
             }
             self.defer(&mut node, child_level, child_at, inner, listed, pending);
-            if at.web && unconnected_frame(&read.ax_role, read.subrole.as_deref(), count) {
+            if at.web && self.empty_groups && unconnected_frame(&read.ax_role, read.subrole.as_deref(), count) {
                 node.states.push("unconnected");
             }
             // Chromium builds a page's tree a moment after it was switched on: a page with nothing in it yet is not one
@@ -906,6 +909,7 @@ pub fn snapshot(request: Request, id: u32) -> Outcome<RawSnapshot> {
     walk.title_bar = walk.chrome.as_deref().and_then(title_bar_band);
     walk.building_until = web.building_until;
     walk.page_host = web.page_host;
+    walk.empty_groups = web.empty_groups;
     walk.complete &= !pages_missing;
     walk.timed_out = pages_late;
     // The window must answer: one that does not is gone, or its app is.

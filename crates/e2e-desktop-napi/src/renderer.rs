@@ -73,6 +73,9 @@ pub struct Prepared {
     /// The class of the view a window of this Chromium app holds its page in (`AXDOMClassList`): such a window with no
     /// page in it waits for a renderer, however long that takes. `None` for a native app.
     pub page_host: Option<&'static str>,
+    /// Whether the app's Chromium gives an empty element the `AXEmptyGroup` subrole (`launch::marks_empty_groups`): only
+    /// then is a childless group with no subrole a frame whose page is not connected yet, and not any empty element.
+    pub empty_groups: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +98,9 @@ struct State {
     chromium_bundle: Option<bool>,
     /// Whether the engine wrote the app's switch on, and not another assistive client: `let_go` writes it back off.
     switched: bool,
+    /// Whether the app's Chromium tells an empty element from a frame whose page is not connected yet
+    /// (`Prepared::empty_groups`), once its bundle was looked at.
+    empty_groups: Option<bool>,
 }
 
 /// What `advance` asks of an app.
@@ -102,6 +108,8 @@ trait App {
     fn starts_renderers(&self) -> bool;
     /// Whether the app's bundle ships Chromium's renderer helper; `None` while the app's bundle cannot be found.
     fn chromium_bundle(&self) -> Option<bool>;
+    /// Whether the app's Chromium marks an empty element `AXEmptyGroup`; false while its bundle cannot be found.
+    fn marks_empty_groups(&self) -> bool;
     fn settable(&self, attribute: &str) -> Result<bool, AXError>;
     fn read(&self, attribute: &str) -> Result<Option<bool>, AXError>;
     fn write(&self, attribute: &str, on: bool) -> Result<(), AXError>;
@@ -129,6 +137,10 @@ impl App for Live {
 
     fn chromium_bundle(&self) -> Option<bool> {
         self.bundle().map(|path| launch::chromium_app(Path::new(&path)))
+    }
+
+    fn marks_empty_groups(&self) -> bool {
+        self.bundle().is_some_and(|path| launch::marks_empty_groups(Path::new(&path)))
     }
 
     fn settable(&self, attribute: &str) -> Result<bool, AXError> {
@@ -258,14 +270,15 @@ fn switch_off(state: Option<State>, app: &impl App, deadline: Instant, clock: &d
 }
 
 fn ready() -> Prepared {
-    Prepared { readiness: Readiness::Ready, building_until: None, page_host: None }
+    Prepared { readiness: Readiness::Ready, building_until: None, page_host: None, empty_groups: false }
 }
 
 /// A read of an app whose pages could not be switched on, or that did not answer in time. `kind` is what the app is
 /// known to be, when that is told: a Chromium app's pages that do read are still pages, whose controls take a page's
 /// input (a number input's text, not a number).
 fn unreadable(previous: Option<State>, kind: Option<Kind>) -> (Option<State>, Prepared) {
-    (previous, Prepared { readiness: Readiness::Unreadable, building_until: None, page_host: kind.and_then(page_host) })
+    let empty_groups = previous.and_then(|state| state.empty_groups).unwrap_or(false);
+    (previous, Prepared { readiness: Readiness::Unreadable, building_until: None, page_host: kind.and_then(page_host), empty_groups })
 }
 
 /// The class of the view a window of a Chromium app holds its page in. Every window of an Electron app is a web page's
@@ -284,8 +297,8 @@ fn page_host(kind: Kind) -> Option<&'static str> {
 fn readable(kind: Kind, from: Instant, now: Instant, switched: bool) -> (Option<State>, Prepared) {
     let readiness = if now < from { Readiness::Settling { until: from } } else { Readiness::Ready };
     (
-        Some(State { kind, readable_from: Some(from), chromium_bundle: None, switched }),
-        Prepared { readiness, building_until: Some(from + BUILDING), page_host: page_host(kind) },
+        Some(State { kind, readable_from: Some(from), chromium_bundle: None, switched, empty_groups: None }),
+        Prepared { readiness, building_until: Some(from + BUILDING), page_host: page_host(kind), empty_groups: false },
     )
 }
 
@@ -331,7 +344,7 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
     let from = same.and_then(|state| state.readable_from);
     let switched = same.is_some_and(|state| state.switched);
     let (state, prepared) = match kind {
-        Kind::Native(_) => return (Some(State { kind, readable_from: None, chromium_bundle, switched: false }), ready()),
+        Kind::Native(_) => return (Some(State { kind, readable_from: None, chromium_bundle, switched: false, empty_groups: None }), ready()),
         // Electron reads its switch back as false after a write it applied: once written, it is not read again.
         Kind::Electron => match from {
             Some(from) => readable(kind, from, now, switched),
@@ -344,7 +357,16 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
                     Ok(()) => readable(kind, clock() + SETTLE, now, true),
                     // A write that answered an error may still have applied: letting the app go writes it off, and the
                     // next read writes it again.
-                    Err(_) => unreadable(Some(State { kind, readable_from: None, chromium_bundle: None, switched: true }), Some(kind)),
+                    Err(_) => unreadable(
+                        Some(State {
+                            kind,
+                            readable_from: None,
+                            chromium_bundle: None,
+                            switched: true,
+                            empty_groups: same.and_then(|state| state.empty_groups),
+                        }),
+                        Some(kind),
+                    ),
                 },
             },
         },
@@ -360,12 +382,23 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
                     Ok(Some(true)) => readable(kind, from, now, true),
                     // The write may have applied though the read back failed: a later read that finds the switch on still
                     // waits out `SETTLE` from this write, and letting the app go writes it off.
-                    _ => unreadable(Some(State { kind, readable_from: Some(from), chromium_bundle: None, switched: true }), Some(kind)),
+                    _ => unreadable(
+                        Some(State {
+                            kind,
+                            readable_from: Some(from),
+                            chromium_bundle: None,
+                            switched: true,
+                            empty_groups: same.and_then(|state| state.empty_groups),
+                        }),
+                        Some(kind),
+                    ),
                 }
             }
         },
     };
-    (state, prepared)
+    // A Chromium app's bundle cannot change while it runs: it is looked at once.
+    let empty_groups = same.and_then(|state| state.empty_groups).unwrap_or_else(|| app.marks_empty_groups());
+    (state.map(|state| State { empty_groups: Some(empty_groups), ..state }), Prepared { empty_groups, ..prepared })
 }
 
 #[cfg(test)]
@@ -381,6 +414,8 @@ mod tests {
         renderers: bool,
         chromium: Option<bool>,
         bundle_asked: Cell<usize>,
+        empty_groups: bool,
+        empty_groups_asked: Cell<usize>,
         settable: Vec<&'static str>,
         /// What each read of the switch answers, in turn; the last answer repeats.
         reads: RefCell<Vec<Result<Option<bool>, AXError>>>,
@@ -395,6 +430,8 @@ mod tests {
                 renderers,
                 chromium: Some(false),
                 bundle_asked: Cell::new(0),
+                empty_groups: false,
+                empty_groups_asked: Cell::new(0),
                 settable: settable.to_vec(),
                 reads: RefCell::new(reads.to_vec()),
                 write: Ok(()),
@@ -412,6 +449,11 @@ mod tests {
         fn chromium_bundle(&self) -> Option<bool> {
             self.bundle_asked.set(self.bundle_asked.get() + 1);
             self.chromium
+        }
+
+        fn marks_empty_groups(&self) -> bool {
+            self.empty_groups_asked.set(self.empty_groups_asked.get() + 1);
+            self.empty_groups
         }
 
         fn settable(&self, attribute: &str) -> Result<bool, AXError> {
@@ -470,7 +512,12 @@ mod tests {
         let (state, prepared) = advance(None, &app, &|| now);
         assert_eq!(
             prepared,
-            Prepared { readiness: Readiness::Settling { until: now + SETTLE }, building_until: Some(now + SETTLE + BUILDING), page_host: Some("RootView") }
+            Prepared {
+                readiness: Readiness::Settling { until: now + SETTLE },
+                building_until: Some(now + SETTLE + BUILDING),
+                page_host: Some("RootView"),
+                empty_groups: false
+            }
         );
         assert_eq!(app.writes.borrow().as_slice(), [MANUAL]);
         let (state, prepared) = advance(state, &app, &|| now + SETTLE);
@@ -486,7 +533,7 @@ mod tests {
         for (settable, kind, host) in [(&[MANUAL][..], Kind::Electron, "RootView"), (&[ENHANCED][..], Kind::Browser, "ContentsContainerView")] {
             let app = Fake::new(true, settable, &[Ok(Some(true))]);
             let (state, prepared) = advance(None, &app, &|| now);
-            assert_eq!(prepared, Prepared { readiness: Readiness::Ready, building_until: Some(now + BUILDING), page_host: Some(host) });
+            assert_eq!(prepared, Prepared { readiness: Readiness::Ready, building_until: Some(now + BUILDING), page_host: Some(host), empty_groups: false });
             assert_eq!(state.map(|state| state.kind), Some(kind));
             assert!(app.writes.borrow().is_empty());
         }
@@ -518,7 +565,10 @@ mod tests {
         let found = Fake::new(true, &[ENHANCED], &[Ok(Some(true)), Err(ax::AX_CANNOT_COMPLETE)]);
         let (state, _) = advance(None, &found, &|| now);
         let (_, prepared) = advance(state, &found, &|| now + SETTLE);
-        assert_eq!(prepared, Prepared { readiness: Readiness::Unreadable, building_until: None, page_host: Some("ContentsContainerView") });
+        assert_eq!(
+            prepared,
+            Prepared { readiness: Readiness::Unreadable, building_until: None, page_host: Some("ContentsContainerView"), empty_groups: false }
+        );
     }
 
     #[test]
@@ -614,7 +664,7 @@ mod tests {
     #[test]
     fn writes_a_switch_off_again_until_the_app_applies_it_or_time_runs_out() {
         let now = Instant::now();
-        let switched = |kind| Some(State { kind, readable_from: Some(now), chromium_bundle: None, switched: true });
+        let switched = |kind| Some(State { kind, readable_from: Some(now), chromium_bundle: None, switched: true, empty_groups: None });
         // A busy browser: the first write is not applied, the second is.
         let browser = Fake::new(true, &[ENHANCED], &[Ok(Some(true)), Ok(Some(false))]);
         assert!(switch_off(switched(Kind::Browser), &browser, now + SETTLE, &Instant::now));
@@ -634,7 +684,7 @@ mod tests {
     #[test]
     fn takes_only_a_switch_read_back_as_false_for_a_browser_let_go() {
         let now = Instant::now();
-        let switched = Some(State { kind: Kind::Browser, readable_from: Some(now), chromium_bundle: None, switched: true });
+        let switched = Some(State { kind: Kind::Browser, readable_from: Some(now), chromium_bundle: None, switched: true, empty_groups: None });
         // The write fails and the read back answers no value: the switch may still be on, so the let-go says so.
         let mut browser = Fake::new(true, &[ENHANCED], &[Ok(None)]);
         browser.write = Err(ax::AX_FAILURE);
@@ -659,6 +709,23 @@ mod tests {
         app.write = Ok(());
         assert!(switch_off(state, &app, now, &|| now));
         assert_eq!(app.writes.borrow().last().map(String::as_str), Some("AXManualAccessibility off"));
+    }
+
+    #[test]
+    fn looks_at_a_chromium_apps_bundle_once_for_how_it_marks_empty_elements() {
+        let now = Instant::now();
+        let mut app = Fake::new(true, &[ENHANCED], &[Ok(Some(true))]);
+        app.empty_groups = true;
+        let (state, prepared) = advance(None, &app, &|| now);
+        assert!(prepared.empty_groups);
+        let (_, prepared) = advance(state, &app, &|| now + SETTLE);
+        assert!(prepared.empty_groups);
+        assert_eq!(app.empty_groups_asked.get(), 1);
+        // A native app's bundle is never asked.
+        let native = Fake::new(false, &[ENHANCED], &[Ok(Some(false))]);
+        let (_, prepared) = advance(None, &native, &|| now);
+        assert!(!prepared.empty_groups);
+        assert_eq!(native.empty_groups_asked.get(), 0);
     }
 
     #[test]

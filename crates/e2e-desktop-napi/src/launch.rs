@@ -74,6 +74,41 @@ pub(crate) fn chromium_app(bundle: &Path) -> bool {
             .unwrap_or(false)
 }
 
+/// The first Chromium whose pages give an empty element the `AXEmptyGroup` subrole: its commit (position 1653408) is in
+/// 151. Before it, an empty `<div>` or icon reads as a childless group, as a frame whose page is not connected does.
+const EMPTY_GROUP_CHROMIUM: u32 = 151;
+
+/// The first Electron on such a Chromium: Electron 43 runs Chromium 150, and 44 runs 152.
+const EMPTY_GROUP_ELECTRON: u32 = 44;
+
+/// Whether a Chromium app's pages mark an empty element `AXEmptyGroup`, from the version its bundle ships: an Electron
+/// app's framework names its Electron version, and a browser's framework keeps each Chromium version it ships in a
+/// folder of that name. False for a version that cannot be read.
+pub(crate) fn marks_empty_groups(bundle: &Path) -> bool {
+    let major = |version: &str| version.split('.').next().and_then(|major| major.parse::<u32>().ok());
+    let frameworks = bundle.join("Contents/Frameworks");
+    if let Some(version) = plist_text(&frameworks.join("Electron Framework.framework/Resources/Info.plist"), "CFBundleVersion") {
+        return major(&version).is_some_and(|major| major >= EMPTY_GROUP_ELECTRON);
+    }
+    let Ok(entries) = std::fs::read_dir(&frameworks) else { return false };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".framework"))
+        .filter_map(|entry| std::fs::read_dir(entry.path().join("Versions")).ok())
+        .flat_map(|versions| versions.flatten())
+        .filter_map(|version| major(&version.file_name().to_string_lossy()))
+        .max()
+        .is_some_and(|major| major >= EMPTY_GROUP_CHROMIUM)
+}
+
+/// A text value of a property list on disk.
+fn plist_text(plist: &Path, key: &str) -> Option<String> {
+    let dictionary: Option<Retained<NSDictionary<NSString, objc2::runtime::AnyObject>>> =
+        unsafe { objc2::msg_send![objc2::class!(NSDictionary), dictionaryWithContentsOfFile: &*NSString::from_str(&plist.to_string_lossy())] };
+    let value = dictionary?.objectForKey(&NSString::from_str(key))?;
+    Some(value.downcast::<NSString>().ok()?.to_string())
+}
+
 /// The arguments a launch passes. A Chromium app is started without `FRESH_STATE`: it restores its windows itself, not
 /// through AppKit, and reads its arguments its own way. A browser opens the `YES` as a page, and an app that parses
 /// `-ApplePersistenceIgnoreState` as single-letter switches can stop at one (VS Code takes its `s` for `--status` and
@@ -213,12 +248,7 @@ pub fn running_copies(bundle_id: &str) -> Vec<i32> {
 /// The bundle id of a bundle on disk.
 fn bundle_id_of(url: &NSURL) -> Option<String> {
     let path = url.path()?.to_string();
-    let plist = Path::new(&path).join("Contents/Info.plist");
-    let dictionary: Option<Retained<NSDictionary<NSString, objc2::runtime::AnyObject>>> =
-        unsafe { objc2::msg_send![objc2::class!(NSDictionary), dictionaryWithContentsOfFile: &*NSString::from_str(&plist.to_string_lossy())] };
-    let value = dictionary?.objectForKey(&NSString::from_str("CFBundleIdentifier"))?;
-    let string = value.downcast::<NSString>().ok()?;
-    Some(string.to_string())
+    plist_text(&Path::new(&path).join("Contents/Info.plist"), "CFBundleIdentifier")
 }
 
 /// Whether macOS hides the environment of the bundle's process from other
@@ -446,7 +476,7 @@ fn launched(pid: i32, bundle: &str, bundle_id: &str, running_before: Vec<i32>) -
 
 #[cfg(test)]
 mod tests {
-    use super::{Launched, chromium_app, hidden_by, launch_arguments, token_argument, unclaimed};
+    use super::{Launched, chromium_app, hidden_by, launch_arguments, marks_empty_groups, token_argument, unclaimed};
     use std::path::Path;
 
     #[test]
@@ -469,6 +499,33 @@ mod tests {
         assert!(chromium_app(&root.join("Editor.app")));
         assert!(!chromium_app(&root.join("Native.app")));
         assert!(!chromium_app(Path::new("/nonexistent/App.app")));
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn tells_from_the_bundle_whether_chromium_marks_an_empty_element() {
+        let root = std::env::temp_dir().join(format!("e2e-desktop-empty-groups-{}", std::process::id()));
+        let make = |path: &str| std::fs::create_dir_all(root.join(path)).expect("a directory");
+        let electron = |app: &str, version: &str| {
+            let resources = format!("{app}/Contents/Frameworks/Electron Framework.framework/Resources");
+            make(&resources);
+            let plist = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleVersion</key><string>{version}</string></dict></plist>"#
+            );
+            std::fs::write(root.join(resources).join("Info.plist"), plist).expect("a plist");
+        };
+        electron("Old.app", "43.8.13");
+        electron("New.app", "44.10.2");
+        make("Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/150.0.7871.250");
+        make("Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/159.0.8154.59");
+        make("Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/Current");
+        make("Stale.app/Contents/Frameworks/Stale Framework.framework/Versions/150.0.7871.250");
+        make("Stale.app/Contents/Frameworks/Sparkle.framework/Versions/A");
+        assert!(!marks_empty_groups(&root.join("Old.app")));
+        assert!(marks_empty_groups(&root.join("New.app")));
+        assert!(marks_empty_groups(&root.join("Chrome.app")));
+        assert!(!marks_empty_groups(&root.join("Stale.app")));
+        assert!(!marks_empty_groups(Path::new("/nonexistent/App.app")));
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 

@@ -32,6 +32,7 @@ impl Walk {
             pages: 0,
             page_host: None,
             hosts_page: false,
+            empty_groups: false,
             title_bar: None,
             chrome: None,
             drawn: None,

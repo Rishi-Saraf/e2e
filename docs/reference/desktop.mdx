@@ -726,7 +726,10 @@ which holds more than the accessibility tree.
   content is missing from reads until then: the rest of the window reads
   whole, so `not.toBeVisible()` on the frame's content passes. A focusable
   element with no content, such as an empty `<div tabindex="0">`, reads the
-  same as such a frame, so it's painted black too. A password field the page hides from accessibility, for
+  same as such a frame, so it's painted black too. Only Chromium 151 and
+  later, and Electron 44 and later, tell such a frame from any empty
+  element: in an older one, the frame isn't painted black, and a password
+  field in it shows while its renderer is busy. A password field the page hides from accessibility, for
   example under `aria-hidden`, isn't in the tree and isn't masked; the
   browser shows only dots for it. See
   [where redaction stops](/reference/security#where-redaction-stops).

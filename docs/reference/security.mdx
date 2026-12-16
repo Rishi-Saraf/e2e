@@ -369,6 +369,11 @@ Redaction matches strings. These pass through:
   from accessibility, for example under `aria-hidden`. Chromium leaves it
   out of the tree the engine reads, so a screenshot doesn't mask it. The
   browser shows only dots for it, so the image shows the value's length,
+- on the desktop engine, a password field in a page or frame whose renderer
+  is still busy, in a second `WebContentsView` of an Electron window, or in
+  a frame of an app older than Chromium 151 or Electron 44. It isn't in the
+  tree yet, and the engine can't tell where it is
+  ([web content](/reference/desktop#web-content)),
 - video: it masks nothing and is labeled `redaction: "incomplete"`. A
   recording a hosted browser or device service keeps stays with that
   service, and the report holds only its URL,
