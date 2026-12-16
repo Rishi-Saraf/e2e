@@ -61,9 +61,19 @@ pub fn mouse_move(x: f64, y: f64, steps: Option<u32>, holder: u32, input_id: Opt
             guard.go("mouse move")
         };
         ready().map_err(|failure| if sent { failure.delivered() } else { failure })?;
-        input::move_to(px, py).map_err(|failure| if sent { failure.delivered() } else { failure })?;
+        // Hold the tracker lock across the final cancel check, drag-state check, move post, and `last_point` update so
+        // a timed-out drag waypoint cannot run after `mouse_up` or race with reading `last_point`.
+        mouse::with_tracker(|tracker| -> Outcome<()> {
+            guard.go("mouse move")?;
+            if drag.is_some() && tracker.active_drag(holder) != drag {
+                return Err(Failure::refused(codes::ACTION_FAILED, "the held mouse button was released while dragging"));
+            }
+            input::move_to(px, py)?;
+            tracker.set_last_point(holder, (px, py));
+            Ok(())
+        })
+        .map_err(|failure| if sent { failure.delivered() } else { failure })?;
         sent = true;
-        mouse::set_last_point(holder, (px, py));
         sleep(Duration::from_millis(if index == last_index { 20 } else { 8 }));
     }
     Ok(())

@@ -442,14 +442,15 @@ fn rounded_delta(from: f64, to: f64) -> i64 {
 }
 
 /// Moves the real pointer through `points`, posting `MouseMoved` when no button is held and `*MouseDragged` when `drag`
-/// holds one. `proceed` runs before each event (with its 0-based index); a stop before the first event sends nothing,
-/// while one after reports that earlier moves already reached the app.
+/// holds one. `before` runs outside the tracker lock before each waypoint (for AX hit testing); `commit` runs the final
+/// cancellation check, HID post, and `last_point` update atomically under the tracker lock so a concurrent `mouse_up`
+/// or `release_pointer` never races with a timed-out drag waypoint.
 pub fn mouse_move(
     points: &[(f64, f64)],
     start: Option<(f64, f64)>,
     drag: Option<HeldButton>,
-    proceed: &dyn Fn(usize, (f64, f64)) -> Outcome<()>,
-    on_sent: &dyn Fn((f64, f64)),
+    before: impl Fn(usize, (f64, f64)) -> Outcome<()>,
+    commit: impl Fn((f64, f64), &dyn Fn()) -> Outcome<()>,
 ) -> Outcome<()> {
     let source = source()?;
     let mut prev = start.unwrap_or_else(|| points.first().copied().unwrap_or((0.0, 0.0)));
@@ -478,10 +479,9 @@ pub fn mouse_move(
                 event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, 2);
             }
         }
-        proceed(index, (x, y)).map_err(|failure| if sent { failure.delivered() } else { failure })?;
-        event.post(CGEventTapLocation::HID);
+        before(index, (x, y)).map_err(|failure| if sent { failure.delivered() } else { failure })?;
+        commit((x, y), &|| event.post(CGEventTapLocation::HID)).map_err(|failure| if sent { failure.delivered() } else { failure })?;
         sent = true;
-        on_sent((x, y));
         prev = (x, y);
         sleep(Duration::from_millis(if index == last_index { 20 } else { 8 }));
     }

@@ -285,7 +285,7 @@ pub fn mouse_move(x: f64, y: f64, steps: Option<u32>, holder: u32, input_id: Opt
             &points,
             from,
             drag,
-            &|_, (px, py)| {
+            |_, (px, py)| {
                 go("mouse move")?;
                 if let Some(target) = target.as_ref() {
                     if drag.is_some() {
@@ -293,11 +293,22 @@ pub fn mouse_move(x: f64, y: f64, steps: Option<u32>, holder: u32, input_id: Opt
                     } else {
                         window_on_point(target, px, py)?;
                     }
-                    go("mouse move")?;
                 }
                 Ok(())
             },
-            &|point| mouse::set_last_point(holder, point),
+            |point, post| {
+                // Hold the tracker lock across the final cancel check, drag-state check, HID post, and `last_point`
+                // update so a timed-out drag waypoint cannot post after `mouse_up` or race with reading `last_point`.
+                mouse::with_tracker(|tracker| {
+                    go("mouse move")?;
+                    if drag.is_some() && tracker.active_drag(holder) != drag {
+                        return Err(Failure::refused(codes::ACTION_FAILED, "the held mouse button was released while dragging"));
+                    }
+                    post();
+                    tracker.set_last_point(holder, point);
+                    Ok(())
+                })
+            },
         )
     })
 }

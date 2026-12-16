@@ -159,11 +159,6 @@ pub fn snapshot(holder: u32) -> (Option<HeldButton>, Option<(f64, f64)>) {
     lock().snapshot(holder)
 }
 
-/// Updates the last screen point posted for `holder`.
-pub fn set_last_point(holder: u32, point: (f64, f64)) {
-    lock().set_last_point(holder, point);
-}
-
 /// Validates that a coordinate pair is finite.
 pub fn finite_point(x: f64, y: f64) -> Outcome<(f64, f64)> {
     if !x.is_finite() || !y.is_finite() {
