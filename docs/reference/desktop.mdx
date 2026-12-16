@@ -618,17 +618,18 @@ for other controls, whether the shortcut copies is up to the app: see
 - Choosing a missing option in a pop-up button, combo box, or list closes any
   open menu or dropdown again and includes up to 20 available option names in
   the error. If the menu stays open, the error says so.
-- On a combo box (editable or not), `selectOption` opens its dropdown list and
-  selects a matching preset option without writing free text. If the combo box
-  has no matching preset or no dropdown list, it fails with `ACTION_FAILED` and
-  suggests `fill()` for editable combo boxes.
+- On a macOS combo box (editable or not), `selectOption` opens its dropdown
+  list and selects a matching preset option without writing free text. If the
+  combo box has no matching preset or no dropdown list, it fails with
+  `ACTION_FAILED` and suggests `fill()` for editable combo boxes.
 
 ## Reading a window
 
 A read is one snapshot of one window: the first for `screen`, its own for
 another screen, the active one for the agent. Sheets and open context or
-pop-up menus are included, so `getByRole('menuitem', 'Copy')` finds a menu's
-items. Window chrome (Close, Minimize, Zoom) is left out.
+pop-up menus (including toolbar menu buttons opened with `tap()`) are
+included, so `getByRole('menuitem', 'Copy')` finds a menu's items. Window
+chrome (Close, Minimize, Zoom) is left out.
 
 - Only an app with no open windows, and on macOS no
   [status item](#status-items), reads as empty. A window that can't be
