@@ -43,6 +43,7 @@ export class WindowStore {
   // A call still in flight when a listing returns can observe either side of a close.
   private observedThrough = 0;
   private closedThrough = 0;
+  private opening = 0;
   private primary: string | undefined;
   private refresh: AbortController | undefined;
 
@@ -92,7 +93,9 @@ export class WindowStore {
 
   /** A successful close, reset or storage restore leaves the app closed. */
   clear(): void {
-    this.closedThrough = this.issued;
+    // A queued open can expose a replacement before its promise settles. Let
+    // the confirming read distinguish these discoveries from stale snapshots.
+    this.closedThrough = this.opening === 0 ? this.issued : 0;
     this.retire(this.memories.keys());
   }
 
@@ -100,14 +103,19 @@ export class WindowStore {
   async openApp(operation: EngineCall, restart: boolean, open: () => Promise<void>): Promise<void> {
     // An earlier request can discover the new app's windows after it reopens.
     this.closedThrough = 0;
-    if (!restart) return open();
-    const previous = [...this.memories.keys()];
-    const inFlight = this.pending.size !== 0;
-    const before = this.issued;
-    const startedMs = Date.now();
-    await open();
-    this.retire(previous);
-    if (inFlight || before !== this.issued) this.reconcile(operation, startedMs);
+    this.opening++;
+    try {
+      if (!restart) return await open();
+      const previous = [...this.memories.keys()];
+      const inFlight = this.pending.size !== 0;
+      const before = this.issued;
+      const startedMs = Date.now();
+      await open();
+      this.retire(previous);
+      if (inFlight || before !== this.issued) this.reconcile(operation, startedMs);
+    } finally {
+      this.opening--;
+    }
   }
 
   /** A result can predate a close even when delivered after a newer listing. */

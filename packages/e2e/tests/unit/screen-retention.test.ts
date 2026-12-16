@@ -838,10 +838,31 @@ it.each([
   expect(popup.deref()).toBeUndefined();
 });
 
-it.each(['app.open', 'screen.navigate'])('preserves a replacement discovered across app close and %s', async (method) => {
+it.each([
+  ['app.open', 'sequential'],
+  ['screen.navigate', 'sequential'],
+  ['app.open', 'queued'],
+  ['screen.navigate', 'queued'],
+  ['app.open', 'during navigation'],
+  ['screen.navigate', 'during navigation'],
+] as const)('preserves a replacement discovered across app close and %s (%s)', async (method, timing) => {
   const started = gate();
   const resume = gate();
+  const closing = gate();
+  const releaseClose = gate();
+  const opening = gate();
+  const create = gate();
+  const visible = gate();
+  const finish = gate();
   let current = 'old';
+  /** A queued open can expose the new tab before navigation finishes. */
+  const reopen = async () => {
+    opening.open();
+    await create.promise;
+    current = 'new';
+    visible.open();
+    await finish.promise;
+  };
   const engine = defineEngine({
     name: 'reader',
     platform: 'reader',
@@ -857,9 +878,13 @@ it.each(['app.open', 'screen.navigate'])('preserves a replacement discovered acr
         focus: async () => undefined,
         close: async () => undefined,
       },
-      closeApp: async () => { current = ''; },
-      openApp: async () => { current = 'new'; },
-      navigate: async () => { current = 'new'; },
+      closeApp: async () => {
+        closing.open();
+        await releaseClose.promise;
+        current = '';
+      },
+      openApp: reopen,
+      navigate: reopen,
     }),
   });
   const { session, fixtures } = await attemptFixtures(engine);
@@ -869,11 +894,27 @@ it.each(['app.open', 'screen.navigate'])('preserves a replacement discovered acr
   const discover = async () => {
     const pending = context.screens();
     await started.promise;
-    await session.app.close(operation);
-    if (method === 'app.open') await session.app.open(operation, {});
-    else await context.screen.navigate('https://example.test/next');
+    const close = session.app.close(operation);
+    await closing.promise;
+    if (timing === 'sequential') {
+      releaseClose.open();
+      await close;
+    }
+    const open = method === 'app.open' ? session.app.open(operation, {}) : context.screen.navigate('https://example.test/next');
+    await opening.promise;
+    releaseClose.open();
+    await close;
+    create.open();
+    await visible.promise;
+    if (timing !== 'during navigation') {
+      finish.open();
+      await open;
+    }
     resume.open();
-    return new WeakRef((await pending)[0]!);
+    const result = new WeakRef((await pending)[0]!);
+    finish.open();
+    await open;
+    return result;
   };
   const ref = await discover();
   await collect();
