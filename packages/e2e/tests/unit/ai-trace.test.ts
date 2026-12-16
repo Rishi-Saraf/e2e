@@ -1,7 +1,7 @@
 import { APICallError } from '@ai-sdk/provider';
 import { generateText, stepCountIs, streamText, tool, type ToolResultPart } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { withAiTraceScope, withAiTraceStep } from '@e2e-dev/core/lib/internal/ai-trace';
 import { AiTraceRecorder } from '@e2e-dev/otel';
@@ -285,21 +285,38 @@ describe('AiTraceRecorder', () => {
     expect(attributesOf(spans[0]!)['gen_ai.response.id']).toBe('r2');
   });
 
-  it.each([{}, { recordInputs: false }, { recordOutputs: false }])('ends a failed stream attempt before backoff with recording options %j', async options => {
+  it('keeps a failed call within its step when wall time has advanced during sleep', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
+    try {
+      const { recorder, generate } = recording();
+      await expect(generate({ turns: [new Error('unavailable')] })).rejects.toThrow('unavailable');
+      const spans = spansOf(recorder.drain());
+      const chat = named(spans, `chat ${MODEL}`);
+      expect(BigInt(chat.endTimeUnixNano)).toBeGreaterThanOrEqual(BigInt(chat.startTimeUnixNano));
+      expect(BigInt(chat.endTimeUnixNano)).toBeLessThanOrEqual(BigInt(named(spans, 'step 1').endTimeUnixNano));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([{}, { recordInputs: false }, { recordOutputs: false }].flatMap(options => [
+    { failure: 'throw', options }, { failure: 'error part', options },
+  ]))('ends a failed stream attempt before backoff for %j', async ({ failure, options }) => {
     const { recorder, telemetry } = recording(text => text.replaceAll('bad-key', '[secret]'));
     let calls = 0;
     const model = new MockLanguageModelV4({
       modelId: MODEL,
       doStream: async () => {
-        if (++calls === 1) throw new APICallError({
+        const error = ++calls === 1 ? new APICallError({
           message: 'private response bad-key', url: 'https://provider.test', requestBodyValues: {},
           statusCode: 429, responseHeaders: { 'retry-after-ms': '100' },
-        });
+        }) : undefined;
+        if (error && failure === 'throw') throw error;
         return {
           stream: new ReadableStream({
             start(controller) {
               controller.enqueue({ type: 'stream-start', warnings: [] });
-              controller.enqueue({
+              controller.enqueue(error ? { type: 'error', error } : {
                 type: 'finish', finishReason: { unified: 'stop', raw: undefined },
                 usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
               });
@@ -320,6 +337,7 @@ describe('AiTraceRecorder', () => {
     }
     expect(attributesOf(failed!)).toMatchObject({ 'http.response.status_code': 429, 'error.type': '429' });
     expect(succeeded!.status).toEqual({});
+    expect(attributesOf(succeeded!)).not.toHaveProperty(['http.response.status_code']);
     expect(BigInt(succeeded!.startTimeUnixNano) - BigInt(failed!.endTimeUnixNano)).toBeGreaterThan(50_000_000n);
     expect(named(spans, 'step 1').status).toEqual({});
     expect(JSON.stringify(spans)).not.toContain('bad-key');

@@ -1,9 +1,9 @@
 /** Loaded only for --ai-trace. The AI SDK owns the GenAI spans and OpenTelemetry owns the wire format. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { OpenTelemetry } from '@ai-sdk/otel';
-import { APICallError, registerTelemetry, type Telemetry, type TelemetryOptions } from 'ai';
+import { registerTelemetry, type Telemetry, type TelemetryOptions } from 'ai';
 import { ROOT_CONTEXT, SpanStatusCode, trace, type Attributes, type AttributeValue, type Span } from '@opentelemetry/api';
-import { hrTime, hrTimeDuration } from '@opentelemetry/core';
+import { hrTimeDuration, millisToHrTime } from '@opentelemetry/core';
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, TracerProvider, type ReadableSpan, type Span as SdkSpan } from '@opentelemetry/sdk-trace';
@@ -36,7 +36,7 @@ export interface RecorderOptions {
   providerFailureMessage: (cause: unknown) => string;
 }
 
-type Rejection = { time: ReturnType<typeof hrTime>; statusCode: number | undefined; message: string | undefined };
+type Rejection = { time: ReadableSpan['endTime']; statusCode: number | undefined; message: string | undefined };
 
 /** The OTLP serializer owns the contents of each resource. */
 export interface AiTraceDocument {
@@ -127,17 +127,33 @@ class Recording extends OpenTelemetry {
   ): Promise<T> {
     // generateText retries in the same span. streamText closes it before the next attempt.
     this.rejections.delete(callId);
-    try {
-      return await execute();
-    } catch (error) {
-      // Capture the time before backoff. The wrapper sees errors even when lifecycle events hide them.
+    const rejected = (error: unknown) => {
+      // Match the SDK's wall-clock timestamps, even after the host wakes from sleep.
       this.rejections.set(callId, {
-        time: hrTime(),
-        statusCode: APICallError.isInstance(error) ? error.statusCode : undefined,
+        time: millisToHrTime(Date.now()),
+        statusCode: isRecord(error) && typeof error['statusCode'] === 'number' ? error['statusCode'] : undefined,
         message: recordInputs === false || recordOutputs === false ? undefined : this.describeError(error),
       });
+    };
+    let result: T;
+    try {
+      result = await execute();
+    } catch (error) {
+      rejected(error);
       throw error;
     }
+    // The SDK consumes retryable error parts before its callbacks. Keep the result
+    // identity so the SDK can restore provider metadata after telemetry runs.
+    const response: unknown = result;
+    if (isRecord(response) && response['stream'] instanceof ReadableStream) {
+      response['stream'] = response['stream'].pipeThrough(new TransformStream({
+        transform(part: unknown, controller) {
+          if (isRecord(part) && part['type'] === 'error') rejected(part['error']);
+          controller.enqueue(part);
+        },
+      }));
+    }
+    return result;
   }
 
   override executeTool<T>({ callId, toolCallId, execute }: { callId: string; toolCallId: string; execute: () => PromiseLike<T> }): PromiseLike<T> {
@@ -287,7 +303,7 @@ export class AiTraceRecorder {
         const call = span.attributes['e2e.internal.call'];
         let rejection: Rejection | undefined;
         if (typeof call === 'string' && span.attributes['gen_ai.operation.name'] === 'chat') {
-          rejection = this.telemetry.rejections.get(call);
+          if (span.status.code === SpanStatusCode.ERROR) rejection = this.telemetry.rejections.get(call);
           this.telemetry.rejections.delete(call);
         }
         if (!this.disposed) this.ended.push({ span, rejection });

@@ -169,6 +169,7 @@ describe('AI trace inline media', () => {
       { type: 'image-data', mediaType: 'image/png', data },
       { type: 'image-url', url: data === note ? note : `data:image/png;base64,${data}` },
       { type: 'image', image: data },
+      { type: 'image', image: data === note ? note : new URL(`data:image/png;base64,${data}`) },
       { type: 'reasoning-file', mediaType: 'image/png', data: { type: 'data', data } },
     ];
     // The message part shapes are not in the tool output type, but tools return them.
@@ -223,7 +224,7 @@ describe('AI trace inline media', () => {
           { type: 'file', mediaType: 'image/png', data: { type: 'url', url } },
         ] },
         { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c0', toolName: 'inspect', input: rawOutput }] },
-        { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'c0', toolName: 'inspect', output: { type: 'json', value: rawOutput } }] },
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'c0', toolName: 'inspect', output: { type: 'json', value: [lookalike, rawOutput] } }] },
       ],
       [{ type: 'tool-call', toolCallId: 'c1', toolName: 'inspect', input: JSON.stringify(rawOutput) }],
       rawOutput,
@@ -235,7 +236,7 @@ describe('AI trace inline media', () => {
         { type: 'text', content: 'test: file-id' }, uri, uri,
       ] },
       { role: 'assistant', parts: [{ type: 'tool_call', id: 'c0', name: 'inspect', arguments: rawOutput }] },
-      { role: 'tool', parts: [{ type: 'tool_call_response', id: 'c0', response: rawOutput }] },
+      { role: 'tool', parts: [{ type: 'tool_call_response', id: 'c0', response: [lookalike, rawOutput] }] },
     ]);
     expect(recorded.output).toEqual([
       { role: 'assistant', parts: [{ type: 'tool_call', id: 'c1', name: 'inspect', arguments: rawOutput }], finish_reason: 'stop' },
