@@ -248,7 +248,10 @@ is enabled), and what changed on screen.
 Brings the active window and its app to the front without closing or reopening
 the session, then reports any screen changes. Takes no arguments. Listed when
 the engine has addressable windows (`@e2e-dev/desktop`, `@e2e-dev/web`, and
-`@e2e-dev/electron`). Fails with `ACTION_FAILED` when no window is open.
+`@e2e-dev/electron`). Fails with `ACTION_FAILED` when no window is open, and
+with `UNSUPPORTED_CAPABILITY` on a headless local browser session (open with
+`headed: true` for a visible window) or an Electron app without a main-process
+inspector.
 
 Use `activate` when a background desktop shortcut or action requires the app in
 front.
@@ -336,7 +339,7 @@ Test lines: 2, 1 failed.
   with them.
 - The result lists the lines that ran. A read shows its value there when the
   code returns nothing and logs nothing. Otherwise `return` the value.
-- The lines that pass, except reads, join the [`test_lines`](#test_lines)
+- When `testLines` is enabled, the lines that pass, except reads, join the [`test_lines`](#test_lines)
   draft in the order they ran. A read is a call on `screen` or a locator
   that resolves with a value, or `snapshot()` on `app.logs`, `app.errors`,
   a screen's `logs` or `errors`, or a stream from `watch()`. Every other call on `app` or an engine member
@@ -427,8 +430,8 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | `drag_at` between two listed controls | `dragTo(locator)` |
 | `swipe_at` | `screen.swipe({ from, to })` in the viewport's pixels, with the same comment |
 
-No line: `activate` (foreground activation has no test line; run the test with
-`--headed` or configure the engine for foreground input), `type` or `press`
+No line: `activate` (foreground activation has no test equivalent; run with
+`--headed` where a visible window is needed), `type` or `press`
 with no target, `press` with `times` over 1,
 `scroll`, `scroll_to` a text, `dismiss_keyboard`, `resize_viewport` (set the
 size with the engine's members, `context.setViewport` on web), `switch_tab`
