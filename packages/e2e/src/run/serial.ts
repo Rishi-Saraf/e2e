@@ -23,7 +23,7 @@ import { isOwnStep, type StepRecord } from '@e2e-dev/core/lib/run/steps';
 import { findRegistered, type FileRef, type Realm, RealmManager } from './realm.ts';
 import type { AttemptRecord, ResultRecord, ResultStatus, SerialAttemptRecord, SerialGroupRecord, SerialMemberRecord, FailedStatus } from './records.ts';
 import { isFailedStatus } from './records.ts';
-import { isCutSerialRetry, isRetryEligible, retryVerdict, runWithRetries } from './retry.ts';
+import { isCutSerialRetry, retryVerdict, runWithRetries } from './retry.ts';
 import { interruptedSkip, pairResult } from './units.ts';
 
 /**
@@ -79,11 +79,13 @@ export interface SerialHost {
    * steps, duration, and error from the group it has already seen.
    */
   emitSerialGroup(group: SerialGroupRecord): void;
+  /** Announces an attempt before the worker runs user code. */
+  serialAttemptStarted(groupId: string, attempt: SerialAttemptStart): void;
   /**
    * Streams one member that finished in the group attempt running now, so a
    * worker that dies before the group ends does not take it along.
    */
-  serialMemberFinished(groupId: string, attempt: SerialAttemptStart, member: SerialMemberRecord): void;
+  serialMemberFinished(groupId: string, member: SerialMemberRecord): void;
   /** Streams one finished group attempt, for the same reason. */
   serialAttemptFinished(groupId: string, attempt: SerialAttemptRecord): void;
 }
@@ -218,14 +220,18 @@ export class SerialGroupProgress {
   /** The member whose body is running now, by test id, until its record arrives. */
   private running: string | undefined;
 
+  /** The group owns its setup even before the first member starts. */
+  attemptStarted(attempt: SerialAttemptStart): void {
+    this.current = attempt;
+  }
+
   /** A member of the group announced its start. */
   memberStarted(testId: string): void {
     this.running = testId;
   }
 
   /** A member finished in the attempt running now. */
-  memberFinished(attempt: SerialAttemptStart, member: SerialMemberRecord): void {
-    this.current = attempt;
+  memberFinished(member: SerialMemberRecord): void {
     this.currentMembers.push(member);
     if (this.running === member.testId) this.running = undefined;
   }
@@ -245,7 +251,7 @@ export class SerialGroupProgress {
    * with `error` (`timed-out` when the watchdog killed a worker that hung in
    * it) and the ones after it skip. A crash between members (a hook,
    * the session closing) fails the attempt and leaves its finished members
-   * as they were; one in a retry before any member ran fails the first, as a
+   * as they were. A crash before any member runs fails the first, as a
    * launch failure does. A crash after the last attempt, when no retry
    * follows it, is recorded on that attempt.
    */
@@ -255,20 +261,19 @@ export class SerialGroupProgress {
     error: SerializedError,
     status: 'failed' | 'timed-out',
   ): SettledSerialGroup | undefined {
-    const last = this.finished.at(-1);
-    if (!this.inFlight) {
+    if (this.current === undefined) {
+      const last = this.finished.at(-1);
       if (last === undefined) return undefined;
-      if (!retryFollows(last, this.finished.length, members)) {
-        const closed: SerialAttemptRecord = { ...last, secondaryErrors: [...last.secondaryErrors, error], cleanup: 'forced' };
-        return this.settled([...this.finished.slice(0, -1), closed], members, target);
-      }
-      const record = this.attemptInFlight('failed', error);
-      endBeforeMembers(record, members, error, NEVER_INTERRUPTED);
-      return this.settled([...this.finished, finishedSerialAttempt(record, false)], members, target);
+      const closed: SerialAttemptRecord = { ...last, secondaryErrors: [...last.secondaryErrors, error], cleanup: 'forced' };
+      return this.settled([...this.finished.slice(0, -1), closed], members, target);
     }
     const next = this.currentMembers.length;
     const wasRunning = this.running !== undefined && this.running === members[next]?.test.id;
-    const record = this.attemptInFlight(wasRunning ? status : 'failed', error);
+    const record = this.attemptInFlight(this.current, wasRunning ? status : 'failed', error);
+    if (next === 0 && !wasRunning) {
+      endBeforeMembers(record, members, error, NEVER_INTERRUPTED);
+      return this.settled([...this.finished, finishedSerialAttempt(record, false)], members, target);
+    }
     const skip: SkipInfo = wasRunning
       ? predecessorFailed(next)
       : { cause: 'infrastructure-unavailable', reason: 'worker process exited during this group attempt' };
@@ -291,27 +296,22 @@ export class SerialGroupProgress {
    * those attempts reach, as for a retry the interrupt cut short.
    */
   interrupted(members: readonly TestTargetPair[], target: ResolvedTarget, skip: SkipInfo): SettledSerialGroup | undefined {
-    if (!this.inFlight) return this.finished.length === 0 ? undefined : this.settled(this.finished, members, target);
-    const record = this.attemptInFlight('interrupted', undefined);
+    if (this.current === undefined) return this.finished.length === 0 ? undefined : this.settled(this.finished, members, target);
+    const record = this.attemptInFlight(this.current, 'interrupted', undefined);
     for (const [memberIndex, member] of members.entries()) {
       if (memberIndex >= this.currentMembers.length) record.members.push(skippedMember(record.id, memberIndex, member.test.id, skip));
     }
     return this.settled([...this.finished, finishedSerialAttempt(record, true)], members, target);
   }
 
-  /** Whether a member of the attempt in flight started or finished. */
-  private get inFlight(): boolean {
-    return this.currentMembers.length > 0 || this.running !== undefined;
-  }
-
   /** The record of the attempt in flight as it stood, with the members it finished. */
-  private attemptInFlight(status: SerialAttemptRecord['status'], error: SerializedError | undefined): SerialAttemptRecord {
+  private attemptInFlight(start: SerialAttemptStart, status: SerialAttemptRecord['status'], error: SerializedError | undefined): SerialAttemptRecord {
     return {
-      id: this.current?.id ?? uuidv7(),
+      id: start.id,
       cutRetry: false,
-      index: this.finished.length,
+      index: start.index,
       status,
-      startedAt: this.current?.startedAt ?? timestamp(),
+      startedAt: start.startedAt,
       durationMs: 0,
       members: [...this.currentMembers],
       artifacts: [],
@@ -331,16 +331,6 @@ export class SerialGroupProgress {
     group.attempts = [...attempts];
     return { group, results: memberResults(group, members) };
   }
-}
-
-/**
- * Whether the group retries after `record`, its attempt number `attempts`:
- * the retry policy allows it, and a hook failure never retries. It cannot see
- * the worker's `canRetry`: a crash after an attempt that failed engine init
- * is rebuilt with one failed attempt that never ran.
- */
-function retryFollows(record: SerialAttemptRecord, attempts: number, members: readonly TestTargetPair[]): boolean {
-  return attempts < members[0]!.options.retries + 1 && isRetryEligible(record) && record.error?.code !== 'HOOK_FAILED';
 }
 
 /** An abort signal that never fires. */
@@ -387,11 +377,11 @@ async function runSerialAttempt(
     trace: recordings.trace,
     cleanup: 'complete',
   };
-  const start: SerialAttemptStart = { id: attemptId, index: attemptIndex, startedAt };
+  host.serialAttemptStarted(groupId, { id: attemptId, index: attemptIndex, startedAt });
   /** Records one member and streams it, so a worker that dies later in the attempt does not take it along. */
   const finishMember = (member: SerialMemberRecord): void => {
     memberRecords.push(member);
-    host.serialMemberFinished(groupId, start, member);
+    host.serialMemberFinished(groupId, member);
   };
 
   let realm: Realm;

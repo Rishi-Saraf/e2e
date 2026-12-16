@@ -93,16 +93,22 @@ it('keeps the primary runtime when provisioning a guest ignores cancellation', a
   expect(first.secondaryErrors).toMatchObject([{ code: 'CLEANUP_TIMEOUT' }]);
 });
 
-it('remembers a failed startup for all independent tests on this worker', async () => {
+it('preserves both startup failures and skips tests left after the replacement fails', async () => {
   const fake = createFakeEngine({ onStart: () => { throw new Error('startup refused'); } });
   const suite = `import { test } from 'e2e';
     for (const name of ['one', 'two', 'three']) test(name, async () => {});`;
   const { outcome, project } = await runProject({ 'tests/boot.e2e.ts': suite }, { config: engineConfig(fake.engine) });
   try {
-    for (const name of ['one', 'two', 'three']) {
-      expect(resultByTitle(outcome, name).attempts[0]?.error?.message).toContain('startup refused');
+    for (const name of ['one', 'two']) {
+      expect(resultByTitle(outcome, name)).toMatchObject({
+        status: 'failed',
+        attempts: [{ error: { code: 'ENGINE_FAILURE', message: expect.stringContaining('startup refused') } }],
+      });
     }
-    expect(fake.stats()).toMatchObject({ starts: 1, opens: 0 });
+    expect(resultByTitle(outcome, 'three')).toMatchObject({
+      status: 'skipped', attempts: [], skip: { cause: 'infrastructure-unavailable' },
+    });
+    expect(fake.stats()).toMatchObject({ starts: 2, opens: 0 });
   } finally {
     project.cleanup();
   }

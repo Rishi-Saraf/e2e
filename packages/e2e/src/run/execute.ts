@@ -67,8 +67,10 @@ export interface ExecutionEvents {
   onAttemptStart?(pair: TestTargetPair, attemptIndex: number): void;
   /** One finished attempt of an ordinary or setup pair, ahead of the pair's result. */
   onAttempt?(pair: TestTargetPair, attempt: AttemptRecord): void;
+  /** A serial attempt begins before its realm, launch and suite hooks. */
+  onSerialAttemptStart?(groupId: string, attempt: SerialAttemptStart): void;
   /** One member that finished in a serial group attempt, ahead of the group. */
-  onSerialMember?(groupId: string, attempt: SerialAttemptStart, member: SerialMemberRecord): void;
+  onSerialMember?(groupId: string, member: SerialMemberRecord): void;
   /** One finished serial group attempt, ahead of the group. */
   onSerialAttempt?(groupId: string, attempt: SerialAttemptRecord): void;
   /** Fires before a runnable pair starts; a serial unit announces each member as it begins. */
@@ -338,9 +340,14 @@ export class TargetExecutor implements SerialHost {
     this.options.events?.onSerialGroup?.(group);
   }
 
+  /** Announces a serial attempt before any member starts. */
+  serialAttemptStarted(groupId: string, attempt: SerialAttemptStart): void {
+    this.options.events?.onSerialAttemptStart?.(groupId, attempt);
+  }
+
   /** Streams one member finished in a serial group attempt (SerialHost). */
-  serialMemberFinished(groupId: string, attempt: SerialAttemptStart, member: SerialMemberRecord): void {
-    this.options.events?.onSerialMember?.(groupId, attempt, member);
+  serialMemberFinished(groupId: string, member: SerialMemberRecord): void {
+    this.options.events?.onSerialMember?.(groupId, member);
   }
 
   /** Streams one finished serial group attempt (SerialHost). */

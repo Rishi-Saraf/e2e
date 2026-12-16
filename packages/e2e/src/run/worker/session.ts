@@ -37,6 +37,7 @@ export interface TargetWorkerDeps extends Pick<TargetExecutorOptions,
 /** Transport callbacks a target worker needs. */
 export interface TargetWorkerHost {
   emit(message: WorkerToMain): void | Promise<void>;
+  isCrashed(): boolean;
   /** Unrecoverable failure: the worker must be treated as dead afterwards. */
   fatal(cause: unknown): void;
   /** Graceful end of life, after engine disposal. */
@@ -123,7 +124,8 @@ export class TargetWorker {
             this.host.emit({ type: 'attempt-start', testId: pair.test.id, agent: pair.agent, repeat: pair.repeat, index }),
           onAttempt: (pair, attempt) =>
             this.host.emit({ type: 'attempt', testId: pair.test.id, agent: pair.agent, repeat: pair.repeat, attempt }),
-          onSerialMember: (groupId, attempt, member) => this.host.emit({ type: 'serial-member', groupId, attempt, member }),
+          onSerialAttemptStart: (groupId, attempt) => this.host.emit({ type: 'serial-attempt-start', groupId, attempt }),
+          onSerialMember: (groupId, member) => this.host.emit({ type: 'serial-member', groupId, member }),
           onSerialAttempt: (groupId, attempt) => this.host.emit({ type: 'serial-attempt', groupId, attempt }),
           onPairStart: (pair) => {
             this.inFlight = { testId: pair.test.id, agent: pair.agent, repeat: pair.repeat };
@@ -397,6 +399,8 @@ export class TargetWorker {
       );
     }
     this.inFlight = undefined;
+    // A crashed host drops unit-done. Leave its errors for shutdown-done.
+    if (this.host.isCrashed()) return;
     this.host.emit({
       type: 'unit-done',
       unitId: message.unitId,

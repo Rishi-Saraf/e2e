@@ -572,6 +572,41 @@ test('fails once', { retries: 1 }, async () => {
     120_000,
   );
 
+  it('does not repeat a serial beforeAll when the worker exits before the first member', async () => {
+    const file = `import { appendFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+test.describe('wizard', { serial: true, retries: 0 }, () => {
+  test.beforeAll(() => {
+    appendFileSync('hook', 'started');
+    process.exit(7);
+  });
+  test('first', async () => {});
+  test('second', async () => {});
+});
+test('independent', async () => {});
+`;
+    const { outcome, project } = await runProjectWithConfigFile(
+      { 'tests/serial-hook-crash.e2e.ts': file },
+      { configSource: workerFakeConfigSource(1) },
+    );
+    try {
+      expect(readFileSync(path.join(project.dir, 'hook'), 'utf8')).toBe('started');
+      expect(outcome.report.run.serialGroups).toMatchObject([{
+        status: 'failed',
+        attempts: [{ error: { code: 'WORKER_CRASH' }, members: [
+          { status: 'failed', error: { code: 'WORKER_CRASH' } },
+          { status: 'skipped' },
+        ] }],
+      }]);
+      expect(resultByTitle(outcome, 'second').skip?.cause).toBe('serial-predecessor-failed');
+      expect(resultByTitle(outcome, 'independent').status).toBe('passed');
+      assertValidReport(outcome.report);
+    } finally {
+      project.cleanup();
+    }
+  }, 15_000);
+
   it(
     'fails the first member when a serial retry crashes the worker before any member runs',
     async () => {
@@ -1117,6 +1152,40 @@ test('runs after both', async ({ app }) => {
     },
     120_000,
   );
+
+  it('reports earlier teardown errors once when a fatal interrupts a unit during slow disposal', async () => {
+    const configSource = `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+
+const { engine } = createFakeEngine({ onDispose: () => new Promise(() => {}) });
+export default { workers: 1, cleanupTimeout: 500, targets: [{ name: 'fake', engine, app: FAKE_APP }] };
+`;
+    const file = `import { test } from 'e2e';
+
+test.describe('setup', () => {
+  test('opens the engine', async ({ app }) => { await app.open(); });
+  test.afterAll(() => { throw new Error('teardown failed'); });
+});
+test('crashes', async () => {
+  setImmediate(() => { throw new Error('uncaught'); });
+  await new Promise(() => {});
+});
+`;
+    const { outcome, project } = await runProjectWithConfigFile(
+      { 'tests/fatal.e2e.ts': file },
+      { configSource },
+    );
+    try {
+      expect(resultByTitle(outcome, 'crashes').attempts[0]?.error?.code).toBe('WORKER_CRASH');
+      expect(outcome.report.run.errors).toMatchObject([
+        { code: 'ERROR', message: 'uncaught' },
+        { code: 'HOOK_FAILED', message: expect.stringContaining('teardown failed') },
+        { code: 'CLEANUP_TIMEOUT' },
+      ]);
+      assertValidReport(outcome.report);
+    } finally {
+      project.cleanup();
+    }
+  }, 15_000);
 
   it.each(['throws', 'hangs'])('tears down a reused worker after a fatal even when disposal %s', async (failure) => {
     const configSource = `import { appendFileSync } from 'node:fs';

@@ -77,6 +77,7 @@ class InProcessRunner implements UnitRunner {
           if (this.exited || (this.crashed && message.type !== 'cleanup-error' && message.type !== 'shutdown-done')) return;
           this.events.onMessage(message);
         },
+        isCrashed: () => this.crashed,
         fatal: (cause) => this.fail(cause),
         finished: () => this.end('shut down'),
       },

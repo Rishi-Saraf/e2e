@@ -139,7 +139,7 @@ const BOOT_TEST: CollectedTest = {
  * A target worker on `engine` that ran one test, so its engine worker is
  * started: disposal reaches only a worker an attempt started.
  */
-async function bootedWorker(engine: Engine, host: Omit<TargetWorkerHost, 'emit'> & { onShutdownDone?: () => void }): Promise<TargetWorker> {
+async function bootedWorker(engine: Engine, host: Omit<TargetWorkerHost, 'emit' | 'isCrashed'> & { onShutdownDone?: () => void }): Promise<TargetWorker> {
   const ready = deferred<void>();
   const unitDone = deferred<void>();
   const config = resolveConfig({ targets: [{ name: 'fake', engine }], cache: 'off' }, { projectRoot: PACKAGE_ROOT, env: {} });
@@ -154,6 +154,7 @@ async function bootedWorker(engine: Engine, host: Omit<TargetWorkerHost, 'emit'>
   } as const;
   const worker = new TargetWorker({
     ...host,
+    isCrashed: () => false,
     emit: (message) => {
       if (message.type === 'ready') ready.resolve();
       else if (message.type === 'unit-done') unitDone.resolve();

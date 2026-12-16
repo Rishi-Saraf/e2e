@@ -150,6 +150,7 @@ describe('serial attempt record provenance', () => {
       emit: (result) => results.push(result),
       pairStarted: () => {},
       emitSerialGroup: (group) => groups.push(structuredClone(group)),
+      serialAttemptStarted: () => {},
       serialMemberFinished: () => {},
       serialAttemptFinished: (_groupId, attempt) => {
         expect(attempt.cutRetry).toBe(attempt.index > 0 && mode !== 'reached');

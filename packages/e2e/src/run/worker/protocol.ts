@@ -431,12 +431,17 @@ export interface AttemptMessage {
   readonly attempt: AttemptRecord;
 }
 
+export interface SerialAttemptStartMessage {
+  readonly type: 'serial-attempt-start';
+  readonly groupId: string;
+  readonly attempt: SerialAttemptStart;
+}
+
 /** One member that finished in the serial group attempt running now; see `AttemptMessage`. */
 export interface SerialMemberMessage {
   readonly type: 'serial-member';
   /** The group's report id (`SerialGroupRecord.id`). */
   readonly groupId: string;
-  readonly attempt: SerialAttemptStart;
   readonly member: SerialMemberRecord;
 }
 
@@ -512,6 +517,7 @@ export type WorkerToMain =
   | SerialGroupMessage
   | AttemptStartMessage
   | AttemptMessage
+  | SerialAttemptStartMessage
   | SerialMemberMessage
   | SerialAttemptMessage
   | UnitDoneMessage

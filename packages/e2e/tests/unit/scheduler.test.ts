@@ -355,10 +355,11 @@ class FakeRunner implements UnitRunner {
       const first = message.pairs[0];
       for (const finishedRun of this.behaviour.serialRunsBeforeHang ?? []) {
         const groupId = serialGroupId(first!.test.serialId!, this.targetName, first!.agent, first!.repeat);
+        this.events.onMessage({ type: 'serial-attempt-start', groupId, attempt: finishedRun });
         for (const [index, member] of finishedRun.members.entries()) {
           const pair = message.pairs[index]!;
           this.events.onMessage({ type: 'pair-start', testId: pair.test.id, agent: pair.agent, repeat: pair.repeat, title: pair.test.id, file: pair.test.file, serialId: pair.test.serialId });
-          this.events.onMessage({ type: 'serial-member', groupId, attempt: finishedRun, member });
+          this.events.onMessage({ type: 'serial-member', groupId, member });
         }
         this.events.onMessage({ type: 'serial-attempt', groupId, attempt: finishedRun });
       }
@@ -371,10 +372,11 @@ class FakeRunner implements UnitRunner {
       if (partial.length > 0) {
         const groupId = serialGroupId(first!.test.serialId!, this.targetName, first!.agent, first!.repeat);
         const attempt = { id: 'group-attempt-partial', index: this.behaviour.serialRunsBeforeHang?.length ?? 0, startedAt: '2026-01-01T00:00:00.000Z' };
+        this.events.onMessage({ type: 'serial-attempt-start', groupId, attempt });
         for (const [index, member] of partial.entries()) {
           const pair = message.pairs[index]!;
           this.events.onMessage({ type: 'pair-start', testId: pair.test.id, agent: pair.agent, repeat: pair.repeat, title: pair.test.id, file: pair.test.file, serialId: pair.test.serialId });
-          this.events.onMessage({ type: 'serial-member', groupId, attempt, member });
+          this.events.onMessage({ type: 'serial-member', groupId, member });
         }
       }
       const attempts = this.behaviour.attemptsBeforeHang ?? [];
@@ -414,23 +416,24 @@ class FakeRunner implements UnitRunner {
     if (this.behaviour.fatalBeforeDone?.includes(message.unitId) === true) this.reportFatal();
     const crash = this.behaviour.crashOn?.includes(message.unitId) === true;
     for (const pair of message.pairs) {
+      const overrun = this.behaviour.overrun?.[pair.test.id];
+      const key = { testId: pair.test.id, agent: pair.agent, repeat: pair.repeat };
+      if (crash || overrun !== undefined) {
+        const { serialId } = pair.test;
+        if (serialId !== undefined) {
+          this.events.onMessage({
+            type: 'serial-attempt-start',
+            groupId: serialGroupId(serialId, this.targetName, pair.agent, pair.repeat),
+            attempt: { id: 'group-attempt', index: 0, startedAt: new Date().toISOString() },
+          });
+        }
+        this.events.onMessage({ type: 'pair-start', ...key, title: pair.test.id, file: pair.test.file, serialId });
+      }
       if (crash) {
-        this.events.onMessage({
-          type: 'pair-start',
-          testId: pair.test.id,
-          agent: pair.agent,
-          repeat: pair.repeat,
-          title: pair.test.id,
-          file: pair.test.file,
-          serialId: pair.test.serialId,
-        });
         this.end('crashed');
         return;
       }
-      const overrun = this.behaviour.overrun?.[pair.test.id];
       if (overrun !== undefined) {
-        const key = { testId: pair.test.id, agent: pair.agent, repeat: pair.repeat };
-        this.events.onMessage({ type: 'pair-start', ...key, title: pair.test.id, file: pair.test.file, serialId: pair.test.serialId });
         const finished = this.behaviour.attemptsBeforeOverrun ?? [];
         for (const attempt of finished) {
           this.events.onMessage({ type: 'attempt-start', ...key, index: attempt.index });

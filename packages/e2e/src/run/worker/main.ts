@@ -311,7 +311,7 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
       const emit = (outbound: WorkerToMain): void | Promise<void> => {
         // Once the runner is gone, a missing send callback must not hold up engine disposal.
         if (outbound.type === 'cleanup-error') return Promise.race([send(outbound), disconnected]);
-        // The scheduler settles the interrupted unit as a crash. Only disposal errors still count.
+        // The scheduler settles the interrupted unit as a crash. Shutdown still reports run errors.
         if (crashed && outbound.type !== 'shutdown-done') return;
         // Output written without a final newline is still held; it leaves
         // before the message that starts the next pair (a serial member's
@@ -338,7 +338,7 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
         });
       };
       worker = new TargetWorker(
-        { emit, fatal, finished: () => exitAfterFlush(crashed ? 1 : 0) },
+        { emit, fatal, isCrashed: () => crashed, finished: () => exitAfterFlush(crashed ? 1 : 0) },
         () => bootstrap(message.bootstrap, debug, aiTrace),
       );
       worker.start();

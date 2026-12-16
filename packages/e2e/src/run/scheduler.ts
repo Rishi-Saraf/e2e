@@ -1158,8 +1158,12 @@ class Scheduler {
         this.options.events.onAttemptFinished?.({ testId: message.testId, agent: message.agent, repeat: message.repeat }, message.attempt, worker.targetName);
         break;
       }
+      case 'serial-attempt-start': {
+        worker.serialGroup(message.groupId).attemptStarted(message.attempt);
+        break;
+      }
       case 'serial-member': {
-        worker.serialGroup(message.groupId).memberFinished(message.attempt, message.member);
+        worker.serialGroup(message.groupId).memberFinished(message.member);
         break;
       }
       case 'serial-attempt': {

@@ -147,11 +147,15 @@ test('throws off the stack', async ({ connection }) => {
     ]);
   });
 
-  it('still reports what disposing the engine failed with after a fatal', () => {
+  it('keeps earlier teardown errors and engine disposal errors after a fatal', () => {
     const outcome = runInHost(
       {
         'tests/throws.e2e.ts': `import { test } from 'e2e';
 
+test.describe('first scope', () => {
+  test('passes', async () => {});
+  test.afterAll(() => { throw new Error('teardown failed'); });
+});
 test('throws off the stack', async () => {
   setTimeout(() => {
     throw new Error('boom-uncaught');
@@ -164,6 +168,7 @@ test('throws off the stack', async () => {
     );
     expect(outcome.runErrors).toEqual([
       ['ERROR', 'boom-uncaught'],
+      ['HOOK_FAILED', expect.stringContaining('teardown failed')],
       ['ENGINE_FAILURE', expect.stringContaining('dispose-failed')],
     ]);
   });
