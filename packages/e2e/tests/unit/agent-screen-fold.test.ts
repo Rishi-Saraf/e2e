@@ -110,9 +110,37 @@ describe('foldListing', () => {
     const activityMonitor = foldListing(['#w1 window "Activity Monitor"', ' #o1 tree', ...processRows].join('\n'));
     expect(activityMonitor.text.split('\n')).toContain('  … 12 more treeitems like these (132 lines folded)');
 
-    // Identical unnamed treeitems still fold at 12.
+    // Identical unnamed treeitems still fold at 12, even with distinct testid attributes.
     const unnamedTree = foldListing(['#w1 window "Tree"', ' #o1 tree', ...Array.from({ length: 20 }, (_, index) => `  #u${String(index)} treeitem`)].join('\n'));
     expect(unnamedTree.text.split('\n')).toContain('  … 12 more treeitems like these (12 lines folded)');
+
+    const testIdOnlyTree = foldListing(
+      ['#w1 window "Tree"', ' #o1 tree', ...Array.from({ length: 20 }, (_, index) => `  #u${String(index)} treeitem testid="row-${String(index)}"`)].join('\n'),
+    );
+    expect(testIdOnlyTree.text.split('\n')).toContain('  … 12 more treeitems like these (12 lines folded)');
+
+    // Web <nav> lists stay unfolded up to 30 items, while ordinary <main> content feeds still fold at 12 so trailing controls stay visible.
+    const webNav20 = [
+      '#d1 document "App"',
+      ' #n1 navigation "Primary"',
+      '  #l1 list',
+      ...Array.from({ length: 20 }, (_, index) => `   #i${String(index)} listitem\n    #a${String(index)} link "Page ${String(index)}"`),
+    ].join('\n');
+    expect(foldListing(webNav20).text).toBe(webNav20);
+
+    const feedList = (prefix: string): string[] => [
+      `  #${prefix}l list "Releases ${prefix}"`,
+      ...Array.from(
+        { length: 22 },
+        (_, index) =>
+          `   #${prefix}i${String(index)} listitem\n    #${prefix}h${String(index)} heading "Release ${prefix}-${String(index)}"\n    #${prefix}t${String(index)} text "Notes ${String(index)}"`,
+      ),
+    ];
+    const dashboard = foldListing(
+      ['#d1 document "Dashboard"', ' #m1 main', ...feedList('a'), ...feedList('b'), ...feedList('c'), '  #apply button "Apply filters"'].join('\n'),
+    );
+    expect(dashboard.text.split('\n')).toContain('  #apply button "Apply filters"');
+    expect(dashboard.text.split('\n')).toContain('   … 14 more listitems like these (42 lines folded)');
   });
 
   it('keeps a short run and a run broken by another role whole', () => {
