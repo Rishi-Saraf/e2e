@@ -779,10 +779,12 @@ After a scroll, locate a row again rather than act on an id read before it.
 
 Unnamed or look-alike sibling containers (such as icon-view tiles, sibling
 scroll panes, and cards with distinct text or controls) keep their node ids
-across unchanged reads and in-place edits when their text or structure tells
-them apart. Identical interactive controls with no distinct label or test id
-still receive fresh ids on every read so an action on a removed control never
-hits a sibling.
+across unchanged reads, reorders, sibling insertions or removals, and edits to
+input values or states when their text or structure tells them apart. Changing
+a container's own identifying text, or growing a standalone unnamed item into
+multiple look-alike siblings for the first time, gives it a new id. Identical
+interactive controls with no distinct label or test id still receive fresh ids
+on every read so an action on a removed control never hits a sibling.
 
 ### Not supported
 
