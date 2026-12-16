@@ -819,9 +819,14 @@ describe('projectSnapshot', () => {
     const reversed = projectSnapshot(finder('s5', names.toReversed()), mint);
     const reversedMap = itemIdByFile(reversed);
     for (const file of names) expect(reversedMap.get(file)).toBe(firstMap.get(file));
+    // Filtering down to a single tile and expanding back preserves the surviving tile's id across the singleton transition.
+    const filtered = projectSnapshot(finder('s6', ['File 02'], '02'), mint);
+    expect(itemIdByFile(filtered).get('File 02')).toBe(firstMap.get('File 02'));
+    const restored = projectSnapshot(finder('s7', ['File 03', 'File 02']), mint);
+    expect(itemIdByFile(restored).get('File 02')).toBe(firstMap.get('File 02'));
   });
 
-  it('gives fresh ids when look-alike sibling count changes (insertion or removal from 3 to 2 or 2 to 3)', () => {
+  it('keeps fresh ids on bare interactive look-alike controls so same-count replacement never steals an id', () => {
     const buttons = (snap: string, count: number): RawSnapshot => ({
       snapshot_id: snap,
       complete: true,
@@ -835,13 +840,95 @@ describe('projectSnapshot', () => {
       },
     });
     const mint = minter();
-    const two = projectSnapshot(buttons('s1', 2), mint);
-    const twoAgain = projectSnapshot(buttons('s2', 2), mint);
-    const three = projectSnapshot(buttons('s3', 3), mint);
-    const deleteIds = (screen: typeof two) => (screen.root.children ?? []).filter((node) => node.name === 'Delete').map((node) => node.ref.id);
-    const doneId = (screen: typeof two) => (screen.root.children ?? []).find((node) => node.name === 'Done')?.ref.id;
-    expect(deleteIds(twoAgain)).toEqual(deleteIds(two));
-    expect(deleteIds(three).some((id) => deleteIds(two).includes(id))).toBe(false);
-    expect(doneId(three)).toBe(doneId(two));
+    const first = projectSnapshot(buttons('s1', 2), mint);
+    const second = projectSnapshot(buttons('s2', 2), mint);
+    const deleteIds = (screen: typeof first) => (screen.root.children ?? []).filter((node) => node.name === 'Delete').map((node) => node.ref.id);
+    const doneId = (screen: typeof first) => (screen.root.children ?? []).find((node) => node.name === 'Done')?.ref.id;
+    expect(deleteIds(second).some((id) => deleteIds(first).includes(id))).toBe(false);
+    expect(doneId(second)).toBe(doneId(first));
+  });
+
+  it('preserves interactive card ids on reorder and retires them on same-count replacement', () => {
+    const cards = (snap: string, items: readonly { readonly title: string; readonly action?: string }[]): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Tasks',
+        children: items.map((item, index) => ({
+          role: 'group',
+          name: 'Card',
+          ref_id: `@${snap}:card${index}`,
+          children: [
+            { role: 'statictext', value: item.title },
+            ...(item.action === undefined ? [] : [{ role: 'button', name: item.action, ref_id: `@${snap}:act${index}`, available_actions: ['Click'] }]),
+            { role: 'button', name: 'Delete', ref_id: `@${snap}:del${index}`, available_actions: ['Click'] },
+          ],
+        })),
+      },
+    });
+    const deleteIdByTitle = (screen: ReturnType<typeof projectSnapshot>) =>
+      new Map(
+        (screen.root.children ?? []).map((card) => [
+          card.children?.[0]?.text ?? '',
+          card.children?.find((child) => child.name === 'Delete')?.ref.id ?? '',
+        ]),
+      );
+    const mint = minter();
+    const first = projectSnapshot(cards('s1', [{ title: 'Buy milk' }, { title: 'Call mom' }]), mint);
+    const reordered = projectSnapshot(cards('s2', [{ title: 'Call mom' }, { title: 'Buy milk' }]), mint);
+    expect(deleteIdByTitle(reordered).get('Buy milk')).toBe(deleteIdByTitle(first).get('Buy milk'));
+    expect(deleteIdByTitle(reordered).get('Call mom')).toBe(deleteIdByTitle(first).get('Call mom'));
+    const replaced = projectSnapshot(cards('s3', [{ title: 'Call mom' }, { title: 'Walk dog' }]), mint);
+    expect(deleteIdByTitle(replaced).get('Call mom')).toBe(deleteIdByTitle(first).get('Call mom'));
+    expect(deleteIdByTitle(replaced).get('Walk dog')).not.toBe(deleteIdByTitle(first).get('Buy milk'));
+    // Heterogeneous cards (different action buttons) still include their identifying static text so replacing Draft 1 with Draft 3 never inherits Draft 1's id.
+    const mint2 = minter();
+    const hetero1 = projectSnapshot(
+      cards('h1', [
+        { title: 'Draft 1', action: 'Publish' },
+        { title: 'Pub 2', action: 'Unpublish' },
+      ]),
+      mint2,
+    );
+    const hetero2 = projectSnapshot(
+      cards('h2', [
+        { title: 'Draft 3', action: 'Publish' },
+        { title: 'Pub 2', action: 'Unpublish' },
+      ]),
+      mint2,
+    );
+    expect(deleteIdByTitle(hetero2).get('Pub 2')).toBe(deleteIdByTitle(hetero1).get('Pub 2'));
+    expect(deleteIdByTitle(hetero2).get('Draft 3')).not.toBe(deleteIdByTitle(hetero1).get('Draft 1'));
+    // Truly indistinguishable interactive cards keep fresh ids every snapshot.
+    const mint3 = minter();
+    const dup1 = projectSnapshot(cards('d1', [{ title: 'Same' }, { title: 'Same' }]), mint3);
+    const dup2 = projectSnapshot(cards('d2', [{ title: 'Same' }, { title: 'Same' }]), mint3);
+    const dupIds = (screen: typeof dup1) => (screen.root.children ?? []).map((card) => card.children?.[1]?.ref.id);
+    expect(dupIds(dup2).some((id) => dupIds(dup1).includes(id))).toBe(false);
+  });
+
+  it('invalidates non-interactive leaf nth keys when any sibling in the same group is added or removed', () => {
+    const mixed = (snap: string, extraTile: boolean): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Board',
+        children: [
+          { role: 'layoutitem', ref_id: `@${snap}:a`, children: [{ role: 'statictext', value: 'Tile A' }] },
+          ...(extraTile ? [{ role: 'layoutitem', ref_id: `@${snap}:b`, children: [{ role: 'statictext', value: 'Tile B' }] }] : []),
+          { role: 'layoutitem', ref_id: `@${snap}:leaf1` },
+          { role: 'layoutitem', ref_id: `@${snap}:leaf2` },
+        ],
+      },
+    });
+    const mint = minter();
+    const before = projectSnapshot(mixed('s1', false), mint);
+    const same = projectSnapshot(mixed('s2', false), mint);
+    const grown = projectSnapshot(mixed('s3', true), mint);
+    const leafIds = (screen: typeof before) => (screen.root.children ?? []).filter((node) => (node.children?.length ?? 0) === 0).map((node) => node.ref.id);
+    expect(leafIds(same)).toEqual(leafIds(before));
+    expect(leafIds(grown).some((id) => leafIds(before).includes(id))).toBe(false);
   });
 });

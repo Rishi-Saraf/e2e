@@ -522,15 +522,58 @@ describe('DesktopSurface: reading', () => {
   });
 
   it('retires old count-keyed look-alike ids when the sibling count changes, even across a partial read', async () => {
-    const del = (ref: string) => ({ role: 'button', name: 'Delete', ref_id: ref, bounds: { x: 10, y: 10, width: 60, height: 20 } });
+    const marker = (ref: string, index: number) => ({ role: 'unknown', ref_id: ref, bounds: { x: 20 * (index + 1), y: 10, width: 8, height: 10 } });
     const read = (count: number, complete = true) =>
-      screen('w-mine', { name: 'List', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: Array.from({ length: count }, (_, index) => del(`@s:e${index}`)) }, { complete });
+      screen('w-mine', { name: 'Ruler', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: Array.from({ length: count }, (_, index) => marker(`@s:e${index}`, index)) }, { complete });
     const { surface } = await launched({ snapshot: [read(2), read(2), read(3, false), read(2)] }, { observe: false });
-    const deleteIds = (root: SemanticNode) => (root.children ?? []).map((node) => node.ref.id);
-    const first = deleteIds((await surface.observe(operation(), undefined)).root);
+    const markerIds = (root: SemanticNode) => (root.children ?? []).map((node) => node.ref.id);
+    const first = markerIds((await surface.observe(operation(), undefined)).root);
     await surface.observe(operation(), undefined);
-    const back = deleteIds((await surface.observe(operation(), undefined)).root);
+    const back = markerIds((await surface.observe(operation(), undefined)).root);
     expect(back.some((id) => first.includes(id))).toBe(false);
+  });
+
+  it('routes actions to the right interactive card after reorder and never redirects after same-count replacement', async () => {
+    const card = (snap: string, title: string, ref: string) => ({
+      role: 'group',
+      name: 'Card',
+      ref_id: `@${snap}:card-${title}`,
+      bounds: { x: 10, y: 10, width: 200, height: 40 },
+      children: [
+        { role: 'statictext', value: title },
+        { role: 'button', name: 'Delete', ref_id: ref, available_actions: ['Click'], bounds: { x: 140, y: 15, width: 50, height: 24 } },
+      ],
+    });
+    const cards = (snap: string, items: readonly [string, string][]) =>
+      screen('w-mine', { name: 'Cards', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: items.map(([title, ref]) => card(snap, title, ref)) });
+    const { surface, fake } = await launched(
+      {
+        snapshot: [
+          cards('s0', [['A', '@s0:A'], ['B', '@s0:B']]),
+          cards('s1', [['A', '@s1:A'], ['B', '@s1:B']]),
+          cards('s2', [['B', '@s2:B'], ['A', '@s2:A']]),
+          cards('s3', [['B', '@s3:B'], ['C', '@s3:C']]),
+        ],
+      },
+      { observe: false },
+    );
+    const first = await surface.observe(operation(), undefined);
+    const deleteOf = (root: SemanticNode, title: string) =>
+      root.children?.find((node) => node.children?.[0]?.text === title)?.children?.find((node) => node.name === 'Delete')?.ref;
+    const deleteA = deleteOf(first.root, 'A')!;
+    // Reorder [A, B] -> [B, A] with an intervening locate: tapping A's id still targets A's newest ref, never B's.
+    await surface.locate(
+      { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, name: { kind: 'string', value: 'Delete', exact: true } } },
+      operation(),
+    );
+    await surface.perform(deleteA, { kind: 'tap' }, operation());
+    expect(last(fake, 'act')).toMatchObject({ ref: '@s2:A', action: 'click' });
+    // Replace [B, A] -> [B, C] at the same count: A's old id is not reassigned to B or C, so it keeps A's stale ref rather than clicking B or C.
+    const replaced = await surface.observe(operation(), undefined);
+    expect(deleteOf(replaced.root, 'B')?.id).not.toBe(deleteA.id);
+    expect(deleteOf(replaced.root, 'C')?.id).not.toBe(deleteA.id);
+    await surface.perform(deleteA, { kind: 'tap' }, operation());
+    expect(last(fake, 'act')).toMatchObject({ ref: '@s2:A', action: 'click' });
   });
 
   it('keeps sibling unnamed scrollarea and marker ids stable across DesktopSurface observations', async () => {
