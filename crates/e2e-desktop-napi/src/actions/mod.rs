@@ -24,9 +24,9 @@ mod values;
 use pointer::*;
 pub use pointer::{PointTarget, Sheet, pointer_at};
 pub use scroll::scroll_bar;
-pub use typing::type_window;
 use scroll::*;
 use select::*;
+pub use typing::type_window;
 use typing::*;
 use values::*;
 
