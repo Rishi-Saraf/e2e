@@ -81,6 +81,40 @@ describe('foldListing', () => {
     expect(foldListing(keyboard).text).toBe(keyboard);
   });
 
+  it('keeps medium-sized distinct navigation sidebars whole while folding wide outline rows, repeated unnamed items, and huge trees', () => {
+    const sidebarItems = (count: number): string[] =>
+      Array.from(
+        { length: count },
+        (_, index) =>
+          `  #t${String(index)} treeitem "Section ${String(index)}"\n   #c${String(index)} cell\n    #x${String(index)} text "Section ${String(index)}"`,
+      );
+    const sidebar20 = ['#w1 window "System Settings"', ' #o1 tree "Sidebar"', ...sidebarItems(20)].join('\n');
+    expect(foldListing(sidebar20).text).toBe(sidebar20);
+
+    const listNav20 = [
+      '#w1 window "App"',
+      ' #l1 list "Navigation"',
+      ...Array.from({ length: 20 }, (_, index) => `  #i${String(index)} listitem\n   #a${String(index)} link "Page ${String(index)}"`),
+    ].join('\n');
+    expect(foldListing(listNav20).text).toBe(listNav20);
+
+    // Over 30 items still folds.
+    const hugeTree = foldListing(['#w1 window "Files"', ' #o1 tree', ...sidebarItems(31)].join('\n'));
+    expect(hugeTree.text.split('\n')).toContain('  … 23 more treeitems like these (69 lines folded)');
+
+    // Wide multi-cell outline rows (like Activity Monitor's 10-cell process rows) still fold at 12.
+    const processRows = Array.from({ length: 20 }, (_row, index) => [
+      `  #p${String(index)} treeitem`,
+      ...Array.from({ length: 10 }, (_cell, col) => `   #p${String(index)}c${String(col)} textbox column="Col ${String(col)}" value="v${String(index)}"`),
+    ].join('\n'));
+    const activityMonitor = foldListing(['#w1 window "Activity Monitor"', ' #o1 tree', ...processRows].join('\n'));
+    expect(activityMonitor.text.split('\n')).toContain('  … 12 more treeitems like these (132 lines folded)');
+
+    // Identical unnamed treeitems still fold at 12.
+    const unnamedTree = foldListing(['#w1 window "Tree"', ' #o1 tree', ...Array.from({ length: 20 }, (_, index) => `  #u${String(index)} treeitem`)].join('\n'));
+    expect(unnamedTree.text.split('\n')).toContain('  … 12 more treeitems like these (12 lines folded)');
+  });
+
   it('keeps a short run and a run broken by another role whole', () => {
     const listing = ['#w1 window "Files"', ' #l1 list', ...rows(12), '  #s1 separator', ...rows(12).map((line) => line.replaceAll('#r', '#q').replaceAll('#c', '#d'))].join('\n');
     expect(foldListing(listing).text).toBe(listing);

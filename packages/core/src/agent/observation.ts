@@ -492,6 +492,10 @@ export function describeNode(node: RedactedNode, appOrigin?: string, ignoreState
   if (placeholder !== undefined && placeholder !== '' && (node.name ?? '') === '') {
     parts.push(`placeholder=${JSON.stringify(placeholder)}`);
   }
+  const column = node.attributes?.['column'] === undefined ? '' : collapseText(node.attributes['column']);
+  if (column !== '' && column !== node.name) {
+    parts.push(`column=${JSON.stringify(column)}`);
+  }
   if (node.states?.secure === true) {
     parts.push('value=<secure>');
   } else if (node.value !== undefined && node.value !== '') {

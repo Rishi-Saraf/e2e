@@ -625,4 +625,252 @@ describe('projectSnapshot', () => {
       ['Leaf', undefined],
     ]);
   });
+
+  it('maps outline row cells to trailing columnheader nodes by horizontal bounds overlap without altering locator semantics', () => {
+    const { root } = projectSnapshot(
+      {
+        snapshot_id: 's',
+        tree: {
+          role: 'window',
+          name: 'Activity Monitor',
+          bounds: { x: 0, y: 0, width: 800, height: 600 },
+          children: [
+            {
+              role: 'outline',
+              name: 'Processes',
+              children: [
+                {
+                  role: 'treeitem',
+                  ref_id: '@s:r1',
+                  children: [
+                    { role: 'disclosure', ref_id: '@s:d1', bounds: { x: 10, y: 40, width: 14, height: 18 } },
+                    { role: 'image', bounds: { x: 26, y: 40, width: 16, height: 18 } },
+                    { role: 'textfield', ref_id: '@s:c1', value: 'WindowServer', bounds: { x: 46, y: 40, width: 150, height: 18 } },
+                    { role: 'textfield', ref_id: '@s:c2', value: '12.3', bounds: { x: 204, y: 40, width: 52, height: 18 } },
+                    { role: 'textfield', ref_id: '@s:c3', value: '', bounds: { x: 264, y: 40, width: 72, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'treeitem',
+                  ref_id: '@s:r2',
+                  children: [
+                    // Missing middle cell: bounds matching still assigns column 0 and column 2 accurately.
+                    { role: 'textfield', ref_id: '@s:c4', value: 'kernel_task', bounds: { x: 46, y: 60, width: 150, height: 18 } },
+                    { role: 'textfield', ref_id: '@s:c5', value: '42', bounds: { x: 264, y: 60, width: 72, height: 18 } },
+                  ],
+                },
+                { role: 'column', name: 'Process Name', bounds: { x: 0, y: 20, width: 200, height: 20 } },
+                { role: 'column', name: '% CPU', bounds: { x: 200, y: 20, width: 60, height: 20 } },
+                { role: 'column', name: 'Idle Wake Ups', bounds: { x: 260, y: 20, width: 80, height: 20 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+    );
+    const rows = all(root).filter((node) => node.role === 'treeitem');
+    expect(rows[0]?.children?.map((child) => [child.role, child.value, child.attributes?.['column']])).toEqual([
+      ['button', undefined, undefined],
+      ['image', undefined, undefined],
+      ['textbox', 'WindowServer', 'Process Name'],
+      ['textbox', '12.3', '% CPU'],
+      ['textbox', '', 'Idle Wake Ups'],
+    ]);
+    expect(rows[1]?.children?.map((child) => [child.value, child.attributes?.['column']])).toEqual([
+      ['kernel_task', 'Process Name'],
+      ['42', 'Idle Wake Ups'],
+    ]);
+    // Text queries still match only the columnheader itself, never every cell in that column.
+    const cpuTextMatches = resolveExpression({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: '% CPU', exact: true } } }, [root]);
+    expect(cpuTextMatches.map((node) => node.role)).toEqual(['columnheader']);
+    const cpuValueMatches = resolveExpression({ kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: '12.3', exact: true } } }, [root]);
+    expect(cpuValueMatches).toHaveLength(1);
+    expect(cpuValueMatches[0]?.attributes?.['column']).toBe('% CPU');
+  });
+
+  it('maps cells by positional index when column headers lack bounds, and refuses to guess when counts differ', () => {
+    const { root } = projectSnapshot(
+      {
+        snapshot_id: 's',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              children: [
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'column', name: 'Process Name' },
+                    { role: 'column', name: '% CPU' },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', children: [{ role: 'statictext', value: 'Safari' }] },
+                    { role: 'cell', children: [{ role: 'statictext', value: '4.8' }] },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [{ role: 'cell', children: [{ role: 'statictext', value: 'Summary footer' }] }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+    );
+    const [, dataRow, shortRow] = all(root).filter((node) => node.role === 'row');
+    expect(dataRow?.children?.map((cell) => [cell.text, cell.attributes?.['column']])).toEqual([
+      ['Safari', 'Process Name'],
+      ['4.8', '% CPU'],
+    ]);
+    // Inner text inside a tagged cell does not duplicate the column attribute.
+    expect(dataRow?.children?.[0]?.children?.[0]?.attributes?.['column']).toBeUndefined();
+    expect(shortRow?.children?.[0]?.attributes?.['column']).toBeUndefined();
+  });
+
+  it('resolves unnamed AXColumn headers from sibling AppKit header buttons and scopes nested tables separately', () => {
+    const { root } = projectSnapshot(
+      {
+        snapshot_id: 's',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'outline',
+              children: [
+                {
+                  role: 'treeitem',
+                  children: [
+                    { role: 'textfield', ref_id: '@s:e1', value: 'launchd', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'textfield', ref_id: '@s:e2', name: '% CPU', value: '0.1', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                    {
+                      role: 'treeitem',
+                      children: [
+                        { role: 'textfield', ref_id: '@s:e3', value: 'child', bounds: { x: 16, y: 60, width: 134, height: 18 } },
+                        { role: 'textfield', ref_id: '@s:e4', value: '0.0', bounds: { x: 150, y: 60, width: 60, height: 18 } },
+                      ],
+                    },
+                  ],
+                },
+                { role: 'column', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                { role: 'column', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                {
+                  role: 'group',
+                  children: [
+                    { role: 'button', name: 'Process Name', ref_id: '@s:h1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'button', name: '% CPU', ref_id: '@s:h2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+    );
+    const [parentRow, nestedRow] = all(root).filter((node) => node.role === 'treeitem');
+    const parentCells = parentRow?.children?.filter((child) => child.role === 'textbox') ?? [];
+    expect(parentCells.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      [undefined, 'Process Name'],
+      // Already named "% CPU": do not duplicate as column attribute.
+      ['% CPU', undefined],
+    ]);
+    expect(nestedRow?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
+      ['child', 'Process Name'],
+      ['0.0', '% CPU'],
+    ]);
+  });
+
+  it('sorts scrambled static-text summary panels into visual row reading order inside both named and anonymous groups', () => {
+    const scrambledFooter = [
+      { role: 'statictext', value: '74.12%', bounds: { x: 95, y: 444, width: 45, height: 14 } },
+      { role: 'statictext', value: '프로세스:', bounds: { x: 310, y: 424, width: 55, height: 14 } },
+      { role: 'statictext', value: '대기:', bounds: { x: 20, y: 445, width: 35, height: 14 } },
+      { role: 'statictext', value: '16.63%', bounds: { x: 95, y: 423, width: 45, height: 14 } },
+      { role: 'statictext', value: '9.25%', bounds: { x: 95, y: 404, width: 45, height: 14 } },
+      { role: 'statictext', value: '사용자:', bounds: { x: 20, y: 424, width: 45, height: 14 } },
+      { role: 'statictext', value: '시스템:', bounds: { x: 20, y: 405, width: 45, height: 14 } },
+      { role: 'statictext', value: '8,350', bounds: { x: 380, y: 404, width: 40, height: 14 } },
+      { role: 'statictext', value: '2,229', bounds: { x: 380, y: 424, width: 40, height: 14 } },
+      { role: 'statictext', value: 'CPU 로드', bounds: { x: 185, y: 444, width: 60, height: 14 } },
+      { role: 'statictext', value: '스레드:', bounds: { x: 310, y: 404, width: 45, height: 14 } },
+    ];
+    const expected = ['시스템:', '9.25%', '스레드:', '8,350', '사용자:', '16.63%', '프로세스:', '2,229', '대기:', '74.12%', 'CPU 로드'];
+
+    const namedGroup = projectSnapshot(
+      { snapshot_id: 's1', tree: { role: 'window', name: 'Activity Monitor', children: [{ role: 'group', name: 'CPU Summary', children: scrambledFooter }] } },
+      minter(),
+    );
+    expect(namedGroup.root.children?.[0]?.children?.map((child) => child.text)).toEqual(expected);
+
+    const anonymousGroup = projectSnapshot(
+      {
+        snapshot_id: 's2',
+        tree: {
+          role: 'window',
+          name: 'Activity Monitor',
+          children: [
+            { role: 'button', name: 'Quit', ref_id: '@s2:b1', bounds: { x: 10, y: 10, width: 50, height: 20 } },
+            { role: 'group', children: scrambledFooter },
+          ],
+        },
+      },
+      minter(),
+    );
+    expect(anonymousGroup.root.children?.map((child) => child.text)).toEqual(['Quit', ...expected]);
+  });
+
+  it('never reorders groups containing interactive controls or unbounded static text', () => {
+    const interactiveGroup = projectSnapshot(
+      {
+        snapshot_id: 's1',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'group',
+              name: 'Actions',
+              children: [
+                { role: 'statictext', value: 'Right', bounds: { x: 200, y: 10, width: 40, height: 14 } },
+                { role: 'button', name: 'Left', ref_id: '@s1:e1', bounds: { x: 20, y: 10, width: 40, height: 14 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+    );
+    expect(interactiveGroup.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Right', 'Left']);
+
+    const unboundedGroup = projectSnapshot(
+      {
+        snapshot_id: 's2',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'group',
+              name: 'Summary',
+              children: [
+                { role: 'statictext', value: 'Second', bounds: { x: 200, y: 10, width: 40, height: 14 } },
+                { role: 'statictext', value: 'First' },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+    );
+    expect(unboundedGroup.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Second', 'First']);
+  });
 });

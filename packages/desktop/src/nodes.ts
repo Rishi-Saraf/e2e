@@ -7,7 +7,7 @@
  * browser, on a phone, and in a desktop app.
  */
 
-import type { SemanticNode, ViewportSize } from '@e2e-dev/core/engine';
+import { OBSERVED_NAME_LIMIT, type SemanticNode, type ViewportSize } from '@e2e-dev/core/engine';
 
 /** A rectangle in screen points, as the driver reports bounds. */
 export interface Rect {
@@ -210,6 +210,45 @@ const TEXT_ROLES = new Set(['statictext', 'heading']);
 /** Roles the driver names by the text inside them when they have no name of their own. */
 const CONTENT_ROLES = new Set(['row', 'cell', 'treeitem', 'option', 'listitem']);
 
+/** Raw roles of containers whose rows align cells under `columnheader` nodes. */
+const TABLE_ROLES = new Set(['table', 'grid', 'outline', 'tree']);
+
+/** Raw roles of rows whose direct cell children map to enclosing column headers. */
+const ROW_ROLES = new Set(['row', 'treeitem']);
+
+/** Raw roles of column header nodes inside a table, grid, or outline. */
+const COLUMN_HEADER_ROLES = new Set(['column', 'columnheader']);
+
+/** Raw roles that may sit between a table/outline and its rows without starting a new table. */
+const TABLE_WRAPPER_ROLES = new Set(['group', 'rowgroup', 'scrollarea']);
+
+/** Raw roles that are never data cells of a row (nested rows, headers, chrome, wrappers). */
+const NON_CELL_ROLES = new Set([
+  'row',
+  'treeitem',
+  'column',
+  'columnheader',
+  'disclosure',
+  'image',
+  'scrollbar',
+  'splitter',
+  'separator',
+  'group',
+  'table',
+  'grid',
+  'outline',
+  'tree',
+]);
+
+/** Raw roles of containers whose non-interactive static text children may be reordered into visual reading order. */
+const SUMMARY_GROUP_ROLES = new Set(['group', 'region', 'status']);
+
+/** One column header extracted from a table, grid, or outline. */
+interface ColumnHeader {
+  readonly name: string | undefined;
+  readonly bounds: Rect | undefined;
+}
+
 const STATE_NAMES = ['focused', 'disabled', 'secure', 'expanded', 'selected', 'hidden', 'pressed'] as const;
 
 /**
@@ -338,7 +377,16 @@ export function projectSnapshot(
 
   // `hiddenAbove`: an ancestor is hidden, a wrapper left out included, so nothing under it is on screen; the resolver reads each node's own state only. `scrolled` when a scroll area is all that hides it, which a scroll into view of the node can undo, else `other`.
   // `prior`: the id the node held before, which a cut gave it a fresh one in place of; look-alikes under it are reported against that id, which their identities are kept under.
-  const project = (node: RawNode, id: string, stable: boolean, likeness: string, hiddenAbove: false | 'scrolled' | 'other', prior: string | undefined): SemanticNode => {
+  const project = (
+    node: RawNode,
+    id: string,
+    stable: boolean,
+    likeness: string,
+    hiddenAbove: false | 'scrolled' | 'other',
+    prior: string | undefined,
+    activeColumns: readonly ColumnHeader[] = [],
+    assignedColumn?: string,
+  ): SemanticNode => {
     const rawStates = new Set(node.states ?? []);
     const role = ROLE_MAP[node.role] ?? (node.role === 'unknown' ? undefined : node.role);
     const secure = rawStates.has('secure');
@@ -382,6 +430,7 @@ export function projectSnapshot(
     if (node.native_id !== undefined) attributes.identifier = node.native_id.value;
     const placeholder = label(node.placeholder);
     if (placeholder !== undefined) attributes.placeholder = placeholder;
+    if (assignedColumn !== undefined && assignedColumn !== name && assignedColumn.length <= OBSERVED_NAME_LIMIT) attributes.column = assignedColumn;
     const hint = label(node.hint);
     if (hint !== undefined) attributes.hint = hint;
     const description = label(node.description);
@@ -413,24 +462,31 @@ export function projectSnapshot(
     const underHidden = new Map<RawNode, 'scrolled' | 'other'>();
     // Whether a wrapper left out had children the read cut off: its unread children are this node's, and one could be a twin of a listed one.
     let wrapperCut = false;
-    const collect = (child: RawNode, throughHidden: false | 'scrolled' | 'other'): void => {
+    const collect = (child: RawNode, throughHidden: false | 'scrolled' | 'other', target: RawNode[]): void => {
       if (transparent(child)) {
         if (childrenCut(child)) wrapperCut = true;
         const hiddenWrapper = throughHidden === 'other' || child.states?.includes('hidden') === true ? 'other' : throughHidden === 'scrolled' || child.states?.includes('offscreen') === true ? 'scrolled' : false;
-        for (const grandchild of child.children ?? []) collect(grandchild, hiddenWrapper);
+        const lifted: RawNode[] = [];
+        for (const grandchild of child.children ?? []) collect(grandchild, hiddenWrapper, lifted);
+        const ordered = child.role === 'group' ? orderStaticSummaryChildren(lifted) : lifted;
+        target.push(...ordered);
       } else {
-        kept.push(child);
+        target.push(child);
         if (throughHidden !== false) underHidden.set(child, throughHidden);
       }
     };
-    for (const child of node.children ?? []) collect(child, false);
+    for (const child of node.children ?? []) collect(child, false, kept);
+    const orderedKept = SUMMARY_GROUP_ROLES.has(node.role) ? orderStaticSummaryChildren(kept) : kept;
+    const tableColumns = TABLE_ROLES.has(node.role) ? extractColumnHeaders(orderedKept) : undefined;
+    const rowCells = ROW_ROLES.has(node.role) && activeColumns.length > 0 ? mapRowCells(orderedKept, activeColumns) : undefined;
+    const propagatedColumns = tableColumns ?? (TABLE_WRAPPER_ROLES.has(node.role) ? activeColumns : []);
     // A row read without its content (`unread`) has lost the name its content gives it, so it could take the identity
     // another row held while that one was the scrolled-out row: it gets none. It still counts toward its siblings'
     // look-alikes, so a sibling it shares an identity with does not take that identity over while it is unread.
     const unread = (child: RawNode): boolean => child.states?.includes('unread') === true;
     const tally = (named: boolean): Map<string, number> => {
       const counts = new Map<string, number>();
-      for (const child of kept) counts.set(identityOf(child, named), (counts.get(identityOf(child, named)) ?? 0) + 1);
+      for (const child of orderedKept) counts.set(identityOf(child, named), (counts.get(identityOf(child, named)) ?? 0) + 1);
       return counts;
     };
     const plain = tally(false);
@@ -441,7 +497,7 @@ export function projectSnapshot(
     // look-alike gets a new id every snapshot.
     // A node whose children the read cut off lists only some of them: one that looks unique may have a twin the read did not reach, so none takes an id.
     const cut = childrenCut(node) || wrapperCut;
-    const children = kept.map((child) => {
+    const children = orderedKept.map((child) => {
       const seen = unread(child) ? undefined : plain.get(identityOf(child)) === 1 ? identityOf(child) : named.get(identityOf(child, true)) === 1 ? identityOf(child, true) : undefined;
       const identity = cut ? undefined : seen;
       // An identity two siblings share may pass on to neither, even where their names tell them apart now.
@@ -451,7 +507,17 @@ export function projectSnapshot(
       const childStable = stable && identity !== undefined;
       const childId = idFor(childStable ? `${id}/${identity}` : undefined);
       const childPrior = childStable ? childId : prior !== undefined && seen !== undefined ? priorIdOf?.(`${prior}/${seen}`) : undefined;
-      return project(child, childId, childStable, `${likeness}/${plain.get(identityOf(child)) ?? 1}`, states.hidden === true ? (scrolledOut ? 'scrolled' : 'other') : (underHidden.get(child) ?? false), childPrior);
+      const childColumns = ROW_ROLES.has(node.role) && ROW_ROLES.has(child.role) ? activeColumns : propagatedColumns;
+      return project(
+        child,
+        childId,
+        childStable,
+        `${likeness}/${plain.get(identityOf(child)) ?? 1}`,
+        states.hidden === true ? (scrolledOut ? 'scrolled' : 'other') : (underHidden.get(child) ?? false),
+        childPrior,
+        childColumns,
+        rowCells?.get(child),
+      );
     });
     return {
       ref: { id, revision: '' },
@@ -546,4 +612,234 @@ function hasTruncatedSubtree(node: RawNode): boolean {
 /** Whether the read left out items of a long list out of view anywhere in the tree. */
 function hasElided(node: RawNode): boolean {
   return (node.elided ?? 0) > 0 || (node.children ?? []).some(hasElided);
+}
+
+/** Whether a node carries horizontal bounds that can be aligned against column headers. */
+function hasHorizontalSpan(bounds: Rect | undefined): bounds is Rect {
+  return bounds !== undefined && bounds.width > 0;
+}
+
+/** First non-empty descendant name inside a column header, with its bounds when usable. */
+function namedDescendant(node: RawNode): { readonly name: string; readonly bounds: Rect | undefined } | undefined {
+  for (const child of node.children ?? []) {
+    if (child.states?.includes('hidden') === true) continue;
+    const childName = label(child.name ?? (TEXT_ROLES.has(child.role) ? child.value : undefined));
+    if (childName !== undefined) return { name: childName, bounds: hasHorizontalSpan(child.bounds) ? child.bounds : undefined };
+    const nested = namedDescendant(child);
+    if (nested !== undefined) return nested;
+  }
+  return undefined;
+}
+
+/** Normalizes a column header label to a single trimmed line within the observed name limit. */
+function normalizeColumnName(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const normalized = value.trim().replace(/\s+/g, ' ');
+  return normalized === '' || normalized.length > OBSERVED_NAME_LIMIT ? undefined : normalized;
+}
+
+/** One extracted column header, keeping unnamed slots in order so positional fallback stays aligned. */
+function toColumnHeader(node: RawNode): ColumnHeader {
+  const descendant = namedDescendant(node);
+  const name = normalizeColumnName(label(node.name) ?? contentText(node, false) ?? descendant?.name);
+  const bounds = node.states?.includes('hidden') !== true && hasHorizontalSpan(node.bounds) ? node.bounds : descendant?.bounds;
+  return { name, bounds };
+}
+
+/** Collects `column`/`columnheader` nodes under a table's header group or header row without crossing into nested tables. */
+function collectHeaderNodes(node: RawNode, out: ColumnHeader[]): void {
+  for (const child of node.children ?? []) {
+    if (COLUMN_HEADER_ROLES.has(child.role)) {
+      out.push(toColumnHeader(child));
+    } else if (child.role === 'group' || child.role === 'row') {
+      collectHeaderNodes(child, out);
+    }
+  }
+}
+
+/** Collects header button labels (such as AppKit `NSTableHeaderView` sort buttons) exposed beside unnamed `AXColumn` nodes. */
+function collectHeaderButtons(children: readonly RawNode[]): readonly { readonly name: string; readonly bounds: Rect }[] {
+  const buttons: { readonly name: string; readonly bounds: Rect }[] = [];
+  const pushButton = (node: RawNode): void => {
+    if (node.role !== 'button' || node.states?.includes('hidden') === true || !hasHorizontalSpan(node.bounds)) return;
+    const name = normalizeColumnName(label(node.name) ?? contentText(node, false));
+    if (name !== undefined) buttons.push({ name, bounds: node.bounds });
+  };
+  for (const child of children) {
+    if (child.role === 'button') {
+      pushButton(child);
+    } else if (child.role === 'group') {
+      const groupChildren = child.children ?? [];
+      if (groupChildren.length > 0 && groupChildren.every((entry) => entry.role === 'button' || COLUMN_HEADER_ROLES.has(entry.role))) {
+        for (const entry of groupChildren) pushButton(entry);
+      }
+    }
+  }
+  return buttons;
+}
+
+/**
+ * Extracts ordered column headers from a table, grid, or outline's children
+ * (directly, as macOS `AXOutline` lists `AXColumn` at the end, or inside a
+ * header `group`/`row`). When `AXColumn` nodes carry bounds without titles,
+ * aligns them with sibling header buttons (`NSTableHeaderView` sort buttons).
+ * Returns empty when none carry a usable name.
+ */
+function extractColumnHeaders(children: readonly RawNode[]): readonly ColumnHeader[] {
+  const headers: ColumnHeader[] = [];
+  for (const child of children) {
+    if (COLUMN_HEADER_ROLES.has(child.role)) {
+      headers.push(toColumnHeader(child));
+    } else if (child.role === 'group' || child.role === 'row') {
+      collectHeaderNodes(child, headers);
+    }
+  }
+  if (headers.some((header) => header.name === undefined && hasHorizontalSpan(header.bounds))) {
+    const buttons = collectHeaderButtons(children);
+    if (buttons.length > 0) {
+      for (let index = 0; index < headers.length; index += 1) {
+        const header = headers[index]!;
+        if (header.name !== undefined || !hasHorizontalSpan(header.bounds)) continue;
+        const left = header.bounds.x;
+        const right = left + header.bounds.width;
+        let bestOverlap = 0;
+        let bestName: string | undefined;
+        for (const button of buttons) {
+          const overlap = Math.min(right, button.bounds.x + button.bounds.width) - Math.max(left, button.bounds.x);
+          if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            bestName = button.name;
+          }
+        }
+        if (bestName !== undefined) headers[index] = { name: bestName, bounds: header.bounds };
+      }
+    }
+  }
+  return headers.some((header) => header.name !== undefined) ? headers : [];
+}
+
+/**
+ * Maps a row or outline item's direct cell children to their column header
+ * names: by largest horizontal bounds overlap when both carry positive width,
+ * falling back to column index when cell count matches header count.
+ */
+function mapRowCells(children: readonly RawNode[], columns: readonly ColumnHeader[]): ReadonlyMap<RawNode, string> {
+  const matched = new Map<RawNode, string>();
+  const candidates = children.filter((child) => !NON_CELL_ROLES.has(child.role));
+  if (candidates.length === 0) return matched;
+  const hasColumnBounds = columns.some((column) => hasHorizontalSpan(column.bounds));
+  const canFallbackByIndex = candidates.length === columns.length;
+  let matchedByBounds = 0;
+
+  if (hasColumnBounds) {
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index]!;
+      if (hasHorizontalSpan(candidate.bounds)) {
+        const left = candidate.bounds.x;
+        const right = left + candidate.bounds.width;
+        let bestOverlap = 0;
+        let best: ColumnHeader | undefined;
+        for (const column of columns) {
+          if (!hasHorizontalSpan(column.bounds)) continue;
+          const overlap = Math.min(right, column.bounds.x + column.bounds.width) - Math.max(left, column.bounds.x);
+          if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            best = column;
+          }
+        }
+        if (best !== undefined) {
+          matchedByBounds += 1;
+          if (best.name !== undefined) matched.set(candidate, best.name);
+        }
+      } else if (canFallbackByIndex) {
+        const fallback = columns[index]?.name;
+        if (fallback !== undefined) matched.set(candidate, fallback);
+      }
+    }
+  }
+
+  if (matchedByBounds === 0 && canFallbackByIndex) {
+    matched.clear();
+    for (let index = 0; index < candidates.length; index += 1) {
+      const name = columns[index]?.name;
+      if (name !== undefined) matched.set(candidates[index]!, name);
+    }
+  }
+
+  return matched;
+}
+
+type BoundedNode = RawNode & { readonly bounds: Rect };
+
+/** Whether a node is a non-interactive static display leaf with a non-empty on-screen box. */
+function isStaticSummaryChild(node: RawNode): node is BoundedNode {
+  return (
+    node.ref_id === undefined &&
+    (node.available_actions?.length ?? 0) === 0 &&
+    (TEXT_ROLES.has(node.role) || node.role === 'image') &&
+    node.bounds !== undefined &&
+    node.bounds.width > 0 &&
+    node.bounds.height > 0
+  );
+}
+
+/** Vertical midpoint of a rectangle. */
+function centerY(rect: Rect): number {
+  return rect.y + rect.height / 2;
+}
+
+/** Whether two boxes share one visual row (at least half the shorter box's height overlaps vertically). */
+function sameVisualRow(a: Rect, b: Rect): boolean {
+  const overlap = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return overlap >= Math.min(a.height, b.height) * 0.5;
+}
+
+/** Whether bounded children already sit in top-to-bottom, left-to-right visual reading order. */
+function isVisualReadingOrder(nodes: readonly BoundedNode[]): boolean {
+  for (let index = 1; index < nodes.length; index += 1) {
+    const prev = nodes[index - 1]!.bounds;
+    const curr = nodes[index]!.bounds;
+    if (sameVisualRow(prev, curr)) {
+      if (curr.x < prev.x) return false;
+    } else if (centerY(curr) < centerY(prev)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Reorders a non-interactive static-text summary group into top-to-bottom,
+ * left-to-right visual reading order when accessibility order scrambles labels
+ * and values (such as Activity Monitor's CPU footer). Leaves interactive
+ * containers, unbounded children, and already-ordered groups untouched.
+ */
+function orderStaticSummaryChildren(nodes: readonly RawNode[]): readonly RawNode[] {
+  if (nodes.length < 2) return nodes;
+  const bounded: BoundedNode[] = [];
+  let textCount = 0;
+  for (const node of nodes) {
+    if (!isStaticSummaryChild(node)) return nodes;
+    if (TEXT_ROLES.has(node.role)) textCount += 1;
+    bounded.push(node);
+  }
+  if (textCount < 2 || isVisualReadingOrder(bounded)) return nodes;
+
+  const byY = bounded
+    .map((node, index) => ({ node, index }))
+    .toSorted((a, b) => centerY(a.node.bounds) - centerY(b.node.bounds) || a.node.bounds.x - b.node.bounds.x || a.index - b.index);
+  const bands: { readonly anchor: Rect; readonly items: { readonly node: BoundedNode; readonly index: number }[] }[] = [];
+  for (const entry of byY) {
+    const current = bands.at(-1);
+    if (current !== undefined && sameVisualRow(current.anchor, entry.node.bounds)) {
+      current.items.push(entry);
+    } else {
+      bands.push({ anchor: entry.node.bounds, items: [entry] });
+    }
+  }
+  return bands.flatMap((band) =>
+    band.items
+      .toSorted((a, b) => a.node.bounds.x - b.node.bounds.x || a.node.bounds.y - b.node.bounds.y || a.index - b.index)
+      .map((entry) => entry.node),
+  );
 }

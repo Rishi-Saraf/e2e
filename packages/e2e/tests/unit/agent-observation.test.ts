@@ -416,6 +416,28 @@ describe('disambiguating attributes', () => {
     expect(lines[4]).toBe(' #n5 textbox "Email"');
   });
 
+  it('renders a cell column attribute as column="..." unless the node name already repeats it, and redacts secrets inside it', () => {
+    const ledger = new SecretLedger([['colSecret', 'top-secret-col-991']]);
+    const tree = node('n1', {
+      children: [
+        node('n2', { role: 'textbox', value: '12.3', attributes: { column: '% CPU' } }),
+        node('n3', { role: 'textbox', value: '', attributes: { column: 'Idle\nWake Ups' } }),
+        node('n4', { role: 'textbox', name: '% CPU', value: '12.3', attributes: { column: '% CPU' } }),
+        node('n5', { role: 'cell', text: 'val', attributes: { column: 'Key top-secret-col-991' } }),
+      ],
+    });
+    const lines = prepareObservation(observation(tree), {
+      redact: ledger.redact,
+      redactCut: ledger.redactCut,
+      maxBytes: 4_096,
+    }).text.split('\n');
+
+    expect(lines[1]).toBe(' #n2 textbox column="% CPU" value="12.3"');
+    expect(lines[2]).toBe(' #n3 textbox column="Idle Wake Ups"');
+    expect(lines[3]).toBe(' #n4 textbox "% CPU" value="12.3"');
+    expect(lines[4]).toBe(' #n5 cell text="val" column="Key <secret:colSecret>"');
+  });
+
   it('renders a link target on the screen origin as its whole path, and cuts only past the bound with a trailing ellipsis', () => {
     const project = 'http://127.0.0.1:3100/dashboard/e2e-dc3cf837/projects/404b2532-9fab-44dc-b3d0-f0a1b2c3d4e5';
     const long = `https://cdn.example.test/${'a'.repeat(300)}`;

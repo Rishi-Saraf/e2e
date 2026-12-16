@@ -18,6 +18,10 @@
  *   cell of a focused outline focused), so it keeps nothing listed.
  * - A run of controls folds only past `FOLD_CONTROL_RUN`: each control is
  *   something to act on, and a keypad folded at twelve hides the keys.
+ * - A run of compact navigation items (`treeitem`, `listitem`) with distinct
+ *   labels folds only past `FOLD_NAV_RUN`, so medium-sized sidebars stay
+ *   readable without hiding navigation destinations, while multi-cell outline
+ *   rows and huge lists still fold at `FOLD_RUN`.
  * - The whole listing stops at `MAX_LINES` lines or `MAX_CHARS` characters,
  *   with a line that counts the lines left out.
  *
@@ -31,11 +35,19 @@
 const FOLD_RUN = 12;
 /** A run of controls is folded only past this. */
 const FOLD_CONTROL_RUN = 60;
+/** A run of compact, distinctly labeled navigation items (`treeitem`, `listitem`) folds only past this. */
+const FOLD_NAV_RUN = 30;
+/** Most visible lines a single item in an unfolded compact navigation run may occupy. */
+const MAX_NAV_ITEM_LINES = 5;
+/** Most visible lines a whole compact navigation run may occupy without folding. */
+const MAX_NAV_RUN_LINES = 120;
 /** The roles of controls, which fold only in far longer runs. `key` is a key of the iOS soft keyboard, as the mobile engine lists it. */
 const CONTROLS: ReadonlySet<string> = new Set([
   'button', 'checkbox', 'radio', 'switch', 'textbox', 'searchbox', 'combobox', 'listbox', 'slider', 'spinbutton', 'link',
   'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'disclosure', 'menubutton', 'colorwell', 'incrementor', 'key',
 ]);
+/** Navigation item roles kept whole in medium-sized sidebars when each item is compact and distinctly labeled. */
+const NAV_ITEMS: ReadonlySet<string> = new Set(['treeitem', 'listitem']);
 /** How many nodes of a folded run are listed at its start. */
 const FOLD_HEAD = 6;
 /** How many nodes of a folded run are listed at its end. */
@@ -117,6 +129,46 @@ function subtreeSize(node: ListedNode): number {
   return size;
 }
 
+/** How many lines a node renders after hidden descendants collapse into one summary line per parent. */
+function visibleSubtreeSize(node: ListedNode): number {
+  if (node.hidden) return 0;
+  let size = 1;
+  let hasHidden = false;
+  for (const child of node.children) {
+    if (child.hidden) hasHidden = true;
+    else size += visibleSubtreeSize(child);
+  }
+  return size + (hasHidden ? 1 : 0);
+}
+
+/** Visible lines of a node without ids or states, to distinguish labeled navigation items from identical placeholders. */
+function visibleSignature(node: ListedNode): string {
+  const parts: string[] = [];
+  const collect = (current: ListedNode): void => {
+    if (current.hidden) return;
+    parts.push(current.line.replace(/^\s*#\S+\s*/, '').replace(STATES, '').trim());
+    for (const child of current.children) collect(child);
+  };
+  collect(node);
+  return parts.join('\n');
+}
+
+/** Run length above which a sibling run of `role` folds. */
+function foldThreshold(role: string, run: readonly ListedNode[]): number {
+  if (CONTROLS.has(role)) return FOLD_CONTROL_RUN;
+  if (!NAV_ITEMS.has(role) || run.length <= FOLD_RUN || run.length > FOLD_NAV_RUN) return FOLD_RUN;
+  let totalLines = 0;
+  const signatures = new Set<string>();
+  for (const node of run) {
+    const lines = visibleSubtreeSize(node);
+    if (lines > MAX_NAV_ITEM_LINES) return FOLD_RUN;
+    totalLines += lines;
+    if (totalLines > MAX_NAV_RUN_LINES) return FOLD_RUN;
+    signatures.add(visibleSignature(node));
+  }
+  return signatures.size > run.length / 2 ? FOLD_NAV_RUN : FOLD_RUN;
+}
+
 /** Whether the node or a shown node under it carries one of `marks`. */
 function holdsMark(node: ListedNode, marks: ReadonlySet<string>): boolean {
   return node.marks.some((mark) => marks.has(mark)) || node.children.some((child) => !child.hidden && holdsMark(child, marks));
@@ -157,7 +209,7 @@ export function foldListing(text: string): FoldedListing {
       let end = index;
       while (end < shown.length && shown[end]?.role === role) end += 1;
       const run = shown.slice(index, end);
-      if (run.length > (CONTROLS.has(role) ? FOLD_CONTROL_RUN : FOLD_RUN)) {
+      if (run.length > foldThreshold(role, run)) {
         let folded: ListedNode[] = [];
         const flush = (): void => {
           if (folded.length === 0) return;
