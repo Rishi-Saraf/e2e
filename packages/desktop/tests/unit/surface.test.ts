@@ -521,16 +521,40 @@ describe('DesktopSurface: reading', () => {
     expect(idOf(final.root, 'Send')).not.toBe(idOf(first.root, 'Send'));
   });
 
-  it('retires old count-keyed look-alike ids when the sibling count changes, even across a partial read', async () => {
+  it('retires old count-keyed look-alike ids when the sibling count changes, even across a partial read (growth, shrink to 1, and shrink to 0)', async () => {
     const marker = (ref: string, index: number) => ({ role: 'unknown', ref_id: ref, bounds: { x: 20 * (index + 1), y: 10, width: 8, height: 10 } });
     const read = (count: number, complete = true) =>
       screen('w-mine', { name: 'Ruler', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: Array.from({ length: count }, (_, index) => marker(`@s:e${index}`, index)) }, { complete });
-    const { surface } = await launched({ snapshot: [read(2), read(2), read(3, false), read(2)] }, { observe: false });
     const markerIds = (root: SemanticNode) => (root.children ?? []).map((node) => node.ref.id);
-    const first = markerIds((await surface.observe(operation(), undefined)).root);
-    await surface.observe(operation(), undefined);
-    const back = markerIds((await surface.observe(operation(), undefined)).root);
-    expect(back.some((id) => first.includes(id))).toBe(false);
+    for (const middleCount of [3, 1, 0]) {
+      const { surface } = await launched({ snapshot: [read(2), read(2), read(middleCount, false), read(2)] }, { observe: false });
+      const first = markerIds((await surface.observe(operation(), undefined)).root);
+      await surface.observe(operation(), undefined);
+      const back = markerIds((await surface.observe(operation(), undefined)).root);
+      expect(back.some((id) => first.includes(id))).toBe(false);
+    }
+  });
+
+  it('sweeps unreachable descendant identities when a parent identity retires during repeated partial reads', async () => {
+    const card = (snap: string, title: string, ref: string) => ({
+      role: 'group',
+      name: 'Card',
+      ref_id: `@${snap}:c-${ref}`,
+      bounds: { x: 10, y: 10, width: 200, height: 40 },
+      children: [
+        { role: 'statictext', value: title },
+        { role: 'button', name: 'Open', ref_id: `@${snap}:b-${ref}`, available_actions: ['Click'], bounds: { x: 120, y: 15, width: 50, height: 24 } },
+      ],
+    });
+    const pair = (snap: string) => screen('w-mine', { name: 'Cards', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: [card(snap, 'A', '1'), card(snap, 'B', '2')] }, { complete: false });
+    const twin = (snap: string) => screen('w-mine', { name: 'Cards', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: [card(snap, 'A', '1'), card(snap, 'A', '2')] }, { complete: false });
+    const snapshots = [pair('s0')];
+    for (let index = 1; index <= 20; index += 1) snapshots.push(index % 2 === 1 ? pair(`s${index}`) : twin(`s${index}`));
+    const { surface } = await launched({ snapshot: snapshots }, { observe: false });
+    const ids = (surface as unknown as { ids: Map<string, string> }).ids;
+    for (let index = 0; index < 20; index += 1) await surface.observe(operation(), undefined);
+    // Only the surviving B card and its two children remain after the final twin read retires A and cascades to A's children.
+    expect(ids.size).toBeLessThanOrEqual(6);
   });
 
   it('routes actions to the right interactive card after reorder and never redirects after same-count replacement', async () => {

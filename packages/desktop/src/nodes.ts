@@ -546,7 +546,8 @@ export interface ProjectOptions {
   readonly interactive?: boolean;
   readonly offscreenItems?: boolean;
   readonly origin?: Rect;
-  readonly onLookAlike?: (identity: string, nthPrefix?: string) => void;
+  readonly onLookAlike?: (identity: string, nthGroup?: string) => void;
+  readonly onCompleteParent?: (prior: string) => void;
   readonly priorIdOf?: (identity: string) => string | undefined;
 }
 
@@ -576,11 +577,14 @@ export interface ProjectOptions {
  * that listed the items of long lists out of view, which an observation leaves
  * out. `onLookAlike` hears each identity a
  * look-alike sibling made shared (and, when look-alikes share both developer id
- * and name, the prefix of their count-keyed identities), for a caller that must
- * retire them, keyed by the id the parent held before (`priorIdOf` looks it up
- * without handing one out), since a read cut short gives that parent a fresh
- * one. `origin` is the point every rect is measured from, where it is not the
- * tree's own root: the window a read of the status items is shown beside.
+ * and name, the `${prior}/${namedKey}` group of their count-keyed identities),
+ * while `onCompleteParent` hears every parent whose children were read without
+ * truncation, so a caller can retire stale count-keyed identities (including
+ * when a group shrinks to one or zero) in linear time. Both are keyed by the
+ * id the parent held before (`priorIdOf` looks it up without handing one out),
+ * since a read cut short gives that parent a fresh one. `origin` is the point
+ * every rect is measured from, where it is not the tree's own root: the window
+ * a read of the status items is shown beside.
  */
 export function projectSnapshot(
   raw: RawSnapshot,
@@ -591,6 +595,7 @@ export function projectSnapshot(
     offscreenItems = false,
     origin,
     onLookAlike,
+    onCompleteParent,
     priorIdOf,
   }: ProjectOptions = {},
 ): ProjectedScreen {
@@ -756,6 +761,7 @@ export function projectSnapshot(
     const namedCursor = new Map<string, number>();
     // A node whose children the read cut off lists only some of them: one that looks unique may have a twin the read did not reach, so none takes an id.
     const cut = childrenCut(node) || wrapperCut;
+    if (prior !== undefined && !cut) onCompleteParent?.(prior);
     const children = kept.map((child) => {
       const plainKey = identityOf(child);
       const namedKey = identityOf(child, true);
@@ -794,7 +800,8 @@ export function projectSnapshot(
       // An identity two siblings share may pass on to neither, even where their names or content tell them apart now.
       if (prior !== undefined && plainCount > 1) onLookAlike?.(`${prior}/${plainKey}`);
       if (prior !== undefined && namedCount > 1) {
-        onLookAlike?.(`${prior}/${namedKey}`, `${prior}/["nth",${JSON.stringify(namedKey)},`);
+        const namedIdentity = `${prior}/${namedKey}`;
+        onLookAlike?.(namedIdentity, namedIdentity);
         const hasUnread = namedUnread.has(namedKey);
         if (contentKey !== undefined && (hasUnread || (contentCounts.get(contentKey) ?? 0) > 1)) onLookAlike?.(`${prior}/${contentKey}`);
         if (landmarkKey !== undefined && (hasUnread || (landmarkCounts.get(landmarkKey) ?? 0) > 1)) onLookAlike?.(`${prior}/${landmarkKey}`);

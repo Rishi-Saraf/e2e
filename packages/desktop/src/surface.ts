@@ -161,6 +161,17 @@ function optionLabel(option: SelectOption): string {
   throw unsupported('a desktop list selects an option by its label; select by { index } is not supported');
 }
 
+/** Extracts the `namedKey` of a count-keyed (`["nth", namedKey, total, index]`) identity suffix, or `undefined` if not one. */
+function nthNamedKey(childKey: string): string | undefined {
+  if (!childKey.startsWith('["nth",')) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(childKey);
+    return Array.isArray(parsed) && parsed[0] === 'nth' && typeof parsed[1] === 'string' ? parsed[1] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class DesktopSurface {
   private driver: DesktopDriver | undefined;
   private app: DesktopApp = {};
@@ -621,7 +632,8 @@ export class DesktopSurface {
     const prefix = `${scope}|${options.interactive ? 'i' : 'w'}|`;
     const used = new Set<string>();
     const shared = new Set<string>();
-    const sharedPrefixes = new Set<string>();
+    const sharedNthGroups = new Set<string>();
+    const completeParents = new Set<string>();
     const screen = projectSnapshot(
       raw,
       (identity) => {
@@ -632,21 +644,64 @@ export class DesktopSurface {
       },
       {
         ...options,
-        onLookAlike: (identity, nthPrefix) => {
+        onLookAlike: (identity, nthGroup) => {
           shared.add(`${prefix}${identity}`);
-          if (nthPrefix !== undefined) sharedPrefixes.add(`${prefix}${nthPrefix}`);
+          if (nthGroup !== undefined) sharedNthGroups.add(nthGroup);
+        },
+        onCompleteParent: (prior) => {
+          completeParents.add(prior);
         },
         priorIdOf: (identity) => this.ids.get(`${prefix}${identity}`),
       },
     );
-    // A read that ran out of time saw only part of the window: what it did not reach may still be there, so only an identity it saw a twin take retires.
+    // A read that ran out of time saw only part of the window: what it did not reach may still be there, so only
+    // identities it saw a twin take, stale count-keyed identities under completely enumerated parents, and
+    // unreachable descendants of retired parents retire.
     const partial = raw.complete === false || raw.truncated === true;
     const retired = (identity: string): boolean => {
       if (shared.has(identity)) return true;
-      for (const nth of sharedPrefixes) if (identity.startsWith(nth)) return true;
-      return false;
+      const slash = identity.indexOf('/', prefix.length);
+      if (slash === -1) return false;
+      const childKey = identity.slice(slash + 1);
+      if (!childKey.startsWith('["nth",')) return false;
+      const parentId = identity.slice(prefix.length, slash);
+      if (completeParents.has(parentId)) return true;
+      if (sharedNthGroups.size === 0) return false;
+      const groupKey = nthNamedKey(childKey);
+      return groupKey !== undefined && sharedNthGroups.has(`${parentId}/${groupKey}`);
     };
-    for (const identity of this.ids.keys()) if (identity.startsWith(prefix) && !used.has(identity) && (!partial || retired(identity))) this.ids.delete(identity);
+    const retiredIds: string[] = [];
+    for (const [identity, mintedId] of this.ids) {
+      if (!identity.startsWith(prefix) || used.has(identity)) continue;
+      if (!partial || retired(identity)) {
+        this.ids.delete(identity);
+        if (partial) retiredIds.push(mintedId);
+      }
+    }
+    if (partial && retiredIds.length > 0) {
+      // Sweep unreachable descendant identities whose parent id retired so repeated partial reads keep `this.ids` bounded.
+      const byParent = new Map<string, string[]>();
+      for (const identity of this.ids.keys()) {
+        if (!identity.startsWith(prefix)) continue;
+        const slash = identity.indexOf('/', prefix.length);
+        if (slash === -1) continue;
+        const parent = identity.slice(prefix.length, slash);
+        const list = byParent.get(parent);
+        if (list === undefined) byParent.set(parent, [identity]);
+        else list.push(identity);
+      }
+      while (retiredIds.length > 0) {
+        const gone = retiredIds.pop()!;
+        const orphans = byParent.get(gone);
+        if (orphans === undefined) continue;
+        byParent.delete(gone);
+        for (const orphan of orphans) {
+          const orphanId = this.ids.get(orphan);
+          this.ids.delete(orphan);
+          if (orphanId !== undefined) retiredIds.push(orphanId);
+        }
+      }
+    }
     return screen;
   }
 
