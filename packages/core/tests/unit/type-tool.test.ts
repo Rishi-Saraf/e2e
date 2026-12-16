@@ -67,7 +67,7 @@ function makeContext(options: {
   };
   const observe = async (asked: ExecutorObserveOptions = {}) => ({
     revision: '1',
-    text: '#n772 textbox "Document"\n#n1 application "Pad"',
+    text: '#n772 textbox "Document"\n#n1 application "Pad"\n#n5 gridcell "Cell" value="abc"',
     truncated: false,
     viewport: { width: 800, height: 600 },
     ...(asked.pixels === true
@@ -178,21 +178,49 @@ describe('grammar type tool replace contract', () => {
     ]);
   });
 
-  it('preserves keyboard-only outcome for listed non-input targets when replace: false is passed', async () => {
+  it('keeps expectChange: false without the non-input lead for listed non-input targets and re-resolved ids', async () => {
+    let screenText = '#n772 textbox "Document"\n#n1 application "Pad"\n#n5 gridcell "Cell" value="abc"';
+    let rev = 1;
     const { context, calls } = makeContext();
-    const tools = grammarTools(context);
+    const tools = grammarTools({
+      ...context,
+      observe: async () => ({
+        revision: String(rev),
+        text: screenText,
+        truncated: false,
+        viewport: { width: 800, height: 600 },
+      }),
+    });
     await tools['observe']!.execute!({}, CALL_OPTIONS);
     const padResult = textOf(await tools['type']!.execute!({ target: 'n1', value: 'X', replace: false }, CALL_OPTIONS));
+    const cellResult = textOf(await tools['type']!.execute!({ target: 'n5', value: 'X', replace: false }, CALL_OPTIONS));
     const inputResult = textOf(await tools['type']!.execute!({ target: 'n772', value: 'X', replace: false }, CALL_OPTIONS));
-    expect(typedThroughKeyboard(padResult)).toBe(true);
+    expect(padResult).toMatch(/^Typed into #n1\./u);
+    expect(typedThroughKeyboard(padResult)).toBe(false);
     expect(reportsNoEffect(padResult)).toBe(false);
+    expect(cellResult).toMatch(/^Typed into #n5\./u);
+    expect(typedThroughKeyboard(cellResult)).toBe(false);
+    expect(reportsNoEffect(cellResult)).toBe(true);
     expect(typedThroughKeyboard(inputResult)).toBe(false);
     expect(reportsNoEffect(inputResult)).toBe(true);
+
+    // Remounted non-input addressed by its earlier id still suppresses false no-effect reporting.
+    rev = 2;
+    screenText = '#n772 textbox "Document"\n#n192 application "Pad"\n#n5 gridcell "Cell" value="abc"';
+    await tools['observe']!.execute!({}, CALL_OPTIONS);
+    const remountedResult = textOf(await tools['type']!.execute!({ target: 'n1', value: 'Y', replace: false }, CALL_OPTIONS));
+    expect(remountedResult).toMatch(/^Typed into #n1\./u);
+    expect(typedThroughKeyboard(remountedResult)).toBe(false);
+    expect(reportsNoEffect(remountedResult)).toBe(false);
     expect(calls).toEqual([
       ['tap', { id: 'n1' }],
       ['typeText', 'X', { replace: false }],
+      ['tap', { id: 'n5' }],
+      ['typeText', 'X', { replace: false }],
       ['tap', { id: 'n772' }],
       ['typeText', 'X', { replace: false }],
+      ['tap', { id: 'n1' }],
+      ['typeText', 'Y', { replace: false }],
     ]);
   });
 

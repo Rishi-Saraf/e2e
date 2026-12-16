@@ -431,13 +431,18 @@ describe('SessionTestLines', () => {
     }
   });
 
-  it('emits tap and keyboard.type for type with target and replace: false, fill for replace: true or omitted, and no line without target or on a non-input', async () => {
+  it('emits tap and keyboard.type for type with target and replace: false, fill for replace: true or omitted, and no line without target', async () => {
     const notes: Fake = { id: 'n772', role: 'textbox', name: 'Document', y: 40 };
-    const canvas: Fake = { id: 'n773', role: 'image', name: 'Pad', y: 80 };
+    const cell: Fake = { id: 'n773', role: 'gridcell', name: 'Cell', y: 80 };
+    const canvas: Fake = { id: 'n774', role: 'image', name: 'Pad', y: 120 };
     const calls: unknown[] = [];
     const session = await harness({
-      screen: [notes, canvas],
-      matches: { 'getByRole("textbox", name: "Document")': [notes], 'getByRole("image", name: "Pad")': [canvas] },
+      screen: [notes, cell, canvas],
+      matches: {
+        'getByRole("textbox", name: "Document")': [notes],
+        'getByRole("gridcell", name: "Cell")': [cell],
+        'getByRole("image", name: "Pad")': [canvas],
+      },
       actions: {
         tap: async (target) => { calls.push(['tap', target]); },
         type: async (target, value) => { calls.push(['type', target, value]); },
@@ -448,7 +453,10 @@ describe('SessionTestLines', () => {
       'Test line: await screen.getByRole("textbox", "Document").tap(); await screen.keyboard.type(" + append");',
     );
     expect(noteOf(await session.run('type', { target: 'n773', value: 'X', replace: false }))).toBe(
-      'No test line: the node is not an input and took the value through the keyboard, which no locator line repeats.',
+      'Test line: await screen.getByRole("gridcell", "Cell").tap(); await screen.keyboard.type("X");',
+    );
+    expect(noteOf(await session.run('type', { target: 'n774', value: 'Y', replace: false }))).toBe(
+      'Test line: await screen.getByRole("image", "Pad").tap(); await screen.keyboard.type("Y");',
     );
     expect(noteOf(await session.run('type', { target: 'n772', value: 'fresh', replace: true }))).toBe(
       'Test line: await screen.getByRole("textbox", "Document").fill("fresh");',
@@ -467,6 +475,8 @@ describe('SessionTestLines', () => {
       ['typeText', ' + append', { replace: false }],
       ['tap', { id: 'n773' }],
       ['typeText', 'X', { replace: false }],
+      ['tap', { id: 'n774' }],
+      ['typeText', 'Y', { replace: false }],
       ['type', { id: 'n772' }, 'fresh'],
       ['type', { id: 'n772' }, 'default'],
       ['typeText', 'focused', { replace: false }],

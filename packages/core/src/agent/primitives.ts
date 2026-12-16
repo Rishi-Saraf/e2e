@@ -750,7 +750,9 @@ async function typeIntoNode(
     await context.actions.tap(target);
     await context.actions.typeText(value, { replace: false });
     const line = screen.listedLine(target.id);
-    if (line !== undefined && !LISTED_INPUT_ROLE.test(line)) return keyboardOnlyOutcome(label);
+    if (line !== undefined && !hasListedEditableValue(line)) {
+      return { lead: `Typed into ${label}.`, expectChange: false };
+    }
     return undefined;
   }
   try {
@@ -766,6 +768,15 @@ async function typeIntoNode(
 
 /** Rendered node line for an input role whose typed text appears in the semantic tree. */
 const LISTED_INPUT_ROLE = /^#\S+\s+(?:textbox|searchbox|combobox|spinbutton)(?:\s|$)/;
+
+/** Whether a rendered node line represents an input whose typed value appears in the semantic tree. */
+function hasListedEditableValue(line: string): boolean {
+  if (LISTED_INPUT_ROLE.test(line)) return true;
+  // Explicit-role contenteditable hosts (such as role="gridcell" or role="application") list their text as `value=...`
+  // outside quoted tokens (`describeNode` in `observation.ts`).
+  const unquoted = line.replace(/"(?:\\.|[^"\\])*"/g, '""');
+  return /(?:^|\s)value=(?:""|<secure>)(?:\s|$)/.test(unquoted);
+}
 
 /** Outcome reported when typing went through the keyboard into a listed node whose text the tree does not show. */
 function keyboardOnlyOutcome(label: string): ActionOutcome {

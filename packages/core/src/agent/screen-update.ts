@@ -154,10 +154,14 @@ export interface ScreenPresenterOptions {
   readonly fold?: { readonly more: string } | undefined;
 }
 
+/** Screens kept before the newest one, for ids an earlier screen listed before a remount or renumbering. */
+const MAX_EARLIER_SCREENS = 7;
+
 /** Renders one step's screens for the model and remembers what it has seen. */
 export class ScreenPresenter {
   private readonly fold: ScreenPresenterOptions['fold'];
   private shown: ShownScreen | undefined;
+  private readonly earlier: ShownScreen[] = [];
   private screenshot: ShownScreenshot | undefined;
   private screenshotDigest: string | undefined;
   /** True once the engine said it captures no screenshots at all. */
@@ -183,9 +187,25 @@ export class ScreenPresenter {
     return this.screenshot;
   }
 
-  /** The rendered line the newest shown screen listed for `id`, or undefined when none was shown. */
+  /** The rendered line the newest (or a recent earlier) shown screen listed for `id`, or undefined when none was shown. */
   listedLine(id: string): string | undefined {
-    return this.shown?.byId.get(id.replace(/^#/, ''));
+    const key = id.replace(/^#/, '');
+    const current = this.shown?.byId.get(key);
+    if (current !== undefined) return current;
+    for (let index = this.earlier.length - 1; index >= 0; index -= 1) {
+      const line = this.earlier[index]?.byId.get(key);
+      if (line !== undefined) return line;
+    }
+    return undefined;
+  }
+
+  /** Replaces `shown`, retaining the previous screen in bounded history for re-resolved ids. */
+  private setShown(next: ShownScreen | undefined): void {
+    if (this.shown !== undefined) {
+      this.earlier.push(this.shown);
+      if (this.earlier.length > MAX_EARLIER_SCREENS) this.earlier.shift();
+    }
+    this.shown = next;
   }
 
   /** What the tabs and location say changed since the last screen sent, for a screen with no tree to compare. */
@@ -207,7 +227,7 @@ export class ScreenPresenter {
 
   /** Takes a screen as the one later updates are compared with. */
   private hold(observation: ExecutorObservation): void {
-    this.shown = observation.treeUnavailable === true ? undefined : indexScreen(observation);
+    this.setShown(observation.treeUnavailable === true ? undefined : indexScreen(observation));
     this.seen = { tabs: observation.tabs, path: observation.path ?? this.seen?.path };
   }
 
@@ -263,11 +283,11 @@ export class ScreenPresenter {
     const next = indexScreen(observation);
     if (previous === undefined) {
       const notes = this.movedSinceSeen(observation);
-      this.shown = next;
+      this.setShown(next);
       this.seen = { tabs: next.tabs, path: next.path ?? this.seen?.path };
       return `${lead}${notes}${this.full(observation)}`;
     }
-    this.shown = next;
+    this.setShown(next);
     const located = this.newLocation(next.path);
     this.seen = { tabs: next.tabs, path: next.path ?? this.seen?.path };
     const closed = options.keyboardNote === false || options.lead === undefined ? '' : keyboardClosedNote(previous, next);
