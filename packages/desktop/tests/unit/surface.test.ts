@@ -368,9 +368,32 @@ describe('DesktopSurface: reading', () => {
     const partial = snapshotAnswer('macos/appkit-form') as { ok: true; data: Record<string, unknown> };
     const cut = { ...partial, data: { ...partial.data, complete: false } };
     const { surface } = await launched({ snapshot: [cut, cut, cut, snapshotAnswer('macos/appkit-form')] }, { observe: false });
-    await expect(surface.locate(testId('nowhere'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/read only in part/) });
-    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
+    await expect(surface.locate(testId('nowhere'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/read only in part.*did not answer/) });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
     await expect(surface.locate(testId('username'), operation())).resolves.toHaveLength(1);
+  });
+
+  it('fails locate immediately with the specific truncation reason on structural cuts instead of retrying as stale', async () => {
+    const base = snapshotAnswer('macos/appkit-form') as { ok: true; data: { tree: Record<string, unknown> } };
+    const deep = { ...base, data: { ...base.data, complete: true, tree: { ...base.data.tree, children_count: 999 } } };
+    const capped = { ...base, data: { ...base.data, complete: true, truncated: true } };
+    const subtree = { ...base, data: { ...base.data, complete: true, tree: { ...base.data.tree, subtree_truncated: true } } };
+    const { surface } = await launched({ snapshot: [base, deep, capped, subtree] }, { observe: false });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      retryable: false,
+      message: expect.stringMatching(/deeper than the 24 levels a snapshot reads, which desktop\(\{ maxDepth \}\) raises/),
+    });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      retryable: false,
+      message: expect.stringMatching(/more than the 8,000 elements a snapshot reads/),
+    });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      retryable: false,
+      message: expect.stringMatching(/a subtree could not be read whole/),
+    });
   });
 
   it('lists the items of a long list out of view only for a locator, and answers from a read that left some out only what never matches one', async () => {
@@ -650,6 +673,11 @@ describe('DesktopSurface: pixels', () => {
     surface.open({});
     await expect(surface.screenshot({}, operation())).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringMatching(/deeper than desktop\(\{ maxDepth \}\) reads \(24 levels\)/) });
     expect((await surface.observe(operation(), { pixels: true })).maskedRegionCount).toBe(0);
+    const partialSubtree = { ...window, data: { ...window.data, tree: { ...window.data.tree, subtree_truncated: true } } };
+    const withheld = await launched({ screenshot: [capture(window)], snapshot: [window, partialSubtree] }, { observe: false });
+    withheld.surface.open({});
+    await expect(withheld.surface.screenshot({}, operation())).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringMatching(/could not be read whole/) });
+    expect((await withheld.surface.observe(operation(), { pixels: true })).maskedRegionCount).toBe(0);
   });
 
   it('reports a capture that failed as no screenshot, not as masking it could not prove', async () => {

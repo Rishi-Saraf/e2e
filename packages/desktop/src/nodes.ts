@@ -98,6 +98,9 @@ export interface NodeBinding {
   readonly scrolledOut?: true;
 }
 
+/** Why a projected screen is truncated (`truncated: true`). */
+export type TruncationReason = 'incomplete' | 'node_budget' | 'max_depth' | 'subtree_truncated';
+
 /** A snapshot as the engine keeps it: the tree the harness sees, and a binding for every node in it. */
 export interface ProjectedScreen {
   readonly root: SemanticNode;
@@ -108,6 +111,8 @@ export interface ProjectedScreen {
   /** Rects of the secure fields, in the viewport's points, for masking. Undefined when a secure field has no bounds to mask. */
   readonly secureRects: readonly Rect[] | undefined;
   readonly truncated: boolean;
+  /** Why `truncated` is true; undefined when the snapshot was read whole. */
+  readonly truncationReasons?: readonly TruncationReason[];
   /** A long list in the window lists only some of its items: the rest lie out of view, so the read still holds everything the window shows. */
   readonly elided: boolean;
   /** The read was cut short by its deadline, a stall, or the node budget (`complete: false`, `truncated`), which the next read may not be; a tree cut only at its depth limit is cut the same way every time. */
@@ -472,13 +477,15 @@ export function projectSnapshot(
 
   const root = project(raw.tree, ROOT_ID, true, '', false, ROOT_ID);
   const title = label(raw.tree.name) ?? label(raw.window?.title);
+  const truncationReasons = collectTruncationReasons(raw);
   return {
     root,
     bindings,
     window,
     viewport: { width: window.width, height: window.height },
     secureRects: unmaskable ? undefined : secureRects,
-    truncated: raw.complete === false || raw.truncated === true || hasTruncatedSubtree(raw.tree),
+    truncated: truncationReasons !== undefined,
+    ...(truncationReasons === undefined ? {} : { truncationReasons }),
     elided: hasElided(raw.tree),
     cutShort: raw.complete === false || raw.truncated === true,
     timedOut: raw.timed_out === true,
@@ -502,6 +509,7 @@ export function withStatusItems(screen: ProjectedScreen, items: ProjectedScreen)
   // An open popover can scroll on an axis the window has nothing for: a swipe on the screen then scrolls it.
   const vertical = screen.scrollTargets?.vertical ?? items.scrollTargets?.vertical;
   const horizontal = screen.scrollTargets?.horizontal ?? items.scrollTargets?.horizontal;
+  const truncationReasons = mergeTruncationReasons(screen.truncationReasons, items.truncationReasons);
   return {
     ...screen,
     ...(vertical === undefined && horizontal === undefined
@@ -511,6 +519,7 @@ export function withStatusItems(screen: ProjectedScreen, items: ProjectedScreen)
     root: { ...screen.root, children: [...(screen.root.children ?? []), ...(items.root.children ?? [])] },
     bindings,
     truncated: screen.truncated || items.truncated,
+    ...(truncationReasons === undefined ? {} : { truncationReasons }),
     elided: screen.elided || items.elided,
     cutShort: screen.cutShort || items.cutShort,
     timedOut: screen.timedOut || items.timedOut,
@@ -538,9 +547,34 @@ function cutOff(node: RawNode): boolean {
   return node.subtree_truncated === true || (node.children_count !== undefined && node.children_count > (node.children?.length ?? 0));
 }
 
-/** Whether the read cut off part of the tree, which can hold what the window shows. Items left out of view are not a cut. */
-function hasTruncatedSubtree(node: RawNode): boolean {
-  return cutOff(node) || (node.children ?? []).some(hasTruncatedSubtree);
+/** Why the snapshot was truncated; undefined when it was read whole. Items left out of view (`elided`) are not a cut. */
+function collectTruncationReasons(raw: RawSnapshot): readonly TruncationReason[] | undefined {
+  const reasons: TruncationReason[] = [];
+  if (raw.complete === false) reasons.push('incomplete');
+  if (raw.truncated === true) reasons.push('node_budget');
+  if (hasDepthTruncated(raw.tree)) reasons.push('max_depth');
+  if (hasSubtreeTruncated(raw.tree) && raw.complete !== false && raw.truncated !== true) reasons.push('subtree_truncated');
+  return reasons.length === 0 ? undefined : reasons;
+}
+
+/** Combines the truncation reasons of two merged reads without duplicates. */
+function mergeTruncationReasons(
+  first: readonly TruncationReason[] | undefined,
+  second: readonly TruncationReason[] | undefined,
+): readonly TruncationReason[] | undefined {
+  if (first === undefined) return second;
+  if (second === undefined) return first;
+  return [...new Set([...first, ...second])];
+}
+
+/** Whether any node in the tree stopped at the depth limit with unread children. */
+function hasDepthTruncated(node: RawNode): boolean {
+  return (node.children_count !== undefined && node.children_count > (node.children?.length ?? 0)) || (node.children ?? []).some(hasDepthTruncated);
+}
+
+/** Whether any node in the tree carries the driver's `subtree_truncated` flag. */
+function hasSubtreeTruncated(node: RawNode): boolean {
+  return node.subtree_truncated === true || (node.children ?? []).some(hasSubtreeTruncated);
 }
 
 /** Whether the read left out items of a long list out of view anywhere in the tree. */

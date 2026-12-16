@@ -60,6 +60,24 @@ describe('translateEngineError', () => {
     expect(translated).toBeInstanceOf(E2EError);
     expect(translated).toMatchObject({ category: 'test', code: 'INVALID_LOCATOR', message: 'bad selector' });
   });
+
+  it('preserves the engine message on NODE_STALE and falls back only when empty', () => {
+    const detailed = translateEngineError(
+      new EngineError('NODE_STALE', 'the window was read only in part (the app did not answer for part of it)', { retryable: true }),
+      ': getByTestId("hello.txt")',
+    );
+    expect(detailed).toMatchObject({
+      category: 'test',
+      code: 'LOCATOR_NOT_FOUND',
+      message: 'the window was read only in part (the app did not answer for part of it): getByTestId("hello.txt")',
+    });
+    const empty = translateEngineError(new EngineError('NODE_STALE', '  ', { retryable: true }), ': getByRole("button")');
+    expect(empty).toMatchObject({
+      category: 'test',
+      code: 'LOCATOR_NOT_FOUND',
+      message: 'node became stale: getByRole("button")',
+    });
+  });
 });
 
 describe('exit code mapping', () => {

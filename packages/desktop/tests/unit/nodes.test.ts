@@ -369,6 +369,26 @@ describe('projectSnapshot', () => {
   it('counts a node with children it did not list as a cut-short tree', () => {
     const screen = projectSnapshot({ snapshot_id: 's', complete: true, tree: { role: 'window', name: 'W', children: [{ role: 'group', name: 'Deep', children_count: 3 }] } }, minter());
     expect(screen.truncated).toBe(true);
+    expect(screen.truncationReasons).toEqual(['max_depth']);
+  });
+
+  it('records each specific truncation reason and merges them across status items', () => {
+    const mint = minter();
+    const whole = projectSnapshot({ snapshot_id: 's', complete: true, tree: { role: 'window', name: 'W', children: [{ role: 'table', elided: 50 }] } }, mint);
+    expect(whole.truncated).toBe(false);
+    expect(whole.truncationReasons).toBeUndefined();
+
+    const stalled = projectSnapshot({ snapshot_id: 's', complete: false, tree: { role: 'window', name: 'W', subtree_truncated: true } }, mint);
+    expect(stalled.truncationReasons).toEqual(['incomplete']);
+
+    const capped = projectSnapshot({ snapshot_id: 's', complete: true, truncated: true, tree: { role: 'window', name: 'W', subtree_truncated: true } }, mint);
+    expect(capped.truncationReasons).toEqual(['node_budget']);
+
+    const subtree = projectSnapshot({ snapshot_id: 's', complete: true, tree: { role: 'window', name: 'W', children: [{ role: 'outline', subtree_truncated: true }] } }, mint);
+    expect(subtree.truncationReasons).toEqual(['subtree_truncated']);
+
+    const items = projectSnapshot({ snapshot_id: 't', complete: true, tree: { role: 'application', children: [{ role: 'menubar', children: [{ role: 'menuitem', name: 'Menu', children_count: 2 }] }] } }, mint);
+    expect(withStatusItems(subtree, items).truncationReasons).toEqual(['subtree_truncated', 'max_depth']);
   });
 
   it('reads a placeholder from its own field, not from a hint', () => {

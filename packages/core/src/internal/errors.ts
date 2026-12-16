@@ -311,7 +311,7 @@ export function translateEngineError(cause: unknown, suffix = ''): E2EError {
   if (engineError !== undefined) {
     switch (engineError.code) {
       case 'NODE_STALE':
-        return new TestError('LOCATOR_NOT_FOUND', `node became stale${suffix}`, { cause });
+        return new TestError('LOCATOR_NOT_FOUND', `${engineError.message.trim() === '' ? 'node became stale' : engineError.message}${suffix}`, { cause });
       case 'FRAME_NOT_FOUND':
         return new TestError('LOCATOR_NOT_FOUND', `${engineError.message}${suffix}`, { cause });
       case 'FRAME_AMBIGUOUS':

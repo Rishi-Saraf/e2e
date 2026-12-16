@@ -39,9 +39,10 @@ export interface DesktopOptions {
   readonly settle?: number | false | undefined;
   /**
    * How many levels of a window's accessibility tree a read goes down, from
-   * 1 to 50. A read cut short at this depth cannot prove a control absent or
-   * the only one, so a locator on such a window reads again until its
-   * timeout: raise it for an app nested deeper. Default 24.
+   * 1 to 50. Transparent anonymous wrappers do not count toward this depth.
+   * A read cut short at this depth cannot prove a control absent or the only
+   * one, so a locator on such a window fails immediately naming `maxDepth`:
+   * raise it for an app nested deeper. Default 24.
    */
   readonly maxDepth?: number | undefined;
   /**

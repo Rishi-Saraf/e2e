@@ -17,8 +17,10 @@ pub(super) const LONG_LIST: usize = 100;
 
 /// The children of one long list left for the end of the read.
 pub(super) struct Deferred {
-    /// The level the children are read at.
+    /// The parent's semantic level the children are read under.
     level: usize,
+    /// The raw accessibility nesting depth the children are read at.
+    raw_depth: usize,
     /// The part of the screen the children show in.
     clip: Option<Rect>,
     /// Where each child the walk listed sits among the list's children, in order.
@@ -69,14 +71,14 @@ impl Walk {
 
     /// Leaves a list's children out of view for the end of the read, or out of it: `node.elided` counts them until
     /// `fill` reads them.
-    pub(super) fn defer(&mut self, node: &mut RawNode, level: usize, clip: Option<Rect>, listed: Vec<usize>, pending: Vec<(usize, Element)>) {
+    pub(super) fn defer(&mut self, node: &mut RawNode, level: usize, raw_depth: usize, clip: Option<Rect>, listed: Vec<usize>, pending: Vec<(usize, Element)>) {
         if pending.is_empty() {
             return;
         }
         node.elided = pending.len();
         if self.offscreen_items {
             node.deferred = Some(self.deferred.len());
-            self.deferred.push(Deferred { level, clip, listed, pending });
+            self.deferred.push(Deferred { level, raw_depth, clip, listed, pending });
         }
     }
 
@@ -89,7 +91,8 @@ impl Walk {
             let id = next;
             next += 1;
             let job = &mut self.deferred[id];
-            let (level, clip, listed, pending) = (job.level, job.clip, std::mem::take(&mut job.listed), std::mem::take(&mut job.pending));
+            let (level, raw_depth, clip, listed, pending) =
+                (job.level, job.raw_depth, job.clip, std::mem::take(&mut job.listed), std::mem::take(&mut job.pending));
             let total = pending.len();
             let mut done = 0;
             let mut read = Vec::new();
@@ -98,7 +101,7 @@ impl Walk {
                     break;
                 }
                 let mark = self.mark();
-                let child = self.node(&element, level, false, clip);
+                let child = self.node(&element, level, raw_depth, false, clip);
                 if self.cut_since(&mark) {
                     self.restore(mark);
                     break;

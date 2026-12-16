@@ -849,6 +849,19 @@ export class DesktopSurface {
     };
   }
 
+  /** Explains why a truncated snapshot stopped short, naming only the reason(s) that actually occurred. */
+  private truncationDetail(screen: ProjectedScreen): string {
+    const reasons = screen.truncationReasons ?? [];
+    const parts: string[] = [];
+    if (reasons.includes('incomplete')) parts.push('the app did not answer for part of it');
+    if (reasons.includes('max_depth')) parts.push(`it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises`);
+    if (reasons.includes('node_budget')) parts.push(`it holds more than the ${MAX_SNAPSHOT_NODES} elements a snapshot reads`);
+    if (reasons.includes('subtree_truncated')) parts.push('a subtree could not be read whole');
+    return parts.length === 0
+      ? `the app did not answer for part of it, it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or it holds more than the ${MAX_SNAPSHOT_NODES} elements it reads`
+      : parts.join('; ');
+  }
+
   /** Where a window is, as `EngineSnapshot.location` says it: the app and the window's title. */
   private locationOf(title: string | undefined): string | undefined {
     const app = this.appProcess.appName;
@@ -876,13 +889,14 @@ export class DesktopSurface {
     }
     // A read the deadline stopped is the locator's time running out: it answers as the timeout it is, so the wait ends on what its last whole read found (core never takes a cut read for an answer).
     if (screen.timedOut) throw new EngineError('OPERATION_TIMEOUT', 'the window could not be read whole before the deadline', { retryable: false });
-    // A read cut short (by a stall, or at the depth limit) can leave out a match: no match would not prove a control absent, and one would not prove it the only one. The locator reads again until its deadline.
+    // A read cut short can leave out a match: no match would not prove a control absent, and one would not prove it the only one.
+    // A transient stall (`incomplete`) retries until the deadline; a structural cut (`max_depth`, `node_budget`, or an unreadable subtree on a complete read) repeats identically, so fail immediately with the exact reason.
     if (screen.truncated) {
-      throw new EngineError(
-        'NODE_STALE',
-        `the window was read only in part (the app did not answer for part of it, it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or it holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so the matches cannot be counted`,
-        { retryable: true },
-      );
+      const transient = screen.truncationReasons?.includes('incomplete') === true;
+      const message = `the window was read only in part (${this.truncationDetail(screen)}), so the matches cannot be counted`;
+      throw transient
+        ? new EngineError('NODE_STALE', message, { retryable: true })
+        : new EngineError('ENGINE_FAILURE', message, { retryable: false });
     }
     const matches = resolveExpression(expression, [screen.root]);
     // A read that left out items of a long list out of view holds everything the window shows, but an item left out is one more hidden node: only an expression that never matches one is answered from it. Any other reads again.
@@ -1180,7 +1194,7 @@ export class DesktopSurface {
     if (now?.cutShort === true) throw partialRead(`whether node ${binding.id} is still on screen`);
     // A read stopped at the depth limit left out what is below some nodes: a control at the center may be one of them.
     if (kind === 'doubleTap' && now?.truncated === true) {
-      throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${binding.id} cannot be told`, { retryable: true });
+      throw new EngineError('NODE_STALE', `the window was read only in part (${this.truncationDetail(now)}), so what is at the center of node ${binding.id} cannot be told`, { retryable: false });
     }
     const fresh = [...(now?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, binding));
     if (fresh === undefined) throw new EngineError('NODE_STALE', `node ${binding.id} (${binding.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
@@ -1457,7 +1471,9 @@ export class DesktopSurface {
       throw unmasked(
         screen.cutShort
           ? 'the snapshot did not read the whole window, so a secure field may be missing from it'
-          : `the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), or holds more than the ${MAX_SNAPSHOT_NODES} elements a snapshot reads, so a secure field may be missing from the read`,
+          : screen.truncationReasons?.includes('max_depth') === true
+            ? `the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), so a secure field may be missing from the read`
+            : 'part of the window could not be read whole, so a secure field may be missing from the read',
       );
     }
     // Keep the unmasked capture in the private directory until cleanup below.

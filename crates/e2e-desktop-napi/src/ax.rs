@@ -323,11 +323,11 @@ impl Element {
         if error != AX_SUCCESS { Err(error) } else { Ok(count.max(0) as usize) }
     }
 
-    /// Up to `max` elements of an array attribute, from the first.
-    pub fn elements(&self, name: &str, max: usize) -> Result<Vec<Element>, AXError> {
+    /// Up to `max` elements of an array attribute, starting at `start`.
+    pub fn elements_from(&self, name: &str, start: usize, max: usize) -> Result<Vec<Element>, AXError> {
         let key = CFString::new(name);
         let mut values: CFArrayRef = std::ptr::null();
-        let error = unsafe { AXUIElementCopyAttributeValues(self.0, key.as_concrete_TypeRef(), 0, max as CFIndex, &mut values) };
+        let error = unsafe { AXUIElementCopyAttributeValues(self.0, key.as_concrete_TypeRef(), start as CFIndex, max as CFIndex, &mut values) };
         if error != AX_SUCCESS {
             return Err(error);
         }
@@ -340,6 +340,11 @@ impl Element {
             Ok(Value::Array(items)) => items.into_iter().filter_map(|item| if let Value::Element(element) = item { Some(element) } else { None }).collect(),
             _ => Vec::new(),
         })
+    }
+
+    /// Up to `max` elements of an array attribute, from the first.
+    pub fn elements(&self, name: &str, max: usize) -> Result<Vec<Element>, AXError> {
+        self.elements_from(name, 0, max)
     }
 
     pub fn text(&self, name: &str) -> Option<String> {
