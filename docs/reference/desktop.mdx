@@ -311,9 +311,10 @@ When migrating from `e2e` 0.26.1,
 replace `desktop.keyboard` with `screen.keyboard` and `desktop.closeApp()`
 with `app.close()`. The `desktop` fixture was removed.
 
-A desktop target adds
+A desktop target adds `app.menu` and
 `context.metadata.driverVersion` to the [window context](/reference/context).
 Open and quit the app with [`app.open()` and `app.close()`](#close).
+Read and click the macOS menu bar with [`app.menu`](#menu).
 Send keys with [`screen.keyboard`](#screen-keyboard).
 
 ```ts
@@ -330,6 +331,7 @@ test('quits and reopens', async ({ app, screen }) => {
 | [`platform`](#platform) | `'macos' \| 'windows'` |
 | `metadata` | `DesktopMetadata`: `{ driverVersion }` |
 | [`screen.keyboard`](#screen-keyboard) | `{ press, type }` |
+| [`app.menu`](#menu) | `DesktopMenu`: `{ items, click }` |
 | [`app.close`](#close) | `Promise<void>` |
 
 `screen.keyboard` is on each screen. Every async member is a recorded step,
@@ -380,6 +382,59 @@ await screen.keyboard.type('hello');
 | `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window or (on macOS) the shortcut's menu item is disabled while the app is in the background, or (on Windows) a dialog keeps the window disabled past the timeout. On macOS, also a [Copy, Cut, or Paste in the background](#keys) with no text selected, nothing copied, or a password field, or a background edit whose focused field moved to another window of the app. Nothing was sent. |
 | `INVALID_ARGUMENT` | `type`: `text` is not a string. |
 | `ACTION_FAILED` | `type`: no field has keyboard focus, the focused control takes no text, or the text holds a NUL character. Nothing was sent. |
+
+<a id="menu" />
+
+#### `app.menu`
+
+```ts
+readonly menu: DesktopMenu;
+```
+
+The app's menu bar, read and clicked through macOS accessibility with the
+menus closed, so nothing opens on screen and the app can stay in the
+background without moving your pointer.
+
+```ts
+await app.menu.click(['View', 'Scientific']);
+await app.menu.click(['View', /^Zoom In/], { timeout: 2_000 });
+const items = await app.menu.items();
+```
+
+| Method | Returns |
+| --- | --- |
+| `items()` | `Promise<readonly DesktopMenuItem[]>` |
+| `click(path, { timeout }?)` | `Promise<void>` |
+
+- `items()` lists every item of the menu bar with its submenus, from the
+  menu named for the app on. Each has `label`, `enabled`, `checked`, its
+  accelerator as `shortcut` in the `press` grammar (`'Shift+Meta+D'`, which
+  `screen.keyboard.press(shortcut)` presses), and `submenu`. Items macOS adds
+  to Edit and Window are listed too, in the system's language. Hidden items,
+  the system's Apple menu (so `click()` can't reach Restart or Log Out), and
+  an item with no label (a separator or an icon-only item) are not. `shortcut`
+  is absent for a key the engine cannot press: `+`, shifted punctuation such as
+  `?`, a character this Mac's keyboard layout has no unshifted key for (the
+  digits on AZERTY), a shortcut that needs the Fn key, and one that quits,
+  logs out, or force-quits, such as `Meta+Q`.
+- `checked` is `true` when the item shows any mark (a check, a dot, or a
+  dash), including macOS's marks on windows in the Window menu.
+- `click(path)` names the item by its labels from the menu bar down: a
+  string matches a label exactly, a `RegExp` is tested against it. It waits
+  for the item to be there and enabled, then runs it as choosing it from the
+  open menu does. The item must run something, not open a submenu. It runs
+  the app's Quit item too, though `press` refuses `ControlOrMeta+q`.
+- macOS only. On Windows, apps draw their own menus inside each window, so
+  `app.menu` throws `UNSUPPORTED_CAPABILITY`.
+- [`DesktopMenu`](#types) has the declaration.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | `path` is not a non-empty array of strings and `RegExp`s, an unknown option is passed, or a level matches more than one item. |
+| `ACTION_FAILED` | Within the budget, the item never was there, enabled, and an item that runs something, or the app has no menu bar. |
+| `UNSUPPORTED_CAPABILITY` | On Windows. |
+| `APP_NOT_OPEN` | The app is not running, or quit before or during the call. |
+| `ENGINE_FAILURE` | The screen is locked, or the app that starts e2e has no Accessibility permission. |
 
 <a id="closeapp" />
 
@@ -656,8 +711,9 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
   without `visible`, keep retrying until their timeout, since an item left
   out could be one more match. Sort or filter the list in the app,
   or scroll, to read more of it.
-- The app's own menus (File, Edit) aren't readable yet. Trigger a menu item
-  with a key shortcut (`press`). Its [status items](#status-items) are read.
+- On macOS, the app's own menu bar (File, Edit, View) is not part of a
+  window snapshot: read and click it with [`app.menu`](#menu). Its
+  [status items](#status-items) are read with the window.
 - Browser windows, Electron apps, and web views aren't supported. Use
   [`@e2e-dev/web`](/reference/web) for web apps and
   [`@e2e-dev/electron`](/reference/electron) for Electron apps.
@@ -797,6 +853,7 @@ fail with a message that says so.
 ## Types
 
 `DesktopEngine`, `DesktopOptions`, `DesktopPlatform`, `DesktopApp`,
+`DesktopMenu`, `DesktopMenuItem`,
 `DesktopMetadata`, `DesktopFixtures`, `DesktopContext`, and `DesktopScreen`
 are exported from `@e2e-dev/desktop`. The runtime exports are `desktop`, also the default
 export, and `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, and
@@ -808,14 +865,31 @@ a program that drives a desktop app with [`@e2e-dev/core`](/reference/core).
 Without `e2e` installed, `desktop()` still loads, and `test` from the main
 entry throws `RUNNER_NOT_INSTALLED` when used.
 
-See [Options](#options) for `DesktopOptions`. `DesktopApp` and `DesktopScreen`
-are the core `App` and `WindowScreen` types.
+See [Options](#options) for `DesktopOptions`. `DesktopScreen` is the core
+`WindowScreen` type.
 
 ```ts
 export type DesktopPlatform = 'macos' | 'windows';
 
 export interface DesktopMetadata {
   readonly driverVersion: string;
+}
+
+export interface DesktopMenuItem {
+  readonly label: string;
+  readonly enabled: boolean;
+  readonly checked: boolean;
+  readonly shortcut?: string;
+  readonly submenu?: readonly DesktopMenuItem[];
+}
+
+export interface DesktopMenu {
+  items(): Promise<readonly DesktopMenuItem[]>;
+  click(path: readonly (string | RegExp)[], options?: { readonly timeout?: number }): Promise<void>;
+}
+
+export interface DesktopApp extends App {
+  readonly menu: DesktopMenu;
 }
 ```
 

@@ -181,6 +181,24 @@ end the app with `app.close()`.
 The [desktop engine reference](/reference/desktop#context-members) lists
 every member with its parameters, defaults, and errors.
 
+## Use the menu bar
+
+On macOS, `app.menu` reads and clicks the app's menu bar with the menus
+closed, so nothing opens on screen and the app can stay in the background.
+
+```ts
+await app.menu.click(['View', 'Scientific']);
+await app.menu.click(['View', /^Zoom In/]);
+
+const items = await app.menu.items();
+const save = items.find((item) => item.label === 'File')?.submenu?.find((item) => item.label === 'Save');
+expect(save).toMatchObject({ enabled: true, shortcut: 'Meta+S' });
+```
+
+`click` waits for the item to be there and enabled. A string matches a label
+exactly, and a `RegExp` is tested against it. Disabled or missing items fail
+with `ACTION_FAILED` naming the path. See [`app.menu`](/reference/desktop#menu).
+
 ## Work with several windows
 
 Each window is a screen of the test's [`context`](/reference/context).
@@ -236,7 +254,7 @@ and what doesn't work without a window.
 | Select | `selectOption` matches by option label, not index. For editable combo boxes, use `fill()` instead. See [Select](/reference/desktop#select) |
 | Windows | `screen` reads the app's [first window](#work-with-several-windows), with its sheets and open menus. Minimized windows and rows scrolled out of their list read as hidden, so `getByRole` skips them. See [Visibility](/reference/desktop#visibility) |
 | Reading | A read that finds the screen locked fails at once. If the window is too deep or too large to read whole, locators keep retrying until timeout instead of returning false negatives. See [Reading a window](/reference/desktop#reading-a-window) |
-| Menu bar | The app's own menus (File, Edit) aren't readable yet; trigger their items with a key shortcut (`press`). Its [status items](#test-a-menu-bar-app) are. |
+| Menu bar | On macOS, [`app.menu`](#use-the-menu-bar) reads and clicks the app's menu bar (File, Edit, View) with the menus closed, and its [status items](#test-a-menu-bar-app) are read with `screen`. Windows apps draw their own menus inside each window. |
 | Web content | Browser windows, Electron apps, and web views aren't supported. Use `@e2e-dev/web` for web apps and [`@e2e-dev/electron`](/electron) for Electron apps. |
 | Workers | Limited to one worker per desktop target. If you run two desktop targets with `physicalInput: true`, set `workers: 1` so they don't fight over the cursor and keyboard. |
 | Scrolling | `scrollTo(edge)` isn't supported. Use `scrollUntilVisible` instead. |

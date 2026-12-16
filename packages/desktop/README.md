@@ -105,10 +105,12 @@ test('signs in', async ({ app, screen }) => {
   hands it to the app under test through the accessibility API; no helper
   process sees it. A secure field reports no value, and screenshots paint over its
   bounds; when a secure field has no bounds, the screenshot is withheld.
-- On macOS, an app's status items in the menu bar are read with its window,
-  and an app with no Dock icon opens on them alone.
-- Not supported yet: the app's own menus (File, Edit), and web content (a browser window, an
-  Electron app, a web view).
+- On macOS, `app.menu.items()` reads the app's menu bar and
+  `app.menu.click(path)` clicks a menu item by path with the menus closed and
+  the app in the background. Its status items in the menu bar are read with
+  its window, and an app with no Dock icon opens on them alone.
+- Not supported yet: web content (a browser window, an Electron app, a web
+  view).
 - The engine limits each target to one runtime. The runner schedules one worker per
   desktop target, and each runtime opens one context at a time. Different
   targets can run together. If they use `physicalInput: true`, set

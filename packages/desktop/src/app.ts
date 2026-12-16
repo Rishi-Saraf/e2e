@@ -9,7 +9,7 @@ import { appleUserDefaults, checkLaunchArguments, type ResolvedLaunchArguments }
 import type { DesktopPlatform } from './options.ts';
 
 /** What the engine reads of a target's `app`. */
-export interface DesktopApp {
+export interface DeclaredDesktopApp {
   /** An installed app: a bundle id or an app name on macOS, an executable's name on Windows. */
   readonly bundleId?: string;
   /** A built `.app` bundle or `.exe`, relative to the project root. */
@@ -67,7 +67,7 @@ export function validateDesktopApp(app: EngineAppDeclaration, { fileApp }: Engin
 }
 
 /** The desktop fields of a declaration, each checked for its shape; `INVALID_CONFIG` for one of the wrong type. */
-export function desktopApp(declared: EngineAppDeclaration): DesktopApp {
+export function desktopApp(declared: EngineAppDeclaration): DeclaredDesktopApp {
   const bundleId = nonEmpty(declared['bundleId'], 'app.bundleId');
   const appPath = nonEmpty(declared['appPath'], 'app.appPath');
   const launchArguments = checkLaunchArguments('app.launchArguments', declared['launchArguments']);
@@ -89,7 +89,7 @@ function nonEmpty(value: unknown, label: string): string | undefined {
  * on macOS an object spelled as user defaults, as `NSUserDefaults` reads
  * them. `validate` refuses an object on Windows, which has no such reader.
  */
-export function launchArgumentList(app: Pick<DesktopApp, 'launchArguments'>, platform: DesktopPlatform): readonly string[] {
+export function launchArgumentList(app: Pick<DeclaredDesktopApp, 'launchArguments'>, platform: DesktopPlatform): readonly string[] {
   const { launchArguments } = app;
   if (launchArguments === undefined) return [];
   if (Array.isArray(launchArguments)) return launchArguments;

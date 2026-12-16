@@ -31,7 +31,7 @@ export interface Answer {
 export type Scripted = Answer | ((fake: FakeDriver, args: readonly unknown[]) => Answer);
 
 /** The async methods a scenario scripts. */
-type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
+type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'menuBar' | 'menuLevel' | 'menuClick' | 'screenshot';
 
 export type Scenario = Partial<Record<AsyncMethod, readonly Scripted[]>>;
 
@@ -228,17 +228,16 @@ export class FakeDriver implements DesktopDriver {
     return this.answer('pointer', [x, y, kind], ok({}));
   }
 
-  /** The desktop engine never reads the menu bar (`@e2e-dev/electron` does): a call fails the test. */
-  menuBar(): Promise<Envelope<readonly RawMenuItem[]>> {
-    return Promise.reject(new Error('the desktop engine read the menu bar'));
+  menuBar(pid: number, timeoutMs: number): Promise<Envelope<readonly RawMenuItem[]>> {
+    return this.answer('menuBar', [pid, timeoutMs], ok([]));
   }
 
-  menuLevel(): Promise<Envelope<readonly RawMenuLevelItem[]>> {
-    return Promise.reject(new Error('the desktop engine read a menu'));
+  menuLevel(options: Parameters<DesktopDriver['menuLevel']>[0]): Promise<Envelope<readonly RawMenuLevelItem[]>> {
+    return this.answer('menuLevel', [options], ok([]));
   }
 
-  menuClick(): Promise<Envelope<unknown>> {
-    return Promise.reject(new Error('the desktop engine pressed a menu item'));
+  menuClick(options: Parameters<DesktopDriver['menuClick']>[0]): Promise<Envelope<unknown>> {
+    return this.answer('menuClick', [options], ok({}));
   }
 
   screenshot(options: Parameters<DesktopDriver['screenshot']>[0]): Promise<Envelope<{ readonly scale_factor: number }>> {

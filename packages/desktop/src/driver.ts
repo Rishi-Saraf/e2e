@@ -55,7 +55,7 @@ export interface DriverError {
 /** What a call resolves with. */
 export type Envelope<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: DriverError };
 
-/** One item of an app's menu bar, as `menuBar` answers. The desktop engine reads none; `@e2e-dev/electron` does. */
+/** One item of an app's menu bar, as `menuBar` answers. */
 export interface RawMenuItem {
   readonly title: string;
   readonly enabled: boolean;

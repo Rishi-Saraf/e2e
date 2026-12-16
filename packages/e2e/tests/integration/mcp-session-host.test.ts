@@ -787,6 +787,37 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     }
   });
 
+  it("advertises engine-added app members in run_code's API and runs app.menu calls", async () => {
+    const clicked: (readonly (string | RegExp)[])[] = [];
+    const items = [{ label: 'View', enabled: true, checked: false, submenu: [{ label: 'Scientific', enabled: true, checked: false, shortcut: 'Meta+2' }] }];
+    const fake = createFakeEngine({
+      extend: () => () => ({
+        app: {
+          menu: {
+            items: async () => items,
+            click: async (menuPath: readonly (string | RegExp)[]) => {
+              clicked.push(menuPath);
+            },
+          },
+        },
+      }),
+    });
+    const coded = host(() => fake);
+    const opened = await coded.open({});
+    expect(opened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(path\);/m);
+    const id = sessionId(opened);
+    const signal = new AbortController().signal;
+    const ran = await coded.call(id, 'run_code', { code: "const listed = await app.menu.items(); await app.menu.click(['View', 'Scientific']); return listed[0].label;" }, { signal });
+    const text = ran.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+    expect(ran.isError === true, text).toBe(false);
+    expect(text).toMatch(/^Returned: "View"\n/);
+    expect(clicked).toEqual([['View', 'Scientific']]);
+    const drafted = await coded.call(id, 'test_lines', {}, { signal });
+    const lines = drafted.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+    expect(lines).toContain("await app.menu.click(['View', 'Scientific']);");
+    await coded.close('done');
+  });
+
   it('answers UNKNOWN_TOOL for a name every object inherits', async () => {
     const signal = new AbortController().signal;
     const sessions = host(engines().next);

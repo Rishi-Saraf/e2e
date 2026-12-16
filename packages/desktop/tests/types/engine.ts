@@ -1,16 +1,26 @@
 /** Compile-time assertions for the handle `desktop()` returns. */
 import { launch, type WindowScreen } from '@e2e-dev/core';
 import { createTest, defineConfig, expect, test as e2eTest, type E2EConfig } from 'e2e';
-import { desktop, test, type DesktopFixtures } from '../../src/index.ts';
+import { desktop, test, type DesktopApp, type DesktopFixtures, type DesktopMenu, type DesktopMenuItem } from '../../src/index.ts';
 
 void (desktop().platform satisfies 'macos' | 'windows' | undefined);
 
 declare const fixtures: DesktopFixtures;
 void (fixtures.context.screens() satisfies Promise<readonly WindowScreen[]>);
 void (fixtures.context.waitForScreen({ title: 'Settings' }) satisfies Promise<WindowScreen>);
+void (fixtures.app satisfies DesktopApp);
+void (fixtures.app.menu satisfies DesktopMenu);
+void (fixtures.app.menu.items() satisfies Promise<readonly DesktopMenuItem[]>);
+void (fixtures.app.menu.click(['View', 'Scientific']) satisfies Promise<void>);
+void (fixtures.app.menu.click(['View', /^Zoom/], { timeout: 2_000 }) satisfies Promise<void>);
+// @ts-expect-error menu lives on app, not directly on context
+void fixtures.context.menu;
+// @ts-expect-error menu.click takes a path of strings or RegExps, not a bare string
+void fixtures.app.menu.click('View');
 void (fixtures.app.open({ timeout: 30_000 }) satisfies Promise<void>);
 void (fixtures.app.open({ restart: true }) satisfies Promise<void>);
 void (fixtures.context.app.close() satisfies Promise<void>);
+void (fixtures.context.app.menu.items() satisfies Promise<readonly DesktopMenuItem[]>);
 // @ts-expect-error `app.open()` replaces it
 void fixtures.context.launch();
 // @ts-expect-error `app.close()` replaces it

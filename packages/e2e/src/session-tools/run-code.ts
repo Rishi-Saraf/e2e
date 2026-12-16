@@ -95,11 +95,15 @@ interface Ended {
 export function runCodeApi(session: RunCodeSession): readonly string[] {
   let context: object | undefined;
   let members: readonly string[] = [];
+  let appMembers: readonly string[] = [];
   let screen: readonly string[] = [];
   try {
     const attempt = session.attempt(undefined);
     context = attempt.client.context;
     members = contextMembers(context);
+    appMembers = Object.entries(Object.getOwnPropertyDescriptors(attempt.client.app))
+      .filter(([name]) => !CORE_APP_MEMBERS.has(name))
+      .map(([name, descriptor]) => APP_HINTS.get(name) ?? (typeof descriptor.value === 'function' ? `${name}()` : name));
     // Core puts both navigation methods on every screen, even when the handle lacks the verb.
     screen = Object.entries(Object.getOwnPropertyDescriptors(attempt.client.screen))
       .filter(([name]) => (name !== 'navigate' && name !== 'back') || attempt.session.verbs.has(name))
@@ -109,13 +113,23 @@ export function runCodeApi(session: RunCodeSession): readonly string[] {
   }
   const windows = ['screens', 'waitForScreen', 'newScreen'].filter((name) => context !== undefined && name in context).map((name) => `${name}()`);
   const core = ['platform', 'metadata', 'app', 'screen', 'storage', ...windows].join(', ');
+  const appLine = `app: open(), open({ restart: true }), close()${appMembers.length === 0 ? '' : `, ${appMembers.join(', ')}`}; logs and errors, where the engine reports them: await app.logs.snapshot() and await app.errors.snapshot() return what the app wrote to its console and the errors it did not catch so far. context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().`;
   return [
     'These are the objects an e2e test body gets; there is no page.',
     ...(screen.length === 0 ? [] : [`screen: ${screen.join(', ')}. The getBy* queries return locators.`]),
-    ...RUN_CODE_API,
+    ...RUN_CODE_API_BEFORE_APP,
+    appLine,
+    ...RUN_CODE_API_AFTER_APP,
     `context: a test body's context: ${core}${members.length === 0 ? '' : `; what the engine adds: ${members.join(', ')}`}.`,
   ];
 }
+
+const CORE_APP_MEMBERS: ReadonlySet<string> = new Set(['open', 'close', 'logs', 'errors']);
+
+const APP_HINTS = new Map([
+  ['menu', 'menu.items(), menu.click(path)'],
+  ['evaluate', 'evaluate(fn, arg?)'],
+]);
 
 const SCREEN_HINTS = new Map([
   ['getByRole', 'getByRole(role, name?)'],
@@ -135,10 +149,12 @@ const SCREEN_HINTS = new Map([
   ['waitForURL', 'waitForURL(url)'],
 ]);
 
-const RUN_CODE_API: readonly string[] = [
+const RUN_CODE_API_BEFORE_APP: readonly string[] = [
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
   'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveClass, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(screen): toHaveTitle on windows and toHaveURL on browsers. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
-  'app: open(), open({ restart: true }), close(); logs and errors, where the engine reports them: await app.logs.snapshot() and await app.errors.snapshot() return what the app wrote to its console and the errors it did not catch so far. context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().',
+];
+
+const RUN_CODE_API_AFTER_APP: readonly string[] = [
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
   "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
 ];
