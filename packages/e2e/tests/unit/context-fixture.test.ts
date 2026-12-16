@@ -340,6 +340,34 @@ describe('context.waitForScreen', () => {
     expect(await result).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('open: "Main", "Receipt"') });
   });
 
+  it('retains the last in-time titles when the listing timer fires just before the deadline', async () => {
+    const { context, windows } = await timedWindow();
+    windows.add('Receipt');
+    const end = Date.now() + 60;
+    windows.relist((open) => {
+      if (Date.now() < end - 10) return open;
+      vi.setSystemTime(end - 1);
+      throw engineFailure('OPERATION_TIMEOUT', 'operation timed out');
+    });
+    const result = failure(() => context.waitForScreen({ title: 'Refund' }, { timeout: 60 }));
+    await vi.advanceTimersByTimeAsync(60);
+    expect(await result).toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('open: "Main", "Receipt"'),
+      cause: expect.objectContaining({ code: 'OPERATION_TIMEOUT' }),
+    });
+  });
+
+  it('keeps an early listing timeout when the screen deadline is still far away', async () => {
+    const { context, windows } = await timedWindow();
+    windows.relist(() => { throw engineFailure('OPERATION_TIMEOUT', 'the window service timed out'); });
+    await expect(context.waitForScreen({ title: 'Popup' }, { timeout: 5_000 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: 'operation timed out',
+      cause: expect.objectContaining({ code: 'OPERATION_TIMEOUT', message: 'the window service timed out' }),
+    });
+  });
+
   it.each(['initial', 'after the trigger', 'matcher'])('preserves a terminal engine error at the deadline during the %s listing', async (when) => {
     const { context, windows } = await timedWindow();
     let triggered = false;

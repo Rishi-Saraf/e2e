@@ -656,9 +656,13 @@ export class StepRecorder {
     return this.redact?.(text) ?? text;
   }
 
-  /** Whether a step is still executing. */
+  /** Whether a guest still needs closing to stop a running step before teardown. */
   get busy(): boolean {
-    return this.active.size > 0;
+    // The phase cancels expired trigger actions itself. Keep the guest usable by its fixture.
+    for (const step of this.active.values()) {
+      if (!step.abandoned || !step.triggerTimeout?.aborted) return true;
+    }
+    return false;
   }
 
   /** The step currently executing, when inside StepRecorder.run. */

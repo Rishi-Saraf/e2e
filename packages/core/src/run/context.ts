@@ -7,7 +7,7 @@ import { asEngineError, ConfigurationError, TestError, translateEngineError } fr
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
-import { cancelledError, isOperationTimeout, pollDelay, sleep, withAbort, withScopedBudget } from '../internal/time.ts';
+import { cancelledError, isOperationTimeout, pollDelay, POLL_INTERVAL_MS, sleep, withAbort, withScopedBudget } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { createScreen, type ScreenContext } from '../locator/screen.ts';
 import type { ActionOptions, Agent, App, Keyboard, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
@@ -304,12 +304,14 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
             : `context.waitForScreen: no screen with ${describeMatcher(match)} was open in time; open: ${last.map((each) => JSON.stringify(each.title)).join(', ') || 'none'}`,
           cause === undefined ? {} : { cause },
         );
+        // The engine timer can fire just before the wall clock reaches this wait's deadline.
+        const listingTimedOut = (error: unknown) => isOperationTimeout(error) && deadline.remaining() < POLL_INTERVAL_MS;
         let wanted: (each: EngineScreen) => boolean;
         if (typeof what === 'function') {
           const initialTimeout = (cause?: unknown) =>
             new TestError('ACTION_FAILED', 'context.waitForScreen: the initial screen listing timed out before the trigger ran', cause === undefined ? {} : { cause });
           const initial = await windows.list(engine.operationWithin(deadline)).catch((error: unknown) => {
-            if (deadline.expired() && (isOperationTimeout(error) || asEngineError(error)?.retryable === true)) throw initialTimeout(error);
+            if (listingTimedOut(error) || (deadline.expired() && asEngineError(error)?.retryable === true)) throw initialTimeout(error);
             throw error;
           });
           const before = new Set(initial.screens.map((each) => each.id));
@@ -339,8 +341,11 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
         while (!deadline.expired()) {
           cut = undefined;
           const listed = await windows.list(engine.operationWithin(deadline)).catch((error: unknown) => {
-            // A listing that could not be read yet is this call still waiting, and at the deadline its cause: not a failure of its own.
-            if (asEngineError(error)?.retryable !== true && !(deadline.expired() && isOperationTimeout(error))) throw error;
+            if (asEngineError(error)?.retryable !== true) {
+              if (listingTimedOut(error)) throw timedOut(error);
+              throw error;
+            }
+            // A retryable listing failure is the cause if the wait runs out of time.
             cut = error;
             return undefined;
           });

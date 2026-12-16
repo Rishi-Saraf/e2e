@@ -112,6 +112,36 @@ for (const name of ['caught', 'uncaught', 'unrelated']) {
     }
   });
 
+  it('keeps a guest usable in fixture teardown after cancelling its expired trigger action', async () => {
+    const fake = createFakeEngine({ screens: {}, locate: unanswered });
+    const { outcome, project } = await runProject({ 'tests/reuse.e2e.ts': `import { test as base } from 'e2e';
+
+const test = base.extend({
+  reviewer: async ({ launch }, use) => {
+    const client = await launch({ name: 'reviewer' });
+    await use(client);
+    await client.screen.navigate('/cleanup');
+  },
+});
+
+test('reuse the guest', async ({ context, reviewer }) => {
+  try {
+    await context.waitForScreen(() => reviewer.screen.getByRole('button', 'Pay').tap({ timeout: 5000 }), { timeout: 150 });
+  } catch (error) {
+    if (error.code !== 'ACTION_FAILED' || !error.message.includes('trigger did not finish')) throw error;
+  }
+});
+` }, { config: engineConfig(fake.engine, { retries: 0 }) });
+    try {
+      const attempt = resultByTitle(outcome, 'reuse the guest').attempts[0]!;
+      expect(attempt.error).toBeUndefined();
+      expect(attempt.steps.map((step) => [step.api, step.status])).toContainEqual(['locator.tap', 'cancelled']);
+      expect(attempt.steps.map((step) => [step.api, step.status])).toContainEqual(['screen.navigate', 'passed']);
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('cancels a pending trigger only before teardown starts', async () => {
     const events: string[] = [];
     const fake = createFakeEngine({
