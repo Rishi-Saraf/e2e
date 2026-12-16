@@ -1134,7 +1134,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const pendingDeviceOpen = this.openingDeviceSession;
     const recording = this.recording;
     const handle = this.handle;
-    const keepSession = restoreFailure === undefined && reuseSignal !== undefined && !reuseSignal.aborted && this.device?.leaseId !== undefined && recording?.kind !== 'screen';
+    // Never hand an app-less device-only session to a replacement worker whose surface starts with deviceOnlySession=false.
+    const keepSession =
+      !this.deviceOnlySession &&
+      pendingDeviceOpen === undefined &&
+      restoreFailure === undefined &&
+      reuseSignal !== undefined &&
+      !reuseSignal.aborted &&
+      this.device?.leaseId !== undefined &&
+      recording?.kind !== 'screen';
     this.client = undefined;
     this.openingDeviceSession = undefined;
     this.deviceOnlySession = false;
@@ -1370,26 +1378,23 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** Only terminate a pinned app launched by this handle. */
   closeApp(signal: AbortSignal): Promise<void> {
     return this.lifecycle(signal, async () => {
-      if (this.openingDeviceSession !== undefined) {
+      // Mark the handle closed before awaiting any pending recovery open so no concurrent device command starts a new recovery open.
+      if (this.handle !== undefined) this.handle.appClosed = true;
+      while (this.openingDeviceSession !== undefined) {
         await raceAbort(this.openingDeviceSession.catch(() => undefined), signal, 'app.close');
       }
       const app = this.pinnedApp;
       if (app === undefined || !this.handle?.launched.has(app)) {
-        if (this.handle?.session === undefined && !this.deviceOnlySession) {
-          if (this.handle !== undefined) this.handle.appClosed = true;
-          return;
-        }
+        if (this.handle?.session === undefined && !this.deviceOnlySession) return;
         // A link or device-only recovery may have opened a session without launching the pinned app. Leave other app processes running.
         await this.appCommand('app.close', (client) => client.sessions.close(), signal);
         this.forgetRemovedApp(undefined, undefined, true);
         this.deviceOnlySession = false;
-        if (this.handle !== undefined) this.handle.appClosed = true;
         return;
       }
       await this.appCommand('app.close', (client) => client.apps.close({ ...this.selection(), app }), signal);
       this.forgetRemovedApp(app, app, true);
       this.deviceOnlySession = false;
-      if (this.handle !== undefined) this.handle.appClosed = true;
     });
   }
 
