@@ -686,6 +686,29 @@ describe('projectSnapshot', () => {
     const cpuValueMatches = resolveExpression({ kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: '12.3', exact: true } } }, [locatorRoot]);
     expect(cpuValueMatches).toHaveLength(1);
     expect(cpuValueMatches[0]?.attributes?.['column']).toBeUndefined();
+
+    // Preserves raw column header whitespace so core secret redaction matches padded secrets before display collapses whitespace.
+    const padded = projectSnapshot(
+      {
+        snapshot_id: 's-pad',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              children: [
+                { role: 'column', name: '  Q7pX9  ', bounds: { x: 0, y: 0, width: 100, height: 20 } },
+                { role: 'row', children: [{ role: 'cell', name: '2026', bounds: { x: 0, y: 20, width: 100, height: 20 } }] },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(all(padded.root).find((node) => node.role === 'cell')?.attributes?.['column']).toBe('  Q7pX9  ');
   });
 
   it('maps cells by positional index when column headers lack bounds, and refuses to guess when counts differ', () => {

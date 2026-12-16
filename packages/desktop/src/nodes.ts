@@ -713,11 +713,10 @@ function headerChildLabel(
   return undefined;
 }
 
-/** Normalizes a column header label to a single trimmed line within the observed name limit. */
+/** Validates a column header label without trimming or collapsing whitespace so core's secret ledger can redact exact matches before display. */
 function normalizeColumnName(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined;
-  const normalized = value.trim().replace(/\s+/g, ' ');
-  return normalized === '' || normalized.length > OBSERVED_NAME_LIMIT ? undefined : normalized;
+  if (value === undefined || value.trim() === '' || value.length > OBSERVED_NAME_LIMIT) return undefined;
+  return value;
 }
 
 /** One extracted column header, keeping unnamed slots in order so positional fallback stays aligned. */
