@@ -131,6 +131,7 @@ const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' }
 | `platform` | `string` |
 | [`validate`](#validate) | method |
 | [`doctor`](#doctor) | method |
+| [`listApps`](#listapps) | method |
 | `replayProfile` | method |
 | [`provision`](#provision) | method |
 | [`start`](#start) | method |
@@ -142,6 +143,7 @@ export interface Engine<Resource = unknown, Platform extends string = string, Ex
   readonly platform: Platform;
   validate?(app: EngineAppDeclaration, options: EngineValidateOptions): EngineValidateResult | void;
   doctor?(options: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]>;
+  listApps?(options: EngineListAppsOptions): Promise<readonly EngineDiscoveredApp[]>;
   replayProfile?(overrides?: Options): object | undefined;
   provision?(options: EngineProvisionOptions): Promise<EngineProvisionResult<Resource>>;
   start?(options: EngineStartOptions<Resource>): Promise<EngineRuntime<Extension, Options>>;
@@ -625,6 +627,36 @@ export interface EngineDoctorCheck {
 | `id` | What was checked, in kebab case: `browser`, `toolchain`. |
 | `status` | `pass`; `warn` for something a run handles on its own, slower, such as a first-run download; `fail` for something that stops a run; `skip` for a check that does not apply to this target. |
 | `message` | One line: what was found and, unless it passed, what to do. |
+
+#### `listApps`
+
+Discovers installed and running apps this engine can drive without calling
+`provision` or `start`. Called by [`e2e mcp`'s `list_apps`](/reference/mcp#list_apps)
+tool. Keep it read-only: never launch, install, or attach to an app. Honor
+`signal` and reject with `CANCELLED` when it aborts; reject with
+`UNSUPPORTED_CAPABILITY` on platforms where discovery is unavailable.
+
+```ts
+export interface EngineListAppsOptions {
+  readonly signal: AbortSignal;
+}
+
+export interface EngineDiscoveredApp {
+  readonly bundleId: string;
+  readonly name: string;
+  readonly localizedName?: string;
+  readonly appPath?: string;
+  readonly running: boolean;
+}
+```
+
+| Field | Description |
+| --- | --- |
+| `bundleId` | App identifier accepted by `app.bundleId` (for example, a macOS bundle ID). |
+| `name` | Canonical display name of the app (for example, `Calculator`). |
+| `localizedName` | Host-locale display name when different from `name` (for example, `계산기`). |
+| `appPath` | Path to the app bundle or executable on disk, when known. |
+| `running` | Whether at least one copy of the app is currently running. |
 
 #### `start`
 

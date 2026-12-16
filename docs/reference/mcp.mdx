@@ -129,10 +129,14 @@ open_session {target: "web", headed: true}
 
 #### `list_apps`
 
-Read-only discovery of installed and currently running apps that an engine can
-drive, without opening a session or launching any app. Returns each app's
-display name, localized name when different, bundle ID, and `[running]` marker
-so you know when to pass `options: {attach: true}` to `open_session`.
+Lists installed and currently running apps that an engine can drive, without
+opening a session or launching any app. Returns each app's display name,
+localized name when different, bundle ID, and `[running]` marker so you know
+when to pass `engine: {package: "@e2e-dev/desktop", options: {attach: true}}`
+with `app: {bundleId: "<id>"}` to `open_session` (without a config file) or set
+`attach: true` in `e2e.config.ts`. Because it loads the named engine package
+the same way `open_session` does, it carries the same non-read-only, open-world
+tool hints.
 
 ```txt
 list_apps {engine: "@e2e-dev/desktop", query: "계산기"}
