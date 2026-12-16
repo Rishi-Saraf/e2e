@@ -406,10 +406,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
 
   /** The open screen at a zero-based index, in the order the screens opened, as the agent counts tabs. */
   const screenAt = async (index: number, operation: EngineCall): Promise<EngineScreen> => {
-    const { screens: listed } = await listScreensRaw(operation);
+    const { screens: listed } = await windows.list(operation, 'engine');
     const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
     if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} ${listed.length === 1 ? 'is' : 'are'} open`);
-    return checkScreen(screen);
+    return screen;
   };
 
   /**
@@ -430,11 +430,11 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       } finally {
         done();
       }
-      const { screens: listed } = await listScreensRaw(leftSince(operation, startedMs));
+      const { screens: listed } = await windows.list(leftSince(operation, startedMs), 'engine');
       if (listed.length <= 1) throw new TestError('ACTION_FAILED', 'the last open tab cannot be closed');
       const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
       if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} are open`);
-      await closeScreenRaw(leftSince(operation, startedMs), { id: checkScreen(screen).id });
+      await closeScreenRaw(leftSince(operation, startedMs), { id: screen.id });
       windows.forget(screen.id);
     })();
     // A close that gave up in the queue still holds the next one behind those ahead of it.
@@ -457,7 +457,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       await closeApp(operation);
       windows.clear();
     },
-    navigate: (url, operation, extra) => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra }),
+    // Like app.open(), navigating the primary screen can reopen a closed app.
+    navigate: (url, operation, extra) => windows.openApp(operation, false, () => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra })),
     back: guard('back navigation', onHandle, (h) => h.back),
     resize: (size, operation) => resizeRaw(operation, size),
     async switchTab(index, operation) {
@@ -658,7 +659,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   /** A retry reads a fresh set of windows, so it needs its own place in the listing order. */
-  const listWindows = (operation: SessionCall): Promise<EngineScreenList> => retryListing((call) => windows.list(call), operation);
+  const listWindows = (operation: SessionCall): Promise<EngineScreenList> => retryListing((call) => windows.list(call, 'primary'), operation);
 
   const captureState = (operation: EngineCall): Promise<EngineStorageData> => storageGetRaw(operation);
   const restoreState = async (state: EngineStorageData, operation: SessionCall): Promise<void> => {

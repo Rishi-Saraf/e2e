@@ -93,6 +93,22 @@ it('releases discarded screens without changing the identity of a screen the cal
   expect(discarded.filter((ref) => ref.deref() !== undefined)).toHaveLength(0);
 });
 
+it.each(['switchTab', 'closeTab'] as const)('releases a missing screen when the agent lists windows for %s in engine order', async (method) => {
+  const fake = createFakeEngine({ screens: { open: true } });
+  const windows = fake.screens!;
+  const { fixtures, session } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext;
+  windows.add('Popup');
+  const target = windows.add('Target');
+  const popup = new WeakRef((await context.screens({ title: 'Popup' }))[0]!);
+  // The agent counts the engine's first tab, even when the primary window is listed last.
+  windows.relist((open) => open.filter((screen) => screen.title !== 'Popup').toReversed());
+  await session.app[method](0, { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'agent' });
+  expect(fake.operations.map((operation) => operation.method)).toContain(`screens.${method === 'switchTab' ? 'focus' : 'close'}(${target})`);
+  await collect();
+  expect(popup.deref()).toBeUndefined();
+});
+
 it.each(['primary close', 'restart', 'reset', 'storage'])('releases windows on %s without waiting for another listing', async (route) => {
   const fake = createFakeEngine({ screens: { open: true }, navigation: true, storage: true });
   const { fixtures, session } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
@@ -604,12 +620,14 @@ it('preserves window roles supplied by getters when checking and closing the pin
 it.each([
   ['listing', 'reset'],
   ['open', 'restore'],
+  ['listing', 'navigation after reset'],
+  ['open', 'navigation after restore'],
   ['listing', 'restart'],
   ['open', 'restart'],
   ['listing', 'navigation'],
   ['open', 'navigation'],
   ['listing', 'later listing'],
-])('keeps the extension when a delayed %s first observes a new window after a %s', async (route, overlap) => {
+])('keeps the extension when a delayed %s first observes a new window after %s', async (route, overlap) => {
   let builds = 0;
   const pending = gate();
   const read = gate();
@@ -656,10 +674,12 @@ it.each([
   const discover = async () => {
     const result = route === 'listing' ? context.screens().then((list) => list.at(-1)!) : context.newScreen();
     await pending.promise;
-    if (overlap === 'reset') await session.app.reset(operation);
-    if (overlap === 'restore') await context.storage.set(await context.storage.get());
+    if (overlap === 'reset' || overlap === 'navigation after reset') await session.app.reset(operation);
+    if (overlap === 'restore' || overlap === 'navigation after restore') await context.storage.set(await context.storage.get());
     const reopen = overlap === 'reset' || overlap === 'restore';
-    const restart = overlap === 'later listing' ? context.screens() : session.app.open(operation, { restart: !reopen });
+    const restart = overlap === 'later listing' ? context.screens()
+      : overlap.startsWith('navigation after') ? context.screen.navigate('/next')
+      : session.app.open(operation, { restart: !reopen });
     if (overlap === 'navigation') await navigating.promise;
     else await restart;
     if (route === 'listing') windows.add('New');
@@ -818,7 +838,7 @@ it.each([
   expect(popup.deref()).toBeUndefined();
 });
 
-it('preserves a replacement first discovered by a listing that started before app close', async () => {
+it.each(['app.open', 'screen.navigate'])('preserves a replacement discovered across app close and %s', async (method) => {
   const started = gate();
   const resume = gate();
   let current = 'old';
@@ -839,6 +859,7 @@ it('preserves a replacement first discovered by a listing that started before ap
       },
       closeApp: async () => { current = ''; },
       openApp: async () => { current = 'new'; },
+      navigate: async () => { current = 'new'; },
     }),
   });
   const { session, fixtures } = await attemptFixtures(engine);
@@ -849,7 +870,8 @@ it('preserves a replacement first discovered by a listing that started before ap
     const pending = context.screens();
     await started.promise;
     await session.app.close(operation);
-    await session.app.open(operation, {});
+    if (method === 'app.open') await session.app.open(operation, {});
+    else await context.screen.navigate('https://example.test/next');
     resume.open();
     return new WeakRef((await pending)[0]!);
   };

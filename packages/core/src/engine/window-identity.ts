@@ -144,8 +144,8 @@ export class WindowStore {
     return uncertain;
   }
 
-  /** Order actual engine reads, including retries. Put the primary at the front without changing the other roles. */
-  async list(operation: SessionCall): Promise<EngineScreenList> {
+  /** Track every engine read, including retries. Only context listings put the primary first. */
+  async list(operation: SessionCall, order: 'engine' | 'primary'): Promise<EngineScreenList> {
     const sequence = ++this.issued;
     const closed = new Set<string>();
     this.pending.add(closed);
@@ -165,7 +165,7 @@ export class WindowStore {
         // Check both directions. An earlier call may be the one that saw the popup disappear.
         if (this.retireMissing(sequence, listed) || discovered) this.reconcile(operation, startedMs);
       }
-      const first = listed.findIndex((screen) => screen.id === primaryId);
+      const first = order === 'primary' ? listed.findIndex((screen) => screen.id === primaryId) : -1;
       if (first > 0) listed.unshift(...listed.splice(first, 1));
       return { screens: listed, primaryId, activeId };
     } finally {
