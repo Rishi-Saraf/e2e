@@ -34,18 +34,35 @@ export function describeLastRead(read: WindowsRead | DriverFailure | undefined, 
   return `${subject} listed ${listed} ${listed === 1 ? 'window' : 'windows'}, ${unreadable} unreadable${rootless}${system}${failure === undefined ? '' : `; ${failed(failure)}`}`;
 }
 
+/** What a target must drop before `desktop({ attach: true })` can attach to a running copy, before `verb`. */
+function attachAction(launchArguments: boolean, openFiles: boolean, verb: string): string {
+  if (launchArguments && openFiles) {
+    return `remove the target's launchArguments and openFiles, which desktop({ attach: true }) does not pass to a running copy, and ${verb}`;
+  }
+  if (launchArguments) {
+    return `remove the target's launchArguments, which no running copy can be given, and ${verb}`;
+  }
+  if (openFiles) {
+    return `remove the target's openFiles, which desktop({ attach: true }) does not open in a running copy, and ${verb}`;
+  }
+  return verb;
+}
+
 /**
  * What a copy that ran before the launch may explain, and what to do about
  * it, after `lead`; empty when none of `before` still runs. Only the app
  * knows whether it runs one copy at a time, so that stays a condition: the
- * copy may be one another run launched.
+ * copy may be one another run launched. Attaching gives the running copy no
+ * launch arguments and opens no `openFiles` in it, so a target that declares
+ * either is told to drop them first.
  */
-export function handOffClause(lead: string, before: readonly number[]): string {
+export function handOffClause(lead: string, before: readonly number[], launchArguments = false, openFiles = false): string {
   const copies = before.filter(alive);
   if (copies.length === 0) return '';
   const one = copies.length === 1;
   const running = one ? `a copy of it was already running (process ${copies[0]})` : `copies of it were already running (processes ${copies.join(', ')})`;
-  return `${lead}${running}, and an app that runs one copy at a time hands the launch to ${one ? 'that copy' : 'a running copy'} and exits. If this app does, quit the running ${one ? 'copy' : 'copies'} first, or drive ${one ? 'it' : 'one'} with desktop({ attach: true }): otherwise the engine drives only a copy it launched`;
+  const attach = attachAction(launchArguments, openFiles, `drive ${one ? 'it' : 'one'}`);
+  return `${lead}${running}, and an app that runs one copy at a time hands the launch to ${one ? 'that copy' : 'a running copy'} and exits. If this app does, quit the running ${one ? 'copy' : 'copies'} first, or ${attach} with desktop({ attach: true }): otherwise the engine drives only a copy it launched`;
 }
 
 /**
@@ -62,13 +79,6 @@ export function secondCopyClause(lead: string, before: readonly number[], launch
   if (copies.length === 0) return '';
   const one = copies.length === 1;
   const running = one ? `a copy of it is already running (process ${copies[0]})` : `copies of it are already running (processes ${copies.join(', ')})`;
-  const attach =
-    launchArguments && openFiles
-      ? "remove the target's launchArguments and openFiles, which desktop({ attach: true }) does not pass to a running copy, and work"
-      : launchArguments
-        ? "remove the target's launchArguments, which no running copy can be given, and work"
-        : openFiles
-          ? "remove the target's openFiles, which desktop({ attach: true }) does not open in a running copy, and work"
-          : 'work';
+  const attach = attachAction(launchArguments, openFiles, 'work');
   return `${lead}${running}, and an app that always runs, such as Finder, starts no second copy. If this app does, ${attach} in the running ${one ? 'copy' : 'one'} from an e2e mcp session with desktop({ attach: true })`;
 }

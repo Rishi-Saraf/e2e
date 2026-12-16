@@ -472,7 +472,12 @@ export class DesktopSurface {
     const launched = await this.appProcess.launch(target, { arguments: launchArgs, openFiles, macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
     this.forget();
     // A checkout's addon built before the driver reported them answers without the list.
-    await this.waitReadable(operation, target.label, { attached: false, runningBefore: launched.running_before ?? [] });
+    await this.waitReadable(operation, target.label, {
+      attached: false,
+      runningBefore: launched.running_before ?? [],
+      launchArguments: launchArgs.length > 0,
+      openFiles: hasOpenFiles,
+    });
   }
 
   /**
@@ -558,7 +563,11 @@ export class DesktopSurface {
   }
 
   /** Waits until the window of the app the engine launched or attached to can be read, as `windowReadable` says. */
-  private async waitReadable(operation: EngineCall, label: string, opened: { readonly attached: boolean; readonly runningBefore: readonly number[] }): Promise<void> {
+  private async waitReadable(
+    operation: EngineCall,
+    label: string,
+    opened: { readonly attached: boolean; readonly runningBefore: readonly number[]; readonly launchArguments?: boolean; readonly openFiles?: boolean },
+  ): Promise<void> {
     let shown: string | undefined;
     await windowReadable(operation, {
       ...opened,

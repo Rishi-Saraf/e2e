@@ -51,6 +51,12 @@ describe('handOffClause', () => {
     expect(handOffClause('; ', [first, second])).toMatch(new RegExp(`^; copies of it were already running \\(processes ${first}, ${second}\\)`));
     expect(handOffClause(': ', [])).toBe('');
   });
+
+  it('tells a target with launch arguments or openFiles to drop them before attaching', () => {
+    expect(handOffClause(': ', [standIn()], true)).toMatch(/remove the target's launchArguments.*drive it with desktop\(\{ attach: true \}\)/);
+    expect(handOffClause(': ', [standIn()], false, true)).toMatch(/remove the target's openFiles.*drive it with desktop\(\{ attach: true \}\)/);
+    expect(handOffClause(': ', [standIn()], true, true)).toMatch(/remove the target's launchArguments and openFiles.*drive it with desktop\(\{ attach: true \}\)/);
+  });
 });
 
 describe('secondCopyClause', () => {

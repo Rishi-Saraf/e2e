@@ -419,6 +419,32 @@ describe('DesktopSurface: launching', () => {
       message: expect.stringMatching(new RegExp(`looks for it again; a copy of it was already running \\(process ${running}\\).*quit the running copy first, or drive it with desktop\\(\\{ attach: true \\}\\): otherwise the engine drives only a copy it launched$`)),
     });
   });
+
+  it('tells a target with openFiles to drop them in unclaimed and early-exit hand-off diagnostics', async () => {
+    const directory = scratchDir();
+    const file = path.join(directory, 'sample.txt');
+    writeFileSync(file, 'hello');
+    const running = standIn();
+
+    const { surface: unclaimed } = await startedSurface(
+      { launch: [failure('TIMEOUT', 'delivered_unverified', "TextEdit.app was opened, but no new process carries this launch's token", { kind: 'unclaimed', running_before: [running] })] },
+      { projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: ['sample.txt'] } },
+    );
+    await expect(unclaimed.openApp(operation(), true)).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      message: expect.stringMatching(/remove the target's openFiles.*drive it with desktop\(\{ attach: true \}\)/),
+    });
+
+    await expect(
+      launched(
+        { launch: [spawnApp({ exits: true, runningBefore: [running] })], listWindows: [ok([])] },
+        { projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: ['sample.txt'] }, observe: false },
+      ),
+    ).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringMatching(/remove the target's openFiles.*drive it with desktop\(\{ attach: true \}\)/),
+    });
+  });
 });
 
 describe('DesktopSurface: attaching to a running copy', () => {
