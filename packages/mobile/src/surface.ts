@@ -682,7 +682,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     try {
       return await raceAbort(() => this.track(run(client)), active, label);
     } catch (cause) {
-      if (active.aborted || (handle !== undefined && this.handle !== handle) || handle?.appClosed === true || !isNoSession(cause)) {
+      if (
+        active.aborted ||
+        (handle !== undefined && this.handle !== handle) ||
+        handle?.session !== undefined ||
+        handle?.appClosed === true ||
+        !isNoSession(cause)
+      ) {
         throw translateError(cause, label, this.where);
       }
       missingSession = cause;

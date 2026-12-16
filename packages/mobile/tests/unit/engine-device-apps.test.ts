@@ -1385,5 +1385,18 @@ describe('context apps and settings', () => {
       await expect(device.setOrientation('landscape-left')).rejects.toMatchObject({ code: 'INVALID_STATE' });
       expect(h.fake.calls.slice(afterClose).map((call) => call.method)).toEqual(['command.orientation']);
     });
+
+    it('propagates missing-session errors instead of opening an app-less session when an app is already open on the handle', async () => {
+      const h = harness({ device: 'iPhone 16e' });
+      await openHandle(h);
+      // Simulate daemon losing the active app session after app.open() succeeded.
+      h.fake.respond('command.orientation', () => {
+        throw noActiveSession();
+      });
+      const before = h.fake.calls.length;
+
+      await expect(contextFor(h).setOrientation('landscape-left')).rejects.toMatchObject({ code: 'INVALID_STATE' });
+      expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['command.orientation']);
+    });
   });
 });
