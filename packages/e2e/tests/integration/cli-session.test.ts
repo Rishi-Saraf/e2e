@@ -98,6 +98,8 @@ describe('e2e session', { timeout: 120_000 }, () => {
       const input = nodeId(before, 'textbox "Task"');
       const save = nodeId(before, 'button "Save"');
       run('fill', input, 'Separate processes');
+      expect(command(project.dir, ['fill', save, 'Wrong target'], 1)).toContain('ACTION_FAILED');
+      expect(run('snapshot')).not.toContain('status "Separate processes"');
       run('click', save);
       expect(run('call', 'observe')).toContain('status "Separate processes"');
       expect(run('fill', input, 'A second task', '--submit')).toContain('press(');
@@ -136,6 +138,36 @@ describe('e2e session', { timeout: 120_000 }, () => {
     }
   });
 
+  it('rejects failed initial navigation without retaining a session or its name', async () => {
+    const server = createHttpServer((request, response) => {
+      if (request.url === '/fail') request.socket.destroy();
+      else response.end('Ready');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('expected a listening TCP server');
+    const url = `http://127.0.0.1:${address.port}/fail`;
+    const project = createProject({
+      'e2e.config.ts': CONFIG.replace("new URL('./page.html', import.meta.url).href", JSON.stringify(url)),
+    });
+    const open = (...args: string[]) => promisify(execFile)(process.execPath, [CLI, 'session', 'open', '-s', 'shop', '--json', ...args], {
+      cwd: project.dir, timeout: 45_000,
+    });
+    try {
+      for (const args of [[], ['--path', '/fail']]) {
+        await expect(open(...args)).rejects.toMatchObject({ stdout: expect.stringContaining('"ok":false'), stderr: '' });
+        expect(JSON.parse(command(project.dir, ['list', '--json'])).sessions).toEqual([]);
+      }
+      expect(JSON.parse((await open('--path', '/ready')).stdout)).toMatchObject({ ok: true, name: 'shop' });
+    } finally {
+      try { command(project.dir, ['close-all']); } finally {
+        server.close();
+        project.cleanup();
+      }
+    }
+  });
+
   it('saves the same image that point actions use and records the resulting viewport coordinates', async () => {
     const server = createHttpServer((_request, response) => {
       response.setHeader('Content-Type', 'text/html');
@@ -159,7 +191,7 @@ describe('e2e session', { timeout: 120_000 }, () => {
       await run('resize', '1280', '720');
       const lines = await run('lines');
       mkdirSync(path.join(project.dir, 'folder.png'));
-      for (const invalid of ['.hidden.png', 'folder.png']) {
+      for (const invalid of ['.hidden.png', 'folder.png', 'bad.jpg']) {
         expect(await run('screenshot', 'previous.png')).toContain('pixels)');
         await expect(run('screenshot', invalid)).rejects.toThrow();
         await expect(run('call', 'tap_at', '{"x":360,"y":180}')).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('no point image') });
@@ -534,9 +566,10 @@ test('draft', async ({ screen }) => {
     const run = (...args: string[]): string => command(project.dir, ['--config', 'browser.config.ts', ...args]);
     const marker = path.join(project.dir, 'closed.txt');
     try {
-      const opened = run('open', '--test', 'tests/form.e2e.ts:4');
-      expect(opened).toContain('passed after');
-      expect(opened).not.toContain('close_session');
+      const opened = JSON.parse(run('open', '--test', 'tests/form.e2e.ts:4', '--json'));
+      expect(opened).toMatchObject({ ok: true, testStatus: 'passed' });
+      expect(opened.text).toContain('passed after');
+      expect(opened.text).not.toContain('close_session');
       expect(run('snapshot')).toContain('Draft');
       expect(existsSync(marker)).toBe(false);
       expect(run('close')).toContain('closed');
@@ -643,7 +676,9 @@ if (process.send) {
     });
     const flags = ['--config', configPath];
     try {
-      const opened = command(project.dir, ['open', '-s', 'draft', '--headed', ...flags, '--target', 'desk', '--test', file]);
+      const reply = JSON.parse(command(project.dir, ['open', '-s', 'draft', '--headed', ...flags, '--target', 'desk', '--test', file, '--json']));
+      expect(reply).toMatchObject({ ok: true, testStatus: 'failed' });
+      const opened: string = reply.text;
       const rerun = /run e2e session (open .+)\.\n/u.exec(opened)?.[1];
       expect(rerun).toContain('open --session=draft --headed --config');
       expect(rerun).toContain('--target desk --test');
@@ -787,7 +822,9 @@ test('draft', () => {});`,
       for (const cwd of [project.dir, other.dir]) {
         expect(command(cwd, ['snapshot', '-s', sessionId], 2)).toContain('ended: closed by the user');
       }
+      expect(command(project.dir, ['snapshot', '-s', 'first'], 2)).toContain('ended: closed by the user');
       command(project.dir, ['open', '-s', 'first']);
+      expect(command(project.dir, ['snapshot', '-s', 'first'])).toContain('Waiting');
       expect(command(project.dir, ['list'])).not.toContain(sessionId);
     } finally {
       try { command(project.dir, ['close-all']); } finally { project.cleanup(); other.cleanup(); }
@@ -1146,6 +1183,10 @@ export default () => createFakeEngine({
         ['snapshot', '--private-session-value'],
         ['call'],
         ['open', '--max-sessions=0'],
+        ['resize', 'abc', '720'],
+        ['resize', '1280', '199'],
+        ['tab-select', 'two'],
+        ['tab-close', '0'],
       ]) {
         const result = JSON.parse(command(project.dir, [...args, '--json'], 2));
         expect(result).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });

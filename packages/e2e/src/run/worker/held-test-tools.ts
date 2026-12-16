@@ -18,7 +18,7 @@ import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import type { SessionCatalog } from '../../session-tools/catalog.ts';
 import type { SessionRecorder } from '../../session-tools/recording.ts';
-import { actionResult, catalogLine, catalogTool, describeToolDetail, errorResult, firstScreenLine, invokeTool, redactResult, sessionScreen, unavailableSessionTool } from '../../session-tools/tools.ts';
+import { actionResult, catalogLine, catalogTool, describeToolDetail, errorResult, firstScreenLine, redactResult, sessionScreen, unavailableSessionTool } from '../../session-tools/tools.ts';
 import { sessionFills, sessionSecretLines, sessionSecretParams } from '../../session-tools/secrets.ts';
 import { heldTestToolCallScope } from './held-test-tool-scope.ts';
 import type { StepAttachmentRequest, StepAttachmentResponse, StepHoldMessage } from './protocol.ts';
@@ -123,7 +123,7 @@ export class HeldTestTools {
 
           try {
             return await this.run(requestId, attachment, async (signal) => {
-              const result = await invokeTool(request.name, this.tool(catalog, request.name), request.args, { signal, terminal: attachment.terminal });
+              const result = await catalog.invoke(request.name, this.tool(catalog, request.name), request.args, { signal });
               const output = GRAMMAR_TOOL_NAMES.has(request.name) ? actionResult(request.name, result) : result;
               const failure = heldTestToolCallScope.getStore()?.failure;
 

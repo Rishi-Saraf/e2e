@@ -34,6 +34,17 @@ describe.each(schemas)('%s schema', (name) => {
     expect(ok).toBe(true);
   });
 
+  if (name === 'terminal-session-v1') {
+    it('allows test outcomes only on open replies', () => {
+      const list = readJson('fixtures', 'terminal-session-v1.valid.json') as { sessions: object[] };
+      const { sessions, ...reply } = list;
+      const opening = { ...reply, ...sessions[0] };
+      expect(validate({ ...opening, testStatus: 'failed' })).toBe(true);
+      expect(validate({ ...opening, testStatus: 'unknown' })).toBe(false);
+      expect(validate({ ...list, testStatus: 'failed' })).toBe(false);
+    });
+  }
+
   it('rejects the invalid fixture', () => {
     expect(validate(readJson('fixtures', `${name}.invalid.json`))).toBe(false);
     if (name === 'report-v1') {

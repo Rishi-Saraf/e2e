@@ -1,8 +1,9 @@
 import type { Command } from 'commander';
+import { VIEWPORT_LIMITS } from '@e2e-dev/core/lib/internal/geometry';
 import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 
 /** Define the public grammar without loading the host or any engine on other CLI commands. */
-export function registerSessionCommand(program: Command, parseLimit: (value: string) => number): void {
+export function registerSessionCommand(program: Command, parseBoundedInt: (bounds: { min: number; max: number }) => (value: string) => number): void {
   const group = program.command('session')
     .summary('drive a live app across terminal commands')
     .description('Open a project target, read its screen with snapshot, then act on the node ids. Run lines to see the steps you can reuse in a test. Use tools for the actions the target supports. Close the session when finished.')
@@ -31,7 +32,7 @@ export function registerSessionCommand(program: Command, parseLimit: (value: str
     .option('--bundle-id <id>', 'installed app for --engine')
     .option('--app-path <path>', 'app build for --engine')
     .option('--app <json>', 'app options for --engine')
-    .option('--max-sessions <n>', `project limit at first open, ${SESSION_BOUNDS.min} through ${SESSION_BOUNDS.max} (default: ${SESSION_BOUNDS.default}, only 1 on Bun)`, parseLimit);
+    .option('--max-sessions <n>', `project limit at first open, ${SESSION_BOUNDS.min} through ${SESSION_BOUNDS.max} (default: ${SESSION_BOUNDS.default}, only 1 on Bun)`, parseBoundedInt(SESSION_BOUNDS));
   add('list', 'list open sessions for this project').option('--all', 'include all projects for this user');
   add('close', 'close one session').option('--all', 'close every session for this project');
   add('close-all', 'close every session for this project');
@@ -53,9 +54,11 @@ export function registerSessionCommand(program: Command, parseLimit: (value: str
   add('upload <target> <files...>', 'set files on an input using paths from the project root');
   add('goto <url>', 'navigate to a URL');
   add('go-back', 'go back');
-  add('resize <width> <height>', 'set the viewport in pixels');
-  add('tab-select <number>', 'show a tab numbered from 1');
-  add('tab-close <number>', 'close a tab numbered from 1');
+  const side = parseBoundedInt(VIEWPORT_LIMITS);
+  const tab = parseBoundedInt({ min: 1, max: Number.MAX_SAFE_INTEGER });
+  add('resize', 'set the viewport in pixels').argument('<width>', 'width in pixels', side).argument('<height>', 'height in pixels', side);
+  add('tab-select', 'show a tab numbered from 1').argument('<number>', 'tab number', tab);
+  add('tab-close', 'close a tab numbered from 1').argument('<number>', 'tab number', tab);
   add('screenshot [path]', 'save a masked screenshot inside the project').option('--filename <path>', 'screenshot path');
   add('video-start [name]', 'start recording the app without masking any content');
   add('video-stop', 'finish recording');

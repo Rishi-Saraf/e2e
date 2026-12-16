@@ -25,8 +25,8 @@ export class SessionCommands {
       if (!live.some((session) => session.sessionId === id)) this.queues.delete(id);
     }
     for (const [name, id] of this.names) {
-      const state = this.host.sessionState(id);
-      if (state === undefined || state === 'ended') this.names.delete(name);
+      // Keep aliases for as long as the registry remembers why their sessions ended.
+      if (this.host.sessionState(id) === undefined) this.names.delete(name);
     }
     return live.map((session) => {
       if (!this.queues.has(session.sessionId)) this.queues.set(session.sessionId, new OperationQueue());
@@ -46,7 +46,8 @@ export class SessionCommands {
       if (!/^[a-zA-Z0-9_-]{1,32}$/u.test(name)) {
         throw new ConfigurationError('INVALID_ARGUMENT', 'a session name must contain 1 to 32 letters, digits, underscores or hyphens');
       }
-      if (this.opening.has(name) || this.names.has(name)) {
+      const previous = this.names.get(name);
+      if (this.opening.has(name) || (previous !== undefined && this.host.sessionState(previous) !== 'ended')) {
         throw new ConfigurationError('SESSION_OPEN', `session "${name}" already exists; choose another name or close it first`);
       }
       this.opening.add(name);

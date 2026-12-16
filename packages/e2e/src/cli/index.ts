@@ -600,7 +600,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
       process.exitCode = await runModels(provider);
     });
 
-  registerSessionCommand(program, parseBoundedInt(SESSION_BOUNDS));
+  registerSessionCommand(program, parseBoundedInt);
 
   program
     .command('mcp')

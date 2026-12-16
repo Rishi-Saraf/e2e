@@ -18,7 +18,12 @@
     {
       "properties": { "ok": { "const": true } },
       "oneOf": [
-        { "$ref": "#/$defs/session" },
+        {
+          "$ref": "#/$defs/session",
+          "properties": {
+            "testStatus": { "enum": ["passed", "failed", "timed-out", "skipped", "interrupted"] }
+          }
+        },
         { "required": ["sessions"], "properties": { "sessions": { "type": "array", "items": { "$ref": "#/$defs/listedSession" } } } },
         { "not": { "anyOf": [{ "required": ["sessionId"] }, { "required": ["sessions"] }] } }
       ]

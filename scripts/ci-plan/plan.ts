@@ -150,7 +150,7 @@ const RULES: readonly Rule[] = [
       'packages/e2e/src/run/worker/held-test-*.ts', 'packages/e2e/src/run/worker/protocol.ts',
       'packages/e2e/src/mcp/**', 'packages/e2e/src/session-tools/**',
       'packages/web/src/bin.ts', 'packages/web/src/cli.ts',
-      'packages/e2e/tests/unit/cli-session.test.ts', 'packages/e2e/tests/integration/cli-pause.test.ts',
+      'packages/e2e/tests/helpers/session-peer.ts', 'packages/e2e/tests/unit/cli-session.test.ts', 'packages/e2e/tests/integration/cli-pause.test.ts',
       'packages/e2e/tests/integration/mcp-session-host.test.ts',
       'packages/*/tests/integration/cli-session.test.ts', 'packages/e2e/schema/terminal-session-*.schema.json',
     ],

@@ -35,6 +35,7 @@ export type SessionInfo = z.infer<typeof info>;
 export const SessionReply = z.discriminatedUnion('ok', [
   z.object({
     ok: z.literal(true), text: z.string(), ...info.partial().shape, sessions: z.array(info).optional(),
+    testStatus: z.enum(['passed', 'failed', 'timed-out', 'skipped', 'interrupted']).optional(),
   }),
   z.object({ ok: z.literal(false), text: z.string(), code: z.string(), exitCode: z.number().int() }),
 ]);

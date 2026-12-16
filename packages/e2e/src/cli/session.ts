@@ -103,7 +103,7 @@ function node(id: string): string {
 /** A missing capability still fails at the host, in the same way as a direct tool call. */
 function invocation(command: string, args: string[], flags: Flags): { tool: string; args: Args } {
   const [first, second] = args;
-  const target = first === undefined ? undefined : node(first);
+  const target = typeof first === 'string' ? node(first) : undefined;
   switch (command) {
     case 'call': return { tool: first!, args: argumentsFor(first!, second, flags) };
     case 'snapshot': return { tool: 'observe', args: {} };

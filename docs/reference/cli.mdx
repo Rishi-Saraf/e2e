@@ -668,7 +668,13 @@ Run `lines` to print the test steps the session could reproduce.
   to pick another file, and `--target <name>` when your config has multiple
   targets. Add `--headed` to show the app where supported. Open a page with
   `--path <path>` or a positional path, or start where a test stops with
-  `--test <file:line>`. After you cancel an open, a test file can keep loading.
+  `--test <file:line>`. If navigation to the initial URL or path fails,
+  `open` exits with an error and releases the session.
+  With `--test`, even a failing test leaves the session open for debugging.
+  Exit code 0 means the session opened. Read `testStatus` in the `--json`
+  reply for the test outcome before teardown (`passed`, `failed`, `timed-out`,
+  `skipped`, or `interrupted`).
+  After you cancel an open, a test file can keep loading.
   Until the import finishes, another open with `--test` reports `RUNNER_BUSY`.
   You can still use other sessions. Wait for the import to finish or run
   `e2e session close-all` to stop this host.
@@ -735,7 +741,8 @@ Run `lines` to print the test steps the session could reproduce.
   `type` to press Enter afterwards. `fill --submit` requires an engine that can
   send Enter to the specified field. `type --submit` uses the
   keyboard. The command fails before typing if the engine lacks the required
-  action. The `type` and `press` shortcuts use the keyboard. If your engine
+  action. If the target cannot be filled, `fill` fails without tapping it.
+  The `type` and `press` shortcuts use the keyboard. If your engine
   needs a node id, use `fill n3 "Buy milk"` or
   `call press '{"target":"n3","key":"Enter"}'`. Tabs count from 1.
 - Run `screenshot [path]`, `screenshot --filename <path>`, or

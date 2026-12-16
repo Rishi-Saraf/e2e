@@ -223,6 +223,8 @@ export interface GrammarToolOptions {
 
 /** The package's own callers: the options, the presenter they share with what they show the model themselves, and failure causes. */
 interface GrammarToolSetup extends GrammarToolOptions {
+  /** A targeted fill must never tap a non-editable node to focus it. */
+  readonly requireFill?: boolean | undefined;
   /**
    * Told the cause of every action that failed into a result rather than a
    * throw, before it becomes the result's text: the one place its runner
@@ -463,7 +465,9 @@ export function grammarTools(
           ? acting({ done: 'Typed into the focused field.', attempt: 'type into the focused field' }, () =>
               context.actions.typeText(value, { replace: (input as { replace?: boolean }).replace === true }),
             )
-          : acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, { id }, value, `#${id}`));
+          : acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () =>
+              options.requireFill ? context.actions.type({ id }, value) : typeIntoNode(context, { id }, value, `#${id}`),
+            );
       },
     });
   }

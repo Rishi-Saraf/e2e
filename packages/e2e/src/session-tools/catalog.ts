@@ -32,6 +32,7 @@ import { artifactFile, requireScreenshot } from '@e2e-dev/core/lib/run/artifacts
 import { describeExpression, roleQuery, testIdQuery, textQuery } from '@e2e-dev/core/lib/locator/expression';
 import type { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import type { AgentTool, Role } from '@e2e-dev/core/lib/types';
+import { invokeTool } from './tools.ts';
 import { recordingTools, type RecordingControls } from './recording.ts';
 import { SessionTestLines, type TestLineFills } from './test-lines.ts';
 import { runCodeTool, type RunCodeSession } from './run-code.ts';
@@ -46,6 +47,8 @@ export function isGrammarVerb(name: string): boolean {
 export interface SessionCatalog {
   /** Every tool `call` can run, in the order `tools` lists them. */
   readonly tools: ToolSet;
+  /** Run validation and execution with this session's point image. */
+  readonly invoke: typeof invokeTool;
   /** The tools that change nothing on the app. */
   readonly readOnly: ReadonlySet<string>;
   /** The project's own tools among them. */
@@ -123,6 +126,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   // session's shows the whole screen, so it replaces the grammar's.
   const { observe: _diffObserve, ...verbs } = grammarTools(context, {
     screen,
+    requireFill: options.terminal,
     onActionFailed: (cause) => {
       lines.failed();
       options.onActionFailed?.(cause);
@@ -155,25 +159,18 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     if (defined[name]?.annotations.mutates === false) readOnly.add(name);
   }
   const tools = { ...builtIn, ...project };
-  if (options.terminal) {
-    for (const [name, tool] of Object.entries(tools)) {
-      if (readOnly.has(name) || tool.execute === undefined) continue;
-      // A failed action can also change the viewport. Point verbs need the old image until they execute.
-      const execute = tool.execute;
-      tools[name] = {
-        ...tool,
-        execute: async (input: unknown, extra: Parameters<typeof execute>[1]) => {
-          try {
-            return await execute(input, extra);
-          } finally {
-            savedImage = undefined;
-          }
-        },
-      } as ToolSet[string];
+  const invoke: typeof invokeTool = async (name, tool, args, extra) => {
+    // A rejected screenshot path must invalidate the old image even when validation stops execution.
+    if (name === 'screenshot') savedImage = undefined;
+    try {
+      return await invokeTool(name, tool, args, { ...extra, terminal: options.terminal });
+    } finally {
+      // A point action needs the image until it runs. Even a failed action can change the viewport.
+      if (!readOnly.has(name)) savedImage = undefined;
     }
-  }
+  };
   const press = { node: context.target.verbs.has('press'), keyboard: context.target.verbs.has('pressKey') };
-  return { tools, readOnly, project: new Set(Object.keys(project)), context, lines, press };
+  return { tools, invoke, readOnly, project: new Set(Object.keys(project)), context, lines, press };
 }
 
 /** Use the spelling checked on disk, including when a path passes through a symlink. */
@@ -205,7 +202,6 @@ function terminalScreenshot(
     ...tool,
     description: 'Save a masked screenshot in the project with the same pixel coordinates as tap_at and other point tools when available.',
     execute: async (input: { path?: string }) => {
-      setImage(undefined);
       if (input.path === undefined) throw new ConfigurationError('INVALID_ARGUMENT', 'a terminal screenshot needs a path');
       // Refuse a denied path before capture. Check it again just before writing since links may have changed.
       screenshotPath(options, input.path);

@@ -34,7 +34,7 @@ import { openStandaloneSession, type StandaloneSession } from './standalone.ts';
 import type { RunServices } from '../run/services.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
 import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
-import { selectStandaloneTest, testLocation } from '../run/standalone-test.ts';
+import { selectStandaloneTest, testLocation, type StandaloneTestOutcome } from '../run/standalone-test.ts';
 import { createSessionCatalog, isGrammarVerb, type SessionCatalog } from '../session-tools/catalog.ts';
 import { sessionFills, sessionSecretLines, sessionSecretParams } from '../session-tools/secrets.ts';
 import { appLines } from './app-lines.ts';
@@ -47,7 +47,7 @@ import { OpenSessionSchema } from './open-options.ts';
 import { describeTestOutcome, type TerminalRerun } from './test-outcome.ts';
 import { SessionUsage, type McpSessionSummary, type SessionEndedBy } from './usage.ts';
 import { runCodeApi } from '../session-tools/run-code.ts';
-import { actionResult, catalogLine, catalogTool, toolSignature, defineMcpTool, describeToolDetail, errorResult, firstScreenLine, invokeTool, redacting, redactResult, sessionScreen, textResult, unavailableSessionTool, type McpToolCallExtra, type McpToolResult, type McpToolSpec } from '../session-tools/tools.ts';
+import { actionResult, catalogLine, catalogTool, toolSignature, defineMcpTool, describeToolDetail, errorResult, firstScreenLine, redacting, redactResult, sessionScreen, textResult, unavailableSessionTool, type McpToolCallExtra, type McpToolResult, type McpToolSpec } from '../session-tools/tools.ts';
 
 /** How long one session may live, whatever happens. */
 const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
@@ -105,7 +105,10 @@ interface SessionInfo {
   readonly kind: Session['kind'];
 }
 
-type SessionOpening = SessionInfo & { readonly text: string };
+type SessionOpening = SessionInfo & {
+  readonly text: string;
+  readonly testStatus?: StandaloneTestOutcome['status'];
+};
 
 /** Report the engine actually driving an attached test or standalone attempt. */
 function sessionInfo(live: Session): SessionInfo {
@@ -420,7 +423,7 @@ export class SessionHost {
       throw error;
     }
     const redact = live.owner.automation.agentRuntime.redact;
-    const invoke = (): Promise<McpToolResult> => invokeTool(name, tool, args, { ...extra, terminal: this.terminal });
+    const invoke = (): Promise<McpToolResult> => live.catalog.invoke(name, tool, args, extra);
     return this.run(live, name, failed === undefined ? invoke : () => callFailure.run(failed, invoke)).then(
       (result) => {
         if (!isGrammarVerb(name)) {
@@ -651,7 +654,7 @@ export class SessionHost {
       const { signal } = commands;
       signal.addEventListener('abort', () => this.endOnItsOwn(live, errorMessage(signal.reason), 'step'), { once: true });
       this.touch(live);
-      return { ...info, text };
+      return { ...info, text, ...(ran && { testStatus: ran.status }) };
     } catch (cause) {
       opening.removeEventListener('abort', cancel);
 
@@ -779,7 +782,7 @@ export class SessionHost {
           const { category, code, retryable } = classifyError(refusal);
           throw new E2EError(category, code, cleanMessage, { retryable });
         }
-        return `Opening ${shown} failed: ${scrub(errorMessage(cause), 'navigation failed')}\nUse navigate once the app is reachable.`;
+        return this.navigationFailure(cause, shown, scrub(errorMessage(cause), 'navigation failed'));
       }
       live.catalog.lines.opened(path);
     } else {
@@ -793,7 +796,7 @@ export class SessionHost {
         const shownBase = navigationLabel(base, base) || 'the app';
         const scrubbedBase = redactUrlsInText(errorMessage(cause));
         const reason = hasResidualSensitiveUrl(scrubbedBase) ? 'navigation failed' : scrubbedBase;
-        return `Opening ${shownBase} failed: ${reason}\nUse navigate once the app is reachable.`;
+        return this.navigationFailure(cause, shownBase, reason);
       } finally {
         setOpening(false);
       }
@@ -805,6 +808,14 @@ export class SessionHost {
     }
     const observation = await live.commands.run('observe', () => live.catalog.context.observe());
     return firstScreenLine(live.screen, observation, this.terminal);
+  }
+
+  /** MCP can recover in the open session. A shell script needs a failed open and a free slot. */
+  private navigationFailure(cause: unknown, destination: string, reason: string): string {
+    const message = `Opening ${destination} failed: ${reason}`;
+    if (!this.terminal) return `${message}\nUse navigate once the app is reachable.`;
+    const { category, code, retryable } = classifyError(cause);
+    throw new E2EError(category, code, message, { retryable });
   }
 
   /** The summary, the catalog, and the line that names the screen, after how the session's test ran when it ran one. */

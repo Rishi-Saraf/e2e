@@ -130,7 +130,7 @@ test('runs the extra session platforms for either command, the shared host and t
   for (const file of [
     'packages/e2e/src/cli/session.ts', 'packages/e2e/src/cli/session-client.ts', 'packages/e2e/src/mcp/session.ts',
     'packages/e2e/src/internal/local-socket.ts', 'packages/e2e/src/config/load.ts', 'packages/web/src/bin.ts', 'packages/web/package.json',
-    'packages/e2e/tests/unit/cli-session.test.ts', 'packages/web/tests/integration/cli-session.test.ts',
+    'packages/e2e/tests/helpers/session-peer.ts', 'packages/e2e/tests/unit/cli-session.test.ts', 'packages/web/tests/integration/cli-session.test.ts',
     'packages/e2e/src/cli/shell-argument.ts', 'packages/e2e/src/run/standalone-test.ts',
     'packages/e2e/src/run/app-processes.ts', 'packages/e2e/src/run/process-pool.ts',
     'packages/e2e/tests/integration/mcp-session-host.test.ts', 'packages/e2e/schema/terminal-session-v1.schema.json',
