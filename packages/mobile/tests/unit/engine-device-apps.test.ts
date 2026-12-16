@@ -1296,5 +1296,77 @@ describe('context apps and settings', () => {
       rejectOpen(new AppError('COMMAND_FAILED', 'late failure'));
       await new Promise<void>((resolve) => setImmediate(resolve));
     });
+
+    it('keeps context.foregroundApp() failing with INVALID_STATE after device-only recovery until app.open()', async () => {
+      const h = harness({ device: 'iPhone 16e' });
+      statefulSession(h);
+      // On iOS, agent-device answers COMMAND_FAILED for appState on an identity-free device-only session.
+      h.fake.respond('command.appState', () => {
+        throw new AppError('COMMAND_FAILED', 'No foreground app is tracked for this iOS session');
+      });
+      await h.start();
+      await h.open();
+      const device = contextFor(h);
+
+      await device.setOrientation('portrait');
+      const before = h.fake.calls.length;
+      await expect(device.foregroundApp()).rejects.toMatchObject({ code: 'INVALID_STATE' });
+      // Refused locally without querying agent-device for the identity-free session.
+      expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual([]);
+
+      // Once app.open() launches an app, foregroundApp() queries agent-device again.
+      h.fake.respond('command.appState', () => ({ appName: 'Settings', appBundleId: 'com.apple.Preferences' }));
+      await h.handle.openApp!(undefined, operation());
+      await expect(device.foregroundApp()).resolves.toEqual({ name: 'Settings', bundleId: 'com.apple.Preferences' });
+    });
+
+    it('closes a late device-only recovery open after dispose without closing a replacement worker session', async () => {
+      // Without reuseSignal (final teardown): even if dispose times out before the recovery open settles, close runs once it lands.
+      const h1 = harness({ device: 'iPhone 16e' });
+      const openGate1 = deferred<object>();
+      h1.fake.respond('command.orientation', () => {
+        throw noActiveSession();
+      });
+      h1.fake.respond('apps.open', () => openGate1.promise);
+      await h1.start();
+      await h1.open();
+      const stepAbort1 = new AbortController();
+      const pending1 = contextFor(h1, () => operation(stepAbort1.signal)).setOrientation('portrait');
+      await vi.waitFor(() => expect(h1.fake.methods()).toContain('apps.open'));
+      stepAbort1.abort();
+      await expect(pending1).rejects.toMatchObject({ code: 'CANCELLED' });
+
+      const disposeAbort1 = new AbortController();
+      const disposing1 = h1.worker.dispose({ signal: disposeAbort1.signal });
+      disposeAbort1.abort();
+      await disposing1;
+      expect(h1.fake.methods()).not.toContain('sessions.close');
+      openGate1.resolve({ session: 's', identifiers: {} });
+      await vi.waitFor(() => expect(h1.fake.methods()).toContain('sessions.close'));
+
+      // With a live reuseSignal (replacement worker): a late open after dispose's budget expired must not race-close the replacement's session.
+      const h2 = harness({ device: 'iPhone 16e' });
+      const openGate2 = deferred<object>();
+      h2.fake.respond('command.orientation', () => {
+        throw noActiveSession();
+      });
+      h2.fake.respond('apps.open', () => openGate2.promise);
+      await h2.start();
+      await h2.open();
+      const stepAbort2 = new AbortController();
+      const pending2 = contextFor(h2, () => operation(stepAbort2.signal)).setOrientation('portrait');
+      await vi.waitFor(() => expect(h2.fake.methods()).toContain('apps.open'));
+      stepAbort2.abort();
+      await expect(pending2).rejects.toMatchObject({ code: 'CANCELLED' });
+
+      const disposeAbort2 = new AbortController();
+      const reuse2 = new AbortController();
+      const disposing2 = h2.worker.dispose({ signal: disposeAbort2.signal, reuseSignal: reuse2.signal });
+      disposeAbort2.abort();
+      await disposing2;
+      openGate2.resolve({ session: 's', identifiers: {} });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(h2.fake.methods()).not.toContain('sessions.close');
+    });
   });
 });

@@ -301,6 +301,8 @@ interface OpenHandle {
   session: { readonly id: string | undefined } | undefined;
   /** True after `app.close()` explicitly ended the session on this handle, until a later launch opens one again. */
   appClosed: boolean;
+  /** True when a device command opened a device-only session without launching any app yet. */
+  deviceOnlySession: boolean;
 }
 
 /** One recording of the device: agent-device's screen recording, or the device provider's own. */
@@ -652,6 +654,19 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
+   * Queries the foreground app of the active session. Fails with
+   * `INVALID_STATE` (`APP_NOT_OPEN`) when this handle recovered a device-only
+   * session without launching an app (on iOS, agent-device would otherwise
+   * fail with `COMMAND_FAILED` for an identity-free session).
+   */
+  async foregroundApp(signal: AbortSignal): Promise<Awaited<ReturnType<AgentDeviceClient['command']['appState']>>> {
+    if (this.handle?.deviceOnlySession === true && this.handle.session === undefined) {
+      throw invalidState('context.foregroundApp failed: no app is open in this session; call app.open() first');
+    }
+    return this.command('context.foregroundApp', (client) => client.command.appState({}), signal);
+  }
+
+  /**
    * Runs one device-level agent-device command that may run before `app.open()`
    * (on a fresh worker, or after a failed test recycled the worker and closed
    * the previous session). When agent-device refuses the command for a missing
@@ -696,8 +711,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         let pending = this.openingDeviceSession;
         if (pending === undefined) {
           const client = this.requireClient();
+          const openedHandle = this.handle;
           const opening = client.apps.open({ ...this.selection(), snapshot: false }).then(
-            () => undefined,
+            () => {
+              if (openedHandle !== undefined && this.handle === openedHandle && openedHandle.session === undefined) {
+                openedHandle.deviceOnlySession = true;
+              }
+            },
             (cause: unknown) => {
               if (isSessionAlreadyActive(cause)) return;
               throw cause;
@@ -863,6 +883,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       launched: new Map(),
       session: undefined,
       appClosed: false,
+      deviceOnlySession: false,
     };
     this.generation = new Map();
     this.located.clear();
@@ -1105,6 +1126,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       });
     }
     const client = this.client;
+    const pendingDeviceOpen = this.openingDeviceSession;
     const recording = this.recording;
     const handle = this.handle;
     const keepSession = restoreFailure === undefined && reuseSignal !== undefined && !reuseSignal.aborted && this.device?.leaseId !== undefined && recording?.kind !== 'screen';
@@ -1123,9 +1145,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let closing: Promise<void> | undefined;
     const close = (): void => {
       if (client === undefined) return;
-      closing ??= client.sessions.close().then(() => {
-        if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
-      }).catch(() => undefined);
+      closing ??= (async () => {
+        let late = false;
+        if (pendingDeviceOpen !== undefined) {
+          await pendingDeviceOpen.catch(() => undefined);
+          late = signal.aborted;
+        }
+        // If dispose timed out while a replacement worker may reuse this slot, do not race-close the replacement's session.
+        if (late && reuseSignal !== undefined && !reuseSignal.aborted) return;
+        await client.sessions.close().then(() => {
+          if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
+        }).catch(() => undefined);
+      })();
     };
     if (keepSession) reuseSignal.addEventListener('abort', close, { once: true });
     else close();
@@ -1300,6 +1331,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const id = bundle ?? (target === undefined ? undefined : launched.get(target) ?? target);
     handle.session = { id };
     handle.appClosed = false;
+    handle.deviceOnlySession = false;
     if (id === undefined || target === undefined) return;
     launched.set(id, id);
     launched.set(target, id);
@@ -1338,12 +1370,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         // A link may have opened a session on another app. Leave that process running.
         await this.appCommand('app.close', (client) => client.sessions.close(), signal);
         this.forgetRemovedApp(undefined, undefined, true);
-        if (this.handle !== undefined) this.handle.appClosed = true;
+        if (this.handle !== undefined) {
+          this.handle.appClosed = true;
+          this.handle.deviceOnlySession = false;
+        }
         return;
       }
       await this.appCommand('app.close', (client) => client.apps.close({ ...this.selection(), app }), signal);
       this.forgetRemovedApp(app, app, true);
-      if (this.handle !== undefined) this.handle.appClosed = true;
+      if (this.handle !== undefined) {
+        this.handle.appClosed = true;
+        this.handle.deviceOnlySession = false;
+      }
     });
   }
 

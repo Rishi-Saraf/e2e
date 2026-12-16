@@ -360,7 +360,7 @@ export function contextMembers(held: RevocableHandle<AgentDeviceSurface>, step: 
     }),
     clearKeychain: resource('clearKeychain', (call) => held.value.clearKeychain(call.signal)),
     foregroundApp: resource('foregroundApp', async (call): Promise<ForegroundApp> => {
-      const state = await held.value.command('context.foregroundApp', (client) => client.command.appState({}), call.signal);
+      const state = await held.value.foregroundApp(call.signal);
       if ('package' in state) return { name: state.package, bundleId: state.package };
       return {
         name: state.appName,
