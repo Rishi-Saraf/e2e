@@ -1139,24 +1139,22 @@ export class DesktopSurface {
   }
 
   /**
-   * Chooses an option of a list or dropdown, never by setting the value,
-   * which would put a missing option in an editable combo box as free text:
-   * one is refused. For a pop-up button the driver opens its menu, chooses
-   * the item, checks the button shows it, and closes the menu again when the
-   * option is missing. A stale ref is `NODE_STALE`, so the harness locates
-   * the list again. A failure after the menu opened stays one that may have
-   * chosen something; a menu the driver could not close is named, since it
-   * covers the window for the steps after.
+   * Chooses an option of a list, pop-up button, or combo box by label through
+   * the driver, never by writing free text into an editable combo box: the
+   * driver opens the menu or dropdown list, matches against its actual options,
+   * checks the control shows the chosen option, and closes the list again when
+   * none matches (listing the available options). A stale ref is `NODE_STALE`,
+   * so the harness locates the list again. A failure after the menu opened
+   * stays one that may have chosen something; a menu the driver could not close
+   * is named, since it covers the window for the steps after.
    */
   private async select(binding: NodeBinding, label: string, operation: EngineCall): Promise<void> {
-    // An editable combo box takes any text: a missing option would land in it as free text.
-    if (binding.role === 'combobox' && binding.actions.includes('SetValue')) {
-      throw unsupported(`this combo box is editable and takes any text, so a select of "${label}" could not tell a missing option from a chosen one; fill() it and check its value`);
-    }
     try {
       await this.tryRef('select', binding, operation, { value: label });
     } catch (cause) {
-      if (cause instanceof DriverFailure && cause.notDelivered && cause.code === 'ELEMENT_NOT_FOUND') throw notActionable(`the list has no option "${label}"`);
+      if (cause instanceof DriverFailure && cause.notDelivered && cause.code === 'ELEMENT_NOT_FOUND') {
+        throw notActionable(cause.message.includes('no option') ? cause.message : `the list has no option "${label}"`);
+      }
       if (cause instanceof DriverFailure && !cause.notDelivered && cause.details.menu === 'open') {
         throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `select "${label}": ${cause.message}. The list's menu is still open`, { retryable: false, cause });
       }

@@ -8,11 +8,11 @@ use super::*;
 pub(super) fn select(element: &Element, option: &str, guard: &Guard) -> Outcome<()> {
     require_enabled(element, "select")?;
     if let Some(combo) = element.native_window().filter(|hwnd| win32_combo(*hwnd)) {
-        return select_in_combo(combo, option, guard);
+        return select_in_combo(element, combo, option, guard);
     }
     let expand = pattern::<IUIAutomationExpandCollapsePattern>(element, UIA_ExpandCollapsePatternId);
     let mut opened = false;
-    let mut item = find_option(element, option)?;
+    let (mut item, mut available) = find_option(element, option)?;
     if item.is_none()
         && let Some(expand) = &expand
         && unsafe { expand.CurrentExpandCollapseState() }.is_ok_and(|state| state == ExpandCollapseState_Collapsed)
@@ -32,11 +32,16 @@ pub(super) fn select(element: &Element, option: &str, guard: &Guard) -> Outcome<
         failure.delivered()
     };
     if opened {
-        until(guard.deadline, || find_option(element, option).is_ok_and(|found| found.is_some()));
-        item = find_option(element, option).map_err(close)?;
+        until(guard.deadline, || find_option(element, option).is_ok_and(|(found, _)| found.is_some()));
+        let (found, listed) = find_option(element, option).map_err(close)?;
+        item = found;
+        available = listed;
     }
     let Some(item) = item else {
-        return Err(close(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("the control has no option \"{option}\""))));
+        return Err(close(Failure::refused(
+            codes::ELEMENT_NOT_FOUND,
+            crate::failure::missing_option_message("the control", option, &available),
+        )));
     };
     let Some(pick) = pattern::<IUIAutomationSelectionItemPattern>(&item, UIA_SelectionItemPatternId) else {
         return Err(close(Failure::refused(codes::ACTION_NOT_SUPPORTED, format!("the option \"{option}\" cannot be selected"))));
@@ -78,7 +83,7 @@ fn shown_text(combo: HWND) -> Option<String> {
 /// the selection and the text it had are put back. The parent is then told, as the combo box tells it after a pick (`CBN_SELENDOK`, then `CBN_SELCHANGE`),
 /// which is what the app acts on. A list that shows its options only while open offers UI Automation no item to
 /// select, and its Value pattern picks the first option that starts with the text, so neither is used.
-fn select_in_combo(combo: HWND, option: &str, guard: &Guard) -> Outcome<()> {
+fn select_in_combo(element: &Element, combo: HWND, option: &str, guard: &Guard) -> Outcome<()> {
     const CB_GETCOUNT: u32 = 0x0146;
     const CB_GETCURSEL: u32 = 0x0147;
     const CB_SETCURSEL: u32 = 0x014E;
@@ -87,7 +92,10 @@ fn select_in_combo(combo: HWND, option: &str, guard: &Guard) -> Outcome<()> {
     const CBN_SELENDOK: usize = 9;
     let unanswered =
         || Failure::refused(codes::APP_UNRESPONSIVE, "select: the combo box did not answer").with_details(serde_json::json!({ "retryable": true }));
-    let missing = || Failure::refused(codes::ELEMENT_NOT_FOUND, format!("the control has no option \"{option}\""));
+    let missing = || {
+        let available = find_option(element, option).ok().map(|(_, listed)| listed).unwrap_or_default();
+        Failure::refused(codes::ELEMENT_NOT_FOUND, crate::failure::missing_option_message("the control", option, &available))
+    };
     let wanted = option.trim();
     let text = super::super::text_arg(wanted, "select")?;
     let count = ask(combo, CB_GETCOUNT, 0, 0).ok_or_else(unanswered)?.max(0) as usize;
@@ -193,19 +201,26 @@ pub(super) fn notify_selection(list: Option<&Element>) {
     ask(owner, WM_COMMAND, (LBN_SELCHANGE << 16) | id, hwnd.0 as isize);
 }
 
-/// The item of a list or a combo box whose name is `option`, among the element's descendants.
-fn find_option(element: &Element, option: &str) -> Outcome<Option<Element>> {
+/// The item of a list or a combo box whose name is `option`, among the element's descendants, along with every
+/// selectable descendant's name for missing-option diagnostics.
+fn find_option(element: &Element, option: &str) -> Outcome<(Option<Element>, Vec<String>)> {
     let automation = uia::automation()?;
     let condition = unsafe { automation.ControlViewCondition() }.map_err(|error| uia::refused(&error, "select"))?;
     let items = unsafe { element.raw().FindAll(TreeScope_Descendants, &condition) }.map_err(|error| uia::refused(&error, "select"))?;
     let length = unsafe { items.Length() }.unwrap_or(0);
+    let mut available = Vec::new();
     for index in 0..length {
         let Ok(item) = (unsafe { items.GetElement(index) }) else { continue };
         let named = uia::current(&item, UIA_NamePropertyId).ok().and_then(|name| name.text().map(str::to_owned));
         let selectable = uia::current(&item, UIA_IsSelectionItemPatternAvailablePropertyId).ok().and_then(|value| value.boolean()).unwrap_or(false);
-        if selectable && named.as_deref().map(str::trim) == Some(option.trim()) {
-            return Ok(Some(Element::new(item)));
+        if selectable {
+            if let Some(name) = &named {
+                available.push(name.clone());
+            }
+            if named.as_deref().map(str::trim) == Some(option.trim()) {
+                return Ok((Some(Element::new(item)), available));
+            }
         }
     }
-    Ok(None)
+    Ok((None, available))
 }

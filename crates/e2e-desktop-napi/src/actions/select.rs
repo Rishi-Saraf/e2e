@@ -46,20 +46,56 @@ pub(super) fn row_label(element: &Element) -> Result<Option<String>, AXError> {
 }
 
 /// An element's own name, as the snapshot gives it: its title, else the text of the element that labels it
-/// (`AXTitleUIElement`), else its description, else, for a text, its value.
-pub(super) fn own_label(element: &Element) -> Result<Option<String>, AXError> {
+/// (`AXTitleUIElement`), else its description, else, for a text (or a text field when `include_textfield` is true, as
+/// in an AppKit combo box's dropdown rows), its value.
+fn own_label_with(element: &Element, include_textfield: bool) -> Result<Option<String>, AXError> {
     let values = match element.attributes(&["AXRole", "AXTitle", "AXDescription", "AXValue", "AXTitleUIElement"]) {
         Ok(values) => values,
         Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
         Err(_) => return Ok(None),
     };
     let text = |index: usize| values[index].as_ref().and_then(Value::text).map(str::to_owned).filter(|text| !text.trim().is_empty());
-    let role = values[0].as_ref().and_then(Value::text).unwrap_or_default();
+    let role = roles::role(values[0].as_ref().and_then(Value::text).unwrap_or_default(), None);
     let labelled = match &values[4] {
         Some(Value::Element(label)) => crate::snapshot::label_of(label)?,
         _ => None,
     };
-    Ok(text(1).or(labelled).or_else(|| text(2)).or_else(|| if roles::text(roles::role(role, None)) { text(3) } else { None }))
+    let value_text = || {
+        if roles::text(role) || (include_textfield && role == "textfield") {
+            values[3].as_ref().and_then(Value::display).filter(|text| !text.trim().is_empty())
+        } else {
+            None
+        }
+    };
+    Ok(text(1).or(labelled).or_else(|| text(2)).or_else(value_text))
+}
+
+/// An element's own name, as the snapshot gives it: its title, else the text of the element that labels it
+/// (`AXTitleUIElement`), else its description, else, for a text, its value.
+pub(super) fn own_label(element: &Element) -> Result<Option<String>, AXError> {
+    own_label_with(element, false)
+}
+
+/// The name an `AXComboBox` dropdown row shows: AppKit wraps each preset item in an `AXGroup` containing an
+/// `AXTextField` whose `AXValue` holds the option label.
+pub(super) fn combo_item_label(element: &Element) -> Result<Option<String>, AXError> {
+    if let Some(own) = own_label_with(element, true)? {
+        return Ok(Some(own));
+    }
+    let mut texts = Vec::new();
+    let children = |element: &Element| match element.elements("AXChildren", crate::snapshot::MAX_CHILDREN) {
+        Ok(children) => Ok(children),
+        Err(ax::AX_CANNOT_COMPLETE) => Err(ax::AX_CANNOT_COMPLETE),
+        Err(_) => Ok(Vec::new()),
+    };
+    let role = |element: &Element| match element.attribute("AXRole") {
+        Ok(value) => Ok(roles::role(value.text().unwrap_or_default(), None)),
+        Err(ax::AX_CANNOT_COMPLETE) => Err(ax::AX_CANNOT_COMPLETE),
+        Err(_) => Ok(roles::role("", None)),
+    };
+    let label = |element: &Element| own_label_with(element, true);
+    gather_texts_matching(element, 0, &mut texts, &children, &role, &label, &|kind| roles::text(kind) || kind == "textfield")?;
+    Ok(crate::snapshot::content_name(&texts))
 }
 
 /// The texts inside an element, in reading order, as the snapshot gathers a row's name from them.
@@ -90,6 +126,19 @@ pub(super) fn gather_texts<T>(
     role: &dyn Fn(&T) -> Result<&'static str, AXError>,
     label: &dyn Fn(&T) -> Result<Option<String>, AXError>,
 ) -> Result<(), AXError> {
+    gather_texts_matching(node, depth, texts, children, role, label, &roles::text)
+}
+
+/// `gather_texts` parameterized by which roles contribute text (`include_role`).
+pub(super) fn gather_texts_matching<T>(
+    node: &T,
+    depth: usize,
+    texts: &mut Vec<String>,
+    children: &dyn Fn(&T) -> Result<Vec<T>, AXError>,
+    role: &dyn Fn(&T) -> Result<&'static str, AXError>,
+    label: &dyn Fn(&T) -> Result<Option<String>, AXError>,
+    include_role: &dyn Fn(&'static str) -> bool,
+) -> Result<(), AXError> {
     let below = children(node)?;
     if !below.is_empty() && depth >= ROW_TEXT_DEPTH {
         return Err(ax::AX_CANNOT_COMPLETE);
@@ -97,9 +146,9 @@ pub(super) fn gather_texts<T>(
     for child in below {
         let kind = role(&child)?;
         if kind != "scrollbar" {
-            gather_texts(&child, depth + 1, texts, children, role, label)?;
+            gather_texts_matching(&child, depth + 1, texts, children, role, label, include_role)?;
         }
-        if roles::text(kind)
+        if include_role(kind)
             && let Some(text) = label(&child)?
         {
             texts.push(text);
@@ -108,10 +157,10 @@ pub(super) fn gather_texts<T>(
     Ok(())
 }
 
-/// The pop-up button's menu, if it is already open.
+/// The pop-up or menu button's menu, if it is already open.
 /// `Err` when the app did not answer in time: a stall is no proof the menu is closed.
 pub(super) fn current_menu(button: &Element) -> Result<Option<Element>, AXError> {
-    let children = match button.elements("AXChildren", 4) {
+    let children = match button.elements("AXChildren", 32) {
         Ok(children) => children,
         Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
         Err(_) => return Ok(None),
@@ -211,6 +260,260 @@ pub(super) fn unclosed(failure: Failure, closed: bool) -> Failure {
     if closed { failure } else { failure.delivered().with_details(serde_json::json!({ "menu": "open" })) }
 }
 
+/// Formats a missing-option message for a combo box, appending `fill()` guidance when editable.
+pub(super) fn combo_missing_message(wanted: &str, available: &[String], editable: bool) -> String {
+    let base = crate::failure::missing_option_message("the list", wanted, available);
+    if editable { format!("{base}; use fill() to enter a custom value") } else { base }
+}
+
+/// Opens a pop-up button's menu via `AXPress` (falling back to `AXShowMenu` if offered and `AXPress` opened no menu)
+/// or directly via `AXShowMenu` when `AXPress` is absent.
+fn open_popup(element: &Element, deadline: Instant) -> Outcome<Element> {
+    let names = action_names(element, "open the list")?;
+    let primary = if names.iter().any(|name| name == "AXPress") {
+        "AXPress"
+    } else if names.iter().any(|name| name == "AXShowMenu") {
+        "AXShowMenu"
+    } else {
+        "AXPress"
+    };
+    let has_fallback = primary != "AXShowMenu" && names.iter().any(|name| name == "AXShowMenu");
+    perform(element, primary, "open the list")?;
+    let first_wait = if has_fallback { deadline.min(Instant::now() + menu_clicks::MENU_FALLBACK_WAIT) } else { deadline };
+    if let Some(menu) = open_menu(element, first_wait) {
+        return Ok(menu);
+    }
+    if has_fallback
+        && go("open the list").is_ok()
+        && perform(element, "AXShowMenu", "open the list").is_ok()
+        && let Some(menu) = open_menu(element, deadline)
+    {
+        return Ok(menu);
+    }
+    Err(Failure::unconfirmed(codes::ACTION_FAILED, "the list's menu did not open"))
+}
+
+/// The open dropdown list (`AXList`, `AXTable`, or `AXMenu`) inside an `AXComboBox`, if expanded.
+fn combo_list(combo: &Element) -> Result<Option<(Element, &'static str)>, AXError> {
+    let children = match combo.elements("AXChildren", 32) {
+        Ok(children) => children,
+        Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+        Err(_) => return Ok(None),
+    };
+    for child in children {
+        match child.attribute("AXRole") {
+            Ok(role) => match role.text() {
+                Some("AXList") => return Ok(Some((child, "AXList"))),
+                Some("AXTable") => return Ok(Some((child, "AXTable"))),
+                Some("AXMenu") => return Ok(Some((child, "AXMenu"))),
+                Some("AXScrollArea") => {
+                    let inner = match child.elements("AXChildren", 16) {
+                        Ok(inner) => inner,
+                        Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+                        Err(_) => continue,
+                    };
+                    for nested in inner {
+                        match nested.attribute("AXRole") {
+                            Ok(inner_role) => match inner_role.text() {
+                                Some("AXList") => return Ok(Some((nested, "AXList"))),
+                                Some("AXTable") => return Ok(Some((nested, "AXTable"))),
+                                _ => {}
+                            },
+                            Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+                            Err(_) => {}
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Err(ax::AX_CANNOT_COMPLETE) => return Err(ax::AX_CANNOT_COMPLETE),
+            Err(_) => {}
+        }
+    }
+    Ok(None)
+}
+
+/// The disclosure button child inside an `AXComboBox`, used to open/close its dropdown when `AXExpanded` is not settable.
+fn combo_toggle_button(combo: &Element) -> Option<Element> {
+    let children = combo.elements("AXChildren", 16).ok()?;
+    children.into_iter().find(|child| child.text("AXRole").as_deref() == Some("AXButton"))
+}
+
+/// Closes an open `AXComboBox` dropdown and reports whether it closed.
+fn close_combo(combo: &Element) -> bool {
+    let closed = || combo.boolean("AXExpanded") != Some(true) && combo_list(combo).ok().flatten().is_none();
+    if cancelled() {
+        return closed();
+    }
+    if combo.settable("AXExpanded").unwrap_or(false) {
+        let _ = combo.set_bool("AXExpanded", false);
+        if until(Instant::now() + MENU_CLOSE_WAIT, closed) {
+            return true;
+        }
+    }
+    if cancelled() {
+        return closed();
+    }
+    if let Some(button) = combo_toggle_button(combo) {
+        let _ = button.perform("AXPress");
+        if until(Instant::now() + MENU_CLOSE_WAIT, closed) {
+            return true;
+        }
+    }
+    closed()
+}
+
+/// Selects a preset option from an `AXComboBox` (editable or non-editable) by opening its dropdown list, matching
+/// against its actual preset options, and never writing free text into an editable combo box.
+fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()> {
+    let element = &entry.element;
+    let editable = settable(element, "AXValue", "select")?;
+    let already_open = combo_list(element).map_err(|error| unread(error, "read the combo box's list"))?;
+    // A non-editable combo box already showing the label needs no interaction. An editable combo box still checks
+    // its preset list so free text already in the field never passes for a valid preset option.
+    if already_open.is_none() && !editable && value_text(element).as_deref() == Some(label) {
+        return Ok(());
+    }
+    let (list, list_role) = if let Some(list) = already_open {
+        list
+    } else {
+        if settable(element, "AXExpanded", "open the combo box")? {
+            go("open the combo box")?;
+            element.set_bool("AXExpanded", true).map_err(|error| write_failed(error, "open the combo box"))?;
+        } else if let Some(button) = combo_toggle_button(element) {
+            perform(&button, "AXPress", "open the combo box")?;
+        } else if editable {
+            return Err(Failure::refused(
+                codes::ACTION_FAILED,
+                "this combo box has no dropdown list of options to select; use fill() to set its value",
+            ));
+        } else {
+            return Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "this combo box has no dropdown list of options to select"));
+        }
+        let mut opened = None;
+        until(deadline, || {
+            opened = combo_list(element).ok().flatten();
+            opened.is_some()
+        });
+        match opened {
+            Some(list) => list,
+            None => {
+                let closed = close_combo(element);
+                return Err(unclosed(
+                    if editable {
+                        Failure::refused(
+                            codes::ACTION_FAILED,
+                            "this combo box did not show a dropdown list of options; use fill() to set its value",
+                        )
+                    } else {
+                        Failure::unconfirmed(codes::ACTION_FAILED, "the combo box's dropdown list did not open")
+                    },
+                    closed,
+                ));
+            }
+        }
+    };
+
+    let unchosen = |failure: Failure| unclosed(failure, close_combo(element));
+    if list_role == "AXMenu" {
+        let items = all(&list, "AXChildren", "read the list's options").map_err(unchosen)?;
+        let mut available = Vec::new();
+        let (found, stalled) = scan(items, "read the list's options", usize::MAX, |candidate| {
+            let title = candidate.attribute("AXTitle")?;
+            if let Some(text) = title.text() {
+                available.push(text.to_owned());
+            }
+            Ok(title.text() == Some(label))
+        })
+        .map_err(unchosen)?;
+        if found.is_empty() {
+            return Err(unchosen(if stalled {
+                unread(ax::AX_CANNOT_COMPLETE, "read the list's options")
+            } else {
+                Failure::refused(codes::ELEMENT_NOT_FOUND, combo_missing_message(label, &available, editable))
+            }));
+        }
+        let item = enabled_of(&found, deadline, label).map_err(unchosen)?;
+        perform(&item, "AXPress", "choose the option").map_err(|failure| match failure.delivery {
+            Delivery::NotDelivered => unchosen(failure),
+            Delivery::Unknown => failure,
+        })?;
+        if until(deadline, || value_text(element).as_deref() == Some(label)) {
+            until(deadline, || windows::open_menus(entry.pid) == 0);
+            return Ok(());
+        }
+        return Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")));
+    }
+
+    let items = match all(&list, "AXRows", "read the list's options").map_err(unchosen)? {
+        rows if rows.is_empty() => all(&list, "AXChildren", "read the list's options").map_err(unchosen)?,
+        rows => rows,
+    };
+    if items.is_empty() {
+        return Err(unchosen(if editable {
+            Failure::refused(
+                codes::ACTION_FAILED,
+                "this combo box has no preset options in its dropdown list; use fill() to set its value",
+            )
+        } else {
+            Failure::refused(codes::ELEMENT_NOT_FOUND, crate::failure::missing_option_message("the list", label, &[]))
+        }));
+    }
+    let mut available = Vec::new();
+    let (found, stalled) = scan(items, "read the list's options", 2, |candidate| {
+        let text = combo_item_label(candidate)?;
+        if let Some(text) = &text {
+            available.push(text.clone());
+        }
+        Ok(text.as_deref() == Some(label))
+    })
+    .map_err(unchosen)?;
+    if found.len() > 1 {
+        return Err(unchosen(Failure::refused(codes::ACTION_FAILED, format!("more than one option of the list is \"{label}\"; select it another way"))));
+    }
+    if stalled {
+        return Err(unchosen(unread(ax::AX_CANNOT_COMPLETE, "read the list's options")));
+    }
+    let Some(item) = found.into_iter().next() else {
+        return Err(unchosen(Failure::refused(codes::ELEMENT_NOT_FOUND, combo_missing_message(label, &available, editable))));
+    };
+    // Preset verified; if the combo box already shows this option and we opened the list ourselves, just close it.
+    if value_text(element).as_deref() == Some(label) {
+        let _ = close_combo(element);
+        return Ok(());
+    }
+    if settable(&list, "AXSelectedChildren", "select").map_err(unchosen)? {
+        go("select").map_err(unchosen)?;
+        list.set_elements("AXSelectedChildren", std::slice::from_ref(&item))
+            .map_err(|error| if refuses(error) { unchosen(refused(error, "select")) } else { write_failed(error, "select") })?;
+        // AppKit's NSComboBox copies the selected dropdown row into AXValue on AXConfirm while expanded.
+        let _ = perform(element, "AXConfirm", "choose the option");
+        if element.boolean("AXExpanded") == Some(true) {
+            let _ = element.set_bool("AXExpanded", false);
+            // A standalone NSComboBox with a target/action fires its action on AXConfirm after collapsing.
+            if editable && action_names(element, "select").is_ok_and(|names| names.iter().any(|name| name == "AXConfirm")) {
+                let _ = perform(element, "AXConfirm", "commit the option");
+            }
+        }
+    } else if choose_row(Some(&list), &item, deadline, &format!("\"{label}\" did not become selected")).map_err(|failure| match failure.delivery {
+        Delivery::NotDelivered => unchosen(failure),
+        Delivery::Unknown => failure,
+    })? {
+        let _ = close_combo(element);
+    } else {
+        perform(&item, "AXPress", "choose the option").map_err(|failure| match failure.delivery {
+            Delivery::NotDelivered => unchosen(failure),
+            Delivery::Unknown => failure,
+        })?;
+        let _ = close_combo(element);
+    }
+    if until(deadline, || value_text(element).as_deref() == Some(label)) {
+        until(deadline, || element.boolean("AXExpanded") != Some(true));
+        return Ok(());
+    }
+    Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")))
+}
+
 pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()> {
     let element = &entry.element;
     let (ax_role, role) = role_of(element, "select")?;
@@ -232,22 +535,27 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         } else {
             // A menu still closing (the last select's) would take the press.
             until(deadline, || windows::open_menus(entry.pid) == 0);
-            perform(element, "AXPress", "open the list")?;
-            open_menu(element, deadline).ok_or_else(|| Failure::unconfirmed(codes::ACTION_FAILED, "the list's menu did not open"))?
+            open_popup(element, deadline)?
         };
         // Until the item is pressed nothing is chosen: a failure closes the menu again, and says when it stayed open,
         // since an open menu covers the window for the next action.
         let unchosen = |failure: Failure| unclosed(failure, close_menu(entry.pid, &menu));
         let items = all(&menu, "AXChildren", "read the list's options").map_err(unchosen)?;
         // A title the app did not answer in time may be the option asked for: that is no proof it is missing.
-        let (found, stalled) =
-            scan(items, "read the list's options", usize::MAX, |candidate| candidate.attribute("AXTitle").map(|title| title.text() == Some(label)))
-                .map_err(unchosen)?;
+        let mut available = Vec::new();
+        let (found, stalled) = scan(items, "read the list's options", usize::MAX, |candidate| {
+            let title = candidate.attribute("AXTitle")?;
+            if let Some(text) = title.text() {
+                available.push(text.to_owned());
+            }
+            Ok(title.text() == Some(label))
+        })
+        .map_err(unchosen)?;
         if found.is_empty() {
             return Err(unchosen(if stalled {
                 unread(ax::AX_CANNOT_COMPLETE, "read the list's options")
             } else {
-                Failure::refused(codes::ELEMENT_NOT_FOUND, format!("the list has no option \"{label}\""))
+                Failure::refused(codes::ELEMENT_NOT_FOUND, crate::failure::missing_option_message("the list", label, &available))
             }));
         }
         // An enabled option of that title is the one; a disabled one that comes first must not hide it. A disabled option
@@ -266,13 +574,8 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         }
         return Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")));
     }
-    // An editable combo box is refused before this (a fill sets it); one that takes no typed value shows its list only
-    // when opened.
     if ax_role == "AXComboBox" {
-        return Err(Failure::refused(
-            codes::ACTION_NOT_SUPPORTED,
-            "a combo box that takes no typed value cannot be selected by label yet; tap it, then tap the option",
-        ));
+        return select_combo_box(entry, label, deadline);
     }
     if roles::collection(role) {
         // A tab view's children hold the active tab's content beside its tabs: only a tab is an option of it, or a radio
@@ -287,7 +590,14 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         };
         // A row the app did not answer in time may be the option asked for: that is no proof it is missing.
         // Two rows that show the label leave the choice open: neither is selected, as no handler of the wrong one may run.
-        let (found, stalled) = scan(rows, "read the list's rows", 2, |candidate| row_label(candidate).map(|text| text.as_deref() == Some(label)))?;
+        let mut available = Vec::new();
+        let (found, stalled) = scan(rows, "read the list's rows", 2, |candidate| {
+            let text = row_label(candidate)?;
+            if let Some(text) = &text {
+                available.push(text.clone());
+            }
+            Ok(text.as_deref() == Some(label))
+        })?;
         if found.len() > 1 {
             return Err(Failure::refused(codes::ACTION_FAILED, format!("more than one option of the list is \"{label}\"; select it another way")));
         }
@@ -296,7 +606,7 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
             return Err(unread(ax::AX_CANNOT_COMPLETE, "read the list's rows"));
         }
         let Some(row) = found.into_iter().next() else {
-            return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("the list has no option \"{label}\"")));
+            return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, crate::failure::missing_option_message("the list", label, &available)));
         };
         let (_, row_role) = role_of(&row, "select")?;
         if matches!(row_role, "radiobutton" | "tab") {

@@ -537,9 +537,11 @@ impl Walk {
             })
         };
         let has = |name: &str| names.iter().any(|candidate| candidate == name);
+        let shows_menu = opens_menu_on_click(&read.ax_role) && has("AXShowMenu");
         if has("AXPress")
             || has("AXOpen")
             || has("AXConfirm")
+            || shows_menu
             || (matches!(role, "row" | "cell" | "treeitem" | "option" | "tab") && self.settable(element, "AXSelected"))
         {
             push(&mut out, "Click");
@@ -580,7 +582,7 @@ impl Walk {
         if steps || value_settable {
             push(&mut out, "SetValue");
         }
-        if (role == "combobox" && (value_settable || read.ax_role == "AXPopUpButton")) || roles::collection(role) {
+        if role == "combobox" || roles::collection(role) {
             push(&mut out, "Select");
         }
         if (roles::interactive(role) || roles::collection(role)) && self.settable(element, "AXFocused") {
@@ -591,7 +593,7 @@ impl Walk {
         if roles::takes_text(role) && ((secure && value_settable) || self.settable(element, "AXSelectedText")) {
             push(&mut out, "TypeText");
         }
-        if can_expand(role, has("AXPress"), |name| self.settable(element, name)) {
+        if can_expand(role, has("AXPress") || shows_menu, |name| self.settable(element, name)) {
             push(&mut out, "Expand");
             push(&mut out, "Collapse");
         }
@@ -861,6 +863,9 @@ impl Walk {
             }
             self.defer(&mut node, level + 1, inner, listed, pending);
         }
+        if opens_menu_on_click(&read.ax_role) && !node.states.contains(&"expanded") && node.children.iter().any(|child| child.role == "menu") {
+            node.states.push("expanded");
+        }
         if node.name.is_none() && roles::named_by_content(role) {
             node.name = content_name(&self.content[content_from..]);
         }
@@ -956,6 +961,82 @@ pub(crate) fn still_trusted(what: &str) -> Outcome<()> {
     Err(Failure::refused(codes::PERM_DENIED, format!("this process lost its Accessibility permission while it read {what}")))
 }
 
+/// Whether a control opens its own menu when clicked, so `AXShowMenu` alone counts as a click and an open `AXMenu`
+/// child marks it expanded.
+fn opens_menu_on_click(ax_role: &str) -> bool {
+    crate::actions::is_menu_button(ax_role)
+}
+
+/// Whether `node` or any of its descendants is a `menu`.
+fn has_menu(node: &RawNode) -> bool {
+    node.role == "menu" || node.children.iter().any(has_menu)
+}
+
+/// Whether an `AXParent` role belongs to the app's menu bar or status bar rather than a window's popup menu.
+fn is_menu_bar_parent_role(role: &str) -> bool {
+    matches!(role, "AXMenuBarItem" | "AXMenuBar" | "AXExtrasMenuBar")
+}
+
+/// Whether `menu` belongs to the menu bar or status bar (`AXMenuBar` / `AXExtrasMenuBar`), which `menu.rs` and
+/// `status_items.rs` own instead of a window's snapshot.
+fn is_menu_bar_menu(menu: &Element) -> bool {
+    menu.element("AXParent").and_then(|parent| parent.text("AXRole")).is_some_and(|role| is_menu_bar_parent_role(&role))
+}
+
+/// Open popup `AXMenu` elements owned by `pid` that macOS attached outside `window`'s own `AXChildren` (directly under
+/// `AXApplication`, around `AXFocusedUIElement`, or inside a menu-layer window).
+fn detached_open_menus(pid: i32, window: &Element, focused: Option<&Element>, menu_window_ids: &[u32]) -> Vec<Element> {
+    let mut found: Vec<Element> = Vec::new();
+    let mut consider = |candidate: Element| {
+        if found.contains(&candidate) || is_menu_bar_menu(&candidate) {
+            return;
+        }
+        if matches!(crate::status_items::showing(&candidate), Ok(true)) {
+            found.push(candidate);
+        }
+    };
+    let app = Element::application(pid);
+    if let Ok(children) = app.elements("AXChildren", 64) {
+        for child in children {
+            if child.text("AXRole").as_deref() == Some("AXMenu") {
+                consider(child);
+            }
+        }
+    }
+    if let Some(focused) = focused {
+        let mut cursor = Some(focused.clone());
+        for _ in 0..16 {
+            let Some(current) = cursor else { break };
+            if current.text("AXRole").as_deref() == Some("AXMenu") {
+                consider(current);
+                break;
+            }
+            cursor = current.element("AXParent");
+        }
+    }
+    if !menu_window_ids.is_empty()
+        && let Ok(ax_wins) = windows::ax_windows(&app)
+    {
+        for (candidate, wid) in ax_wins {
+            if &candidate == window || !wid.is_some_and(|id| menu_window_ids.contains(&id)) {
+                continue;
+            }
+            if candidate.text("AXRole").as_deref() == Some("AXMenu") {
+                consider(candidate);
+                continue;
+            }
+            if let Ok(children) = candidate.elements("AXChildren", 16) {
+                for child in children {
+                    if child.text("AXRole").as_deref() == Some("AXMenu") {
+                        consider(child);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
 /// Reads window `id` of a process.
 pub fn snapshot(request: Request, id: u32) -> Outcome<RawSnapshot> {
     let window = windows::find(request.pid, id)?;
@@ -977,6 +1058,21 @@ pub fn snapshot(request: Request, id: u32) -> Outcome<RawSnapshot> {
     let tree = walk
         .node(&window, 1, true, window_bounds)
         .map(|mut tree| {
+            // Some AppKit/SwiftUI toolbar popup menus attach outside AXWindow's own AXChildren while open on screen.
+            if !has_menu(&tree) && !walk.out_of_time() {
+                let menu_ids = windows::menu_window_ids(request.pid);
+                if !menu_ids.is_empty() {
+                    let focused = walk.focused.clone();
+                    for menu in detached_open_menus(request.pid, &window, focused.as_ref(), &menu_ids) {
+                        if walk.spent() {
+                            break;
+                        }
+                        if let Some(node) = walk.node(&menu, 2, false, None) {
+                            tree.children.push(node);
+                        }
+                    }
+                }
+            }
             walk.fill(&mut tree);
             tree
         })
@@ -1147,5 +1243,37 @@ mod tests {
     fn never_reads_a_zero_size_node_as_outside() {
         // An open context menu on macOS 27: its `AXMenu` is 0x0 at the screen's corner, its items are in the window.
         assert!(!outside(Rect { x: 0.0, y: 1080.0, width: 0.0, height: 0.0 }, WINDOW));
+    }
+
+    #[test]
+    fn recognizes_menu_buttons_open_menus_and_menu_bar_parents() {
+        use super::{RawNode, has_menu, is_menu_bar_parent_role, opens_menu_on_click};
+        assert!(opens_menu_on_click("AXMenuButton"));
+        assert!(opens_menu_on_click("AXPopUpButton"));
+        assert!(!opens_menu_on_click("AXButton"));
+
+        let without_menu = RawNode { role: "window", children: vec![RawNode { role: "toolbar", ..RawNode::default() }], ..RawNode::default() };
+        assert!(!has_menu(&without_menu));
+        let with_menu = RawNode {
+            role: "window",
+            children: vec![RawNode {
+                role: "toolbar",
+                children: vec![RawNode {
+                    role: "menubutton",
+                    children: vec![RawNode { role: "menu", ..RawNode::default() }],
+                    ..RawNode::default()
+                }],
+                ..RawNode::default()
+            }],
+            ..RawNode::default()
+        };
+        assert!(has_menu(&with_menu));
+
+        assert!(is_menu_bar_parent_role("AXMenuBarItem"));
+        assert!(is_menu_bar_parent_role("AXMenuBar"));
+        assert!(is_menu_bar_parent_role("AXExtrasMenuBar"));
+        assert!(!is_menu_bar_parent_role("AXApplication"));
+        assert!(!is_menu_bar_parent_role("AXWindow"));
+        assert!(!is_menu_bar_parent_role("AXMenuButton"));
     }
 }

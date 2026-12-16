@@ -615,10 +615,13 @@ for other controls, whether the shortcut copies is up to the app: see
   it, then fails with `ACTION_FAILED` naming the option, and the menu closes.
 - Of two options with one title, the select chooses an enabled one from the
   menu. A pop-up that already shows the title is left as it is.
-- Choosing a missing option in a pop-up button closes its menu again. If the
-  menu stays open, the error says so.
-- For an editable combo box, use `fill()` instead. A combo box that takes no
-  typed value is refused, so tap it and then the option.
+- Choosing a missing option in a pop-up button, combo box, or list closes any
+  open menu or dropdown again and includes up to 20 available option names in
+  the error. If the menu stays open, the error says so.
+- On a combo box (editable or not), `selectOption` opens its dropdown list and
+  selects a matching preset option without writing free text. If the combo box
+  has no matching preset or no dropdown list, it fails with `ACTION_FAILED` and
+  suggests `fill()` for editable combo boxes.
 
 ## Reading a window
 
