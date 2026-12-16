@@ -187,7 +187,7 @@ export class DesktopSurface {
   /** Where a point is measured, for calls that name no screen and for each window a call named. */
   private readonly points = new PointWindows();
   /** Which window is the first one, and the order the others opened in. */
-  private readonly openWindows = new OpenWindows({ locked: () => this.requireDriver().screenLocked() === true, appName: () => this.appProcess.appName });
+  private readonly openWindows: OpenWindows;
   /** The newest binding of every node id an observation or a locate handed out, newest last. */
   private readonly bindings = new Map<string, NodeBinding>();
   /** The id handed out for each node identity since the app launched; see `projectSnapshot`. */
@@ -211,7 +211,12 @@ export class DesktopSurface {
     readonly options: ResolvedDesktopOptions,
     readonly platform: DesktopPlatform,
     private readonly loadDriver: () => DesktopDriver = loadNativeDriver,
-  ) {}
+  ) {
+    this.openWindows = new OpenWindows(
+      { locked: () => this.requireDriver().screenLocked() === true, appName: () => this.appProcess.appName },
+      options.maxDepth,
+    );
+  }
 
   // --- lifecycle ---
 
@@ -553,10 +558,12 @@ export class DesktopSurface {
     await this.closeWindow(await this.openScreen(screen, operation), operation);
   }
 
-  /** The open window a screen id names; `ACTION_FAILED` for one that closed, and for the first one while the app has no window. */
+  /** The open window a screen id names; `ACTION_FAILED` for one that closed or is excluded from `screens()`, and for the first one while the app has no window. */
   private async openScreen(screen: string, operation: EngineCall): Promise<string> {
     this.requireApp();
-    const where = this.named({ screenId: screen }, await this.ownWindows(operation, 'appMustRun'));
+    const windows = await this.ownWindows(operation, 'appMustRun');
+    const listed = this.openWindows.inOrder(windows, this.activeChoice(windows));
+    const where = this.named({ screenId: screen }, listed);
     if (where.kind !== 'window') throw closedWindow(screen);
     return where.id;
   }
@@ -584,7 +591,7 @@ export class DesktopSurface {
   /** The window a command reads or acts in: the one the test made active, else the first by `byPreference`. */
   private activeWindow(windows: readonly RawWindow[]): RawWindow | undefined {
     const chosen = this.activeChoice(windows);
-    return chosen === undefined ? byPreference(windows, this.openWindows.attachedIds(windows))[0] : windows.find((window) => window.id === chosen);
+    return chosen === undefined ? byPreference(windows, this.openWindows.attachedIds(windows), undefined, this.options.maxDepth)[0] : windows.find((window) => window.id === chosen);
   }
 
   /** `app.close()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
@@ -707,7 +714,7 @@ export class DesktopSurface {
       if (scope !== STATUS_ITEMS && !open.has(scope)) this.ids.delete(identity);
     }
     this.points.keep(open);
-    const candidates = target === undefined ? byPreference(windows, this.openWindows.attachedIds(windows)) : windows.filter((window) => window.id === target);
+    const candidates = target === undefined ? byPreference(windows, this.openWindows.attachedIds(windows), undefined, this.options.maxDepth) : windows.filter((window) => window.id === target);
     const read = { windows, candidates: candidates.length, where };
     const failures: DriverFailure[] = [];
     const { pid } = this.appProcess;

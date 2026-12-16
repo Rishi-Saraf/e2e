@@ -26,26 +26,38 @@ const MENU_LAYER: i64 = 101;
 /// normal top-level windows make zero extra accessibility calls.
 const MAX_PARENT_HOPS: usize = 16;
 
-/// Finds the window server id of another window in `listed` that contains this
-/// element as an accessibility descendant, walking `parent_of` upward from
-/// `first_parent` and stopping at `app` or after `MAX_PARENT_HOPS`.
-fn ancestor_window_id<E: PartialEq>(
+/// Finds the window server id and nesting depth (1 for a direct child such as
+/// an attached modal sheet) of another window in `listed` that contains
+/// `self_element` inside its `AXChildren` tree. Walks `AXParent` upward from
+/// `first_parent`, verifying at each hop that `parent` actually lists the
+/// current element in `AXChildren` (so an AppKit panel whose `AXParent` is a
+/// window but which is absent from that parent's `AXChildren` is never treated
+/// as inlined). Stops immediately at `app`, so normal top-level windows make
+/// zero extra accessibility calls.
+fn ancestor_window_id<E: PartialEq + Clone>(
     self_id: u32,
+    self_element: &E,
     first_parent: Option<E>,
     app: &E,
     listed: &[(E, Option<u32>)],
+    mut has_child: impl FnMut(&E, &E) -> bool,
     mut parent_of: impl FnMut(&E) -> Option<E>,
-) -> Option<u32> {
+) -> Option<(u32, u32)> {
+    let mut child = self_element.clone();
     let mut current = first_parent;
-    for _ in 0..MAX_PARENT_HOPS {
+    for depth in 1..=(MAX_PARENT_HOPS as u32) {
         let parent = current?;
         if &parent == app {
             return None;
         }
-        if let Some(other_id) = listed.iter().find_map(|(other, other_id)| (*other_id != Some(self_id) && other == &parent).then_some(*other_id).flatten()) {
-            return Some(other_id);
+        if !has_child(&parent, &child) {
+            return None;
         }
-        current = parent_of(&parent);
+        if let Some(other_id) = listed.iter().find_map(|(other, other_id)| (*other_id != Some(self_id) && other == &parent).then_some(*other_id).flatten()) {
+            return Some((other_id, depth));
+        }
+        child = parent;
+        current = parent_of(&child);
     }
     None
 }
@@ -86,6 +98,9 @@ pub struct WindowInfo {
     /// Window server id of the parent window when this element is attached to another listed window (such as a modal sheet).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// Accessibility tree depth below `parent_id` (1 for a direct child sheet, >1 for an anchored popover).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_depth: Option<u32>,
     /// The app's main window (`AXMain`), which an app in the background still names while none has focus.
     pub is_main: bool,
     pub visible: bool,
@@ -211,14 +226,28 @@ fn system_dialog(identifiers: &[String]) -> bool {
     identifiers.iter().any(|identifier| identifier.eq_ignore_ascii_case("siri"))
 }
 
-/// Whether `window` holds the app's focused window: is it, or carries it as a sheet or an alert. The app's focused window
-/// is the sheet then, and keys reach the window through it. A parent the app did not answer for in time is no proof
-/// either way: it fails as `AX_CANNOT_COMPLETE`.
+/// Whether `window` holds the app's focused window: is it, or carries it as a sheet, alert, or anchored popover. The app's
+/// focused window is the sheet or popover then, and keys reach the window through it. A parent the app did not answer for
+/// in time is no proof either way: it fails as `AX_CANNOT_COMPLETE`.
 pub fn holds_focus(focused: &Element, window: &Element) -> Result<bool, ax::AXError> {
     if focused == window {
         return Ok(true);
     }
-    Ok(crate::actions::stalled(focused.attribute("AXParent"))?.and_then(|parent| parent.element().cloned()).as_ref() == Some(window))
+    let app = window.pid().map(Element::application);
+    let mut current = focused.clone();
+    for _ in 0..MAX_PARENT_HOPS {
+        let Some(parent) = crate::actions::stalled(current.attribute("AXParent"))?.and_then(|parent| parent.element().cloned()) else {
+            return Ok(false);
+        };
+        if &parent == window {
+            return Ok(true);
+        }
+        if app.as_ref() == Some(&parent) {
+            return Ok(false);
+        }
+        current = parent;
+    }
+    Ok(false)
 }
 
 /// The windows of one process: every accessibility window, and every
@@ -258,9 +287,17 @@ pub fn list(pid: i32) -> Outcome<Vec<WindowInfo>> {
             (Some(ax::Value::Point(x, y)), Some(ax::Value::Size(width, height))) => Some(Rect { x: *x, y: *y, width: *width, height: *height }),
             _ => None,
         };
-        let parent_id =
-            ancestor_window_id(id, values[6].as_ref().and_then(|value| value.element().cloned()), &app, &accessible, |parent| parent.element("AXParent"))
-                .map(|parent_id| parent_id.to_string());
+        let parent = ancestor_window_id(
+            id,
+            element,
+            values[6].as_ref().and_then(|value| value.element().cloned()),
+            &app,
+            &accessible,
+            |parent, child| parent.elements("AXChildren", crate::snapshot::MAX_CHILDREN).is_ok_and(|children| children.iter().any(|item| item == child)),
+            |parent| parent.element("AXParent"),
+        );
+        let parent_id = parent.map(|(parent_id, _)| parent_id.to_string());
+        let parent_depth = parent.map(|(_, depth)| depth);
         let holds = match &focused {
             Some(focused) => crate::actions::holds(focused, element, "list windows")?,
             None => false,
@@ -273,6 +310,7 @@ pub fn list(pid: i32) -> Outcome<Vec<WindowInfo>> {
             sheet_focused: holds && focused.as_ref() != Some(element),
             sheet_id: focused.as_ref().filter(|focused| holds && *focused != element).map(Element::sheet_key),
             parent_id,
+            parent_depth,
             is_main: values[5].as_ref().and_then(|value| value.boolean()).unwrap_or(false),
             visible: entry.is_some_and(|window| window.onscreen),
             accessible: true,
@@ -301,6 +339,7 @@ pub fn list(pid: i32) -> Outcome<Vec<WindowInfo>> {
             sheet_focused: false,
             sheet_id: None,
             parent_id: None,
+            parent_depth: None,
             is_main: false,
             visible: window.onscreen,
             accessible: false,
@@ -481,6 +520,7 @@ mod tests {
             sheet_focused: false,
             sheet_id: None,
             parent_id: None,
+            parent_depth: None,
             is_main: false,
             visible,
             accessible,
@@ -517,34 +557,53 @@ mod tests {
     fn finds_an_enclosing_listed_window_via_ax_parent_without_probing_top_level_windows() {
         let app = "app";
         let listed = [("main", Some(101)), ("sheet", Some(205)), ("popover", Some(206)), ("panel", Some(102))];
-        let mut hops = 0usize;
-        // A normal top-level window whose AXParent is the application makes zero extra parent lookups.
+        let mut child_checks = 0usize;
+        let mut parent_hops = 0usize;
+        let always_child = |_parent: &&str, _child: &&str| true;
+        // A normal top-level window whose AXParent is the application makes zero extra parent or child lookups.
         assert_eq!(
-            ancestor_window_id(102, Some("app"), &app, &listed, |_| {
-                hops += 1;
-                None
-            }),
+            ancestor_window_id(
+                102,
+                &"panel",
+                Some("app"),
+                &app,
+                &listed,
+                |_, _| {
+                    child_checks += 1;
+                    true
+                },
+                |_| {
+                    parent_hops += 1;
+                    None
+                }
+            ),
             None
         );
-        assert_eq!(hops, 0);
-        // A modal sheet directly parented to its main window resolves on the first hop with zero extra lookups.
+        assert_eq!((child_checks, parent_hops), (0, 0));
+        // A modal sheet directly parented to its main window and listed in main's AXChildren resolves at depth 1.
         assert_eq!(
-            ancestor_window_id(205, Some("main"), &app, &listed, |_| {
-                hops += 1;
+            ancestor_window_id(205, &"sheet", Some("main"), &app, &listed, always_child, |_| {
+                parent_hops += 1;
                 None
             }),
-            Some(101)
+            Some((101, 1))
         );
-        assert_eq!(hops, 0);
-        // A popover anchored to a button inside a toolbar inside main walks upward to main.
+        assert_eq!(parent_hops, 0);
+        // An AppKit panel whose AXParent is main but which is absent from main's AXChildren is not treated as inlined.
+        assert_eq!(ancestor_window_id(102, &"panel", Some("main"), &app, &listed, |_, _| false, |_| None), None);
+        // A popover anchored to a button inside a toolbar inside main walks upward to main at depth 3.
+        let children = |parent: &&str, child: &&str| matches!((*parent, *child), ("button", "popover") | ("toolbar", "button") | ("main", "toolbar"));
         let parents = |node: &&str| match *node {
             "button" => Some("toolbar"),
             "toolbar" => Some("main"),
             _ => Some("app"),
         };
-        assert_eq!(ancestor_window_id(206, Some("button"), &app, &listed, parents), Some(101));
+        assert_eq!(ancestor_window_id(206, &"popover", Some("button"), &app, &listed, children, parents), Some((101, 3)));
         // A cyclic hierarchy stops at the hop cap rather than looping.
-        assert_eq!(ancestor_window_id(206, Some("loop-a"), &app, &listed, |n| Some(if *n == "loop-a" { "loop-b" } else { "loop-a" })), None);
+        assert_eq!(
+            ancestor_window_id(206, &"popover", Some("loop-a"), &app, &listed, always_child, |n| Some(if *n == "loop-a" { "loop-b" } else { "loop-a" })),
+            None
+        );
     }
 
     #[test]

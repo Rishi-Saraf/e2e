@@ -86,6 +86,8 @@ export interface RawWindow {
   readonly sheet_id?: string;
   /** Window server id of the parent window when this element is attached to another listed window (such as a modal sheet). */
   readonly parent_id?: string;
+  /** Accessibility tree depth below `parent_id` (1 for a direct child sheet, >1 for an anchored popover). */
+  readonly parent_depth?: number;
   /** The app's main window, which an app in the background still names while none has focus. */
   readonly is_main?: boolean;
   /** On screen now: false for a minimized window, or one on another Space. */

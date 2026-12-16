@@ -407,6 +407,37 @@ describe('DesktopSurface: screens', () => {
     expect(withActivated.screens.map((screen) => screen.id)).toEqual(['101', '102', '208']);
     expect(withActivated.activeId).toBe('208');
     expect((await surface.observe(operation(), undefined)).screens).toEqual({ count: 3, active: 2 });
+
+    // An unactivated window that becomes excluded via parent_id cannot be resurrected by activateScreen().
+    const unactivated: Window = { id: '210', title: 'Sheet', parent_id: '101', bounds: { x: 140, y: 120, width: 300, height: 200 } };
+    app.open = [MAIN, PANEL, unactivated];
+    await expect(surface.activateScreen('210', operation())).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+
+    // A focused popover attached to a secondary window carries focus priority to its owner over an unrelated main window.
+    const inspector: Window = { id: '102', title: 'Inspector', is_focused: false, is_main: false, bounds: { x: 600, y: 100, width: 300, height: 200 } };
+    const popover: Window = { id: '211', title: 'Popover', is_focused: true, parent_id: '102', parent_depth: 2, bounds: { x: 620, y: 120, width: 180, height: 120 } };
+    app.open = [{ ...MAIN, is_focused: false, is_main: true }, inspector, popover];
+    const withPopover = await surface.screens(operation());
+    expect(withPopover.screens.map((screen) => screen.id)).toEqual(['101', '102']);
+    expect(withPopover.activeId).toBe('102');
+
+    // A sheet reported with native parent_id that detaches in place immediately reappears as an independent screen.
+    const nativeSheet: Window = { id: '212', title: 'Save', is_focused: true, parent_id: '101', bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    app.open = [{ ...MAIN, is_focused: true, sheet_focused: true, sheet_id: '212' }, nativeSheet, inspector];
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
+    app.open = [{ ...MAIN, is_focused: false }, { id: '212', title: 'Save', is_focused: false, bounds: { x: 140, y: 120, width: 320, height: 220 } }, { ...inspector, is_focused: true }];
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102', '212']);
+
+    // A child nested deeper than maxDepth stays listed so its controls remain reachable when the parent snapshot truncates.
+    const deepChild: Window = { id: '213', title: 'Deep Popover', parent_id: '101', parent_depth: 99, bounds: { x: 150, y: 150, width: 200, height: 120 } };
+    app.open = [MAIN, deepChild];
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '213']);
+
+    // Temporary attachment metadata on the launch window never invalidates FIRST_SCREEN.
+    app.open = [{ ...MAIN, parent_id: '102' }, PANEL];
+    expect((await surface.screens(operation())).primaryId).toBe('101');
+    app.open = [MAIN, PANEL];
+    expect((await surface.screens(operation())).primaryId).toBe('101');
   });
 
   it('places the observed window by the listing that found it when a window closes while its pixels are captured', async () => {
