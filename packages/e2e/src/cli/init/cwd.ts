@@ -20,6 +20,8 @@ export function resolveInitBaseDir(cwd: string, env: NodeJS.ProcessEnv = process
     ? npmCommand === 'exec'
     : env['npm_lifecycle_event'] === 'npx';
   if (!invokedByExec) return cwd;
+  // `npm exec -c '...'` runs a caller-supplied shell command that may `cd` explicitly; respect its working directory.
+  if (env['npm_config_call'] !== undefined && env['npm_config_call'] !== '') return cwd;
   const initCwd = env['INIT_CWD'];
   if (initCwd === undefined || initCwd === '' || !path.isAbsolute(initCwd)) return cwd;
   try {

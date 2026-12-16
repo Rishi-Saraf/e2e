@@ -58,6 +58,16 @@ describe('resolveInitBaseDir', () => {
     expect(resolveInitBaseDir(pkgDir, { ...env, INIT_CWD: subDir })).toBe(pkgDir);
   });
 
+  it('stays in cwd under npm exec -c so explicit shell cd commands are respected', () => {
+    expect(
+      resolveInitBaseDir(pkgDir, {
+        npm_command: 'exec',
+        npm_config_call: 'cd .. && e2e init',
+        INIT_CWD: subDir,
+      }),
+    ).toBe(pkgDir);
+  });
+
   it('stays in cwd when INIT_CWD is missing, empty, relative, missing on disk, or a file', () => {
     const file = path.join(pkgDir, 'notes.txt');
     writeFileSync(file, 'hello');
