@@ -358,14 +358,28 @@ describe('context.waitForScreen', () => {
     });
   });
 
-  it('keeps an early listing timeout when the screen deadline is still far away', async () => {
+  it.each([
+    { when: 'matcher', timeout: 5_000, elapsed: 0 },
+    { when: 'matcher', timeout: 60, elapsed: 0 },
+    { when: 'initial', timeout: 60, elapsed: 0 },
+    { when: 'after the trigger', timeout: 60, elapsed: 58 },
+  ])('keeps an early listing timeout during $when after $elapsed of $timeout ms', async ({ when, timeout, elapsed }) => {
     const { context, windows } = await timedWindow();
-    windows.relist(() => { throw engineFailure('OPERATION_TIMEOUT', 'the window service timed out'); });
-    await expect(context.waitForScreen({ title: 'Popup' }, { timeout: 5_000 })).rejects.toMatchObject({
+    let triggered = false;
+    windows.relist((open) => {
+      if (when === 'after the trigger' && !triggered) return open;
+      vi.setSystemTime(Date.now() + elapsed);
+      throw engineFailure('OPERATION_TIMEOUT', 'the window service timed out');
+    });
+    const wait = when === 'matcher'
+      ? context.waitForScreen({ title: 'Popup' }, { timeout })
+      : context.waitForScreen(async () => { triggered = true; }, { timeout });
+    await expect(wait).rejects.toMatchObject({
       code: 'ACTION_FAILED',
       message: 'operation timed out',
       cause: expect.objectContaining({ code: 'OPERATION_TIMEOUT', message: 'the window service timed out' }),
     });
+    expect(triggered).toBe(when === 'after the trigger');
   });
 
   it.each(['initial', 'after the trigger', 'matcher'])('preserves a terminal engine error at the deadline during the %s listing', async (when) => {

@@ -7,7 +7,7 @@ import { asEngineError, classifyError, ConfigurationError, TestError, translateE
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
-import { cancelledError, isOperationTimeout, pollDelay, POLL_INTERVAL_MS, sleep, withAbort, withScopedBudget } from '../internal/time.ts';
+import { cancelledError, isOperationTimeout, pollDelay, sleep, withAbort, withScopedBudget } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { createScreen, type ScreenContext } from '../locator/screen.ts';
 import type { ActionOptions, Agent, App, Keyboard, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
@@ -304,8 +304,8 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
             : `context.waitForScreen: no screen with ${describeMatcher(match)} was open in time; open: ${last.map((each) => JSON.stringify(each.title)).join(', ') || 'none'}`,
           cause === undefined ? {} : { cause },
         );
-        // An engine timeout in the final polling interval can beat the wait timer.
-        const listingTimedOut = (error: unknown) => isOperationTimeout(error) && deadline.remaining() < POLL_INTERVAL_MS;
+        // An engine timer can fire a millisecond before the deadline. Earlier timeouts belong to the engine.
+        const listingTimedOut = (error: unknown) => isOperationTimeout(error) && deadline.remaining() <= 1;
         let wanted: (each: EngineScreen) => boolean;
         if (typeof what === 'function') {
           const initialTimeout = (cause?: unknown) =>
