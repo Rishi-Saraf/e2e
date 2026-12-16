@@ -60,7 +60,7 @@ describe('viewport intersection on the web engine', () => {
     opened = await openHandle(worker);
     handle = opened.handle;
     await handle.navigate({ url: 'about:blank' }, operation);
-    page = surfaceOf(engine)!.page();
+    page = surfaceOf(handle)!.page();
     await page.setContent(DOCUMENT);
     await page.frameLocator('#frame').locator('#framed').waitFor({ state: 'attached' });
   });

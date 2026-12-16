@@ -120,7 +120,7 @@ await device.openApp('com.example.app', { relaunch: true, permissions: { camera:
 `device.setLocale` define o idioma e a região do dispositivo em um simulador
 iOS ou em um dispositivo Android, e o e2e restaura os anteriores quando o
 teste termina. Chame esse método antes de `app.open()`, já que um app iOS lê a
-localidade quando é iniciado. Disponível a partir do `@e2e-dev/mobile` 0.14.0.
+localidade quando é iniciado.
 
 ```ts
 test('opens Settings in French', async ({ app, device, screen }) => {

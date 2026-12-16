@@ -6,9 +6,9 @@
  * fail at collection, and again in the worker before anything is set up.
  */
 
-import { HELD_FIXTURES } from '@e2e-dev/core/lib/run/context';
-import { builtInFixtures, DECLARED_BUILT_INS, type BuiltInFixtures, type BuiltInTarget } from '@e2e-dev/core/lib/run/fixtures';
-import type { FixtureScope } from '@e2e-dev/core/lib/types';
+import { HELD_FIXTURES } from '../run/test-context.ts';
+import { BUILT_IN_NAMES, builtInScope, unknownFixtureMessage, type BuiltInTarget } from './built-ins.ts';
+import type { FixtureScope } from '../types/fixtures.ts';
 import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
 import { FixtureUseError } from './fixture-errors.ts';
 import type { FixtureDefinition, RegisteredHook, RegisteredTest, SuiteHook, TestHook } from './registry.ts';
@@ -62,11 +62,7 @@ function isHeld(name: string): name is (typeof HELD_FIXTURES)[number] {
 
 const SCOPE_RULE = 'beforeAll, afterAll, and worker fixtures see worker fixtures only, since a test fixture is set up for one test. Use it in beforeEach, or save the state it builds with test.setup()';
 
-/**
- * Walks the fixtures a plan needs, each after the fixtures it names.
- * `builtIns` are the target's, or, while a `test.extend()` call is checked,
- * the ones known before any target is.
- */
+/** Walks the fixtures a plan needs, each after the fixtures it names. */
 class Planner {
   /** Every fixture visited, with what each name its function reads resolved to. */
   readonly inputs = new Map<FixtureDefinition, FixtureInputs>();
@@ -74,7 +70,7 @@ class Planner {
 
   constructor(
     private readonly chain: readonly FixtureDefinition[],
-    private readonly builtIns: Omit<BuiltInFixtures, 'attemptless'>,
+    private readonly targetName?: string,
   ) {}
 
   /**
@@ -98,7 +94,7 @@ class Planner {
   }
 
   private onTarget(): string {
-    return this.builtIns.targetName === undefined ? '' : ` on target "${this.builtIns.targetName}"`;
+    return this.targetName === undefined ? '' : ` on target "${this.targetName}"`;
   }
 
   /**
@@ -110,12 +106,12 @@ class Planner {
    * call and of the ones before it, and every fixture that extends a built-in.
    */
   resolve(name: string, what: string, source: SourceLocation | undefined, scope: FixtureScope, from?: FixtureDefinition): FixtureDefinition | undefined {
-    const builtIn = this.builtIns.scope(name);
+    const builtIn = builtInScope(name);
     const definition = this.declared(name, from);
     const visible = this.chain.filter((each) => from === undefined || each.layer <= from.layer);
     if (definition === undefined && builtIn === undefined) {
-      const available = [...new Set([...this.builtIns.names, ...visible.filter((each) => each !== from).map((each) => each.name)])].toSorted();
-      throw new FixtureUseError(`${what} names "${name}": ${this.builtIns.missing(name, available)}`, source);
+      const available = [...new Set([...BUILT_IN_NAMES, ...visible.filter((each) => each !== from).map((each) => each.name)])].toSorted();
+      throw new FixtureUseError(`${what} names "${name}": ${unknownFixtureMessage(this.targetName, name, available)}`, source);
     }
     if (definition !== undefined && builtIn === undefined && !visible.some((each) => each.name === name)) {
       throw new FixtureUseError(
@@ -198,7 +194,7 @@ class Planner {
  * worker fixture names no fixture known to be a test fixture.
  */
 export function checkDeclaredFixtures(chain: readonly FixtureDefinition[], added: readonly FixtureDefinition[]): void {
-  const planner = new Planner(chain, DECLARED_BUILT_INS);
+  const planner = new Planner(chain);
   for (const definition of added) planner.visit(definition);
 }
 
@@ -220,8 +216,7 @@ interface PlanRequest {
  */
 function planFixtures(request: PlanRequest): FixturePlan {
   const { target, chain, scope, users } = request;
-  const builtIns = builtInFixtures(target);
-  const planner = new Planner(chain, builtIns);
+  const planner = new Planner(chain, target.name);
   // An auto fixture is a root where its name stands for it: one that an
   // override extends is reached through the override, or not at all.
   const stands = (definition: FixtureDefinition): boolean => planner.declared(definition.name) === definition;

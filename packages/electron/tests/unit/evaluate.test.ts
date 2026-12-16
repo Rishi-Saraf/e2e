@@ -14,15 +14,15 @@ describe('functionSource', () => {
       },
       async: (value: number) => value,
     };
-    expect(functionSource(() => 1, 'context.evaluate')).toBe('() => 1');
-    expect(functionSource(methods.async, 'context.evaluate')).toBe('(value) => value');
-    expect(functionSource(methods.plain, 'context.evaluate')).toMatch(/^function plain\(\)/);
-    expect(functionSource(methods.later, 'context.evaluate')).toMatch(/^async function later\(\)/);
-    expect(functionSource(function named() {}, 'context.evaluate')).toMatch(/^function named\(\)/);
+    expect(functionSource(() => 1, 'app.evaluate')).toBe('() => 1');
+    expect(functionSource(methods.async, 'app.evaluate')).toBe('(value) => value');
+    expect(functionSource(methods.plain, 'app.evaluate')).toMatch(/^function plain\(\)/);
+    expect(functionSource(methods.later, 'app.evaluate')).toMatch(/^async function later\(\)/);
+    expect(functionSource(function named() {}, 'app.evaluate')).toMatch(/^function named\(\)/);
   });
 
   it('refuses a function with no source of its own', () => {
-    expect(() => functionSource(Math.max, 'context.evaluate')).toThrow(/cannot be sent as source text/);
+    expect(() => functionSource(Math.max, 'app.evaluate')).toThrow(/cannot be sent as source text/);
   });
 });
 
@@ -84,5 +84,16 @@ describe('consoleText', () => {
     expect(consoleText([array])).toBe('[1, 2, …]');
     expect(consoleText([error])).toBe('Error: boom\n    at main.js:1:1');
     expect(consoleText([{ type: 'function', description: 'function run() {}' }])).toBe('function run() {}');
+  });
+
+  it('prints a preview value V8 shortened as …, so no part of a secret in it reaches the log', () => {
+    const token = `tok_${'a1b2c3d4e5'.repeat(14)}`;
+    const shortened = `${token.slice(0, 50)}…${token.slice(-49)}`;
+    const described = `${'x'.repeat(99)}…`;
+    const note = `${'n'.repeat(50)}…`;
+    const object: Protocol.Runtime.RemoteObject = { type: 'object', description: 'Object', preview: { type: 'object', overflow: false, properties: [{ name: 'token', type: 'string', value: shortened }, { name: 'view', type: 'object', value: described }, { name: 'note', type: 'string', value: note }] } };
+    const array: Protocol.Runtime.RemoteObject = { type: 'object', subtype: 'array', description: 'Array(1)', preview: { type: 'object', subtype: 'array', overflow: false, properties: [{ name: '0', type: 'string', value: shortened }] } };
+    expect(consoleText([object, array])).toBe(`{token: …, view: …, note: ${note}} […]`);
+    expect(consoleText([{ type: 'string', value: token }])).toBe(token);
   });
 });

@@ -28,14 +28,13 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveTools, resolveVision } from '../config/agent.ts';
-import { writeScreenshot } from '../run/artifacts.ts';
 import { ConfigurationError, TestError } from '../internal/errors.ts';
 import { withAbort, withTimeout } from '../internal/time.ts';
 import type { ActionHook, ActOptions, AgentTool, AssertOptions, BeforeActionHook, ActResult, AgentErrorCode, JsonValue, ModelInstance, Secret, VisionMode } from '../types.ts';
 import { AgentError, isAgentErrorCode, toAgentError } from './error.ts';
 import { redactParams, validateActOptions, validateInstruction, validateParams, validateVerdict } from './act-validation.ts';
 import { resolveBoundedBudget, resolveTimeout } from './call-options.ts';
-import { RUNTIME_CODES, type ExecutorPixels, type StepExecutorContext, type StepVerdict } from './executor.ts';
+import { RUNTIME_CODES, type StepExecutorContext, type StepVerdict } from './executor.ts';
 import type { AgentContext, AgentSelection } from './invocation.ts';
 import { projectPriorSteps, serializeLedger } from './ledger.ts';
 import { instantiateLanguageModel, isUnservedModelError, unservedModelError } from './model/sdk.ts';
@@ -52,13 +51,9 @@ import type { ParamTemplate } from '../cache/template.ts';
 const EXPLORATION_MAX_ACTIONS = 10;
 const EXPLORATION_MAX_MODEL_CALLS = 6;
 
-/** What a dispatch needs of the agent a step runs with; an interactive step supplies its own. */
-export type DispatchAgent = Pick<AgentSelection, 'name' | 'config' | 'executor' | 'agentContext' | 'tools'>;
-
 /** Everything one dispatched step is, resolved before the step opens. */
-export interface DispatchSpec {
-  /** The public API the step ran as, or `session` for a step a host drives from outside the loop. */
-  readonly api: 'agent.act' | 'agent.assert' | 'session';
+interface DispatchSpec {
+  readonly api: 'agent.act' | 'agent.assert';
   readonly kind: 'act' | 'assert';
   readonly instruction: string;
   readonly params: Readonly<Record<string, JsonValue>> | undefined;
@@ -71,8 +66,6 @@ export interface DispatchSpec {
   readonly timeout: number | undefined;
   readonly maxSteps: number | undefined;
   readonly maxModelCalls: number | undefined;
-  /** The configured agent the call named, if any. */
-  readonly agent: string | undefined;
   /** Assert only: whether the harness keeps a redacted screenshot after the verdict; `false` opts out. */
   readonly screenshot?: boolean;
   /** Assert only: the `vision` the call asked for; the executor must declare `vision: true` to receive it. */
@@ -114,7 +107,6 @@ export async function runActStep(
     timeout: options?.timeout,
     maxSteps: options?.maxSteps,
     maxModelCalls: options?.maxModelCalls,
-    agent: options?.agent,
     ...(offered ? { tools } : {}),
     onAction: options?.onAction,
     onBeforeAction: options?.onBeforeAction,
@@ -155,7 +147,6 @@ export async function runAssertStep(
     templates,
     defaultFailureCode: 'ASSERTION_FAILED',
     ...assertionLimits(options, agent.config),
-    agent: options?.agent,
     ...(options?.screenshot === undefined ? {} : { screenshot: options.screenshot }),
     // Custom executors own their default evidence policy; the built-in loop enforces tree-only mode.
     ...(vision === false && agent.customExecutor ? {} : { vision }),
@@ -180,12 +171,12 @@ function assertionLimits(options: AssertOptions | undefined, config: AgentSelect
  * passing is what confirms the traces staged before it at attempt end
  * (cache/context.ts).
  */
-export async function dispatchAgentStep(
+async function dispatchAgentStep(
   runtime: AgentContext,
   raw: DispatchSpec,
   // Resolved before the step opens, so an unknown name fails the call, not a
   // recorded step, and the step carries the agent it ran with.
-  agent: DispatchAgent = runtime.select(raw.agent),
+  agent: AgentSelection,
 ): Promise<ActResult> {
   const spec = redactSpec(raw, runtime.redact);
   // Redacted per step, not once per agent: the ledger is live, so a value
@@ -249,7 +240,7 @@ class ActDispatch {
     private readonly runtime: AgentContext,
     private readonly spec: DispatchSpec,
     /** The agent this step runs with. */
-    private readonly agent: DispatchAgent,
+    private readonly agent: AgentSelection,
   ) {
     const { accounting, feed, bindings, cutToolCalls } = createStepExecution(runtime, {
       accounting: {
@@ -320,7 +311,6 @@ class ActDispatch {
     );
     this.accounting.metrics.ledgerBytes = ledger.bytes;
     const replayedPrefix = this.stepCache?.replayedPrefix;
-    const { budgets, observe, actions } = this.bindings;
     const context: StepExecutorContext = {
       step: {
         kind: this.spec.kind,
@@ -347,8 +337,7 @@ class ActDispatch {
       providerOptions: this.agent.config.providerOptions,
       ledger: ledger.text,
       agentContext: this.agent.agentContext,
-      budgets,
-      observe,
+      ...this.bindings,
       attachTranscript: (text) => {
         // Debug detail only: transcripts are model prose and can be large.
         if (this.runtime.debug?.enabled === true && typeof text === 'string' && text !== '') {
@@ -364,8 +353,6 @@ class ActDispatch {
           outcome: this.runtime.redact(turn.outcome),
         }));
       },
-      attachScreenshot: (pixels, label) => this.attachScreenshot(pixels, label),
-      actions,
     };
     executorRedactors.set(context, this.runtime.redact);
     return context;
@@ -595,12 +582,8 @@ class ActDispatch {
       abortSignal: this.accounting.signal,
       context: undefined,
     };
-    const context = {
-      observe: this.bindings.observe,
-      attachScreenshot: (pixels: ExecutorPixels, label: string) => this.attachScreenshot(pixels, label),
-    };
     const output = await this.bindings.budgets.runTool({ name: call.name, mutates: false }, async () =>
-      executeProjectTool(defined, structuredClone(call.input), options, context),
+      executeProjectTool(defined, structuredClone(call.input), options, this.bindings),
     );
     const json = plainToolOutput(output, this.runtime.redact);
     return json === undefined ? { status: 'gap', why: 'tool output cannot be cached' } : { status: 'ok', output: json };
@@ -612,18 +595,6 @@ class ActDispatch {
       `executor "${this.agent.executor.name}" reported runtime code ${code}, which the runtime never assigned`,
       cause === undefined ? {} : { cause },
     );
-  }
-
-  /**
-   * Persists observed pixels as a step-attributed `screenshot` artifact and
-   * returns its id. The pixels are the engine's redacted capture, so the file
-   * is masked as every screenshot artifact is.
-   */
-  private async attachScreenshot(pixels: ExecutorPixels, label: string): Promise<string> {
-    const name = await writeScreenshot(this.runtime.artifacts.dir, label, pixels.data);
-    const id = this.runtime.artifacts.register('screenshot', name);
-    this.runtime.steps.attachArtifact(id);
-    return id;
   }
 
   /** Persists the executor transcript as a step-attributed `log` artifact. */

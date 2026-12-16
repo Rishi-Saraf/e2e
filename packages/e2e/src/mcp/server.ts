@@ -8,10 +8,10 @@
  */
 
 import type { Readable, Writable } from 'node:stream';
-import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
+import { McpServer } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { readGuide, skillTopics } from '../cli/skill.ts';
-import { ConfigurationError, errorMessage } from '@e2e-dev/core/lib/internal/errors';
+import { readSkillOverview } from '../cli/skill.ts';
+import { errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { loadEngineConfig, loadProjectConfig, locateProjectConfig } from './config.ts';
 import { userEnginesDir } from './default-engine.ts';
@@ -55,7 +55,7 @@ const INSTRUCTIONS = `e2e is a local-first end-to-end test runner. This server d
 To use a desktop app on this computer for the user (open it, click, type, read a result), no project is needed: open_session {engine: "@e2e-dev/desktop", app: {bundleId: "<app>"}}. The session reads the app's controls as text, so it needs no screenshot, and in most apps it works in the background, leaving the user's pointer and keyboard free.
 open_session returns a session ID and the session's tools. call {tool, args} runs one of those tools; call {tool: "observe"} lists the screen. close_session when done.
 Several sessions can be open at once, so each parallel agent can open its own browser or device. Pass the session ID from open_session to tools, call, and close_session.
-${READ_WRITING_GUIDE} When you write one, write it (tests/*.e2e.ts) while you walk the flow, adding each step to the file as you take it, and run it with npx e2e run tests/x.e2e.ts. To fix a failing test, open_session {test: "tests/x.e2e.ts:12"} runs it in a session and stops on the screen where it failed. Resources e2e://guide and e2e://guide/{topic} hold the guides.`;
+${READ_WRITING_GUIDE} When you write one, write it (tests/*.e2e.ts) while you walk the flow, adding each step to the file as you take it, and run it with npx e2e run tests/x.e2e.ts. To fix a failing test, open_session {test: "tests/x.e2e.ts:12"} runs it in a session and stops on the screen where it failed. Resource e2e://guide holds the guide.`;
 
 type LogLevel = 'info' | 'warning' | 'error';
 
@@ -138,27 +138,12 @@ export async function serveMcp(options: ServeOptions): Promise<number> {
   return 0;
 }
 
-/** The skill as resources, for clients that read context without a tool call. */
+/** The skill as a resource, for clients that read context without a tool call. */
 function registerGuide(server: McpServer): void {
   server.registerResource(
     'guide',
     'e2e://guide',
-    { title: 'e2e guide', description: 'How to set up e2e, write tests, use agent steps, run the CLI, and read a failing run', mimeType: 'text/markdown' },
-    async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: readGuide(undefined) ?? 'The skill is not part of this installation.' }] }),
-  );
-  server.registerResource(
-    'guide-topic',
-    new ResourceTemplate('e2e://guide/{topic}', {
-      list: async () => ({
-        resources: skillTopics().map((topic) => ({ uri: `e2e://guide/${topic}`, name: topic, mimeType: 'text/markdown' })),
-      }),
-    }),
-    { title: 'e2e guide topic', description: `One topic of the guide: ${skillTopics().join(', ')}`, mimeType: 'text/markdown' },
-    async (uri, variables) => {
-      const topic = String(variables['topic']);
-      const text = readGuide(topic);
-      if (text === undefined) throw new ConfigurationError('UNKNOWN_TOPIC', `unknown topic "${topic}"; topics: ${skillTopics().join(', ')}`);
-      return { contents: [{ uri: uri.href, mimeType: 'text/markdown', text }] };
-    },
+    { title: 'e2e guide', description: 'Rules for writing, running, and debugging e2e tests, plus where to read the bundled docs', mimeType: 'text/markdown' },
+    async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: readSkillOverview() ?? 'The skill is not part of this installation.' }] }),
   );
 }

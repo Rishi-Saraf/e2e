@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FIRST_SCREEN, type EngineCall, type EngineSessionHandle, type EngineWorker } from '@e2e-dev/core/engine';
+import { FIRST_SCREEN, type EngineCall, type EngineSessionHandle, type EngineRuntime } from '@e2e-dev/core/engine';
 import { createHandleSession } from '@e2e-dev/core/lib/engine/session';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { surfaceOf } from '../../src/index.ts';
@@ -63,9 +63,9 @@ describe('observation tabs', () => {
     let listed = 0;
     let hook: (() => Promise<void>) | undefined;
     let opened: PlaywrightSurface | undefined;
-    const watched: EngineWorker = {
-      open: async (options) => {
-        const handle = await worker.open(options);
+    const watched: EngineRuntime = {
+      launch: async (options) => {
+        const handle = await worker.launch(options);
         opened = handle;
         const screens = handle.screens;
         return new Proxy(handle, {
@@ -88,7 +88,7 @@ describe('observation tabs', () => {
     const { session, open } = createHandleSession({ engine, targetName: 'web', artifactsDir: tmpdir() });
     await open(watched, { signal: new AbortController().signal });
     try {
-      await session.app.open(`${url}/home`, at());
+      await session.app.navigate(`${url}/home`, at());
       await body({
         session,
         handle: opened!,
@@ -118,7 +118,7 @@ describe('observation tabs', () => {
     await withSession(async ({ session, handle, listed }) => {
       expect((await session.observe(at())).tabs).toBeUndefined();
       const other = await handle.screens.open!(at());
-      await session.app.open(`${url}/other`, at(other.id));
+      await session.app.navigate(`${url}/other`, at(other.id));
       expect((await session.observe(at())).tabs).toEqual({ count: 2, active: 0 });
       expect((await session.observe(at(other.id))).tabs).toEqual({ count: 2, active: 1 });
       await handle.screens.focus({ id: other.id }, at());
@@ -131,7 +131,7 @@ describe('observation tabs', () => {
   it('observes the shown tab without asking a busy background tab its title', async () => {
     await withSession(async ({ session, handle, listed }) => {
       const busy = await handle.screens.open!(at());
-      await session.app.open(`${url}/busy`, at(busy.id));
+      await session.app.navigate(`${url}/busy`, at(busy.id));
       const observation = await session.observe(at());
       expect(observation.location).toBe(`${url}/home`);
       expect(observation.tabs).toEqual({ count: 2, active: 0 });

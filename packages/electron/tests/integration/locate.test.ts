@@ -4,6 +4,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
 import type { LocatorExpression, SemanticNode, TextPattern } from '@e2e-dev/core/engine';
 import { DevTools } from '../../src/devtools.ts';
 import { locateIn, selectorExpression } from '../../src/locate.ts';
@@ -31,6 +32,52 @@ const css = (selector: string): LocatorExpression => selectorExpression(selector
 async function locate(expression: LocatorExpression): Promise<readonly SemanticNode[]> {
   return (await locateIn(devtools, window, expression, { testIdAttribute: 'data-testid' })).nodes;
 }
+
+describe('candidate reads', () => {
+  it.each(['testId', 'placeholder', 'label'] as const)('finds a field by %s beside a form with a control named hasAttribute', async (kind) => {
+    await opened.setContent(`
+      <form><input name="hasAttribute"></form>
+      <canvas><form><input name="hasAttribute"></form></canvas>
+      <label>Search<input data-testid="Search" placeholder="Search"></label>
+    `);
+    expect(await locate({ kind: 'query', query: { kind, value: text('Search') } })).toMatchObject([{ role: 'textbox', name: 'Search' }]);
+  });
+
+  it('walks past a form with a control named hasAttribute in unread canvas content', async () => {
+    await opened.setContent('<div hidden><canvas><form><input name="hasAttribute"></form></canvas></div><button>Save</button>');
+    expect(await locate({ kind: 'query', query: { kind: 'text', value: text('Save') } })).toMatchObject([{ role: 'button' }]);
+  });
+
+  it('reads a button beside a visible form with a control named hasAttribute', async () => {
+    await opened.setContent('<form><input name="hasAttribute"></form><button>Save</button>');
+    expect((await locateIn(devtools, window, role('button'), { testIdAttribute: 'data-testid' }, true)).nodes).toMatchObject([{ name: 'Save' }]);
+  });
+
+  it('counts skipped elements only when the locator limits the whole document', async () => {
+    await opened.setContent('<button>First</button><div aria-hidden="true"><div></div></div><button>Last</button>');
+    const read = (countSkipped: boolean) => devtools.read(window.page, {
+      testIdAttribute: 'data-testid',
+      secureFieldSelector: SECURE_FIELD_SELECTOR,
+      mode: { kind: 'all', filter: { kind: 'role', role: 'button' }, countSkipped, idSeed: window.page.reserveIds(4), maxNodes: 4 },
+    }, []);
+    expect(await read(true)).toMatchObject({ nodes: [{ role: null }, { name: 'First' }], truncated: true });
+    expect(await read(false)).toMatchObject({ nodes: [{ role: null }, { name: 'First' }, { name: 'Last' }], truncated: false });
+  });
+
+  it('reuses ids across queries but gives a replacement a fresh id and reads its current state', async () => {
+    await opened.setContent('<button data-testid="action">Save</button>');
+    const [save] = await locate(role('button'));
+    const byId: LocatorExpression = { kind: 'query', query: { kind: 'testId', value: text('action') } };
+    expect((await locate(byId))[0]?.ref).toEqual(save?.ref);
+    await opened.inPage(() => {
+      document.querySelector('button')!.outerHTML = '<button data-testid="action" disabled>Saving</button>';
+    });
+    const [saving] = await locate(byId);
+    expect(saving).toMatchObject({ name: 'Saving', states: { disabled: true } });
+    expect(saving?.ref.id).not.toBe(save?.ref.id);
+    expect(await locate(role('button', 'Save'))).toEqual([]);
+  });
+});
 
 describe('a role query', () => {
   it('leaves out a control under aria-hidden, which a selector and a text query still find, shown', async () => {

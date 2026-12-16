@@ -421,7 +421,7 @@ await electron.evaluate(({ dialog }, filePath) => {
 windows(): readonly ElectronWindow[];
 ```
 
-Obsoleto a partir do `@e2e-dev/electron` 0.2.0: use [`context.screens()`](/reference/context#screens). Será removido não antes de 7 de junho de 2027.
+Obsoleto: use [`context.screens()`](/reference/context#screens). Será removido não antes de 7 de junho de 2027.
 
 ```ts
 const [main] = electron.windows();
@@ -446,7 +446,7 @@ await main.activate();
 activeWindow(): ElectronWindow;
 ```
 
-Obsoleto a partir do `@e2e-dev/electron` 0.2.0: use [`isActive()`](/reference/context#screen-isactive) em uma tela. Será removido não antes de 7 de junho de 2027.
+Obsoleto: use [`isActive()`](/reference/context#screen-isactive) em uma tela. Será removido não antes de 7 de junho de 2027.
 
 ```ts
 const window = electron.activeWindow();
@@ -462,7 +462,7 @@ const window = electron.activeWindow();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
-Obsoleto a partir do `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen()`](/reference/context#waitforscreen) e depois `activate()` na tela quando `electron` ou o agente precisar agir sobre ela. Será removido não antes de 7 de junho de 2027.
+Obsoleto: use [`context.waitForScreen()`](/reference/context#waitforscreen) e depois `activate()` na tela quando `electron` ou o agente precisar agir sobre ela. Será removido não antes de 7 de junho de 2027.
 
 ```ts
 const settings = await electron.waitForWindow(() =>
@@ -488,7 +488,7 @@ const settings = await electron.waitForWindow(() =>
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
-Obsoleto a partir do `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen). Será removido não antes de 7 de junho de 2027.
+Obsoleto: use [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen). Será removido não antes de 7 de junho de 2027.
 
 ```ts
 const main = await electron.window({ title: 'My App' });
@@ -759,13 +759,12 @@ janela ativa, começando pela janela que carregou quando o app foi iniciado.
 Uma janela que o app abre não se torna ativa sozinha: `activate()` na tela
 dessa janela a torna ativa.
 
-A partir do `@e2e-dev/electron` 0.2.0 com o `e2e` 0.27.0, `screen` não segue
-a janela ativa; nas releases anteriores, segue. Ela continua na primeira
-janela, e cada uma das outras janelas é uma tela do [`context`](/reference/context) do
+`screen` não segue a janela ativa. Ela continua na primeira janela, e cada
+uma das outras janelas é uma tela do [`context`](/reference/context) do
 teste, obtida com `context.waitForScreen()` ou `context.screens()`.
 
-O handle de janela abaixo, `ElectronWindow`, está obsoleto a partir do
-`@e2e-dev/electron` 0.2.0: a [tela](/reference/context#which-screen-a-call-goes-to)
+O handle de janela abaixo, `ElectronWindow`, está obsoleto: a
+[tela](/reference/context#which-screen-a-call-goes-to)
 de uma janela tem todos os métodos dele, com `isActive()` e `isClosed()`
 assíncronos ali. Será removido não antes de 7 de junho de 2027.
 

@@ -10,6 +10,6 @@ test('home lists the scenarios and opens one', { tags: ['smoke'] }, async ({ app
   });
   await expect(screen.getByTestId('login-button')).toBeVisible();
 
-  await app.back();
+  await screen.back();
   await expect(screen.getByTestId('Login Form')).toBeVisible();
 });

@@ -1802,8 +1802,8 @@ import { z } from 'zod';
 
 const readInbox = defineTool({ inputSchema: z.object({}), execute: async () => 'from the call' }, { mutates: false });
 
-test('reads the inbox the call passes', async ({ app, agent, screen }) => {
-  await app.open('/');
+test('reads the inbox the call passes', async ({ agent, screen }) => {
+  await screen.navigate('/');
   await agent.act('read the inbox', { tools: { read_inbox: readInbox } });
   await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
 });
@@ -1908,8 +1908,8 @@ test('passes a factory', async ({ agent }) => {
     const project = createProject({
       'tests/codes.e2e.ts': `import { test, expect } from 'e2e';
 for (const source of ['inbox', 'profile', 'note']) {
-  test(\`uses what it reads from the \${source}\`, async ({ app, agent, screen }) => {
-    await app.open('/');
+  test(\`uses what it reads from the \${source}\`, async ({ agent, screen }) => {
+    await screen.navigate('/');
     await agent.act(\`use what you read from the \${source}\`);
     await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
   });
@@ -1984,8 +1984,8 @@ for (const source of ['inbox', 'profile', 'note']) {
     };
     const project = createProject({
       'tests/pin.e2e.ts': `import { test, expect, secrets } from 'e2e';
-test('enters the PIN', async ({ app, agent, screen }) => {
-  await app.open('/');
+test('enters the PIN', async ({ agent, screen }) => {
+  await screen.navigate('/');
   await agent.act('read the PIN and enter it', { params: { pin: secrets.get('pin') } });
   await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
 });
@@ -2061,8 +2061,8 @@ test('enters the PIN', async ({ app, agent, screen }) => {
     };
     const project = createProject({
       'tests/sign-in.e2e.ts': `import { test, expect } from 'e2e';
-test('signs in with the emailed code', async ({ app, agent, screen }) => {
-  await app.open('/');
+test('signs in with the emailed code', async ({ agent, screen }) => {
+  await screen.navigate('/');
   await agent.act('sign in as ada@test with the code from the inbox');
   await expect(screen.getByRole('status', 'Status')).toHaveText('Verified');
 });

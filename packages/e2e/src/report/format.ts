@@ -9,7 +9,7 @@ import picocolors from 'picocolors';
 import type { CacheWrite } from '@e2e-dev/core/lib/cache/context';
 import { recordedText, sanitizeText, truncateUtf8 } from '@e2e-dev/core/lib/internal/errors';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
-import type { ResultStatus } from '@e2e-dev/core/lib/run/records';
+import type { ResultStatus } from '../run/records.ts';
 import type { StepModelInfo, StepRecord } from '@e2e-dev/core/lib/run/steps';
 
 /** A picocolors instance; the reporter decides whether it emits color. */
@@ -467,7 +467,9 @@ const ZERO_WIDTH_JOINER = 0x200d;
 const VARIATION_SELECTOR_TEXT = 0xfe0e;
 const VARIATION_SELECTOR_EMOJI = 0xfe0f;
 const COMBINING_KEYCAP = 0x20e3;
-const SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+// Built on first use: constructing one costs every process that loads this
+// module several milliseconds, and most never measure a line.
+let segmenter: Intl.Segmenter | undefined;
 
 /**
  * Terminal columns one code point paints on its own: 0 for a combining mark,
@@ -507,7 +509,9 @@ function graphemeColumns(cluster: string): number {
 
 /** The grapheme clusters of `text`, each with the columns it paints; ANSI sequences count as text, so strip them first. */
 export function graphemes(text: string): { readonly text: string; readonly columns: number }[] {
-  return Array.from(SEGMENTER.segment(text), ({ segment }) => ({ text: segment, columns: graphemeColumns(segment) }));
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+  return Array.from(segmenter.segment(text), ({ segment }) => ({ text: segment, columns: graphemeColumns(segment) }));
 }
 
 /** Printed width of a line in terminal columns, ANSI sequences excluded. */

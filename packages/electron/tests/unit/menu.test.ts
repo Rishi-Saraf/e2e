@@ -109,7 +109,7 @@ function scripted(reads: readonly (readonly RawMenuItem[])[], presses: readonly 
 }
 
 function budget(timeoutMs = 2_000): Budget {
-  return new Budget({ signal: new AbortController().signal, timeoutMs, origin: 'test' } satisfies EngineCall, 'context.menu.click');
+  return new Budget({ signal: new AbortController().signal, timeoutMs, origin: 'test' } satisfies EngineCall, 'app.menu.click');
 }
 
 function refused(delivery: 'not_delivered' | 'delivered_unverified'): Envelope {

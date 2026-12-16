@@ -99,7 +99,7 @@ describe('driverCall', () => {
 
 describe('requireAccessibility', () => {
   it('refuses without the permission, since macOS drops the keys the driver would post', () => {
-    expect(() => requireAccessibility(fakeDriver(false), 'context.menu')).toThrow(/Accessibility permission/);
-    expect(() => requireAccessibility(fakeDriver(true), 'context.menu')).not.toThrow();
+    expect(() => requireAccessibility(fakeDriver(false), 'app.menu')).toThrow(/Accessibility permission/);
+    expect(() => requireAccessibility(fakeDriver(true), 'app.menu')).not.toThrow();
   });
 });

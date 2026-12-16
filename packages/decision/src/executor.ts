@@ -1,6 +1,6 @@
 import type { LanguageModel } from 'ai';
 import type { ExecutorObservation, StepExecutor, StepExecutorContext, StepTurn, StepVerdict } from 'e2e';
-import { isAgentError } from 'e2e/agent';
+import { AgentError, isAgentError } from 'e2e/agent';
 import { ConfigurationError } from 'e2e/engine';
 import { decide, type Decision } from './decide.ts';
 import { perform, type Action } from './dispatch.ts';
@@ -163,10 +163,14 @@ class Step {
   /** An assertion: one verdict on the current screen. */
   private async judge(): Promise<StepVerdict> {
     const { path, space, screenshot } = await this.view(true);
-    // `vision: 'only'` judges the pixels alone, tree or no tree; without granted pixels the tree still decides.
-    const pixelsOnly = this.ctx.step.vision === 'only' && screenshot !== undefined;
+    const pixelsOnly = this.ctx.step.vision === 'only';
+    // The caller excluded the tree, so withheld pixels leave nothing to judge: a denial, as the built-in agent reports it.
+    if (pixelsOnly && screenshot === undefined) {
+      throw new AgentError('POLICY_DENIED', "agent.assert vision: 'only' requires available pixel evidence; the semantic tree is not judged instead");
+    }
     if (space === undefined && !pixelsOnly) return inconclusive('A complete semantic observation is required.');
-    const answers = await this.ask(assertionRequest(this.ctx.step.instruction, path, pixelsOnly ? undefined : space, screenshot));
+    // Pixels alone: neither the tree nor the location reaches the model.
+    const answers = await this.ask(assertionRequest(this.ctx.step.instruction, pixelsOnly ? '' : path, pixelsOnly ? undefined : space, screenshot));
     if (answers === undefined) return blocked(this.budgetMessage());
     const evidence = describe(need(answers.verdict, 'verdict'));
     const settled = verdictOf(answers.verdict, this.gates);

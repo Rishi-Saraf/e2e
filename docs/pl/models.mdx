@@ -300,7 +300,7 @@ objęte polityką zero data retention nie mogą z nich korzystać.
 | Wbudowany agent nie ma modelu | `MODEL_UNAVAILABLE` | Ustaw `agents.<name>.model`. |
 | GitHub Copilot nie udostępnia modelu na twoim koncie | `MODEL_UNAVAILABLE` | Wybierz ID, które udostępnia twój plan. Zobacz [Wybierz model](/subscriptions#pick-a-model). |
 | Dostawca odczytuje klucz przy wczytywaniu konfiguracji, a klucza nie ma | `CONFIG_LOAD_FAILED` | Ustaw klucz. |
-| Zmienna z kluczem modelu nie jest ustawiona | `MODEL_UNAVAILABLE` | Ustaw zmienną podaną w komunikacie, na przykład `AI_GATEWAY_API_KEY`. Błędem kończą się tylko kroki, które wywołują model. Nagrane kroki `agent.act` i testy bez wywołań agenta nadal działają. Przed `e2e` 0.27.0 był to błąd `MODEL_PROVIDER_FAILED`. |
+| Zmienna z kluczem modelu nie jest ustawiona | `MODEL_UNAVAILABLE` | Ustaw zmienną podaną w komunikacie, na przykład `AI_GATEWAY_API_KEY`. Błędem kończą się tylko kroki, które wywołują model. Nagrane kroki `agent.act` i testy bez wywołań agenta nadal działają. |
 | Uwierzytelnianie nie udaje się przy pierwszym wywołaniu modelu | `MODEL_PROVIDER_FAILED` | Sprawdź klucz API dostawcy albo uruchom `npx e2e login` dla subskrypcji. Przy Vercel OIDC komunikat podaje tylko `AI_GATEWAY_API_KEY`. Sprawdź `vercel login` i `.vercel/project.json`. |
 | Brakuje pakietu `ai` | `MODEL_UNAVAILABLE` | Zainstaluj `ai`. Zobacz [Wybierz gateway albo dostawcę](#pick-a-gateway-or-a-provider). |
 | Druga tura kroku kończy się błędem `Item with id 'rs_…' not found` | `MODEL_PROVIDER_FAILED` | Zostaw `store` wyłączone w `providerOptions` (to ustawienie domyślne) albo wywołuj OpenAI bezpośrednio, a nie przez gateway. |

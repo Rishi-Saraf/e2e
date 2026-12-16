@@ -41,7 +41,7 @@ const checked = defineEngine({
   version: '1.0.0',
   platform: 'fake',
   start: async () => ({
-    open: async () => ({
+    launch: async () => ({
       observe: async () => ({ root: { ref: { id: 'root', revision: '' }, role: 'root' }, viewport: { width: 1, height: 1 } }),
       dispose: async () => undefined,
     }),

@@ -2,29 +2,36 @@ name: site
 
 # Redeploys e2e.com, which reads docs/ and the examples registry
 # (examples/examples.json and the logos in examples/icons/) from the commit
-# `main` points to at build time, so every docs or examples change on `main`
-# goes live. A workflow-level `paths:` filter is fine here: no ruleset
-# requires this workflow. A manual dispatch redeploys without a change.
+# `docs-live` points to at build time. `release.yml` force-pushes `docs-live`
+# to `main` on every npm release and calls this workflow; `docs-cherry-pick.yml`
+# cherry-picks release-independent docs fixes from `main` onto `docs-live` and
+# calls this workflow too (a GITHUB_TOKEN push does not trigger `on: push`). A
+# workflow-level `paths:` filter is fine here: no ruleset requires this
+# workflow. A manual dispatch redeploys without a change.
 on:
   push:
-    branches: [main]
+    branches: [docs-live]
     paths:
       - 'docs/**'
       - 'examples/examples.json'
       - 'examples/icons/**'
       - '.github/workflows/site.yml'
+  workflow_call:
+    secrets:
+      VERCEL_DEPLOY_HOOK:
+        required: true
   workflow_dispatch:
 
 permissions: {}
 
-# Queues pushes instead of cancelling a hook call that is already in flight.
-# Each deploy builds `main` as it is when the build starts.
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
-
 jobs:
   deploy:
+    # Static group name on the job (not `github.workflow`): reusable workflows
+    # inherit the caller's `github.workflow`, which would deadlock with a
+    # caller whose own concurrency group uses `${{ github.workflow }}`.
+    concurrency:
+      group: site
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

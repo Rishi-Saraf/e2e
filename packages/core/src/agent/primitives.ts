@@ -20,10 +20,10 @@ import { VIEWPORT_LIMITS } from '../internal/geometry.ts';
 import { isPlainObject } from '../internal/options.ts';
 import type { AgentErrorCode } from '../types.ts';
 import { READ_ONLY_GRAMMAR, RECORDED_BY_HARNESS } from './action-names.ts';
-import { isRuntimeHardStop, BLOCKABLE_CODES, type PointDragResult, type StepExecutorContext, type StepVerdict } from './executor.ts';
+import { isRuntimeHardStop, BLOCKABLE_CODES, type ActionContext, type PointDragResult, type StepExecutorContext, type StepVerdict } from './executor.ts';
 import { cacheTokenFields, readCost } from './model/sdk.ts';
 import { markWaitingTool } from './loop-guards.ts';
-import { OperationQueue } from './operation-queue.ts';
+import { OperationQueue } from '../internal/operation-queue.ts';
 import { imagePointToViewport, POINT_VERBS } from './point-tap.ts';
 import { SAMPLE_NAMES, SAMPLE_PREFIX } from './sample-files.ts';
 import { ScreenPresenter, type ScreenOutput, type ScreenUpdateOptions } from './screen-update.ts';
@@ -352,7 +352,7 @@ export const createGrammarTools: (context: StepExecutorContext, options?: Gramma
 
 /** `createGrammarTools` for the package's own callers, which may share a screen presenter and hear of failed actions. */
 export function grammarTools(
-  context: StepExecutorContext,
+  context: ActionContext,
   options: GrammarToolSetup = {},
 ): ToolSet {
   const { guard, screen, verbs, inOrder, present, perform, acting } = verbKit(context, options);
@@ -443,21 +443,28 @@ export function grammarTools(
   // tap_at gave it focus, and how a key reaches a screen with no node to aim at.
   const focused = verbs.has('typeText');
   if (verbs.has('type') || focused) {
+    const canTarget = verbs.has('type');
     tools['type'] = screenTool({
-      description: focused
-        ? 'Type a plain-text value into one input node, or into whatever has focus when target is omitted. With target the value replaces the node\'s value. After tap_at on a field the screen does not list, call type with NO target (not the document or a container id): the value is inserted at the caret of the focused field; set replace to clear it first. Several fields can be typed in one turn.'
-        : 'Type a plain-text value into one input node, replacing its current value. Several fields can be typed in one turn.',
+      description:
+        canTarget && focused
+          ? 'Type a plain-text value into one input node, or into whatever has focus when target is omitted. With target the value replaces the node\'s value. After tap_at on a field the screen does not list, call type with NO target (not the document or a container id): the value is inserted at the caret of the focused field; set replace to clear it first. Several fields can be typed in one turn.'
+          : canTarget
+            ? 'Type a plain-text value into one input node, replacing its current value. Several fields can be typed in one turn.'
+            : 'Type a plain-text value into whatever has focus. The value is inserted at the caret; set replace to clear it first. Several fields can be typed in one turn.',
       inputSchema: z.object({
-        target: verbs.has('type') && focused ? target.optional() : verbs.has('type') ? target : z.undefined().optional(),
+        ...(canTarget ? { target: focused ? target.optional() : target } : {}),
         value: z.string(),
         ...(focused ? { replace: z.boolean().optional().describe('Without target: select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.') } : {}),
       }),
-      execute: ({ target: id, value, ...rest }) =>
-        id === undefined
+      execute: (input) => {
+        const id = 'target' in input ? (input.target as string | undefined) : undefined;
+        const { value } = input;
+        return id === undefined
           ? acting({ done: 'Typed into the focused field.', attempt: 'type into the focused field' }, () =>
-              context.actions.typeText(value, { replace: (rest as { replace?: boolean }).replace === true }),
+              context.actions.typeText(value, { replace: (input as { replace?: boolean }).replace === true }),
             )
-          : acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, { id }, value, `#${id}`)),
+          : acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, { id }, value, `#${id}`));
+      },
     });
   }
   if (verbs.has('press') || verbs.has('pressKey')) {
@@ -493,12 +500,14 @@ export function grammarTools(
             ? 'Send one key (e.g. "Enter", "Escape", "Tab") to one node.'
             : 'Send one key (e.g. "Enter", "Escape", "Tab") to whatever has focus.') + selecting,
       inputSchema: z.object({
-        target: both ? target.optional() : verbs.has('press') ? target : z.undefined().optional(),
+        ...(verbs.has('press') ? { target: both ? target.optional() : target } : {}),
         key: z.string().min(1).max(64),
         times,
       }),
-      execute: ({ target: id, key, times: count }) =>
-        acting(
+      execute: (input) => {
+        const id = 'target' in input ? (input.target as string | undefined) : undefined;
+        const { key, times: count } = input;
+        return acting(
           {
             // A key with no target goes to whatever has focus, which may be a window with no field, or no window at all.
             done: pressed(key, count ?? 1, id),
@@ -506,7 +515,8 @@ export function grammarTools(
           },
           () => pressing(key, id, count ?? 1),
           { expectChange: !movesFocusOnly(key) },
-        ),
+        );
+      },
     });
   }
   if (verbs.has('dismissKeyboard')) {
@@ -709,7 +719,7 @@ export function grammarTools(
  * otherwise read as the typing having failed.
  */
 async function typeIntoNode(
-  context: StepExecutorContext,
+  context: ActionContext,
   target: { readonly id: string },
   value: string,
   label: string,
@@ -763,7 +773,7 @@ function isNotFillable(cause: unknown): boolean {
  * nothing: they answer with the line that says to take one.
  */
 function createPointTools(
-  context: StepExecutorContext,
+  context: ActionContext,
   kit: Pick<ReturnType<typeof verbKit>, 'screen' | 'inOrder' | 'perform'>,
 ): ToolSet {
   const { screen, inOrder, perform } = kit;
@@ -956,7 +966,7 @@ function createPointTools(
  * time. An action may return its own lead line, for a result only it can
  * describe, and with it whether the tree is expected to show a change.
  */
-function verbKit(context: StepExecutorContext, options: GrammarToolSetup) {
+function verbKit(context: ActionContext, options: GrammarToolSetup) {
   const guard = options.guard ?? (<T>(body: () => Promise<T>) => body());
   const screen: ScreenPresenter = options.screen ?? new ScreenPresenter();
   const queue = new OperationQueue();

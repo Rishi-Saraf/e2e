@@ -6,7 +6,7 @@ import {
   toRoutePattern,
   toWaitPattern,
 } from '../../src/route-pattern.ts';
-import { urlPattern } from '../../src/url-glob.ts';
+import { urlPattern } from '@e2e-dev/dom';
 
 /** Whether a validated pattern's URL half matches, as `route` and `waitForResponse` read it. */
 function routeUrlMatches(pattern: ReturnType<typeof toRoutePattern>, url: string): boolean {

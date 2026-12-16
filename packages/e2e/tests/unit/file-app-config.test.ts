@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { defineEngine, type EngineValidateOptions } from '@e2e-dev/core/lib/engine/index';
-import { checkTargetApp, engineApp, resolveTargetApp, type ResolvedApp } from '@e2e-dev/core/lib/config/app';
+import { engineApp } from '@e2e-dev/core/lib/config/app';
+import { checkTargetApp, resolveTargetApp, type ResolvedApp } from '../../src/config/app.ts';
 import { idleStart, stubEngine } from '../helpers/fake-engine.ts';
 
 const url = 'file:///tmp/e2e-file-app/site/index.html';

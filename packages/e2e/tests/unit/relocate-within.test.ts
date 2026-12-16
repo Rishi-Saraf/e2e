@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { redacted } from '../helpers/redacted.ts';
-import { containerKey, describeAction } from '@e2e-dev/core/lib/agent/actions';
+import { containerKey, containerText, describeAction, parentsOf } from '@e2e-dev/core/lib/agent/actions';
+import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { describePosition, relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
 
 const identity = (text: string): string => text;
@@ -41,6 +42,30 @@ describe('container keys', () => {
     const described = describeAction({ name: 'tap', node: nodes.get('d1')!, within: 'Budget draft' }, { redact: identity, redactCut: identity });
     expect(described.target?.within).toBe('Budget draft');
     expect(described.summary).toBe('tap button "Delete" in "Budget draft"');
+  });
+
+  it('masks a secret learned after the look that the key\'s length limit would cut, and replay still finds the row by it', () => {
+    const token = 'tok_live_9f8e7d6c5b4a3210fedcba9876543210';
+    const row = (redaction?: SecretLedger) => {
+      const cell: SemanticNode = { ref: { id: 'c', revision: 'r' }, role: 'cell', text: `Deploy key ${'x'.repeat(61)} ${token} rotated` };
+      const button: SemanticNode = { ref: { id: 'd', revision: 'r' }, role: 'button', name: 'Delete' };
+      const tree: SemanticNode = { ref: { id: 'row', revision: 'r' }, role: 'row', children: [cell, button] };
+      return new Map([cell, button, tree].map((node) => [node.ref.id, redacted(node, redaction)]));
+    };
+    // Observed before the secret resolved: the tree holds it as the app shows it, and the cut at 80 falls 6 characters into it.
+    const seen = row();
+    const within = containerText('d', seen, parentsOf(seen));
+    expect(within).toContain(token);
+
+    const ledger = new SecretLedger([['deployToken', token]]);
+    const described = describeAction({ name: 'tap', node: seen.get('d')!, within: within! }, ledger);
+    expect(described.target?.within).toBe(`Deploy key ${'x'.repeat(61)} <secre…`);
+    // The twins were counted on the key as seen, so the recording that keeps this cannot replay (TraceRecorder).
+    expect(described.regrouped).toBe(true);
+    expect(JSON.stringify(described)).not.toContain(token.slice(0, 6));
+    // Replay reads the row with the secret known, and its key comes out the same.
+    const live = row(ledger);
+    expect(relocateDescriptor(described.target!, live)).toEqual({ kind: 'found', id: 'd' });
   });
 
   it('relocates a same-named control by its row instead of diverging as ambiguous', () => {

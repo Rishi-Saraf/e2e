@@ -6,8 +6,10 @@
 
 import type { Page } from 'playwright-core';
 import { Deadline, withTimeout, type EngineCall, type EngineScreen, type EngineScreens } from '@e2e-dev/core/engine';
+import { NO_PAGE_OPEN } from './tab-target.ts';
+import { readTab } from './page-reads.ts';
 import type { AttemptSession, AttemptTab } from './attempt-session.ts';
-import { isNavigationRace, isPwTimeout } from './support.ts';
+import { invalidState, isNavigationRace, isPwTimeout } from './support.ts';
 import type { PlaywrightSurface } from './surface.ts';
 
 /** How long a tab gets to say its document's title, as a window of `@e2e-dev/electron` does. */
@@ -39,15 +41,18 @@ async function titleOf(page: Page, operation: EngineCall): Promise<string> {
 async function describe(session: AttemptSession, tab: AttemptTab, operation: EngineCall): Promise<EngineScreen> {
   const id = session.idOf(tab);
   const title = await titleOf(tab.page, operation);
-  return { id, title, location: tab.page.url(), focused: session.shownTab() === tab, first: session.isFirst(tab) };
+  return { id, title, location: tab.page.url() };
 }
 
 /** The `screens` group of `surface`'s handle: a call that names a tab reads or acts on it in the background. */
-export function screensOf(surface: PlaywrightSurface): EngineScreens {
+export function screensOf(surface: PlaywrightSurface): Required<EngineScreens> {
   return {
+    url: (call) => readTab(surface, call, 'url'),
+    title: (call) => readTab(surface, call, 'title'),
     list: (call) => surface.guard(call, 'screens', async (current) => {
       const session = surface.requireSession();
-      const listed = await Promise.all(session.openTabs().filter((tab) => session.isOpen(tab)).map(async (tab) => {
+      const tabs = session.openTabs().filter((tab) => session.isOpen(tab));
+      const listed = await Promise.all(tabs.map(async (tab) => {
         try {
           return await describe(session, tab, current);
         } catch (cause) {
@@ -56,7 +61,12 @@ export function screensOf(surface: PlaywrightSurface): EngineScreens {
           throw cause;
         }
       }));
-      return listed.filter((screen) => screen !== undefined);
+      if (call.screenId !== undefined && !listed.some(Boolean)) throw invalidState(NO_PAGE_OPEN);
+      return {
+        screens: listed.filter((screen) => screen !== undefined),
+        primaryId: listed[tabs.findIndex((tab) => session.isFirst(tab))]?.id,
+        activeId: listed[tabs.findIndex((tab) => session.shownTab() === tab)]?.id,
+      };
     }),
     focus: ({ id }, call) => surface.guard(call, 'screen', () => {
       const session = surface.requireSession();
@@ -68,7 +78,8 @@ export function screensOf(surface: PlaywrightSurface): EngineScreens {
     }),
     open: (call) => surface.guard(call, 'screen', async (current) => {
       const session = surface.requireSession();
-      return describe(session, await session.openTab(), current);
+      const tab = await session.openTab(current.signal);
+      return { id: session.idOf(tab), title: '', location: 'about:blank' };
     }),
   };
 }

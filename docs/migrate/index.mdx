@@ -62,35 +62,15 @@ Each guide follows the same steps:
 
 ## Let an agent migrate the suite
 
-To move one test with a coding agent, copy the agent prompt at the top of
-your runner's guide. For a migration over many sessions, install the
-`migrate-to-e2e` skill, which the [e2e plugin](/coding-agents#install-the-skill)
-also ships:
+Copy the agent prompt at the top of your runner's guide, or install the `e2e`
+skill (`npx e2e init` or `npx skills add e2e-inc/e2e`) and ask your coding
+agent to port one slice at a time.
 
-<CodeGroup>
-```bash npm
-npx skills add e2e-inc/e2e --skill migrate-to-e2e
-```
-
-```bash pnpm
-pnpm dlx skills add e2e-inc/e2e --skill migrate-to-e2e
-```
-
-```bash bun
-bunx skills add e2e-inc/e2e --skill migrate-to-e2e
-```
-</CodeGroup>
-
-Then ask the agent for `/migrate-to-e2e`. It moves the suite one slice per
-session, and the old suite keeps running beside the new tests, so you can
-stop after any session.
-
-- It reads the migration guide for your runner first, then ports the slice
-  you pick and runs each ported test three times on every target.
-- A `MIGRATION.md` file records progress for the next session.
-- It asks first, and only when you agree plants a temporary bug in the app,
-  such as a wrong checkout total, and checks whether both suites fail on it.
-- It deletes an old test only when you confirm.
+- The `e2e` skill points the agent at the bundled migration guide under
+  `node_modules/e2e/docs/migrate/` for your runner.
+- Keep the old suite running beside the new e2e tests, so both suites stay
+  green after every slice.
+- Delete an old test only when you confirm the ported test replaces it.
 
 ## Migrate from a runner with no guide
 

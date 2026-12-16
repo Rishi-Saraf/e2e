@@ -7,8 +7,8 @@ import { loadEngine } from '../../src/mcp/default-engine.ts';
 
 const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
 
-/** A module whose default export returns what `defineEngine` brands, carrying the options it was called with. */
-const FACTORY = `export default (options) => ({ [Symbol.for('e2e.engine.v2')]: true, name: 'fake', options });\n`;
+/** A module whose default export returns an Engine, carrying the options it was called with. */
+const FACTORY = `export default (options) => ({ name: 'fake', version: '1.0.0', platform: 'test', options });\n`;
 
 let root: string;
 let lookup: { cwd: string; enginesDir: string };

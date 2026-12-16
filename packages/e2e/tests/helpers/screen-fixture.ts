@@ -5,7 +5,7 @@
  */
 
 import { resolveExpression, type SemanticNode } from '@e2e-dev/core/lib/engine/index';
-import type { Screen } from '@e2e-dev/core/lib/types';
+import type { ScreenScope } from '@e2e-dev/core/lib/types';
 import { screenOver } from './screen-over.ts';
 import { snapshot } from './snapshot.ts';
 
@@ -13,7 +13,7 @@ import { snapshot } from './snapshot.ts';
 export const SCREEN_FIXTURE_TIMEOUT_MS = 300;
 
 /** A screen over `nodes`, its session's handle open. */
-export async function createScreenFixture(nodes: readonly SemanticNode[]): Promise<Screen> {
+export async function createScreenFixture(nodes: readonly SemanticNode[]): Promise<ScreenScope> {
   const { screen } = await screenOver({
     locate: (expression) => resolveExpression(expression, nodes),
     observe: () => snapshot(nodes),

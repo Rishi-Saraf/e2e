@@ -19,27 +19,27 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('locator misc 2', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should press @smoke', async ({ screen, context }) => {
-    await context.goto(content(`<input type='text' />`));
+  test('should press @smoke', async ({ screen }) => {
+    await screen.navigate(content(`<input type='text' />`));
     await screen.locator('input').press('h');
-    expect(await context.evaluate("() => document.querySelector('input').value")).toBe('h');
+    expect(await screen.evaluate("() => document.querySelector('input').value")).toBe('h');
   });
 
-  test('should scroll into view', async ({ screen, context }) => {
-    await context.goto('/offscreenbuttons.html');
+  test('should scroll into view', async ({ screen }) => {
+    await screen.navigate('/offscreenbuttons.html');
     const overflow = '(id) => document.getElementById(id).getBoundingClientRect().right - window.innerWidth';
     for (let i = 0; i < 11; ++i) {
-      const before = await context.evaluate<number, string>(overflow, `btn${i}`);
+      const before = await screen.evaluate<number, string>(overflow, `btn${i}`);
       expect(before).toBe(10 * i);
       await screen.locator(`#btn${i}`).scrollIntoView();
-      const after = await context.evaluate<number, string>(overflow, `btn${i}`);
+      const after = await screen.evaluate<number, string>(overflow, `btn${i}`);
       expect(after <= 0).toBe(true);
-      await context.evaluate('() => window.scrollTo(0, 0)');
+      await screen.evaluate('() => window.scrollTo(0, 0)');
     }
   });
 
-  test('should scroll zero-sized element into view', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should scroll zero-sized element into view', async ({ screen }) => {
+    await screen.navigate(content(`
       <style>
         html,body { margin: 0; padding: 0; }
         ::-webkit-scrollbar { display: none; }
@@ -67,46 +67,46 @@ test.describe('locator misc 2', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.locator('#lazyload').boundingBox()).toEqual({ x: 0, y: 720, width: 1280, height: 20 });
   });
 
-  test('should pressSequentially', async ({ screen, context }) => {
-    await context.goto(content(`<input type='text' />`));
+  test('should pressSequentially', async ({ screen }) => {
+    await screen.navigate(content(`<input type='text' />`));
     await screen.locator('input').pressSequentially('hello');
-    expect(await context.evaluate("() => document.querySelector('input').value")).toBe('hello');
+    expect(await screen.evaluate("() => document.querySelector('input').value")).toBe('hello');
   });
 
   test('should return bounding box', async ({ screen, context }) => {
     await context.setViewport({ width: 500, height: 500 });
-    await context.goto('/grid.html');
+    await screen.navigate('/grid.html');
     const element = screen.locator('.box:nth-of-type(13)');
     const box = await element.boundingBox();
     expect(box).toEqual({ x: 100, y: 50, width: 50, height: 50 });
   });
 
-  test('should waitFor', async ({ screen, context }) => {
-    await context.goto(content(`<div></div>`));
+  test('should waitFor', async ({ screen }) => {
+    await screen.navigate(content(`<div></div>`));
     const locator = screen.locator('span');
     const promise = locator.waitFor();
-    await context.evaluate("() => { document.querySelector('div').innerHTML = '<span>target</span>'; }");
+    await screen.evaluate("() => { document.querySelector('div').innerHTML = '<span>target</span>'; }");
     await promise;
     await expect(locator).toHaveText('target');
   });
 
-  test('should waitFor hidden', async ({ screen, context }) => {
-    await context.goto(content(`<div><span>target</span></div>`));
+  test('should waitFor hidden', async ({ screen }) => {
+    await screen.navigate(content(`<div><span>target</span></div>`));
     const locator = screen.locator('span');
     const promise = locator.waitFor({ state: 'hidden' });
-    await context.evaluate("() => { document.querySelector('div').innerHTML = ''; }");
+    await screen.evaluate("() => { document.querySelector('div').innerHTML = ''; }");
     await promise;
   });
 
-  test('locator.count should work with deleted Map in main world', { fail: 'locators resolve in Playwright\'s main world, which a page that replaces `Map` breaks; Playwright resolves its own in a utility world, but e2e\'s closed-shadow reach and locate reads need the main world' }, async ({ screen, context }) => {
-    await context.goto('/empty.html');
-    await context.evaluate('() => { window.Map = 1; }');
+  test('locator.count should work with deleted Map in main world', { fail: 'locators resolve in Playwright\'s main world, which a page that replaces `Map` breaks; Playwright resolves its own in a utility world, but e2e\'s closed-shadow reach and locate reads need the main world' }, async ({ screen }) => {
+    await screen.navigate('/empty.html');
+    await screen.evaluate('() => { window.Map = 1; }');
     await screen.locator('#searchResultTableDiv .x-grid3-row').count();
     await expect(screen.locator('#searchResultTableDiv .x-grid3-row')).toHaveCount(0);
   });
 
-  test('should fill programmatically enabled textarea', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should fill programmatically enabled textarea', async ({ screen }) => {
+    await screen.navigate(content(`
       <button>Enable</button>
       <form>
         <textarea id="text" disabled></textarea>
@@ -124,8 +124,8 @@ test.describe('locator misc 2', { platforms: ['web'], tags: ['playwright'] }, ()
 
   // Playwright throws on 'ё' and '😊' too. The e2e key grammar takes any single
   // character, so in Chromium the web engine presses the ones Playwright has no key for.
-  test('press should throw on unknown keys and type characters off the US layout', async ({ screen, context }) => {
-    await context.goto(content(`<input type='text' />`));
+  test('press should throw on unknown keys and type characters off the US layout', async ({ screen }) => {
+    await screen.navigate(content(`<input type='text' />`));
     const locator = screen.getByRole('textbox');
     const error = await locator.press('NotARealKey').catch((e: unknown) => e);
     expect(error).toEqual(expect.any(Error));

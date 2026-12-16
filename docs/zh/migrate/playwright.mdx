@@ -44,11 +44,11 @@ e2e 可以在同一个项目中与 Playwright 并行运行，让你逐个文件�
 | `projects` | `targets`，每项一个引擎实例 |
 | `testDir`, `testMatch`, `testIgnore` | `tests`，相对于项目根目录的 glob 模式；前缀 `!` 表示排除 |
 | `retries`, `workers`, `timeout` | 名称相同，但[默认值不同](#defaults-that-differ)；`workers` 为整数 |
-| `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `expect.timeout`、`actionTimeout`、`maxDuration`；`maxDuration` 从测试开始时计时，不包含应用启动。`expect` 自 `e2e` 0.27.0 起提供；更早的版本使用 `assertionTimeout` |
-| `expect.toPass` | [`expect.toPass`](/reference/config#expect-topass)，自 `e2e` 0.27.0 起提供；更早的版本使用顶层 `toPass` |
-| `snapshotPathTemplate`, `snapshotDir` | [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate)，相对于项目根目录；用 `{target}` 替代 `{projectName}`，不支持 `{testDir}`、`{snapshotDir}` 或 `{testName}`。自 `e2e` 0.27.0 起提供 |
+| `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `expect.timeout`、`actionTimeout`、`maxDuration`；`maxDuration` 从测试开始时计时，不包含应用启动 |
+| `expect.toPass` | [`expect.toPass`](/reference/config#expect-topass) |
+| `snapshotPathTemplate`, `snapshotDir` | [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate)，相对于项目根目录；用 `{target}` 替代 `{projectName}`，不支持 `{testDir}`、`{snapshotDir}` 或 `{testName}` |
 | `maxFailures`, `use.headless: false` | CLI 上的 `--max-failures <n>` 和 `--headed` |
-| `ignoreSnapshots` | 相同，参阅 [`ignoreSnapshots`](/reference/config#ignoresnapshots)，自 `e2e` 0.27.0 起提供；更早的版本通过标签和 `--exclude-tag` 跳过视觉测试 |
+| `ignoreSnapshots` | 相同，参阅 [`ignoreSnapshots`](/reference/config#ignoresnapshots) |
 | `reporter`, `outputDir` | `reporters: ['list', 'junit', htmlReporter()]`，其中 `htmlReporter` 来自 `@e2e-dev/html-reporter`；也支持 `dot`、`line`、`json`、`markdown` 和 `ctrf`；`output` 默认为 `.e2e` |
 | `use.viewport`, `deviceScaleFactor`, `locale`, `timezoneId`, `colorScheme`, `reducedMotion`, `userAgent`, `testIdAttribute` | `web({ ... })` 中的同名键 |
 | `use.browserName`, `httpCredentials`, `extraHTTPHeaders` | `web({ browser, basicAuth, headers })`；`basicAuth` 和 `headers` 仅作用于应用的源，可通过 [`credentialOrigins`](/reference/web#credentialorigins) 添加更多源 |
@@ -121,7 +121,7 @@ bunx e2e run --last-failed --action-timeout 5000
 | `getByAltText(alt)` | `getByRole('image', alt)` |
 | `filter({ hasText, hasNotText, has, hasNot })`, `first()`, `last()`, `nth(i)`, `count()`, `or()`, `all()` | 相同 |
 | `page.locator(selector)`, `page.frameLocator(selector)` | `browser` 上的同名方法；支持 CSS、`xpath=` 和 `>>` 链 |
-| `locator.locator(selector)` | `browser.locator(selector, { within: locator })`，自 `e2e` 0.27.0 与 `@e2e-dev/web` 0.18.0 起提供；`getBy*` 查询可以直接链式调用在定位器上，更早的版本使用单个选择器，例如 `'.card >> .close'` |
+| `locator.locator(selector)` | `browser.locator(selector, { within: locator })`；`getBy*` 查询可以直接链式调用在定位器上 |
 | `page.click(selector)`, `page.fill(selector, value)`, `page.waitForSelector(selector)` | `browser.locator(selector).tap()`、`.fill(value)`、`.waitFor()` |
 
 </Accordion>
@@ -150,8 +150,8 @@ bunx e2e run --last-failed --action-timeout 5000
 | 定位器或 `expect(page)` 匹配器上的 `.not` | 定位器或 `expect(browser)` 匹配器上相同：在首次读取满足否定条件时即通过 |
 | `toHaveId(id)`, `toContainClass(name)` | `toHaveAttribute('id', id)`、`toHaveAttribute('class', RegExp)` |
 | `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(browser).toHaveURL()`、`toHaveTitle()` |
-| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`（支持 `{ fullPage, clip }`）及定位器形式，参阅[视觉比较](/visual-testing)。这些选项自 `e2e` 0.27.0 起提供，`fullPage` 还需要 `@e2e-dev/web` 0.18.0 或 `@e2e-dev/electron` 0.2.0 |
-| `expect(value)` 配合 `toBe()`、`toEqual()`、`toStrictEqual()`、`toMatchObject()`、`toContain()`、`toContainEqual()`、`toHaveLength()`、`toHaveProperty()`、`toMatch()`、`toBeInstanceOf()`、`toThrow()`、`.resolves`、`.rejects`、`expect.closeTo()`，以及真值和数值匹配器 | 相同，参阅[值匹配器](/reference/expect#value-matchers)。集合上的 `toContain()` 按深度相等比较元素，与 `toContainEqual()` 相同。`toBeNaN()` 为 `toBe(NaN)`。`toStrictEqual()`、`toContainEqual()`、`toBeInstanceOf()`、`toThrow()`、`.resolves`、`.rejects` 和 `expect.closeTo()` 自 `e2e` 0.27.0 起提供 |
+| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`（支持 `{ fullPage, clip }`）及定位器形式，参阅[视觉比较](/visual-testing) |
+| `expect(value)` 配合 `toBe()`、`toEqual()`、`toStrictEqual()`、`toMatchObject()`、`toContain()`、`toContainEqual()`、`toHaveLength()`、`toHaveProperty()`、`toMatch()`、`toBeInstanceOf()`、`toThrow()`、`.resolves`、`.rejects`、`expect.closeTo()`，以及真值和数值匹配器 | 相同，参阅[值匹配器](/reference/expect#value-matchers)。集合上的 `toContain()` 按深度相等比较元素，与 `toContainEqual()` 相同。`toBeNaN()` 为 `toBe(NaN)` |
 | `expect(locator, 'message')`, `expect(page, 'message').toHaveScreenshot()`, `expect(value, 'message')` | 相同，页面使用 `expect(screen, 'message')`；消息出现在失败信息的开头，参阅[定位器匹配器](/reference/expect#locator-matchers) |
 | `expect.any()`, `anything()`, `objectContaining()`, `arrayContaining()`, `stringMatching()`, `stringContaining()`, `expect.poll()`, `expect.soft()` | 相同 |
 | `expect.poll(read, { intervals })` | 相同。参阅[轮询值](/reference/expect#polling-a-value) |
@@ -166,7 +166,7 @@ bunx e2e run --last-failed --action-timeout 5000
 | `page.goto(path)` | `app.open(path)`；需要选项时使用 `browser.goto(url, { waitUntil, timeout })` |
 | `page.goBack()`, `goForward()`, `reload()`, `url()`, `title()`, `setViewportSize()` | `browser.back()`、`forward()`、`reload()`、`url()`、`title()`、`setViewport()` |
 | `page.waitForURL(url)` | `browser.waitForURL(url)`，使用 glob、`RegExp` 或精确 URL |
-| `page.screenshot({ fullPage, clip })` | `app.screenshot(label, { fullPage, clip })`，附加到报告；`fullPage` 仅限网页端和 Electron。这些选项自 `e2e` 0.27.0 起提供，`fullPage` 还需要 `@e2e-dev/web` 0.18.0 或 `@e2e-dev/electron` 0.2.0 |
+| `page.screenshot({ fullPage, clip })` | `app.screenshot(label, { fullPage, clip })`，附加到报告；`fullPage` 仅限网页端和 Electron |
 | `locator.screenshot()` | `locator.screenshot(label)`，截取匹配元素在视口内的部分，附加到报告 |
 | 每个测试使用全新的 `context` | 每次尝试同样如此；`app.restart()` 重新创建上下文，`app.clearState()` 还会清除存储 |
 

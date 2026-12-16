@@ -72,7 +72,7 @@ describe('test.step in a run', () => {
     assertValidReport(outcome.report);
     expect(steps('reads the heading')).toEqual([
       [0, 'step', 'test.step', 'Open the app', undefined, 'beforeEach', 'passed'],
-      [1, 'app', 'app.open', '...', 0, 'beforeEach', 'passed'],
+      [1, 'app', 'app.open', '', 0, 'beforeEach', 'passed'],
       [2, 'step', 'test.step', 'Read the heading', undefined, undefined, 'passed'],
       [3, 'step', 'test.step', 'Find it', 2, undefined, 'passed'],
       [4, 'locator', 'locator.waitFor', '...', 3, undefined, 'passed'],

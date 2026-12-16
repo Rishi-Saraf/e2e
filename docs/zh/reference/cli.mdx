@@ -57,7 +57,6 @@ $ npx e2e --version
 | [`e2e login`](#e2e-login) | 登录模型订阅 |
 | [`e2e logout`](#e2e-logout) | 清除已保存的登录信息 |
 | [`e2e models`](#e2e-models) | 列出已保存登录信息可用的模型 |
-| [`e2e guide`](#e2e-guide) | 输出智能体技能 |
 | [`e2e mcp`](#e2e-mcp) | 通过 MCP 提供实时会话 |
 | [`e2e run`](#e2e-run) | 运行测试 |
 | [`e2e explore`](#e2e-explore) | 围绕目标探索应用 |
@@ -99,8 +98,8 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 | `-y`、`--yes` | 跳过提示。未通过标志给出的答案使用默认值：网页端引擎、Vercel AI Gateway、在两个位置安装技能和 MCP 配置、不添加 CI 流水线、不安装依赖项。 |
 | `--example [name]` | 从示例应用开始：`with-vite`、`with-next`、`with-astro`、`with-angular`、`with-expo`、`with-swiftui`、`with-compose`、`with-kotlin-multiplatform`、`with-flutter`、`with-maui` 或 `with-electron`。`with-` 前缀可省略。不带名称时，从列表中选择。参阅[从示例开始](#starting-from-an-example)。 |
 | `--engine <ids>` | 新配置使用的引擎：`web`、`mobile`、`electron` 或 `desktop`。以逗号分隔或重复传入；`web,mobile` 会为每个引擎写入一个测试目标。默认：询问。 |
-| `--gateway <id>` | 新配置中执行智能体步骤的方式：`vercel`、`openrouter`、`openai-compatible`、`claude-code`、`codex`、`chatgpt`、`copilot`、`opencode-console`、`grok` 或 `none`。`claude-code` 和 `codex` 会将[编码智能体](/subscriptions#use-your-coding-agent)写入 `executor`，自 `e2e` 0.27.0 起提供。默认：询问。 |
-| `--model <id>` | 网关使用的模型 ID，例如 `anthropic/claude-sonnet-5`。对于 `claude-code` 和 `codex` 会忽略。默认：从 `vercel` 或 `openrouter` 提供的模型可搜索列表中选择；否则使用网关的默认模型，使用 `--yes` 时亦然。自 `e2e` 0.27.0 起提供。 |
+| `--gateway <id>` | 新配置中执行智能体步骤的方式：`vercel`、`openrouter`、`openai-compatible`、`claude-code`、`codex`、`chatgpt`、`copilot`、`opencode-console`、`grok` 或 `none`。`claude-code` 和 `codex` 会将[编码智能体](/subscriptions#use-your-coding-agent)写入 `executor`。默认：询问。 |
+| `--model <id>` | 网关使用的模型 ID，例如 `anthropic/claude-sonnet-5`。对于 `claude-code` 和 `codex` 会忽略。默认：从 `vercel` 或 `openrouter` 提供的模型可搜索列表中选择；否则使用网关的默认模型，使用 `--yes` 时亦然。 |
 | `--endpoint <url>` | `--gateway openai-compatible` 的基础 URL，并隐含该选项。支持 HTTPS，或回环主机上的 HTTP。默认：询问；使用 `--yes` 时为 `http://127.0.0.1:11434/v1`。 |
 | `--skills <dirs>` | 智能体技能的安装位置：`.agents/skills`、`.claude/skills` 或 `none`。`.agents/skills` 还会将技能指引行添加到 `AGENTS.md`，`.claude/skills` 会添加到 `CLAUDE.md`；`none` 不会修改这两个文件。以逗号分隔或重复传入。默认：询问。 |
 | `--mcp <files>` | MCP 服务器的注册位置：`.mcp.json`、`.cursor/mcp.json`、`.codex/config.toml` 或 `none`。以逗号分隔或重复传入。默认：询问。 |
@@ -128,7 +127,7 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 - **引擎。** 至少选择一个。**Web**（默认）会添加 `@e2e-dev/web`。**Mobile** 会添加 `@e2e-dev/mobile`，在 macOS 上默认使用 iOS，其他系统使用 Android，并打开“设置”应用。**Electron** 会添加 `@e2e-dev/electron`，并将测试目标的 `app.appPath` 设为项目目录。**Desktop** 会添加 `@e2e-dev/desktop` 并打开计算器；在非 macOS 系统上，`init` 会提示该测试目标无法在该系统上运行。
 - **执行智能体步骤的方式：** Vercel AI Gateway、OpenRouter、兼容 OpenAI 的或本地端点、Claude Code、Codex、ChatGPT、GitHub Copilot、OpenCode Console、SuperGrok，或 **Skip for now**（适用于只使用定位器的测试）。向导不会询问 API 密钥。订阅用户随后通过 [`e2e login`](#e2e-login) 登录，Claude Code 和 Codex 用户则通过 `claude` 或 `codex login` 登录。参阅[模型](/models)和[订阅](/subscriptions)。
 - **模型**（针对 Vercel AI Gateway 和 OpenRouter）：支持工具调用和图像的模型可搜索列表。其他模型提供方使用其默认模型；Claude Code 和 Codex 自行选择模型。
-- **智能体技能的安装位置**（参阅 [e2e guide](#e2e-guide)）。`.agents/skills/` 供 Codex、Cursor、Copilot、Gemini CLI、OpenCode 和 Zed 使用；`.claude/skills/` 供 Claude Code 使用。两者默认均选中。
+- **智能体技能的安装位置**（参阅 [Coding agents](/coding-agents)）。`.agents/skills/` 供 Codex、Cursor、Copilot、Gemini CLI、OpenCode 和 Zed 使用；`.claude/skills/` 供 Claude Code 使用。两者默认均选中。
 - **[MCP 服务器](/reference/mcp)的注册位置。** Claude Code 使用 `.mcp.json`，Cursor 使用 `.cursor/mcp.json`，Codex 使用 `.codex/config.toml`。默认全部选中。Codex 会在受信任的项目中加载配置；安装依赖项后，请启动新会话。
 - **CI 流水线**，适用于使用网页端或移动端引擎的项目：GitHub Actions 或 GitLab CI/CD，每个平台一个作业。向导会根据仓库远程地址、`.github/` 文件夹或 `.gitlab-ci.yml` 预选对应服务。参阅 [CI 流水线](#ci-pipeline)。
 
@@ -475,7 +474,7 @@ codex plugin marketplace upgrade e2e
 ```
 </CodeGroup>
 
-这些技能也发布在 [ClawHub](https://clawhub.ai/) 的 `@e2e` 下，供 OpenClaw 使用，其中 `desktop-computer-use` 自 `e2e` 0.27.0 起提供。Hermes Agent 可将该仓库作为 tap 读取：
+这些技能也发布在 [ClawHub](https://clawhub.ai/) 的 `@e2e` 下，供 OpenClaw 使用。Hermes Agent 可将该仓库作为 tap 读取：
 
 <CodeGroup>
 ```bash OpenClaw
@@ -610,7 +609,7 @@ e2e run [files...]
 | `--grep <pattern>` | 只选择标题匹配任意正则表达式的测试；可重复传入。标题由 describe 标题和测试标题用一个空格连接而成（`checkout pays`），不包含文件或标签。普通模式区分大小写；`'/pattern/i'` 可以添加标志。无法编译的模式属于用法错误，退出码为 2。 |
 | `--grep-invert <pattern>` | 排除标题匹配任意正则表达式的测试；可重复传入，匹配文本和形式与 `--grep` 相同。同时使用两者时，保留 `--grep` 匹配的测试，再减去 `--grep-invert` 匹配的测试。 |
 | `--changed-since <ref>` | 对相对于 ref 的更改运行配置的[测试过滤器](/filters)：包括与 ref 和 `HEAD` 的合并基点相比有差异的所有文件，以及未提交和未跟踪的文件。每个测试目标优先启动过滤器评分认为最相关的测试文件。未使用此选项时，不运行过滤器。未配置过滤器时，会警告将运行全部测试。 |
-| `--since-last-run` | 排除已在当前工作树状态下通过的所有测试：只运行自上次文件更改以来尚未通过的测试。不会调用测试过滤器；具体方式见[这些表格后的列表](#since-last-run)。不可与 `--changed-since` 同时使用。自 `e2e` 0.27.0 起提供。 |
+| `--since-last-run` | 排除已在当前工作树状态下通过的所有测试：只运行自上次文件更改以来尚未通过的测试。不会调用测试过滤器；具体方式见[这些表格后的列表](#since-last-run)。不可与 `--changed-since` 同时使用。 |
 | `--last-failed` | 仅选择上次运行未通过的测试；具体范围见这些表格后的列表。 |
 | `--shard <index/total>` | 运行所选测试的一个连续分片，例如 `2/3`，在所有其他标志应用后切分。分片间最多相差一个测试。串行组算作一个，绝不拆分。每个分片只带上自身测试所需的准备测试。每个跳过的测试只由一个分片报告。每个分片运行同一命令，使用不同索引，且测试套件在每台机器上的分片方式相同。没有测试的分片会报 `NO_TESTS`，除非使用 `--pass-with-no-tests`。报告将分片记录为 `run.shard`，并将切分给其他分片的每个测试标记为 `skip.otherShard`。与 `--last-failed` 一起使用时，会切分上次运行未通过的测试。参阅[分片](/ci#sharding)。 |
 | `--pass-with-no-tests` | 未选中任何测试时，以退出码 0 退出，而非报 `NO_TESTS`。没有测试可运行时，不会准备引擎，也不会启动应用或服务命令。 |
@@ -630,9 +629,9 @@ e2e run [files...]
 | `--max-failures <n>` | 当失败或超时的测试达到此数量（至少为 1）时停止运行。其他工作进程中正在运行的测试以 `interrupted` 结束。尚未启动的测试，包括触发限制的测试所在文件中的其余测试，都会被跳过，原因为 `failure-limit`，说明为 `run stopped after 3 failures (--max-failures 3)`。以失败自身的退出码 1 退出，而不是 130。 |
 | `--max-duration <ms>` | 覆盖单次运行的 [`maxDuration`](/reference/config#maxduration)；范围为 1–2147483647 的整数。默认：配置值。以退出码 1 退出，而不是 130。 |
 | `--repeat-each <n>` | 将每个所选测试运行指定次数，至少为 1。默认：`1`。每次运行都有独立结果，`repeat` 从 0 到 `n - 1`，并有独立的 `id`。list 报告器将后续运行标为 `(repeat #1)`、`(repeat #2)`，并将产物放入 `repeat-<n>` 目录。准备测试只运行一次。启用回放缓存时，首次运行会录制，后续运行会回放；添加 `--no-cache` 可在每次运行时调用模型。`list` 摘要会添加 `Repeats` 行（`1 of 2 tests passed all 5 runs`），并为未能每次都通过的测试各列一行，指出失败的运行。`markdown` 页面显示相同统计。 |
-| `--ignore-snapshots` | 为本次运行启用 [`ignoreSnapshots`](/reference/config#ignoresnapshots)：每个 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 都不进行比较直接通过，且不会写入任何截图。自 `e2e` 0.27.0 起提供。 |
+| `--ignore-snapshots` | 为本次运行启用 [`ignoreSnapshots`](/reference/config#ignoresnapshots)：每个 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 都不进行比较直接通过，且不会写入任何截图。 |
 | `--no-cache` | 为本次运行关闭回放缓存，无论 `config.cache` 如何设置。 |
-| `--strict-cache` | 为本次运行启用 `cache.strict`。`agent.act` 绝不会调用模型：无法再回放的录制会报 `REPLAY_STALE`，没有可回放录制的步骤会报 `REPLAY_MISSING`。重试也会回放，且本次运行绝不会写入缓存。与 `--no-cache` 同时使用时为 `INVALID_CONFIG`。`REPLAY_MISSING` 自 `e2e` 0.27.0 起提供：更早的版本会实时运行没有可回放录制的步骤。参阅[录制失效时失败](/cache#fail-on-a-stale-recording)。 |
+| `--strict-cache` | 为本次运行启用 `cache.strict`。`agent.act` 绝不会调用模型：无法再回放的录制会报 `REPLAY_STALE`，没有可回放录制的步骤会报 `REPLAY_MISSING`。重试也会回放，且本次运行绝不会写入缓存。与 `--no-cache` 同时使用时为 `INVALID_CONFIG`。参阅[录制失效时失败](/cache#fail-on-a-stale-recording)。 |
 | `-u`、`--update-snapshots` | 写入 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 发现缺失或不同的每张已存储截图，并让匹配器通过。不使用此标志时，缺失的截图会被写入，但检查失败；在 CI 中只会附加到结果中。 |
 | `-w`、`--watch` | 运行后，在测试文件或配置变化时，或按键时重新运行。参阅[监视模式](#watch-mode)。 |
 | `--step` | 运行第一个步骤，然后在每个后续步骤暂停，等待提示处的按键，或在没有终端的 shell 中等待 `--step next`。使用一个工作进程。参阅[单步模式](#step-mode)和[单步命令](#step-commands)。 |
@@ -654,7 +653,7 @@ e2e run [files...]
 
 <a id="since-last-run" />
 
-`--since-last-run` 会排除已在当前工作树状态下通过的所有测试，无论当前检出位于哪个 ref。它面向本地开发循环：在全新检出中（例如在 CI 中），没有任何记录，所有测试都会运行。自 `e2e` 0.27.0 起提供。
+`--since-last-run` 会排除已在当前工作树状态下通过的所有测试，无论当前检出位于哪个 ref。它面向本地开发循环：在全新检出中（例如在 CI 中），没有任何记录，所有测试都会运行。
 
 - 每次带此标志运行时，都会将当前工作树（包括未跟踪文件）写入为一个 git tree 对象，并在 [`output`](/reference/config#output) 下写入 `since-last-run.json`：按测试目标和智能体记录每个已通过的测试及其通过时对应的 tree。这些 tree 会留在仓库的对象库中，不被引用也不会被推送，直到 `git gc` 清理它们：未被 git 忽略的未跟踪文件内容也会包含在其中。
 - 如果没有记录、文件不是有效记录，或记录属于另一份配置，所有测试都会运行。另一份配置指不同的配置文件，或配置摘要（报告中的 `run.configDigest`）不同的配置，并非每个选项都会改变该摘要。
@@ -1343,7 +1342,7 @@ E2E_TELEMETRY_DEBUG=1 bunx e2e run
 e2e merge-reports <directories...> --output <dir>
 ```
 
-为同一次运行的每个分片传入一个输出目录。相对路径的输入目录从工作目录开始解析。请从同一次 CI 运行下载每个分片的最新输出。在 e2e 识别的 CI 提供方下，每份报告会在 `run.ci.runId`（自 `e2e` 0.27.0 起提供）中记录该运行，但该命令不会比较它们。匹配的 `report-with-reruns.json` 优先于 `report.json`。命令会校验分片索引和总数、项目、运行器版本、记录的提交、测试目标及其环境，以及测试和智能体的选择。包含可运行测试的新分片必须具有相同的重复次数。未记录提交的分片可以与提交一致的其他分片合并。配置摘要或引擎元数据不同时会产生警告。配置相同的分片可以在同一回环地址上使用不同的分配端口。缺少分片会导致合并失败。重新运行后仍有待处理结果的分片需要提供其对应的合并历史报告。
+为同一次运行的每个分片传入一个输出目录。相对路径的输入目录从工作目录开始解析。请从同一次 CI 运行下载每个分片的最新输出。在 e2e 识别的 CI 提供方下，每份报告会在 `run.ci.runId` 中记录该运行，但该命令不会比较它们。匹配的 `report-with-reruns.json` 优先于 `report.json`。命令会校验分片索引和总数、项目、运行器版本、记录的提交、测试目标及其环境，以及测试和智能体的选择。包含可运行测试的新分片必须具有相同的重复次数。未记录提交的分片可以与提交一致的其他分片合并。配置摘要或引擎元数据不同时会产生警告。配置相同的分片可以在同一回环地址上使用不同的分配端口。缺少分片会导致合并失败。重新运行后仍有待处理结果的分片需要提供其对应的合并历史报告。
 
 | 标志 | 含义 |
 | --- | --- |

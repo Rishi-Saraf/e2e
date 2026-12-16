@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compileEvaluation, decodeEvaluation, pageFunctionSource, pageValueEncoder } from '../../src/evaluation.ts';
 
-/** Runs the compiled boundary in this process and decodes its report like `context.evaluate`. */
+/** Runs the compiled boundary in this process and decodes its report like `screen.evaluate`. */
 async function run(source: string, hasArgument: boolean, arg?: unknown): Promise<unknown> {
   return decodeEvaluation(await compileEvaluation(source, hasArgument)(arg));
 }

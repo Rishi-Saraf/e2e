@@ -78,12 +78,12 @@ test('signs in', async ({ app, screen, browser }) => {
 | --- | --- |
 | `driver.get(url)`、`navigate().back()`、`.forward()`、`.refresh()` | `app.open(path)`、`app.back()`、`browser.forward()`、`browser.reload()` |
 | `getCurrentUrl()`、`getTitle()`、`manage().addCookie`、`getScreenshotAs` | `browser.url()`、`browser.title()`、`browser.setCookies`、`app.screenshot('label')` |
-| `element.getScreenshotAs()`、`getFullPageScreenshotAs()` | `locator.screenshot('label')`、`app.screenshot('label', { fullPage: true })`。`fullPage` 自 `e2e` 0.27.0 起可用，且需要 `@e2e-dev/web` 0.18.0 |
+| `element.getScreenshotAs()`、`getFullPageScreenshotAs()` | `locator.screenshot('label')`、`app.screenshot('label', { fullPage: true })` |
 | `By.id('x')` | `browser.locator('#x')`，ID 包含 `:`、`.`、`$` 或以数字开头时使用 `'[id="x"]'` |
 | `By.name`、`By.cssSelector`、`By.xpath` | `browser.locator('[name="x"]')`、`browser.locator('css or xpath')` |
 | `By.linkText`、`By.partialLinkText` | `screen.getByRole('link', { name })`、`name: /part/` |
 | `findElements(...).size()`、`.get(n)` | `await locator.count()`、`locator.nth(n)` |
-| `element.findElement(By.cssSelector)`、WebdriverIO 的 `$('a').$('b')` | `browser.locator('b', { within: a })`，其中 `a` 是一个定位器，自 `e2e` 0.27.0 和 `@e2e-dev/web` 0.18.0 起可用。更早版本接受单个选择器：`browser.locator('a >> b')` |
+| `element.findElement(By.cssSelector)`、WebdriverIO 的 `$('a').$('b')` | `browser.locator('b', { within: a })`，其中 `a` 是一个定位器 |
 | `.click()`、`.clear()`、`Actions.moveToElement`、`Actions.dragAndDrop` | `.tap()`、`.clear()`、`.hover()`、`.dragTo(target)` |
 | `.sendKeys('text')` | `.fill('text')` 替换内容，`.pressSequentially('text')` 追加内容 |
 | `.sendKeys(Keys.ENTER)`、`Actions.keyDown(CONTROL).sendKeys('a')` | `.press('Enter')`、`.press('ControlOrMeta+a')` |

@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { web } from '@e2e-dev/web';
 import type { ListOptions, ListedPair, ListResult, RunOptions, RunOutcome } from '../../src/run/runner.ts';
 import type { E2EConfig } from '../../src/index.ts';
-import { createFakeEngine, FAKE_APP } from './fake-engine.ts';
+import { createFakeEngine, FAKE_APP, type FakeEngineBehavior } from './fake-engine.ts';
+import type { ScriptedNode } from './scripted-scene.ts';
 
 export type { RunOptions, RunOutcome };
 
@@ -30,6 +31,39 @@ type Target = NonNullable<E2EConfig['targets']>[number];
  */
 export function webTarget(name: string, url: string): Target {
   return { name, engine: web() as unknown as NonNullable<Target['engine']>, app: { url } };
+}
+
+/**
+ * The fixture app's counter, an Increment button and the Counter status it
+ * counts up, as a fake engine's scripted scene: for the suites whose point is
+ * what the runner, the agent, or the cache does around the counter, not what
+ * a browser reads off it, so they start no browser. A target named `name`,
+ * starting at 0 in every attempt; `behavior` adds to the engine.
+ */
+export function counterTarget(name: string, behavior: Omit<FakeEngineBehavior, 'scene'> = {}): Target {
+  const { engine } = createFakeEngine({
+    ...behavior,
+    scene: () => {
+      const counter: ScriptedNode = { id: 'count', role: 'status', name: 'Counter', text: '0' };
+
+      return [
+        {
+          id: 'increment',
+          role: 'button',
+          name: 'Increment',
+          text: 'Increment',
+          on: (action) => {
+            if (action.kind === 'tap') {
+              counter.text = String(Number(counter.text) + 1);
+            }
+          },
+        },
+        counter,
+      ];
+    },
+  });
+
+  return { name, engine, app: FAKE_APP };
 }
 
 /**

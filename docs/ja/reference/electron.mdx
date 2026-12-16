@@ -344,7 +344,7 @@ await electron.evaluate(({ dialog }, filePath) => {
 windows(): readonly ElectronWindow[];
 ```
 
-`@e2e-dev/electron` 0.2.0 から非推奨です。代わりに [`context.screens()`](/reference/context#screens) を使ってください。2027 年 6 月 7 日より前に削除されることはありません。
+非推奨です。代わりに [`context.screens()`](/reference/context#screens) を使ってください。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const [main] = electron.windows();
@@ -362,7 +362,7 @@ await main.activate();
 activeWindow(): ElectronWindow;
 ```
 
-`@e2e-dev/electron` 0.2.0 から非推奨です。代わりに screen の [`isActive()`](/reference/context#screen-isactive) を使ってください。2027 年 6 月 7 日より前に削除されることはありません。
+非推奨です。代わりに screen の [`isActive()`](/reference/context#screen-isactive) を使ってください。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const window = electron.activeWindow();
@@ -378,7 +378,7 @@ const window = electron.activeWindow();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
-`@e2e-dev/electron` 0.2.0 から非推奨です。代わりに [`context.waitForScreen()`](/reference/context#waitforscreen) を使い、`electron` やエージェントがそのウィンドウを操作する必要がある場合はその screen で `activate()` を呼んでください。2027 年 6 月 7 日より前に削除されることはありません。
+非推奨です。代わりに [`context.waitForScreen()`](/reference/context#waitforscreen) を使い、`electron` やエージェントがそのウィンドウを操作する必要がある場合はその screen で `activate()` を呼んでください。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const settings = await electron.waitForWindow(() =>
@@ -401,7 +401,7 @@ const settings = await electron.waitForWindow(() =>
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
-`@e2e-dev/electron` 0.2.0 から非推奨です。代わりに [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen) を使ってください。2027 年 6 月 7 日より前に削除されることはありません。
+非推奨です。代わりに [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen) を使ってください。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const main = await electron.window({ title: 'My App' });
@@ -609,9 +609,9 @@ await expect(electron).not.toHaveTitle('Sign in');
 
 ウィンドウは [ブラウザテストのタブ](/reference/web#tabs) と同様に動作します。`electron` フィクスチャ、`expect(electron)`、エージェントは 1 つのアクティブウィンドウを対象に動作し、最初はアプリ起動時に読み込まれたウィンドウがアクティブになります。アプリが開いた新しいウィンドウは自動的にはアクティブにならず、その screen の `activate()` でアクティブにします。
 
-`e2e` 0.27.0 と組み合わせた `@e2e-dev/electron` 0.2.0 以降では、`screen` はアクティブウィンドウに追従しません（それ以前のリリースでは追従します）。`screen` は最初のウィンドウにとどまり、その他の各ウィンドウは `context.waitForScreen()` または `context.screens()` から取得するテストの [`context`](/reference/context) の screen になります。
+`screen` はアクティブウィンドウに追従せず、最初のウィンドウにとどまります。その他の各ウィンドウは `context.waitForScreen()` または `context.screens()` から取得するテストの [`context`](/reference/context) の screen になります。
 
-以下のウィンドウハンドル `ElectronWindow` は `@e2e-dev/electron` 0.2.0 から非推奨です。ウィンドウの [screen](/reference/context#which-screen-a-call-goes-to) はそのすべてのメソッドを備えており、`isActive()` と `isClosed()` は非同期メソッドになっています。2027 年 6 月 7 日より前に削除されることはありません。
+以下のウィンドウハンドル `ElectronWindow` は非推奨です。ウィンドウの [screen](/reference/context#which-screen-a-call-goes-to) はそのすべてのメソッドを備えており、`isActive()` と `isClosed()` は非同期メソッドになっています。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const window = electron.activeWindow();

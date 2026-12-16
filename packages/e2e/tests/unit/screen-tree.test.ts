@@ -40,11 +40,11 @@ describe('screen.tree', () => {
     expect(steps.all()).toEqual([expect.objectContaining({ kind: 'screen', api: 'screen.tree', status: 'passed' })]);
   });
 
-  it('refuses on a locator, before observing', async () => {
-    const { screen, observe } = await todoScreen();
-    const locator = screen.getByRole('list') as unknown as { tree(): Promise<string> };
-    await expect(locator.tree()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(observe).not.toHaveBeenCalled();
+  it('is not on a locator, which does not scope the tree', async () => {
+    const { screen } = await todoScreen();
+    const locator = screen.getByRole('list');
+    expect('tree' in locator).toBe(false);
+    expect('debug' in locator).toBe(false);
   });
 });
 

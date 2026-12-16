@@ -1,7 +1,7 @@
 /** Shared retry policy for ordinary tests, setup tests, and serial groups. */
 
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
-import type { AttemptStatus, ResultStatus, SerialAttemptRecord } from '@e2e-dev/core/lib/run/records';
+import type { AttemptStatus, ResultStatus, SerialAttemptRecord } from './records.ts';
 
 /**
  * Whether a retry's member records are not the verdict. True when the retry

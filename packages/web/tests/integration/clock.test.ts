@@ -1,18 +1,18 @@
 /**
  * `context.clock` in a real browser: Playwright's page clock on the attempt's
- * context, through navigation, `app.restart()`, `app.clearState()`, and tabs
+ * context, through navigation, `app.open({ restart: true })`, `context.storage.clear()`, and tabs
  * the app opens, and the engine's own page-side waits under a paused clock.
- * Driven through the engine hooks and the `browser` fixture, as the attempt
+ * Driven through the engine hooks and the context, as the attempt
  * executor drives them.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineCall } from '@e2e-dev/core/engine';
-import { surfaceOf, type Browser, type BrowserClock, type WebEngine } from '../../src/index.ts';
+import { surfaceOf, type BrowserClock, type WebEngine } from '../../src/index.ts';
 import { selectorNode } from '../../src/locators.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { appAt, driverOf, call, openHandle, startWorker, type Driver } from '../helpers/harness.ts';
 
 const T0 = Date.parse('2024-02-02T08:00:00Z');
 const HOUR = 3_600_000;
@@ -34,12 +34,12 @@ describe('context.clock', () => {
 
   /** Runs `body` on one handle of a fresh worker, with no page open yet. */
   async function inAttempt(
-    body: (engine: WebEngine, handle: PlaywrightSurface, clock: BrowserClock, browser: Browser) => Promise<void>,
+    body: (engine: WebEngine, handle: PlaywrightSurface, clock: BrowserClock, browser: Driver) => Promise<void>,
     timeoutMs = 30_000,
   ): Promise<void> {
     const { engine, worker } = await startWorker({}, { app: appAt(`${app.url}/`) });
     const opened = await openHandle(worker);
-    const browser = browserOf(opened.handle, [], { action: timeoutMs, test: timeoutMs });
+    const browser = driverOf(opened.handle, [], { action: timeoutMs, test: timeoutMs });
     try {
       await body(engine, opened.handle, browser.clock, browser);
     } finally {
@@ -106,7 +106,7 @@ describe('context.clock', () => {
     });
   });
 
-  it('keeps the clock through app.restart(), app.clearState(), and in a tab the app opens', async () => {
+  it('keeps the clock through app.open({ restart: true }), context.storage.clear(), and in a tab the app opens', async () => {
     await inAttempt(async (engine, handle, clock) => {
       // No time: the clock starts at the runner's now, which the replay keeps.
       const paused = Date.now() + 24 * HOUR;
@@ -116,7 +116,7 @@ describe('context.clock', () => {
       const expected = { loaded: iso(paused + 500), now: paused + 500, timer: 'waiting' };
       await open(engine, handle);
       expect(await read(handle)).toEqual(expected);
-      await handle.restart(operation());
+      await handle.openApp({ restart: true }, operation());
       await open(engine, handle);
       expect(await read(handle)).toEqual(expected);
       await handle.reset(operation());
@@ -133,7 +133,7 @@ describe('context.clock', () => {
     });
   });
 
-  it('reaches a page already open and its frames, and keeps its place among init scripts through app.clearState()', async () => {
+  it('reaches a page already open and its frames, and keeps its place among init scripts through context.storage.clear()', async () => {
     await inAttempt(async (engine, handle, clock, browser) => {
       // Before the clock: this script reads the native Date. After it: the clock's.
       await browser.addInitScript(() => { Reflect.set(window, 'before', Date.now()); });
@@ -205,7 +205,7 @@ describe('context.clock', () => {
     });
   });
 
-  it('keeps a failed or refused call\'s effect the same in the page, the next document, and after app.clearState()', async () => {
+  it('keeps a failed or refused call\'s effect the same in the page, the next document, and after context.storage.clear()', async () => {
     await inAttempt(async (engine, handle, clock) => {
       await clock.install({ time: T0 });
       await clock.pauseAt(T0 + HOUR);

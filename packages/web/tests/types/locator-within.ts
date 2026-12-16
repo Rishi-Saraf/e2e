@@ -1,8 +1,8 @@
 /** Compile-time assertions for `screen.locator(selector, { within })`, a web-only scope that stays off shared types. */
 import type { Locator } from '@e2e-dev/core';
-import type { Browser, FrameScreen, WebScreen } from '../../src/index.ts';
+import type { WebContext, FrameScreen, WebScreen } from '../../src/index.ts';
 
-declare const browser: Browser;
+declare const context: WebContext;
 declare const frame: FrameScreen;
 declare const screen: WebScreen;
 
@@ -17,5 +17,5 @@ void screen.locator('td', { within: 'tr' });
 void frame.locator('td', { within: row });
 // @ts-expect-error the shared Locator gets no CSS chaining, so page objects stay portable.
 void row.locator('td');
-// @ts-expect-error selector queries are each screen's, not the browser's.
-void browser.locator('td');
+// @ts-expect-error selector queries are each screen's, not the context's.
+void context.locator('td');

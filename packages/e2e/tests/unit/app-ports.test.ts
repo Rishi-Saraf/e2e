@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { engineApp } from '@e2e-dev/core/lib/config/app';
-import { assignPorts, type PortAssignments } from '@e2e-dev/core/lib/config/resolve';
+import { assignPorts, type PortAssignments } from '../../src/config/project.ts';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { stubEngine } from '../helpers/fake-engine.ts';
-import type { TargetApp } from '@e2e-dev/core/lib/types';
+import type { TargetApp } from '../../src/types/project.ts';
 import { allocateAppPorts, allocateTargetPorts } from '../../src/run/app-ports.ts';
 
 const ROOT = '/tmp/e2e-app-ports';

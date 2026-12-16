@@ -181,12 +181,12 @@ Isi dari satu target. Setiap anggota selain `name`, `version`, `spiVersion`, dan
 | [`screens`](#screens) | `EngineScreens` |
 | [`fixtures`](#extensions) | pabrik |
 | [`members`](#context-and-screen-members) | pabrik |
-| [`sibling`](#open) | metode |
+| [`sibling`](#launch) | metode |
 | [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
 | [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | metode |
-| [`secrets`](#open) | `Secret[]` |
+| [`secrets`](#launch) | `Secret[]` |
 | [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | hook |
 
@@ -295,7 +295,7 @@ yang memerlukan anggota yang mana. Dua celah berakhir berbeda:
 | `grantsAllPermissions: true` | - | - | `app.permissions: 'all'`, yang diterima engine sebagai `EngineAppInfo.allPermissions`. Tanpanya, pemuatan konfigurasi menolak `'all'`. |
 | `launchArgumentValues: true` | - | - | Bentuk objek dari `app.launchArguments`, di `EngineAppInfo.launchArgumentValues`. |
 | `fileApps: true` | - | - | Target yang `app.url`-nya adalah URL `file:`, dibaca dari disk mesin tempat harness berjalan. `validateApp` diberi tahu dengan `fileApp: true`. Tanpanya, pemuatan konfigurasi menolak `app.url` berupa file. |
-| `fullPageScreenshots: true` | - | `artifacts` | `app.screenshot({ fullPage })` dan `expect(screen).toHaveScreenshot({ fullPage })`, dengan setiap field aman di halaman disamarkan. `clip` pada viewport tidak memerlukan flag: harness yang memotongnya. Tersedia mulai `e2e` 0.27.0. |
+| `fullPageScreenshots: true` | - | `artifacts` | `app.screenshot({ fullPage })` dan `expect(screen).toHaveScreenshot({ fullPage })`, dengan setiap field aman di halaman disamarkan. `clip` pada viewport tidak memerlukan flag: harness yang memotongnya. |
 | `performAt` + `pointerActions` | `pointer` | `observe` | Satu aksi pointer pada titik viewport, tanpa node di baliknya. |
 | `keyboard.{type,press,dismiss?}` | `keyboard` | `observe` | Input ke apa pun yang memegang fokus. |
 | `screens.{list,activate,close,open?}` | `screens` | `observe` | `context.screens()`, `context.waitForScreen()`, anggota jendela pada setiap screen, dan dengan `open`, `context.newScreen()`. Lihat [Screen](#screens). |
@@ -360,7 +360,7 @@ Verb yang tidak dideklarasikan tidak ada di kumpulan tool.
 | `close_tab` | `session.closeTab` |
 | `tap_at`, `hover_at` | jenis `tap` atau `hover`, di `actions` atau di `pointerActions` |
 | `drag_at` | jenis `dragTo`, di `actions` atau di `pointerActions` |
-| `swipe_at` | jenis `swipeTo` di `pointerActions`, tanpa `dragTo` di sana. Tersedia mulai `e2e` 0.27.0 |
+| `swipe_at` | jenis `swipeTo` di `pointerActions`, tanpa `dragTo` di sana |
 | `type_at` | `fill` atau `keyboard` |
 | `press_at` | `press` atau `keyboard` |
 | `select_at` | `selectOption` |
@@ -400,8 +400,8 @@ mencapai engine.
 | sesi `test.setup`, opsi `session:` | `state` |
 | `app.screenshot()`, bukti assertion, screenshot kegagalan | `artifacts` |
 | `locator.screenshot()` | `artifacts`, dengan `observe` dan `locate`; aksi `scrollIntoView` bila dideklarasikan |
-| `app.screenshot({ clip })` | `artifacts`, dengan `observe`. Tersedia mulai `e2e` 0.27.0 |
-| `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `fullPageScreenshots: true`. Tersedia mulai `e2e` 0.27.0 |
+| `app.screenshot({ clip })` | `artifacts`, dengan `observe` |
+| `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `fullPageScreenshots: true` |
 | setiap [mode `video`](/reference/config#recording) selain `off`, dari konfigurasi, target, tes, atau `--video` | `artifacts` |
 | `app.open()` | `session.open`; pada target tanpa URL aplikasi, `session.restart`, atau `session.openLink` untuk jalur pada target dengan `app.linkBase` |
 | `app.back()` | `session.back` |
@@ -467,11 +467,11 @@ bersifat opsional. Entri tiap hook di bawah menyatakan kontraknya.
 
 | Hook | Berjalan |
 | --- | --- |
-| [`prepare(info)`](#prepare) | Sekali per target, sebelum worker mana pun |
+| [`prepare(info)`](#provision) | Sekali per target, sebelum worker mana pun |
 | [`finish(info)`](#dispose) | Setelah worker terakhir target selesai |
 | [`doctor(info)`](#doctor) | Sekali per target di `e2e doctor`, tidak pernah dalam eksekusi |
 | [`init(info)`](#start) | Sekali per worker, sebelum langkah pertamanya |
-| [`startAttempt(context)`](#open) | Sebelum setiap percobaan |
+| [`startAttempt(context)`](#launch) | Sebelum setiap percobaan |
 | [`settleAttempt(context)`](#flush) | Setelah isi tes dan setelah teardown |
 | [`endAttempt(context)`](#dispose) | Setelah setiap percobaan |
 | [`dispose(context)`](#dispose) | Saat worker berhenti |
@@ -665,7 +665,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 | `app` | Aplikasi yang dideklarasikan target; lihat [`EngineAppInfo`](#engineapp). |
 | `env` | Environment worker ini: milik eksekusi, ditambah apa yang dikembalikan `prepare` target ini di `env` hasilnya. Baca apa yang disediakan `prepare` dari sini, jangan pernah dari `process.env`: worker dalam proses berbagi prosesnya dengan runner dan setiap target lain. |
 | `headed` | Apakah eksekusi meminta permukaan yang terlihat (`--headed`). |
-| `liveSession` | `true` ketika worker melayani sesi langsung yang dikendalikan coding agent (`e2e mcp`), tidak pernah untuk eksekusi tes (`e2e run`, `openHost`, host `launch()`, atau `open_session {test}`, yang menjalankan tes lebih dulu). Engine dapat menawarkan kepada sesi apa yang tidak boleh dilakukan tes, seperti mengendalikan aplikasi yang sudah dibuka pengguna. Harness lama tidak menyertakannya: anggap tidak ada sebagai eksekusi tes. Tersedia mulai `e2e` 0.27.0. |
+| `liveSession` | `true` ketika worker melayani sesi langsung yang dikendalikan coding agent (`e2e mcp`), tidak pernah untuk eksekusi tes (`e2e run`, `openHost`, host `launch()`, atau `open_session {test}`, yang menjalankan tes lebih dulu). Engine dapat menawarkan kepada sesi apa yang tidak boleh dilakukan tes, seperti mengendalikan aplikasi yang sudah dibuka pengguna. Harness lama tidak menyertakannya: anggap tidak ada sebagai eksekusi tes. |
 | `workerSlot` | Slot worker ini berbasis 0 di antara worker target: slot terendah yang kosong saat worker dimulai, sehingga worker pengganti mengambil alih slot worker yang keluar. Engine dengan beberapa perangkat memberi setiap slot perangkatnya sendiri. `config.workers` membatasi slot yang dapat dijangkau target. |
 | `signal` | Dibatalkan saat interupsi dan ketika `init` melebihi batas waktu peluncuran; `init` harus segera berhenti. |
 | `log` | Melaporkan satu baris progres. Runner mengalirkannya sebagai event eksekusi `notice`, diawali target dan slot worker, ke reporter dan setiap sink host. Gunakan untuk fakta yang baru ada setelah worker berjalan, seperti URL tempat browser cloud dapat ditonton. Baris yang dicatat setelah `init` dikirim selama worker hidup dan dibuang setelah worker keluar. Baris ditampilkan apa adanya, jadi jauhkan token dan secret lain darinya. |
@@ -873,7 +873,7 @@ export interface EngineObserveOptions {
 | `options.pixels` | Meminta piksel tersamarkan dari viewport, atau dari seluruh halaman dengan `fullPage`, untuk revisi yang sama dengan pohon. |
 | `options.pixelFallback` | Mengizinkan [fallback piksel](#pixel-fallback). |
 | `options.comparable` | Piksel dibandingkan dengan screenshot tersimpan: tahan chrome sistem, seperti jam dan baterai di status bar, pada state tetap di tempat platform memungkinkan. |
-| `options.fullPage` | Bersama `pixels`, seluruh halaman yang dapat digulir, bukan viewport. Samarkan setiap field aman di halaman dan hitung semuanya di `maskedRegionCount`: harness memeriksa jumlah itu terhadap node aman di pohon, sehingga pohon yang hanya dibaca sampai viewport tidak membuktikan apa pun di bawahnya. Hanya engine yang mendeklarasikan `fullPageScreenshots` yang menerimanya. Tersedia mulai `e2e` 0.27.0. |
+| `options.fullPage` | Bersama `pixels`, seluruh halaman yang dapat digulir, bukan viewport. Samarkan setiap field aman di halaman dan hitung semuanya di `maskedRegionCount`: harness memeriksa jumlah itu terhadap node aman di pohon, sehingga pohon yang hanya dibaca sampai viewport tidak membuktikan apa pun di bawahnya. Hanya engine yang mendeklarasikan `fullPageScreenshots` yang menerimanya. |
 
 Piksel halaman penuh mengatur `ObservationPixels.scroll` ke seberapa jauh
 halaman tergulir, dalam piksel CSS, dan `scale` ke piksel gambar per piksel CSS
@@ -1354,8 +1354,6 @@ export interface EngineSession {
 
 ### Screen
 
-Tersedia mulai `e2e` 0.27.0.
-
 Engine dengan tab atau jendela mendeklarasikan `screens`, sehingga tes dapat
 menjangkau masing-masing lewat [`context`](/reference/context)-nya. Semuanya
 opsional dan bersifat tambahan: `spiVersion` tetap `1`.
@@ -1655,7 +1653,7 @@ async locate(expression) {
 - Dengan `offTree`, query `role` menghilangkan setiap node yang dijawab `true`
   oleh opsi itu: node di luar pohon aksesibilitas yang tetap dirender, seperti
   di bawah `aria-hidden` di web. Jenis query lain dan `visible` tetap
-  mempertahankannya. Tersedia mulai `e2e` 0.27.0.
+  mempertahankannya.
 - Engine yang pohonnya adalah seluruh kebenaran (perangkat, aplikasi desktop)
   memanggilnya. Engine browser menjawab dengan mesin query-nya sendiri, tempat
   `text` membaca isi teks dan tidak pernah nama aksesibel.
@@ -2015,7 +2013,7 @@ Screenshot sudah diredaksi: samarkan field aman di sumbernya. Setiap jalur
 relatif terhadap direktori artefak percobaan yang diterima engine di
 `startAttempt`.
 Hanya engine yang mendeklarasikan `fullPageScreenshots` yang menerima
-`options`, mulai `e2e` 0.27.0: seluruh halaman, dengan kerapatan yang dimiliki
+`options`: seluruh halaman, dengan kerapatan yang dimiliki
 screenshot viewport, dan `clip` dalam piksel CSS halaman untuk
 memotongnya. Samarkan setiap field aman di halaman, bukan hanya yang ada di
 viewport, dan lempar `TestError('INVALID_ARGUMENT')` ketika tidak ada bagian
@@ -2220,7 +2218,7 @@ Pabrik berjalan sekali per percobaan dengan `EngineFixtureContext`:
 | `attachArtifact(kind, relativePath)` | Mendaftarkan file yang dihasilkan langkah saat ini di bawah direktori artefak percobaan. Jalur yang absolut atau keluar darinya melempar `ENGINE_FAILURE`. |
 | `attachViewport(viewport)` | Mencatat viewport yang ditetapkan langkah saat ini. |
 | `locator(expression)` | Membuat locator publik dari ekspresi mentah, seperti selector platform. |
-| `expressionOf(api, locator)` | Membaca ekspresi di balik locator milik tes. Tersedia mulai `e2e` 0.27.0. |
+| `expressionOf(api, locator)` | Membaca ekspresi di balik locator milik tes. |
 | `screen(scope)` | Membuat scope screen yang setiap query-nya dibungkus oleh `scope`, seperti dokumen bersarang. |
 | [`expectable(target, factory)`](#expectations) | Membuat `expect(fixture)` mengembalikan matcher. |
 
@@ -2447,8 +2445,7 @@ Jenis ekspresi `selector` membawa string selector bawaan platform; `frame`
 membatasi query ke dalam dokumen bersarang.
 
 `selector` dengan `scope` berjalan dari setiap node yang cocok dengan scope,
-seperti platform merangkai satu selector setelah yang lain. `scope` tersedia
-mulai `e2e` 0.27.0. Engine web memakai `scope.locator(selector)` milik
+seperti platform merangkai satu selector setelah yang lain. Engine web memakai `scope.locator(selector)` milik
 Playwright, dan `resolveExpression` mencari keturunan scope.
 `browser.locator(selector, { within })` membangunnya lewat
 [`expressionOf`](#extensions). Engine yang menyelesaikan ekspresi

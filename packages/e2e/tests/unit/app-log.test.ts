@@ -129,15 +129,17 @@ describe('the session app log route', () => {
     expect(events).toMatchObject([{ type: 'network', statusText: 'Upstream maintenance: [secret]' }]);
   });
 
-  it('holds each kind within its own quota before a sink is routed, so chatter never crowds out an error', async () => {
+  it('holds each kind within its own quota before a sink is routed, dropping its oldest, so chatter never crowds out an error', async () => {
     const fake = createFakeEngine();
     const session = await openEngineSession(fake.engine, { targetName: 'web' });
-    for (let index = 0; index < 400; index += 1) fake.emit(0, { type: 'console', level: 'info', text: `tick ${index}` });
+    for (let index = 0; index < 600; index += 1) fake.emit(0, { type: 'console', level: 'info', text: `tick ${index}` });
     for (let index = 0; index < 80; index += 1) fake.emit(0, { type: 'navigation', line: `navigated to /${index}` });
     fake.emit(0, { type: 'pageError', text: 'boom' });
     const heard: AppEvent[] = [];
     session.appLog.route((event) => heard.push(event));
-    expect(heard.filter((event) => event.kind === 'log' && event.entry.level === 'info')).toHaveLength(100);
+    const info = heard.filter((event) => event.kind === 'log' && event.entry.level === 'info');
+    expect(info).toHaveLength(500);
+    expect(info[0]).toMatchObject({ entry: { text: 'tick 100' } });
     expect(heard.filter((event) => event.kind === 'navigation')).toHaveLength(50);
     expect(heard.at(-1)).toEqual({ kind: 'log', entry: { source: 'error', level: 'error', text: 'boom' } });
   });

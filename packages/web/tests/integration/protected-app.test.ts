@@ -77,7 +77,7 @@ describe('web({ headers }) and app.basicAuth', () => {
       // A state reset replaces the context; the headers come along.
       await context.handle.reset(operation());
       expect(await headingAt(context, `${app.url}/headers`)).toBe('let-me-in');
-      // A second context the worker opens beside the first, as context.create() does, gets them too, and only there.
+      // A second context the worker opens beside the first, as launch() does, gets them too, and only there.
       const { handle, close } = await openHandle(context.worker);
       try {
         const beside = { ...context, handle };

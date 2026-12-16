@@ -144,12 +144,12 @@ export interface EngineHandle<
 | [`screens`](#screens) | `EngineScreens` |
 | [`fixtures`](#extensions) | ファクトリー |
 | [`members`](#context-and-screen-members) | ファクトリー |
-| [`sibling`](#open) | メソッド |
+| [`sibling`](#launch) | メソッド |
 | [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
 | [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | メソッド |
-| [`secrets`](#open) | `Secret[]` |
+| [`secrets`](#launch) | `Secret[]` |
 | [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | フック |
 
@@ -252,7 +252,7 @@ export interface OperationContext {
 | `grantsAllPermissions: true` | - | - | `app.permissions: 'all'`。エンジンは `EngineAppInfo.allPermissions` として受け取ります。宣言がない場合、設定読み込み時に `'all'` を拒否します。 |
 | `launchArgumentValues: true` | - | - | オブジェクト形式の `app.launchArguments`。`EngineAppInfo.launchArgumentValues` で受け取ります。 |
 | `fileApps: true` | - | - | `app.url` が `file:` URL のターゲット。ハーネスを実行するマシンのディスクから読み込みます。`validateApp` には `fileApp: true` が渡されます。宣言がない場合、設定読み込み時にファイルの `app.url` を拒否します。 |
-| `fullPageScreenshots: true` | - | `artifacts` | ページ上のすべての機密フィールドをマスキングした上での `app.screenshot({ fullPage })` と `expect(screen).toHaveScreenshot({ fullPage })`。ビューポートの `clip` にはこのフラグは不要で、ハーネスが切り出します。`e2e` 0.27.0 から利用できます。 |
+| `fullPageScreenshots: true` | - | `artifacts` | ページ上のすべての機密フィールドをマスキングした上での `app.screenshot({ fullPage })` と `expect(screen).toHaveScreenshot({ fullPage })`。ビューポートの `clip` にはこのフラグは不要で、ハーネスが切り出します。 |
 | `performAt` + `pointerActions` | `pointer` | `observe` | 対応するノードのないビューポート座標でのポインター操作。 |
 | `keyboard.{type,press,dismiss?}` | `keyboard` | `observe` | フォーカス中の対象への入力。 |
 | `screens.{list,activate,close,open?}` | `screens` | `observe` | `context.screens()`、`context.waitForScreen()`、各 screen のウィンドウメンバー、および `open` がある場合は `context.newScreen()`。[スクリーン](#screens)を参照してください。 |
@@ -304,7 +304,7 @@ export interface ViewportIntersection {
 | `close_tab` | `session.closeTab` |
 | `tap_at`, `hover_at` | `actions` または `pointerActions` 内の `tap` または `hover` |
 | `drag_at` | `actions` または `pointerActions` 内の `dragTo` |
-| `swipe_at` | `pointerActions` 内に `swipeTo` があり、`dragTo` がないこと。`e2e` 0.27.0 から利用できます |
+| `swipe_at` | `pointerActions` 内に `swipeTo` があり、`dragTo` がないこと |
 | `type_at` | `fill` または `keyboard` |
 | `press_at` | `press` または `keyboard` |
 | `select_at` | `selectOption` |
@@ -333,8 +333,8 @@ export interface ViewportIntersection {
 | `test.setup` のセッション、`session:` オプション | `state` |
 | `app.screenshot()`、アサーションの証拠、失敗時スクリーンショット | `artifacts` |
 | `locator.screenshot()` | `artifacts` と `observe`、`locate`（宣言していれば `scrollIntoView` 操作も使用） |
-| `app.screenshot({ clip })` | `artifacts` と `observe`。`e2e` 0.27.0 から利用できます |
-| `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `fullPageScreenshots: true`。`e2e` 0.27.0 から利用できます |
+| `app.screenshot({ clip })` | `artifacts` と `observe` |
+| `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `fullPageScreenshots: true` |
 | 全体設定、ターゲット、テスト、`--video` で指定する `off` 以外のすべての [`video` モード](/reference/config#recording) | `artifacts` |
 | `app.open()` | `session.open`。アプリ URL のないターゲットでは `session.restart`、`app.linkBase` のあるターゲットでパスを指定した場合は `session.openLink` |
 | `app.back()` | `session.back` |
@@ -394,11 +394,11 @@ export interface EngineKeyboard {
 
 | フック | 実行タイミング |
 | --- | --- |
-| [`prepare(info)`](#prepare) | ターゲットごとに 1 回、全ワーカーの開始前 |
+| [`prepare(info)`](#provision) | ターゲットごとに 1 回、全ワーカーの開始前 |
 | [`finish(info)`](#dispose) | ターゲットの最後のワーカーが終了した後 |
 | [`doctor(info)`](#doctor) | `e2e doctor` でターゲットごとに 1 回。通常の実行では呼ばない |
 | [`init(info)`](#start) | ワーカーごとに 1 回、最初のステップ前 |
-| [`startAttempt(context)`](#open) | 各試行の前 |
+| [`startAttempt(context)`](#launch) | 各試行の前 |
 | [`settleAttempt(context)`](#flush) | テスト本体の後と後処理の後 |
 | [`endAttempt(context)`](#dispose) | 各試行の後 |
 | [`dispose(context)`](#dispose) | ワーカー終了時 |
@@ -567,7 +567,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 | `app` | ターゲットが宣言したアプリです。[`EngineAppInfo`](#engineapp) を参照してください。 |
 | `env` | このワーカーの環境変数です。実行の環境変数に、このターゲットの `prepare` が結果の `env` で返した値を加えたものです。`prepare` が用意した値は `process.env` ではなくここから読み取ってください（インプロセスワーカーはランナーや他ターゲットとプロセスを共有します）。 |
 | `headed` | 画面表示（`--headed`）が要求されたかどうか。 |
-| `liveSession` | ワーカーがコーディングエージェントの操作するライブセッション（`e2e mcp`）を提供しているときに `true` になり、テスト実行（`e2e run`、`openHost`、`launch()` ホスト、または先にテストを実行する `open_session {test}`）では `true` になりません。ユーザーがすでに開いているアプリを操作するなど、テストでは許可すべきでない機能をセッションに提供できます。古いハーネスでは省略されるため、未設定の場合はテスト実行として扱ってください。`e2e` 0.27.0 から利用できます。 |
+| `liveSession` | ワーカーがコーディングエージェントの操作するライブセッション（`e2e mcp`）を提供しているときに `true` になり、テスト実行（`e2e run`、`openHost`、`launch()` ホスト、または先にテストを実行する `open_session {test}`）では `true` になりません。ユーザーがすでに開いているアプリを操作するなど、テストでは許可すべきでない機能をセッションに提供できます。古いハーネスでは省略されるため、未設定の場合はテスト実行として扱ってください。 |
 | `workerSlot` | ターゲットのワーカー内における 0 始まりのスロット番号です。ワーカー起動時点で空いている最小のスロットになるため、終了したワーカーの代わりは同じスロットを引き継ぎます。複数デバイスを持つエンジンではスロットごとに割り当てます。到達し得る上限は `config.workers` です。 |
 | `signal` | 中断時や `init` が起動タイムアウトを超えたときにアボートされます。`init` は速やかに停止する必要があります。 |
 | `log` | 進捗を 1 行報告します。ランナーはターゲット名とワーカースロットを先頭に付けた `notice` 実行イベントとしてレポーターとすべてのホストシンクにストリーム配信します。ホスト型ブラウザの視聴 URL など、ワーカー起動後にしか決まらない事実を伝える用途に使います。`init` の後にログ出力した行もワーカーが生存している間は配信され、終了後は破棄されます。行はそのまま表示されるため、トークンやその他のシークレットを含めないでください。 |
@@ -734,7 +734,7 @@ export interface EngineObserveOptions {
 | `options.pixels` | ツリーと同じリビジョンの、ビューポート（`fullPage` 時はページ全体）のマスキング済みピクセルを要求します。 |
 | `options.pixelFallback` | [画像へのフォールバック](#pixel-fallback)を許可します。 |
 | `options.comparable` | ピクセルを保存済みスクリーンショットと比較します。可能なプラットフォームでは、ステータスバーの時計やバッテリーなどのシステム UI を固定状態にしてください。 |
-| `options.fullPage` | `pixels` と併用し、ビューポートではなくスクロール可能なページ全体を対象にします。ページ上のすべての機密フィールドをマスキングし、`maskedRegionCount` にすべて計上してください。ハーネスはその件数をツリー内の機密ノード数と照合するため、ビューポート内しか読んでいないツリーではそれより下の安全性を証明できません。`fullPageScreenshots` を宣言したエンジンだけに渡されます。`e2e` 0.27.0 から利用できます。 |
+| `options.fullPage` | `pixels` と併用し、ビューポートではなくスクロール可能なページ全体を対象にします。ページ上のすべての機密フィールドをマスキングし、`maskedRegionCount` にすべて計上してください。ハーネスはその件数をツリー内の機密ノード数と照合するため、ビューポート内しか読んでいないツリーではそれより下の安全性を証明できません。`fullPageScreenshots` を宣言したエンジンだけに渡されます。 |
 
 フルページのピクセルでは、`ObservationPixels.scroll` にページのスクロール量（CSS ピクセル）を、`scale` にページの 1 CSS ピクセルあたりの画像ピクセル数を設定します。ハーネスは各ノードの矩形を `scroll` 分だけずらしてページ上にマスクを配置します。
 
@@ -1141,8 +1141,6 @@ export interface EngineSession {
 
 ### スクリーン
 
-`e2e` 0.27.0 から利用できます。
-
 タブやウィンドウを持つエンジンは `screens` を宣言することで、テストが [`context`](/reference/context) を通じて各画面を指定できるようにします。すべて任意かつ追加的な拡張であり、`spiVersion` は `1` のままです。
 
 ```ts
@@ -1387,7 +1385,7 @@ async locate(expression) {
 - `filter` の `hasText` は `name`、`text`、`value` を読み取るため、`text` 検索が飛ばすノードも残します。
 - コンテナーが子孫のテキストを繰り返す場合、`text` と `label` は最も内側の一致を返します。
 - `textQuery: 'text'` を指定すると、すべての要素のテキストを持つツリー向けに、`text` 検索がブラウザと同様に `text` のみに一致します。スコープ付きテキスト検索では、そのテキストがスコープ要素自身のものであればスコープ要素も返します。
-- `offTree` を指定すると、`role` 検索はこのオプションが `true` を返す各ノード（Web の `aria-hidden` 配下など、アクセシビリティツリー外にあるが描画されているノード）を除外します。他の種類の検索や `visible` では引き続き保持されます。`e2e` 0.27.0 から利用できます。
+- `offTree` を指定すると、`role` 検索はこのオプションが `true` を返す各ノード（Web の `aria-hidden` 配下など、アクセシビリティツリー外にあるが描画されているノード）を除外します。他の種類の検索や `visible` では引き続き保持されます。
 - ツリーが情報のすべてを表すエンジン（デバイス、デスクトップアプリ）はこれを呼びます。ブラウザエンジンは独自の検索エンジンで応答し、`text` はアクセシブル名ではなくテキストコンテンツを読み取ります。
 - `selector` 式には、同期的に応答する `selector` オプションが必要です。`scope` がある場合、このオプションにはスコープの一致要素の子孫が 1 回の呼び出しで渡されます。セレクター言語が非同期のエンジン（DevTools クエリ、デバイスデーモン）は、まず `expressionSelectors(expression)` が返すスコープを含むすべてのセレクターを問い合わせ、その結果から応答します。
 - `frame` 式は `FRAME_NOT_FOUND` になります。
@@ -1663,7 +1661,7 @@ export interface EngineStateCapability {
 | [`stopVideo(context)`](#videos) | `Promise<readonly VideoSegment[]>` |
 
 `screenshot` は必須で、書き込んだファイルのパスを返します。スクリーンショットは秘匿済みである必要があり、機密フィールドは取得元でマスキングしてください。すべてのパスは、`startAttempt` で受け取った試行のアーティファクトディレクトリからの相対パスです。
-`options` が渡されるのは `e2e` 0.27.0 以降で `fullPageScreenshots` を宣言したエンジンだけです。ビューポートのスクリーンショットと同じ解像度でページ全体を取得し、ページの CSS ピクセル単位の `clip` で切り抜きます。ビューポート内だけでなくページ上のすべての機密フィールドをマスキングし、`clip` がページにまったく重ならない場合は `TestError('INVALID_ARGUMENT')` を投げてください。
+`options` が渡されるのは `fullPageScreenshots` を宣言したエンジンだけです。ビューポートのスクリーンショットと同じ解像度でページ全体を取得し、ページの CSS ピクセル単位の `clip` で切り抜きます。ビューポート内だけでなくページ上のすべての機密フィールドをマスキングし、`clip` がページにまったく重ならない場合は `TestError('INVALID_ARGUMENT')` を投げてください。
 
 ```ts
 artifacts: {
@@ -1833,7 +1831,7 @@ test('prints a receipt', { platforms: ['kiosk'] }, async ({ printer }) => {
 | `attachArtifact(kind, relativePath)` | 現在のステップが試行のアーティファクトディレクトリ配下に作成したファイルを登録します。絶対パスやディレクトリ外へ出るパスは `ENGINE_FAILURE` を投げます。 |
 | `attachViewport(viewport)` | 現在のステップが設定したビューポートを記録します。 |
 | `locator(expression)` | プラットフォームのセレクターなど、生の式から公開ロケーターを作成します。 |
-| `expressionOf(api, locator)` | テストのロケーターの背後にある式を読み取ります。`e2e` 0.27.0 から利用できます。 |
+| `expressionOf(api, locator)` | テストのロケーターの背後にある式を読み取ります。 |
 | `screen(scope)` | 入れ子のドキュメントなど、すべての検索を `scope` で包む screen のスコープを作成します。 |
 | [`expectable(target, factory)`](#expectations) | `expect(fixture)` がマッチャーを返すようにします。 |
 
@@ -2025,7 +2023,7 @@ export interface SemanticNode {
 
 `selector` 式は、プラットフォーム固有のセレクター文字列を持ちます。`frame` は検索範囲を入れ子のドキュメント内に限定します。
 
-`scope` を持つ `selector` は、プラットフォームがセレクターを連鎖させるのと同じように、スコープが一致した各ノードを起点として実行されます。`scope` は `e2e` 0.27.0 から利用できます。Web エンジンは Playwright の `scope.locator(selector)` を使い、`resolveExpression` はスコープの子孫を検索します。`browser.locator(selector, { within })` は [`expressionOf`](#extensions) を通してこれを組み立てます。式を自前で解決するエンジンは `scope` を尊重する必要があります。無視すると画面全体に一致してしまいます。
+`scope` を持つ `selector` は、プラットフォームがセレクターを連鎖させるのと同じように、スコープが一致した各ノードを起点として実行されます。Web エンジンは Playwright の `scope.locator(selector)` を使い、`resolveExpression` はスコープの子孫を検索します。`browser.locator(selector, { within })` は [`expressionOf`](#extensions) を通してこれを組み立てます。式を自前で解決するエンジンは `scope` を尊重する必要があります。無視すると画面全体に一致してしまいます。
 
 ```ts
 export type QueryKind = 'role' | 'label' | 'placeholder' | 'text' | 'displayValue' | 'testId';

@@ -67,9 +67,7 @@ jobs:
             (
               cd "$RUNNER_TEMP/mb/$side"
               pnpm install --frozen-lockfile
-              pnpm --filter @e2e-dev/core run build
-              pnpm --filter e2e run build
-              pnpm --filter @e2e-dev/mobile run build
+              pnpm exec turbo run build --filter=e2e --filter=@e2e-dev/mobile
             )
           done
       - name: Measure one build against the other
@@ -109,9 +107,7 @@ jobs:
             (
               cd "$RUNNER_TEMP/mb/$side"
               pnpm install --frozen-lockfile
-              pnpm --filter @e2e-dev/core run build
-              pnpm --filter e2e run build
-              pnpm --filter @e2e-dev/mobile run build
+              pnpm exec turbo run build --filter=e2e --filter=@e2e-dev/mobile
             )
           done
       - name: Measure base against head

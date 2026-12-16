@@ -13,7 +13,7 @@ import { BUILTIN_REPORTER_LIST, builtinReporter } from '../report/builtin.ts';
 import { BUILTIN_REPORTERS, builtinMark, isBuiltinReporter } from '../report/builtin-id.ts';
 import { ellipsize } from '../report/format.ts';
 import type { BuiltinReporter, E2EConfig, Reporter, TestFilter } from '../run-types.ts';
-import { resolveProjectConfig, type CliOverrides, type ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
+import { resolveProjectConfig, type CliOverrides, type ResolvedConfig } from './project.ts';
 import { TARGET_NAME_PATTERN } from '@e2e-dev/core/lib/config/targets';
 
 /** A resolved config with what only a run reads. */

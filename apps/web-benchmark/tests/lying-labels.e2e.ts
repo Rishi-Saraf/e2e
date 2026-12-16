@@ -15,8 +15,8 @@ function buttonReading(screen: WebScreen, text: string): Locator {
 }
 
 test.describe('lying labels', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/lying-labels');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/lying-labels');
   });
 
   test('the button whose accessible name says Pay now is the wrong one', async ({ screen }) => {

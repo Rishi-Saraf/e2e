@@ -1,6 +1,6 @@
 /** The built-in `line` reporter: one row of progress, each failure as it happens, then the `list` reporter's summary. */
 
-import type { ResultStatus } from '@e2e-dev/core/lib/run/records';
+import type { ResultStatus } from '../run/records.ts';
 import type { Reporter } from '../run-types.ts';
 import { STATUS_WORD, terminalColumns } from './format.ts';
 import { ListReporter, runView } from './list.ts';

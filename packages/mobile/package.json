@@ -67,8 +67,8 @@
     "test:unit": "vitest run tests/unit"
   },
   "dependencies": {
-    "@swc/anyfiles-image": "0.3.1",
-    "agent-device": "0.22.0",
+    "@swc/anyfiles-image": "0.4.0",
+    "agent-device": "0.22.4",
     "zod": "4.6.7"
   },
   "peerDependencies": {
@@ -85,10 +85,10 @@
     }
   },
   "devDependencies": {
-    "@agent-device/browserstack": "0.22.0",
+    "@agent-device/browserstack": "0.22.4",
     "@e2e-dev/core": "workspace:*",
     "@types/node": "26.6.12",
-    "ai": "7.1.4",
+    "ai": "7.1.5",
     "e2e": "workspace:*",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

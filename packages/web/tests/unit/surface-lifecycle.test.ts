@@ -1,11 +1,15 @@
 /** Handles isolate callbacks and retain finalized artifacts after setup failure. */
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Browser, Dialog, Route } from 'playwright-core';
+import { secrets } from '@e2e-dev/core';
+import type { Browser, Dialog, Page, Route } from 'playwright-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { VideoRecorder } from '../../src/video.ts';
+import { storageOf } from '../../src/storage-state.ts';
+import { screensOf } from '../../src/screens.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { createBrowser } from '../../src/browser.ts';
-import { appAt, call, openHandle, startWorker, testStep, type OpenedHandle } from '../helpers/harness.ts';
+import { driverOf, appAt, call, openHandle, startWorker, testStep, type OpenedHandle, type RecordedStep } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 const acquire = vi.hoisted(() => vi.fn());
@@ -72,6 +76,72 @@ afterEach(async () => {
   await worker.dispose({ signal: AbortSignal.timeout(1_000) });
 });
 
+it('keeps the close in turn through video finalization even when the caller times out', async () => {
+  await surface.openApp(undefined, operation());
+  let resolveHeld!: (value: void) => void;
+  const held = new Promise<void>((resolve) => { resolveHeld = resolve; });
+  using closing = vi.spyOn(VideoRecorder.prototype, 'pageClosing').mockReturnValueOnce(held);
+  await expect(surface.closeApp(call({ timeoutMs: 10 }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+  expect(closing).toHaveBeenCalledOnce();
+  expect(surface.requireSession().openTabs()).toEqual([]);
+  const reopened = surface.openApp(undefined, operation());
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(surface.requireSession().openTabs()).toEqual([]);
+  resolveHeld();
+  await reopened;
+  expect(surface.requireSession().openTabs()).toHaveLength(1);
+  expect(surface.requireSession().shownTab()).toBe(surface.requireSession().openTabs()[0]);
+});
+
+it('holds the lifecycle queue while storage.set reads its blob', async () => {
+  await surface.openApp(undefined, operation());
+  let release!: (text: string) => void;
+  const reading = new Promise<string>((resolve) => { release = resolve; });
+  const data = new Blob();
+  vi.spyOn(data, 'text').mockReturnValue(reading);
+  const restoring = expect(storageOf(surface).set({ data }, operation())).rejects.toMatchObject({ code: 'SESSION_INVALID' });
+  const closing = surface.closeApp(operation());
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(surface.requireSession().openTabs()).toHaveLength(1);
+  release('invalid');
+  await restoring;
+  await closing;
+  expect(surface.requireSession().openTabs()).toEqual([]);
+});
+
+it.each(['first timeout', 'background timeout', 'background close'])('retires a late page after %s', async (scenario) => {
+  if (scenario !== 'first timeout') await surface.openApp(undefined, operation());
+  const context = surface.requireContext();
+  const late = await context.newPage();
+  const close = vi.spyOn(late, 'close');
+  let resolveHeld!: (value: Page) => void;
+  const held = new Promise<Page>((resolve) => { resolveHeld = resolve; });
+  let resolveRequested!: (value: void) => void;
+  const requested = new Promise<void>((resolve) => { resolveRequested = resolve; });
+  vi.spyOn(context, 'newPage').mockImplementationOnce(() => { resolveRequested(); return held; });
+  const budget = call({ timeoutMs: scenario === 'background close' ? 1_000 : 30 });
+  const opening = scenario === 'first timeout' ? surface.openApp(undefined, budget) : screensOf(surface).open!(budget);
+  const rejected = expect(opening).rejects.toBeInstanceOf(Error);
+  await requested;
+  if (scenario === 'background close') await surface.closeApp(operation());
+  else await rejected;
+  resolveHeld(late);
+  await rejected;
+  await vi.waitFor(() => expect(close).toHaveBeenCalled());
+  expect(surface.requireSession().openTabs()).toHaveLength(scenario === 'background timeout' ? 1 : 0);
+  await surface.openApp(undefined, operation());
+  expect(surface.requireSession().openTabs()).toHaveLength(1);
+});
+
+it('guards keyboard input and removes credentials from screen.navigate labels', async () => {
+  const steps: RecordedStep[] = [];
+  const { shown } = driverOf(surface, steps);
+  await expect(shown.keyboard.type(secrets.get('token') as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  await shown.navigate('https://user:pw@example.test/verify?token=private#test');
+  await shown.navigate('/@oskar');
+  expect(steps.map((step) => step.label)).toEqual(['https://example.test/verify', '/@oskar']);
+});
+
 it('says the context closed when a handle is read after it was disposed', async () => {
   await opened.close();
   expect(() => surface.requireContext()).toThrow(/^the context this browser belongs to has closed$/);
@@ -85,7 +155,7 @@ it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle tha
     surface.dialogs.add(async () => { await waiting; throw new Error('old handler failed'); });
     pending = surface.dialogs.dispatch({ type: () => 'confirm', message: () => 'old', dismiss: async () => undefined } as unknown as Dialog);
   } else {
-    const fixture = createBrowser(surface, testStep(), (url) => url).browser;
+    const fixture = createBrowser(surface, testStep(), (url) => url).members;
     await fixture.route('**/*', async () => { await waiting; throw new Error('old handler failed'); });
     pending = registered!({
       request: () => ({ postData: () => null, url: () => 'https://example.test/', method: () => 'GET', headers: () => ({}) }),
@@ -103,6 +173,7 @@ it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle tha
 
 it('collects saved video segments after ordinary context replacement fails', async () => {
   await surface.artifacts.startVideo!(operation());
+  await surface.navigate({ url: 'https://example.test/' }, operation());
   vi.mocked(browser.newContext).mockRejectedValueOnce(new Error('replacement failed'));
   await expect(surface.reset(operation())).rejects.toThrow(/replacement failed/);
   const videos = await surface.artifacts.stopVideo!(operation());

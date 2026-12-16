@@ -259,8 +259,7 @@ hiyo pia inazunguka kiungo au kidhibiti kingine. Kwa locator, zikague kwa
 
 `platforms` haiwezi kuchagua viewport, kwa sababu kila target ya kivinjari
 ina platform `web`. Taja target kwenye
-[`targets`](/reference/test#targets) badala yake, kwenye test au `describe`.
-Inapatikana kuanzia `e2e` 0.27.0:
+[`targets`](/reference/test#targets) badala yake, kwenye test au `describe`:
 
 ```ts
 test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
@@ -308,9 +307,6 @@ kuiruhusu programu kutumia clipboard, toa ruhusa hiyo kwenye target:
   kinaiunga mkono.
 
 ## Fanya kazi na popup au tab mpya
-
-Inapatikana kuanzia `e2e` 0.27.0 pamoja na `@e2e-dev/web` 0.18.0: matoleo
-ya awali huhamisha `screen` kwenda kwenye tab mpya.
 
 `screen` ni tab ya kwanza kwa test nzima. Tab ambayo programu inaifungua ni
 screen yake yenyewe: `context.waitForScreen()` huendesha hatua inayoifungua

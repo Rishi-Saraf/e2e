@@ -1,9 +1,9 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect as vexpect, it } from 'vitest';
 import { z } from 'zod';
-import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
-import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
-import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
+import { publishAttempt } from '../../src/expect/attempt.ts';
+import { PollScope, runInPollScope } from '../../src/expect/poll-scope.ts';
+import { SoftFailures } from '../../src/expect/soft.ts';
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
 import { serializeError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
@@ -829,7 +829,7 @@ describe('resolves and rejects inside a test', () => {
       await e2eExpect.soft(Promise.resolve(1)).rejects.toThrow();
       await e2eExpect.soft(Promise.resolve(1)).resolves.toBe(1);
       vexpect(await e2eExpect.soft(Promise.resolve('x')).resolves.toMatchSchema(z.number())).toBeUndefined();
-      vexpect(soft.close()?.message.split('\n').slice(0, 4)).toEqual([
+      vexpect(soft.close(String)?.message.split('\n').slice(0, 4)).toEqual([
         '4 soft assertions failed',
         '1. expected 1 to be 2',
         '2. expected 1 not to be 1',

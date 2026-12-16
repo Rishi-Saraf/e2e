@@ -6,7 +6,7 @@
  */
 
 import { formatMs, table } from '@e2e-dev/core/lib/internal/debug';
-import type { ResultRecord, SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
+import type { ResultRecord, SerialGroupRecord } from '../run/records.ts';
 import type { StepRecord } from '@e2e-dev/core/lib/run/steps';
 import { stepModelLabel } from './format.ts';
 

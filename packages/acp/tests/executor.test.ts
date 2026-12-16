@@ -337,8 +337,14 @@ describe('acp', () => {
     await eventually(() => expect(log().filter((entry) => 'prompt' in entry)).toHaveLength(1));
     first.abortStep(new AgentError('STEP_TIMEOUT', 'the step timed out'));
     await expect(run).rejects.toMatchObject({ code: 'STEP_TIMEOUT' });
+    // The agent got the cancel and ignored it, so its turn stays pending.
+    await eventually(() => expect(log()).toContainEqual({ cancelled: true }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    cleanups.push(() => vi.useRealTimers());
     const second = context({ attempt: { attempt: first.ctx.attempt as never, end: first.end } });
-    await expect(executor.runStep(second.ctx)).rejects.toMatchObject({ code: 'MODEL_PROVIDER_FAILED', message: expect.stringContaining('did not stop') });
+    const next = expect(executor.runStep(second.ctx)).rejects.toMatchObject({ code: 'MODEL_PROVIDER_FAILED', message: expect.stringContaining('did not stop') });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await next;
   });
 
   it('preserves cancellation while waiting for the previous turn to stop', async () => {

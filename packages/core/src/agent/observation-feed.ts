@@ -34,7 +34,7 @@ import {
   type SemanticAgentObservation,
 } from './observation.ts';
 import { observationByteBudget } from './observation-budget.ts';
-import type { OperationQueue } from './operation-queue.ts';
+import type { OperationQueue } from '../internal/operation-queue.ts';
 import { instrumentPhase, recordPolicyEvent, retryingObserve } from './phases.ts';
 import { HELD_STILL_MS, type SettleMode } from './settle-policy.ts';
 import type { StepAccounting } from './step-accounting.ts';
@@ -322,11 +322,20 @@ export class ObservationFeed {
     return observation;
   }
 
+  /** Keep the session's evidence and node history when a new command starts recording. */
+  resetReport(): void {
+    this.observationTruncated = false;
+    this.visionDegraded = undefined;
+    this.pixelsDecided = undefined;
+    this.accounting.metrics.observationBytes = 0;
+    delete this.accounting.metrics.pixelBytes;
+  }
+
   /** The step's observation and pixel record for the report. */
   reportDetails(): Pick<StepAgentDetails, 'observationTruncated' | 'visionInput' | 'visionDegraded'> {
     return {
       ...(this.observationTruncated ? { observationTruncated: true } : {}),
-      ...(this.pixelsSent ? { visionInput: true } : {}),
+      ...(this.accounting.metrics.pixelBytes === undefined ? {} : { visionInput: true }),
       ...(this.visionDegraded === undefined ? {} : { visionDegraded: this.visionDegraded }),
     };
   }

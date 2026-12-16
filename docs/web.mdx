@@ -14,7 +14,7 @@ keywords: [browser, Chromium, Firefox, WebKit, Safari]
 
 ## Starting your app
 
-Set your app's URL in the target's `app`. `app.open('/path')` resolves
+Set your app's URL in the target's `app`. `screen.navigate('/path')` resolves
 against it:
 
 ```ts title="Target fragment"
@@ -150,8 +150,7 @@ export default {
 } satisfies E2EConfig;
 ```
 
-A plain string password works too, and is redacted the same way. Before
-`e2e` 0.27.0 and `@e2e-dev/web` 0.18.0, `basicAuth` was a `web()` option.
+A plain string password works too, and is redacted the same way.
 
 ## Viewports
 
@@ -220,15 +219,15 @@ works.
 ### Resize inside a test
 
 `context.setViewport` resizes the page for the rest of the attempt, also
-after `app.restart()` and `app.clearState()`. Use it when one test checks a
-layout before and after a resize:
+after `app.open({ restart: true })` and `context.storage.clear()`. Use it when one
+test checks a layout before and after a resize:
 
 ```ts
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('the menu collapses on a narrow screen', async ({ app, screen, context }) => {
-  await app.open('/');
+test('the menu collapses on a narrow screen', async ({ screen, context }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('navigation')).toBeVisible();
 
   await context.setViewport({ width: 390, height: 844 });
@@ -237,8 +236,8 @@ test('the menu collapses on a narrow screen', async ({ app, screen, context }) =
 });
 ```
 
-Call it before `app.open` to load the first page at that size, with no
-desktop render first.
+Call it before `screen.navigate` to load the first page at that size, with
+no desktop render first.
 
 ### What the agent sees
 
@@ -257,12 +256,11 @@ those with `toBeChecked()` instead of `toBeVisible()`.
 
 `platforms` can't select a viewport, because every browser target has
 platform `web`. Name the targets in
-[`targets`](/reference/test#targets) instead, on a test or a `describe`.
-It's available from `e2e` 0.27.0:
+[`targets`](/reference/test#targets) instead, on a test or a `describe`:
 
 ```ts
-test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
-  await app.open('/');
+test('the sidebar stays open', { targets: ['desktop'] }, async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('complementary')).toBeVisible();
 });
 ```
@@ -306,9 +304,6 @@ the app use the clipboard, grant it on the target:
 
 ## Work with a popup or new tab
 
-Available from `e2e` 0.27.0 with `@e2e-dev/web` 0.18.0: earlier releases
-move `screen` to the new tab.
-
 `screen` is the first tab for the whole test. A tab the app opens is a
 screen of its own: `context.waitForScreen()` runs the step that opens it
 and returns it.
@@ -317,8 +312,8 @@ and returns it.
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('pays in the checkout popup', async ({ app, screen, context }) => {
-  await app.open('/cart');
+test('pays in the checkout popup', async ({ screen, context }) => {
+  await screen.navigate('/cart');
   const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
   await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
   await checkout.getByRole('button', 'Confirm').tap();
@@ -328,12 +323,13 @@ test('pays in the checkout popup', async ({ app, screen, context }) => {
 });
 ```
 
-The popup has every `screen` query and action, and `title()`, `url()`,
-`goto()`, `evaluate()`, and `close()`. It runs in the background: nothing
-switches tabs. `context.screens()` lists the open tabs, and
-`context.newScreen()` opens a blank one.
+The popup has everything `screen` has, such as `navigate()`, `keyboard`,
+and `evaluate()`, and `title()`, `url()`, and `close()`. It runs in the
+background: nothing switches tabs. `context.screens()` lists the open tabs,
+and `context.newScreen(url)` opens one, blank without a URL.
 
-The agent and `browser` act on the active tab, which is still the first one.
+The agent acts on the active tab.
+Here that's still the first tab.
 Call `checkout.activate()` before an `agent.act` that should work in the
 popup. See the [`context` reference](/reference/context).
 

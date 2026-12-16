@@ -2,7 +2,7 @@
  * Which executable a launch starts: the one `electron({ executablePath })`
  * names, else the Electron binary of the `electron` package installed in the
  * project. That package downloads its binary on first use (Electron 45 and
- * later have no install script), so `prepare` fetches it once per run,
+ * later have no install script), so `provision` fetches it once per run,
  * before the run's clock starts, and a worker only checks it is there.
  */
 
@@ -168,7 +168,7 @@ function executableHint(resolved: string, platform: NodeJS.Platform): string {
   return `; name the app's .exe inside the folder (it holds ${programs.slice(0, NAMED_EXECUTABLES).join(', ')}${programs.length > NAMED_EXECUTABLES ? ', and more' : ''})`;
 }
 
-/** What a launch would start, or why it has nothing to start: the one answer `prepare`, `init`, and `doctor` each act on. */
+/** What a launch would start, or why it has nothing to start: the one answer `provision`, `init`, and `doctor` each act on. */
 type Executable =
   /** An `executablePath` that runs. */
   | { readonly kind: 'named'; readonly file: string }

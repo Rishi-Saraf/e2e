@@ -8,7 +8,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { EngineDoctorCheck } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
-import type { MobileApp } from './app.ts';
+import type { MobileAppDeclaration } from './app.ts';
 import { runCommand } from './errors.ts';
 import type { AgentDeviceClient, ClientFactory, MobileOptions } from './options.ts';
 import { deviceSelection, type SlotBinding } from './bindings.ts';
@@ -30,7 +30,7 @@ const CHECK_ID = /^[a-z][a-z0-9-]*$/;
 
 /** What the checks read: the target's app, where its paths resolve, and the doctor's signal and progress lines. */
 export interface DoctorInfo {
-  readonly app: MobileApp;
+  readonly app: MobileAppDeclaration;
   readonly projectRoot: string;
   readonly signal: AbortSignal;
   readonly log: (line: string) => void;
@@ -76,7 +76,7 @@ export async function mobileDoctor(options: MobileOptions, createClient: ClientF
 
 /**
  * The binding each configured device is checked under, resolved the way
- * `prepare` resolves it, so a phone's UDID or adb serial reaches agent-device
+ * `provision` resolves it, so a phone's UDID or adb serial reaches agent-device
  * as an id and not as a name. A listing that fails leaves every entry a
  * name: agent-device's doctor then reports the toolchain or device it could
  * not reach, which is the finding, instead of the run ending on the error.

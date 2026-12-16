@@ -173,8 +173,8 @@ engine. Sem esse tipo de ponteiro, uma engine com a ação `dragTo` arrasta por
 id quando os pontos caem em dois controles listados diferentes. Qualquer
 outro `dragAt` falha com `UNSUPPORTED_CAPABILITY`. `swipeAt(from, to)` desliza
 entre os pontos pelo tipo de ponteiro `swipeTo`. O início do gesto é gravado
-como um ponto de `tapAt`, e um replay mantém o caminho a partir dali. `swipeAt`
-está disponível a partir do `e2e` 0.27.0. `hitTest(point)` encontra o controle
+como um ponto de `tapAt`, e um replay mantém o caminho a partir dali.
+`hitTest(point)` encontra o controle
 em um ponto sem agir. Engines com teclado adicionam `typeText`,
 `pressKey` e `dismissKeyboard` para o controle com foco.
 `upload(target, paths)` aceita caminhos relativos ao projeto e os arquivos
@@ -198,7 +198,7 @@ quando o executor declara `vision: true`; caso contrário, a chamada falha com
 `UNSUPPORTED_CAPABILITY`. `screenshot` continua anexando evidências depois do
 seu veredito.
 
-As `tools` de uma chamada `act` (disponíveis a partir do `e2e` 0.27.0) seguem a
+As `tools` de uma chamada `act` seguem a
 mesma regra: elas chegam como `ctx.step.tools` só quando o executor declara
 `tools: true`. Ofereça as ferramentas ao seu modelo com
 `createProjectTools(ctx, ctx.step.tools ?? {})`, que as roda dentro da
@@ -213,8 +213,7 @@ renderizar o resultado que o seu modelo lê.
 ocultados e a instrução como texto, mais a captura de tela em `images` quando a chamada
 pede `vision`, e verifica o JSON que volta. Sem `answer`, eles falham com
 `MODEL_UNAVAILABLE`. O JSON pode vir sozinho ou em um bloco de código com a tag
-`json` ou sem tag. A partir do `e2e` 0.27.0, a tag também pode ser `jsonc`, e
-qualquer uma das tags pode estar em maiúsculas ou minúsculas, como `JSON`.
+`json`, `jsonc` (em maiúsculas ou minúsculas, como `JSON`) ou sem tag.
 Coloque a tag logo depois das três crases, sem espaço: uma resposta que abre
 com ```` ``` json ```` falha na verificação, assim como uma resposta `jsonc`
 com comentários.
@@ -270,9 +269,9 @@ JSON reduzida da ferramenta quando essa saída não contém nenhum segredo.
 O cache grava as ações por meio de `ctx.actions` (inclusive as ferramentas de
 `createGrammarTools`) e as ferramentas somente leitura de `ctx.step.tools`
 oferecidas por meio de `createProjectTools(ctx, ctx.step.tools ?? {})`, inclusive
-para executores do `@e2e-dev/acp` como `claudeCode()` e `codex()`. A partir do
-`e2e` 0.27.0, o cache decide só pelo nome se a chamada de uma ferramenta somente
-leitura de um executor pode ser reproduzida. Se uma ferramenta somente leitura
+para executores do `@e2e-dev/acp` como `claudeCode()` e `codex()`. O cache
+decide só pelo nome se a chamada de uma ferramenta somente leitura de um
+executor pode ser reproduzida. Se uma ferramenta somente leitura
 envolvida com `createProjectTools` tem o mesmo nome de uma ferramenta da chamada
 `agent.act` ou da configuração do agente, o cache a grava como uma chamada
 dessa ferramenta, e o replay roda a ferramenta do passo com esse nome.

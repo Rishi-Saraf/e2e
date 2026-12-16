@@ -14,7 +14,7 @@
     "Give agent.act one atomic goal per call, then check the result with agent.assert or a locator expect.",
     "Tests without agent steps need no model. For the built-in agent, set agents.default.model in e2e.config.ts. To use a subscription plan, run npx e2e login, then set a model from e2e/oauth/<provider>, like chatgpt('gpt-6-luna').",
     "Verified agent steps are recorded (by default in .e2e/cache/) and replayed with no model calls until the app changes. Add --no-cache to e2e run to call the model instead of replaying cached actions.",
-    "Run npx e2e guide to print the e2e skill, or npx e2e guide <topic> for one of: setup, writing-tests, agent, running, explore, debugging, mcp, bug-bash.",
+    "Read the bundled e2e skill at .agents/skills/e2e/SKILL.md (or node_modules/e2e/skills/e2e/SKILL.md) and version-matched docs under node_modules/e2e/docs/.",
     "Run npx e2e doctor to check the config, engines and model before debugging a setup that does not start.",
     "npx e2e mcp starts an MCP server that gives a coding agent a live session on the app under test.",
     "Migration guides from Playwright, Cypress, Selenium, Appium, Detox, Espresso, Maestro, XCUITest and TesterArmy are at https://e2e.com/docs/migrate."

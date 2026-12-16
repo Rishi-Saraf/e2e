@@ -23,26 +23,26 @@ const FORMS = [TOKEN, TOKEN.toUpperCase(), TOKEN.toLowerCase(), NOTE, NOTE.repla
 
 const SUITE = `import { test, expect, secrets } from 'e2e';
 
-async function fillBoth(app, screen) {
-  await app.open('/echo');
+async function fillBoth(screen) {
+  await screen.navigate('/echo');
   await screen.getByLabel('Token').fill(secrets.get('token'));
   await screen.getByLabel('Note').fill(secrets.get('note'));
 }
 
 for (const id of ['plain', 'upper', 'lower', 'note-echo']) {
-  test('fails on the ' + id + ' echo', async ({ app, screen }) => {
-    await fillBoth(app, screen);
+  test('fails on the ' + id + ' echo', async ({ screen }) => {
+    await fillBoth(screen);
     await expect(screen.getByTestId(id)).toHaveText('something else', { timeout: 500 });
   });
 }
 
-test('observes the echoes', async ({ app, screen, agent }) => {
-  await fillBoth(app, screen);
+test('observes the echoes', async ({ screen, agent }) => {
+  await fillBoth(screen);
   await agent.act('read the echoes');
 });
 
-test('matches the transformed text', async ({ app, screen }) => {
-  await fillBoth(app, screen);
+test('matches the transformed text', async ({ screen }) => {
+  await fillBoth(screen);
   await expect(screen.getByTestId('upper')).toHaveText(${JSON.stringify(TOKEN.toUpperCase())});
   await expect(screen.getByTestId('lower')).toHaveText(${JSON.stringify(TOKEN.toLowerCase())});
   await expect(screen.getByTestId('note-echo')).toHaveText(${JSON.stringify(NOTE.replaceAll('\n', ' '))});

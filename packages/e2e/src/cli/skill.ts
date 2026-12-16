@@ -1,4 +1,4 @@
-/** The bundled agent skill: `SKILL.md` plus one reference file per `e2e guide` topic. */
+/** The bundled agent skill (`SKILL.md`). */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -28,8 +28,6 @@ export const SHIPPED_SKILL_FILES: readonly string[] = [
   'references/setup.md',
   'references/writing-tests.md',
 ];
-
-const TOPIC_PREFIX = 'references/';
 
 /**
  * The published package ships the skill at `<package>/skills/e2e`, copied from
@@ -79,21 +77,9 @@ export function readSkillFiles(from?: string): readonly SkillFile[] {
   return [...files.filter((file) => file.relative === 'SKILL.md'), ...files.filter((file) => file.relative !== 'SKILL.md')];
 }
 
-/** Topics `e2e guide <topic>` accepts: one per `references/<topic>.md`. `from` as in `readSkillFiles`. */
-export function skillTopics(from?: string): readonly string[] {
+/** The bundled skill overview (`SKILL.md` without its frontmatter), or undefined when absent. */
+export function readSkillOverview(from?: string): string | undefined {
   return readSkillFiles(from)
-    .filter((file) => file.relative.startsWith(TOPIC_PREFIX) && file.relative.endsWith('.md'))
-    .map((file) => file.relative.slice(TOPIC_PREFIX.length, -'.md'.length));
-}
-
-/**
- * The overview (`SKILL.md` without its frontmatter) or one topic's text;
- * undefined for an unknown topic. `from` as in `readSkillFiles`.
- */
-export function readGuide(topic: string | undefined, from?: string): string | undefined {
-  const files = readSkillFiles(from);
-  if (topic === undefined) {
-    return files.find((file) => file.relative === 'SKILL.md')?.content.replace(/^---\n[\s\S]*?\n---\n+/, '');
-  }
-  return files.find((file) => file.relative === `${TOPIC_PREFIX}${topic}.md`)?.content;
+    .find((file) => file.relative === 'SKILL.md')
+    ?.content.replace(/^---\n[\s\S]*?\n---\n+/, '');
 }

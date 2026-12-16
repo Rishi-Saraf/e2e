@@ -20,11 +20,9 @@
     "explore:garden": "node node_modules/e2e/dist/cli/bin.js explore --config e2e.explore.config.ts",
     "explore:bench": "node scripts/explore-bench.mjs",
     "test:notte": "node node_modules/e2e/dist/cli/bin.js run --config e2e.notte.config.ts",
-    "test:resend": "node node_modules/e2e/dist/cli/bin.js run --config e2e.resend.config.ts",
-    "test:bidi": "node node_modules/e2e/dist/cli/bin.js run --config e2e.bidi.config.ts"
+    "test:resend": "node node_modules/e2e/dist/cli/bin.js run --config e2e.resend.config.ts"
   },
   "dependencies": {
-    "@e2e-dev/bidi": "workspace:*",
     "@e2e-dev/browser-run": "workspace:*",
     "@e2e-dev/decision": "workspace:*",
     "@e2e-dev/lightpanda": "workspace:*",
@@ -32,13 +30,13 @@
     "@e2e-dev/notte": "workspace:*",
     "@e2e-dev/web": "workspace:*",
     "e2e": "workspace:*",
-    "resend": "6.43.1"
+    "resend": "6.45.0"
   },
   "devDependencies": {
-    "@ai-sdk/devtools": "1.0.98",
-    "@swc/anyfiles-image": "0.3.1",
+    "@ai-sdk/devtools": "1.0.99",
+    "@swc/anyfiles-image": "0.4.0",
     "@types/node": "26.6.12",
-    "ai": "7.1.4",
+    "ai": "7.1.5",
     "typescript": "7.0.2",
     "zod": "4.6.7"
   }

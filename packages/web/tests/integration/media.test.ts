@@ -2,15 +2,15 @@
  * Media emulation in a real browser: `web({ colorScheme, reducedMotion })`
  * and `context.emulateMedia` reach the page's own `@media` rules, not only
  * `matchMedia`, from the first paint of every page the attempt opens, through
- * `app.restart()` and `app.clearState()`. Driven through the engine and
- * the `browser` fixture, as the attempt executor drives them.
+ * `app.open({ restart: true })` and `context.storage.clear()`. Driven through the engine and
+ * the context, as the attempt executor drives them.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { surfaceOf, type Browser, type WebEngine, type WebMedia, type WebOptions } from '../../src/index.ts';
+import { surfaceOf, type WebEngine, type WebMedia, type WebOptions } from '../../src/index.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { appAt, browserOf, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import { appAt, driverOf, call, openHandle, startWorker, type OpenedHandle, type Driver } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 const operation = () => call({ timeoutMs: 30_000 });
@@ -58,8 +58,8 @@ describe('media emulation', () => {
     await booted.worker.dispose({ signal: AbortSignal.timeout(30_000) });
   }
 
-  function fixtureOf(booted: Booted): Browser {
-    return browserOf(booted.handle, [], { action: 30_000, test: 30_000 });
+  function fixtureOf(booted: Booted): Driver {
+    return driverOf(booted.handle, [], { action: 30_000, test: 30_000 });
   }
 
   async function openMedia(booted: Booted): Promise<MediaReading> {
@@ -90,7 +90,7 @@ describe('media emulation', () => {
     const expected = loadedWith({ dark: true, reduce: true });
     try {
       expect(await openMedia(booted)).toEqual(expected);
-      await booted.handle.restart(operation());
+      await booted.handle.openApp({ restart: true }, operation());
       expect(await openMedia(booted)).toEqual(expected);
       await booted.handle.reset(operation());
       expect(await openMedia(booted)).toEqual(expected);
@@ -118,7 +118,7 @@ describe('media emulation', () => {
       await browser.emulateMedia({ colorScheme: 'light' });
       expect(await read(booted)).toEqual({ ...loadedWith({ dark: false, reduce: true }), atLoad: { dark: true, reduce: true } });
       const expected = loadedWith({ dark: false, reduce: true });
-      await booted.handle.restart(operation());
+      await booted.handle.openApp({ restart: true }, operation());
       expect(await openMedia(booted)).toEqual(expected);
       await booted.handle.reset(operation());
       expect(await openMedia(booted)).toEqual(expected);

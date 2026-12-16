@@ -218,13 +218,13 @@ const test = base.extend<{ guard: void }>({
   guard: [async ({}, use) => { await use(); }, { auto: true }],
 });
 
-test('times out', { timeout: 300 }, async ({ app }) => {
+test('times out', { timeout: 300 }, async ({ screen }) => {
   await new Promise<void>((resolve) => process.once('e2e-late-body-release', resolve));
-  await app.open('/late').catch(() => undefined);
+  await screen.navigate('/late').catch(() => undefined);
   process.emit('e2e-late-body-finished');
 });
-test('next test', async ({ app }) => {
-  await app.open('/next');
+test('next test', async ({ screen }) => {
+  await screen.navigate('/next');
   const finished = new Promise<void>((resolve) => process.once('e2e-late-body-finished', resolve));
   process.emit('e2e-late-body-release');
   await finished;
@@ -252,9 +252,9 @@ test.afterEach(async () => {
   process.emit('e2e-own-teardown-release');
   await finished;
 });
-test('times out', { timeout: 300 }, async ({ app }) => {
+test('times out', { timeout: 300 }, async ({ screen }) => {
   await new Promise<void>((resolve) => process.once('e2e-own-teardown-release', resolve));
-  await app.open('/late').catch(() => undefined);
+  await screen.navigate('/late').catch(() => undefined);
   process.emit('e2e-own-teardown-finished');
 });
 `;

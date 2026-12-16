@@ -1,7 +1,7 @@
 /** The built-in `dot` reporter: one mark per test, then the `list` reporter's failures and summary. */
 
 import picocolors from 'picocolors';
-import type { ResultStatus } from '@e2e-dev/core/lib/run/records';
+import type { ResultStatus } from '../run/records.ts';
 import type { Reporter } from '../run-types.ts';
 import type { Colors } from './format.ts';
 import { ListReporter, runView } from './list.ts';

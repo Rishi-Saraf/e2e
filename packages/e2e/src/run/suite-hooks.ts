@@ -10,12 +10,13 @@
  * that fails is a run error naming its scope.
  */
 
-import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
 import { classifyError, ConfigurationError, serializeError, TestTimeoutError } from '@e2e-dev/core/lib/internal/errors';
-import { inSuiteHook, type RunningSuiteHook } from '@e2e-dev/core/lib/internal/test-timeout';
+import { inSuiteHook, type RunningSuiteHook } from '../internal/test-timeout.ts';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
-import type { RunError } from '@e2e-dev/core/lib/run/records';
+import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
+import { AttemptTimeout } from './attempt-timeout.ts';
+import type { RunError } from './records.ts';
 import { planSuiteHook } from '../collect/fixture-plan.ts';
 import type { SuiteHook } from '../collect/registry.ts';
 import { attemptlessBuiltIns, bindFixtures, type BuiltInReader, type WorkerFixturePool } from './fixture-pool.ts';

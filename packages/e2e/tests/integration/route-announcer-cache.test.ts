@@ -2,6 +2,7 @@
 
 import { expect, it } from 'vitest';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import { startFixtureApp } from '../helpers/fixture-app.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createProject, runExisting } from '../helpers/run-project.ts';
@@ -9,8 +10,8 @@ import { expectReplayed, onlyActStep, readEntries } from '../helpers/trace-cache
 
 const TITLE = 'opens Library';
 const SUITE = `import { test, expect } from 'e2e';
-test('${TITLE}', async ({ app, agent, screen }) => {
-  await app.open('/route-announcer');
+test('${TITLE}', async ({ agent, screen }) => {
+  await screen.navigate('/route-announcer');
   await agent.act('Open Library');
   await expect(screen.getByTestId('notes')).toHaveText('Meeting notes');
 });`;
@@ -48,7 +49,11 @@ it.each([
     expect(entry!.payload.goneAnchors).toContainEqual({ text: 'Draft notes', testId: 'draft' });
     calls = 0;
     app.setVariant(replayVariant);
-    const replayed = await runExisting(project, { appUrl: app.url, config, runOptions: { strictCache: true } });
+    // The stale replay waits out the end-state deadline before it reports the
+    // mismatch, so the clock shortens that wait. A page that wrongly matched
+    // would end the replay at once and fail the test, clock or not.
+    const replay = () => runExisting(project, { appUrl: app.url, config, runOptions: { strictCache: true } });
+    const replayed = await (passes ? replay() : withAcceleratedClock(replay));
     expect(calls).toBe(0);
     const step = onlyActStep(replayed, TITLE);
     if (passes) {

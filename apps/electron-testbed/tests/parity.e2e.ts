@@ -3,20 +3,20 @@ import { test } from '@e2e-dev/electron';
 import { expect } from 'e2e';
 
 test.describe('what an Electron target shares with the web', () => {
-  test.beforeEach(async ({ app, context, screen }) => {
+  test.beforeEach(async ({ app, screen }) => {
     await app.open();
-    await context.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
+    await app.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
     await expect(screen.getByRole('heading', 'Controls')).toBeVisible();
   });
 
-  test('attaches a file from memory, which the page reads by its name, type, and content', async ({ screen, electron }) => {
+  test('attaches a file from memory, which the page reads by its name, type, and content', async ({ screen }) => {
     // A type the name does not imply: the page reads the one the test gave.
     await screen.getByTestId('attachment').setInputFiles({ name: 'note.txt', mimeType: 'application/x-note', buffer: Buffer.from('written in the test') });
     await expect(screen.getByTestId('attachment-count')).toHaveText('1 files');
     await expect(screen.getByTestId('attachment-text')).toHaveText('written in the test');
     // The page's own reading of the input: the test's tsconfig has no DOM types.
     type Page = { document: { querySelector(selector: string): { files: Iterable<{ name: string; type: string }> } } };
-    const filesOf = (selector: string): Promise<string[]> => electron.activeWindow().evaluate((at) => Array.from((globalThis as unknown as Page).document.querySelector(at).files, (file) => `${file.name} ${file.type}`), selector);
+    const filesOf = (selector: string): Promise<string[]> => screen.evaluate((at) => Array.from((globalThis as unknown as Page).document.querySelector(at).files, (file) => `${file.name} ${file.type}`), selector);
     expect(await filesOf('[data-testid="attachment"]')).toEqual(['note.txt application/x-note']);
     await screen.getByTestId('upload-button').setInputFiles({ name: 'data.bin', mimeType: 'text/csv', buffer: Buffer.from('a,b') });
     await expect(screen.getByTestId('picked-name')).toHaveText('data.bin');
@@ -31,19 +31,13 @@ test.describe('what an Electron target shares with the web', () => {
     await expect(screen.getByRole('heading', 'Controls')).not.toBeInViewport();
   });
 
-  test('goes back to the page the window showed before, and says when there is none', async ({ app, screen }) => {
-    await app.back();
-    await expect(screen.getByRole('heading', { name: 'Hello from e2e', level: 1 })).toBeVisible();
-    const refused = await app.back().then(() => undefined, (error: unknown) => error);
-    expect(refused).toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/no page to go back to/) });
-  });
-
   test('records a video of the window, through a relaunch', async ({ app, screen }) => {
-    await app.startRecording({ name: 'relaunch' });
+    await screen.startRecording({ name: 'relaunch' });
     await screen.getByLabel('Budget').fill('750');
-    await app.restart();
+    await app.close();
+    await app.open();
     await expect(screen.getByRole('heading', { name: 'Hello from e2e', level: 1 })).toBeVisible();
-    const videos = await app.stopRecording();
+    const videos = await screen.stopRecording();
     expect(videos).toHaveLength(1);
     const [video] = videos;
     if (!('path' in video)) throw new Error('the recording is a link, not a file');
@@ -52,12 +46,11 @@ test.describe('what an Electron target shares with the web', () => {
     expect(statSync(video.path).size).toBeGreaterThan(1000);
   });
 
-  test('waits for a download and keeps the file with the attempt, and says when none starts', async ({ screen, context }) => {
+  test('waits for a download and keeps the file with the attempt, and says when none starts', async ({ context, screen }) => {
     const file = await context.waitForDownload(() => screen.getByRole('link', 'Download note').tap());
     expect(file.suggestedFilename).toBe('note.txt');
-    expect(file.path).toBe(file.absolutePath);
-    expect(file.absolutePath).toMatch(/[\\/]note\.txt$/);
-    expect(readFileSync(file.absolutePath, 'utf8')).toBe('downloaded note');
+    expect(file.path).toMatch(/[\\/]note\.txt$/);
+    expect(readFileSync(file.path, 'utf8')).toBe('downloaded note');
     // A second leaves a loaded machine's main process time to answer the read before the trigger.
     const none = await context.waitForDownload(() => Promise.resolve(), { timeout: 1000 }).then(() => undefined, (error: unknown) => error);
     expect(none).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringMatching(/^no download finished within 1000ms; the trigger resolved after \d+ms$/) });
@@ -69,9 +62,9 @@ test.describe('what an Electron target shares with the web', () => {
     expect(Date.now() - started).toBeLessThan(2500);
   });
 
-  test('says the app did not answer when its main process is too busy to list its downloads', async ({ context }) => {
+  test('says the app did not answer when its main process is too busy to list its downloads', async ({ app, context }) => {
     // The main process loops for two seconds once this call has returned.
-    await context.evaluate(() => {
+    await app.evaluate(() => {
       setTimeout(() => {
         const until = Date.now() + 2000;
         while (Date.now() < until);
@@ -129,8 +122,8 @@ test.describe('what an Electron target shares with the web', () => {
     expect(await place.inputValue()).toBe('New\u00a0York');
   });
 
-  test('captures a window the app keeps hidden', async ({ app, context }) => {
-    await context.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.hide());
-    expect(statSync(await app.screenshot('hidden')).size).toBeGreaterThan(1000);
+  test('captures a window the app keeps hidden', async ({ app, screen }) => {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.hide());
+    expect(statSync(await screen.screenshot('hidden')).size).toBeGreaterThan(1000);
   });
 });

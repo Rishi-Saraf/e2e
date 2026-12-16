@@ -10,19 +10,19 @@ import { readRecordedModel } from '../cache/trace-fields.ts';
 import { bound } from '../internal/text.ts';
 import { markAbandonedRejection, relocateStack } from '../internal/abandoned.ts';
 import { withAiTraceStep } from '../internal/ai-trace.ts';
-import { classifyError, redactErrorDetails, serializeError, TestError, withHint, type SerializedError } from '../internal/errors.ts';
+import { asEngineError, classifyError, redactErrorDetails, serializeError, TestError, withHint, type SerializedError } from '../internal/errors.ts';
 import { timestamp } from '../internal/ids.ts';
 import { abortError, cancelledError, withAbort } from '../internal/time.ts';
 import { sourceLocation, type SourceLocation } from '../internal/source.ts';
 import type { PhaseTimeout } from './budget.ts';
-import type { GuestRecord } from './guest-steps.ts';
 import type { AppLogEntry, AppLogSource } from '../engine/surface.ts';
 import { APP_LOG_LIMITS } from '../engine/session-routes.ts';
 import type { AppEvent } from '../engine/surface.ts';
 import { MAX_EVENT_DETAIL_CHARS, type StepEvent } from './step-event.ts';
 import { compareScreens, type ScreenText, type StepScreen } from './step-screens.ts';
-import { insidePollRead, pollReadSignal } from '../expect/poll-scope.ts';
+import { readSignal } from './operation-scope.ts';
 import { processSecrets, registerProviderKeys } from './secrecy.ts';
+import { AppLogStore } from './log-stream.ts';
 
 export { MAX_EVENT_DETAIL_CHARS, type StepEvent };
 
@@ -155,24 +155,9 @@ export interface StepTurn {
   outcome: string;
 }
 
-export interface StepRecord {
-  id: string;
-  index: number;
-  kind: StepKind;
-  api: string;
-  label: string;
-  /**
-   * The context the step ran on, when it is not the test's own: one the test
-   * made beside it with `context.create()`, by its name. Absent for a step
-   * of the test's own session.
-   */
-  actor?: string;
-  /** The index of the `test.step` the step ran inside; absent for a step outside one. */
-  parent?: number;
-  /** The test line the step was called from; absent when no project line was on the stack. */
-  source?: SourceLocation;
+/** A completed operation. Each recorder assigns its own identity, timing origin and attachments. */
+export interface StepResult {
   status: 'passed' | 'failed' | 'blocked' | 'timed-out' | 'cancelled';
-  startedAt: string;
   durationMs: number;
   observationRevision?: string;
   /** True when at least one semantic observation in the step was truncated. */
@@ -184,17 +169,36 @@ export interface StepRecord {
   viewport?: { width: number; height: number; scale: number };
   metrics?: StepMetrics;
   cache?: StepCacheRecord;
-  events: StepEvent[];
   /** The model turns of an agent step, most recent last, bounded. */
   turns?: StepTurn[];
   model?: StepModelInfo;
   /** The configured agent an agent step ran with, by name. */
   agent?: string;
+  error?: SerializedError;
+}
+
+export interface StepRecord extends StepResult {
+  id: string;
+  index: number;
+  kind: StepKind;
+  api: string;
+  label: string;
+  /**
+   * The context the step ran on, when it is not the test's own: one the test
+   * made beside it with `launch()`, by its name. Absent for a step
+   * of the test's own session.
+   */
+  actor?: string;
+  /** The index of the `test.step` the step ran inside; absent for a step outside one. */
+  parent?: number;
+  /** The test line the step was called from; absent when no project line was on the stack. */
+  source?: SourceLocation;
+  startedAt: string;
+  events: StepEvent[];
   /** The hook the step ran in; absent for a step of the test body. */
   phase?: StepPhase;
   /** How the last screen the step saw differs from the step before's; absent when it saw none. */
   screen?: StepScreen;
-  error?: SerializedError;
   artifacts: string[];
 }
 
@@ -211,22 +215,9 @@ export type StepPhase = 'beforeEach' | 'afterEach';
  * runs. Derived from the same records the report persists; the report stays
  * the canonical record.
  */
-/** The work a running agent step can be waiting on; see `StepProgress`. */
+/** The work a running agent step can be waiting on; see `StepProgressFact`. */
 export type StepActivity = 'observe' | 'model' | 'action';
 
-/** IDs join live progress to the report. Step indexes are local to each test or serial member. */
-interface StepProgressIdentity {
-  readonly attemptId: string;
-  readonly attemptIndex: number;
-  readonly stepId: string;
-  readonly stepIndex: number;
-  /** The session the step ran on when it is not the test's own; see `StepRecord.actor`. */
-  readonly actor?: string;
-  /** The id of the `test.step` the step runs inside; see `StepRecord.parent`. */
-  readonly parentStepId?: string;
-}
-
-/** One progress payload before the recorder attaches its identity. */
 export type StepProgressFact =
   | {
       readonly phase: 'start';
@@ -267,9 +258,6 @@ export type StepProgressFact =
    * settling, not on a model turn.
    */
   | { readonly phase: 'replay'; readonly api: string; readonly active: boolean };
-
-/** Every runner-produced phase carries identity; optional for consumers of older event streams. */
-export type StepProgress = StepProgressFact & { readonly identity?: StepProgressIdentity };
 
 /** Per-step options for `StepRecorder.run`. */
 export interface StepRunOptions {
@@ -339,14 +327,10 @@ function modelFailure(cause: unknown, redact: (text: string) => string): AgentEr
 }
 
 export interface StepRecorderOptions {
-  /** The report-owning attempt; serial members share their group's attempt identity. */
-  readonly attempt?: { readonly id: string; readonly index: number };
   /** Caps events retained per step (resolved limits.maxEventsPerStep). */
   readonly maxEventsPerStep?: number;
-  /** Live progress sink; omitted in contexts with no reporter to feed. */
-  readonly onProgress?: (progress: StepProgress) => void;
-  /** Takes each progress with the record it is of, for the recorder of a session whose steps a test's recorder mirrors (`run/guest-steps.ts`). */
-  readonly mirror?: (progress: StepProgress, record: StepRecord) => void;
+  /** The record is live. Copy any fields needed beyond the callback. */
+  readonly onProgress?: (progress: StepProgressFact, record: StepRecord) => void;
   /** The project root; with it, every step and step error names the test line it came from. */
   readonly projectRoot?: string;
   /** Replaces secret values in a step's label, and in its error's message and details, before the record keeps them. */
@@ -361,16 +345,16 @@ export interface StepRecorderOptions {
    */
   readonly redactThrown?: boolean;
   /**
-   * How many finished steps the recorder keeps, oldest dropped first. A run
-   * keeps them all for its report; a program's session has no report and
-   * may take millions of steps. Step indexes go on counting.
-   */
-  readonly retainSteps?: number;
-  /**
    * Set `hold` to wait at held steps and pauses. Without it, a pause returns
    * right away.
    */
   readonly hold?: RecorderHold;
+  /**
+   * Where `recordAppEvent` keeps what `app.logs` and `app.errors` read; a
+   * store of its own by default. `e2e mcp`'s code on a held test shares the
+   * test's.
+   */
+  readonly appLogs?: AppLogStore;
 }
 
 /** Options for holding an attempt at steps and pauses. */
@@ -462,7 +446,7 @@ function stepStack(projectRoot: string | undefined): string | undefined {
  */
 export interface AppLogRecord {
   readonly source: AppLogSource;
-  readonly level: AppLogEntry['level'];
+  readonly level: Exclude<AppLogEntry['level'], 'debug'>;
   readonly text: string;
   readonly at: string;
   readonly step?: number;
@@ -470,6 +454,13 @@ export interface AppLogRecord {
 
 /** Characters of a step label an error message quotes before clipping it. */
 const MAX_QUOTED_LABEL_CHARS = 80;
+/**
+ * Characters of an app log line the trace keeps until it is read: far past
+ * the cut `appLog` makes, so a secret learned later that starts before that
+ * cut is still whole when it redacts again, and bounded, so an app that
+ * logs megabytes holds no more than this per line.
+ */
+const KEPT_APP_LOG_CHARS = 4_096;
 
 function quoted(label: string): string {
   return `"${label.length > MAX_QUOTED_LABEL_CHARS ? `${label.slice(0, MAX_QUOTED_LABEL_CHARS - 3)}...` : label}"`;
@@ -532,7 +523,6 @@ interface StepScope {
 const scopes = new AsyncLocalStorage<ReadonlyMap<symbol, StepScope>>();
 
 export class StepRecorder {
-  private readonly attempt: { readonly id: string; readonly index: number };
   private readonly steps: StepRecord[] = [];
   /** Not the recorder itself: work an attempt left behind keeps its scope, and must not keep the attempt's records with it. */
   private readonly scopeKey = Symbol('StepRecorder');
@@ -562,8 +552,10 @@ export class StepRecorder {
   private readonly abandonedPromises: Promise<unknown>[] = [];
   /** The index every step before which a passed verification proves, or -1 when none has passed. */
   private lastVerified = -1;
-  /** What the app logged this attempt, within `APP_LOG_LIMITS`. */
+  /** What the app logged this attempt, within `APP_LOG_LIMITS`: redacted when it arrived, and cut only to `KEPT_APP_LOG_CHARS`, so `appLog` can redact it again before its own cut. */
   private readonly logged: AppLogRecord[] = [];
+  /** What `app.logs` and `app.errors` read: the console entries and errors, whole, apart from `logged`. */
+  readonly appLogs: AppLogStore;
   /** App log entries of each kind `APP_LOG_LIMITS` counts, kept so far. */
   private readonly loggedCounts = { errorsAndWarnings: 0, info: 0 };
   /** The last screen a finished step saw, the one the next step's is compared with. */
@@ -572,31 +564,37 @@ export class StepRecorder {
   private readonly earlyNavigations: { line: string; at: string }[] = [];
   private readonly maxEventsPerStep: number;
   private readonly onProgress: StepRecorderOptions['onProgress'];
-  private readonly mirror: StepRecorderOptions['mirror'];
   /** The root step sources are read against. */
   readonly projectRoot: string | undefined;
   private readonly redact: ((text: string) => string) | undefined;
   private readonly signal: AbortSignal | undefined;
   private readonly redactThrown: boolean;
-  private readonly retainSteps: number | undefined;
+  private retainSteps: number | undefined;
   /** Steps opened so far, the next step's index: `steps` may have dropped its oldest. */
   private opened = 0;
   private readonly hold: RecorderHold | undefined;
+  /** The recorder whose record this one files its steps in: itself, but for a context's (`forContext`). */
+  private readonly report: StepRecorder;
+  /** The context this recorder's steps ran on when it is not the test's own; see `StepRecord.actor`. */
+  private readonly actor: string | undefined;
+  /** Set once the attempt settled without this context: a call made later is refused, not filed. */
+  private cut = false;
 
   constructor(
-    private readonly attemptId: string,
+    private readonly idPrefix: string,
     options: StepRecorderOptions = {},
+    context?: { readonly report: StepRecorder; readonly actor: string },
   ) {
-    this.attempt = options.attempt ?? { id: attemptId, index: 0 };
+    this.report = context?.report ?? this;
+    this.actor = context?.actor;
     this.maxEventsPerStep = options.maxEventsPerStep ?? 1_000;
     this.onProgress = options.onProgress;
-    this.mirror = options.mirror;
     this.projectRoot = options.projectRoot;
     this.redact = options.redact;
     this.signal = options.signal;
     this.redactThrown = options.redactThrown === true;
-    this.retainSteps = options.retainSteps;
     this.hold = options.hold;
+    this.appLogs = options.appLogs ?? new AppLogStore((text) => this.redactText(text));
   }
 
   /** Names what times the running phase out, until the returned function is called. One at a time: a phase has one timeout. */
@@ -605,6 +603,47 @@ export class StepRecorder {
     return () => {
       if (this.phaseTimeout === timeout) this.phaseTimeout = undefined;
     };
+  }
+
+  /**
+   * A recorder for another context of the same attempt, one a test made with
+   * `launch()`. Its steps are filed in this record under `actor`, at
+   * the index their start takes among every context's, and told to this
+   * recorder's reporters. What it runs, abandons, and hands an agent as the
+   * steps before its own stays the context's. Its prose is redacted by
+   * `redact`, then by this recorder: either may know a value the other does not.
+   */
+  forContext(actor: string, options: Pick<StepRecorderOptions, 'redact' | 'signal'>): StepRecorder {
+    const { redact } = options;
+    return new StepRecorder(
+      this.idPrefix,
+      {
+        maxEventsPerStep: this.maxEventsPerStep,
+        redact: (text) => this.redactText(redact?.(text) ?? text),
+        ...(this.onProgress === undefined ? {} : { onProgress: this.onProgress }),
+        ...(this.projectRoot === undefined ? {} : { projectRoot: this.projectRoot }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      },
+      { report: this, actor },
+    );
+  }
+
+  /**
+   * Ends a context's part in the record once its attempt has settled: a
+   * step still running is told as cancelled with what it did so far, and
+   * what the context does afterwards is neither filed nor told.
+   */
+  cutOff(): void {
+    this.cut = true;
+    this.appLogs.close();
+    for (const step of this.active.values()) {
+      if (step.abandoned) continue;
+      step.abandoned = true;
+      step.pending?.catch(() => undefined);
+      step.record.status = 'cancelled';
+      step.record.durationMs = Math.max(0, Date.now() - Date.parse(step.record.startedAt));
+      this.publishEnd(step.record);
+    }
   }
 
   /** Replaces secret values in text the way every record is redacted; identity without a redactor. */
@@ -629,7 +668,7 @@ export class StepRecorder {
 
   /** The index every step before which a passed verification proves, or -1 when none has passed. */
   get lastVerifiedStepIndex(): number {
-    return this.lastVerified;
+    return this.report.lastVerified;
   }
 
   /** Runs one public API call as a recorded top-level step. */
@@ -642,15 +681,17 @@ export class StepRecorder {
   ): Promise<T> {
     const refused = this.refuseInAbortedRead();
     if (refused !== undefined) return refused;
+    if (this.cut) return Promise.reject(new TestError('CANCELLED', `${api} cancelled`));
     // The label is published, reported, and traced as is: a secret the test
     // spelled into an instruction or a locator stops here, once.
     const label = this.redact?.(rawLabel) ?? rawLabel;
     const parent = this.current();
-    const group = this.enclosingGroup();
+    // Only the test names steps, so a made context's call stands in the `test.step` the test made it in.
+    const group = this.report.enclosingGroup();
     const stack = stepStack(this.projectRoot);
     // A step inside another (an `onAction` hook's) or inside an `expect.poll`
     // read or a `toPass` block is part of what holds it, so only a top-level step waits.
-    if (this.hold?.steps === true && this.holdable && parent === undefined && !insidePollRead()) {
+    if (this.hold?.steps === true && this.holdable && parent === undefined && readSignal() === undefined) {
       return this.runHeld(this.hold.ask, { group, kind, api, label, stack, options, cancel: new AbortController(), promise: Promise.resolve() }, body);
     }
     return this.start(kind, api, label, stack, body, options, parent, group);
@@ -681,7 +722,7 @@ export class StepRecorder {
    * starts takes them in before its label is redacted.
    */
   private refuseInAbortedRead(): Promise<never> | undefined {
-    const reading = pollReadSignal();
+    const reading = readSignal();
     if (reading?.aborted === true) {
       const error = abortError(reading, cancelledError);
       markAbandonedRejection(error);
@@ -694,7 +735,7 @@ export class StepRecorder {
   private async executeGroup<T>(step: ActiveGroup, body: () => T | Promise<T>, options: StepGroupOptions): Promise<T> {
     const { record } = step;
     const startedMs = Date.now();
-    const reading = pollReadSignal();
+    const reading = readSignal();
     const cut = this.cutAfterCallsInside(step, this.cutSignal(reading, options.signal));
     try {
       const work = this.inside({ group: step }, async () => body());
@@ -789,7 +830,7 @@ export class StepRecorder {
 
       // Another step or an `expect.poll` read or a `toPass` block has a separate timer that
       // counts the pause.
-      if (this.current() !== undefined || insidePollRead()) {
+      if (this.current() !== undefined || readSignal() !== undefined) {
         throw new TestError(
           'INVALID_ARGUMENT',
           withHint(
@@ -861,7 +902,8 @@ export class StepRecorder {
   ): Promise<T> {
     // A verification run inside another step (an `onAction` hook's) proves
     // only what the steps before that one left, never the step still running.
-    const verifiesBefore = parent?.index ?? this.opened;
+    // The same holds for a made context's check inside one of the test's own calls.
+    const verifiesBefore = (this.report === this ? undefined : this.report.current()?.index) ?? parent?.index ?? this.report.opened;
     const step = this.open(kind, api, label, stack, options, group);
     const promise = this.execute(step, body, options, verifiesBefore);
     step.pending = promise;
@@ -870,16 +912,16 @@ export class StepRecorder {
   }
 
   /** Mints a step's record at the next index, started now in the running phase. */
-  private file(step: Pick<StepRecord, 'kind' | 'api' | 'label'> & { readonly [Key in 'source' | 'agent' | 'actor' | 'parent']?: StepRecord[Key] | undefined }): StepRecord {
-    const index = this.opened;
-    this.opened += 1;
+  private file(step: Pick<StepRecord, 'kind' | 'api' | 'label'> & { readonly [Key in 'source' | 'agent' | 'parent']?: StepRecord[Key] | undefined }): StepRecord {
+    const index = this.report.opened;
+    this.report.opened += 1;
     const record: StepRecord = {
-      id: `${this.attemptId}:${index}`,
+      id: `${this.idPrefix}:${index}`,
       index,
       kind: step.kind,
       api: step.api,
       label: step.label,
-      ...(step.actor === undefined ? {} : { actor: step.actor }),
+      ...(this.actor === undefined ? {} : { actor: this.actor }),
       ...(step.parent === undefined ? {} : { parent: step.parent }),
       ...(step.source === undefined ? {} : { source: step.source }),
       status: 'passed',
@@ -887,11 +929,18 @@ export class StepRecorder {
       durationMs: 0,
       events: [],
       ...(step.agent === undefined ? {} : { agent: step.agent }),
-      ...(this.phase === undefined ? {} : { phase: this.phase }),
+      ...(this.report.phase === undefined ? {} : { phase: this.report.phase }),
       artifacts: [],
     };
     this.steps.push(record);
+    // Actor names can be reused. Keep references to this context's own steps for its agent.
+    if (this.report !== this) this.report.steps.push(record);
     return record;
+  }
+
+  /** Once no report needs the full history, keep a bounded window for agent prompts. */
+  limitHistory(count = 500): void {
+    this.retainSteps = count;
   }
 
   /** Records a step as started now and tells reporters. */
@@ -917,7 +966,7 @@ export class StepRecorder {
   private async execute<T>(step: ActiveStep, body: () => Promise<T>, options: StepRunOptions, verifiesBefore: number): Promise<T> {
     const { record } = step;
     const startedMs = Date.now();
-    const reading = pollReadSignal();
+    const reading = readSignal();
     const signal = this.cutSignal(reading);
     try {
       // Model calls made inside the body are attributed to this step.
@@ -925,7 +974,7 @@ export class StepRecorder {
       const result = await (signal === undefined ? work : withAbort(work, signal, () => new TestError('CANCELLED', `${record.api} cancelled`)));
       if (step.abandoned) return result;
       record.durationMs = Date.now() - startedMs;
-      if (options.verifies === true) this.lastVerified = Math.max(this.lastVerified, verifiesBefore);
+      if (options.verifies === true) this.report.lastVerified = Math.max(this.report.lastVerified, verifiesBefore);
       return result;
     } catch (thrown) {
       registerProviderKeys(process.env);
@@ -945,7 +994,8 @@ export class StepRecorder {
       const error = cut ?? failed;
       record.status = failedStatus(error, cause);
       record.error = serializeError(error, { projectRoot: this.projectRoot, redact: this.redact });
-      const onward = cut ?? failure ?? (this.redactThrown ? error : cause);
+      // A test catching a handle failure must see the same public code as the step report.
+      const onward = cut ?? failure ?? (this.redactThrown || asEngineError(cause) !== undefined ? error : cause);
       if (reading?.aborted === true && (error.code === 'CANCELLED' || thrown === reading.reason)) {
         markAbandonedRejection(onward);
       }
@@ -1050,7 +1100,7 @@ export class StepRecorder {
   }
 
   private publishEnd(record: StepRecord): void {
-    this.publish(record, {
+    this.onProgress?.({
       phase: 'end',
       kind: record.kind,
       api: record.api,
@@ -1061,7 +1111,7 @@ export class StepRecorder {
       ...(record.cache === undefined ? {} : { cache: { mode: record.cache.mode, ...(record.cache.reason === undefined ? {} : { reason: record.cache.reason }) } }),
       ...(record.error === undefined ? {} : { error: record.error }),
       ...(record.explanation === undefined ? {} : { explanation: record.explanation }),
-    });
+    }, record);
   }
 
   /**
@@ -1102,8 +1152,9 @@ export class StepRecorder {
    * async context, else the step that started last: an engine reports from
    * its own event callbacks, outside any step's context, so a request that
    * fails after a tap resolved lands with the tap. A log line goes to the
-   * attempt's app log (`appLog`), within `APP_LOG_LIMITS`; where the app went
-   * is an event of the step, and one before the first step waits for it.
+   * attempt's app log (`appLog`), within `APP_LOG_LIMITS`, and a console
+   * line or an error also to `appLogs`, whole; where the app went is an
+   * event of the step, and one before the first step waits for it.
    */
   recordAppEvent(event: AppEvent, at: string = timestamp()): void {
     const target = this.current() ?? this.lastOwn();
@@ -1116,17 +1167,32 @@ export class StepRecorder {
       return;
     }
     const { entry } = event;
+    this.appLogs.push(entry, at);
+    // The report's app log has no debug level: debug entries are for `app.logs` alone.
+    if (entry.level === 'debug') return;
     const counted = entry.level === 'info' ? 'info' : 'errorsAndWarnings';
     if (this.loggedCounts[counted] >= APP_LOG_LIMITS[counted]) return;
     this.loggedCounts[counted] += 1;
-    // Redacted before it is cut, so no cut leaves the head of a secret behind.
-    const text = bound(this.redactText(entry.text.replace(/\s+/g, ' ').trim()), MAX_EVENT_DETAIL_CHARS);
+    const { location } = entry;
+    const line = entry.text.replace(/\s+/g, ' ').trim();
+    const raw =
+      entry.source === 'console' && location !== undefined && location.url !== ''
+        ? `${line} (at ${location.url}${location.line === undefined ? '' : `:${location.line}`})`
+        : line;
+    // Redacted now, while a session beside this one still shares its secrets, and cut only to `KEPT_APP_LOG_CHARS` until read.
+    registerProviderKeys(process.env);
+    const text = bound(this.redactText(raw), KEPT_APP_LOG_CHARS);
     this.logged.push({ source: entry.source, level: entry.level, text, at, ...(target === undefined ? {} : { step: target.index }) });
   }
 
-  /** What the app logged this attempt, oldest first. */
+  /**
+   * What the app logged this attempt, oldest first. Redacted again with
+   * what the attempt has learned since each line arrived, before it is cut,
+   * so no cut leaves the head of a secret behind.
+   */
   appLog(): readonly AppLogRecord[] {
-    return this.logged;
+    registerProviderKeys(process.env);
+    return this.logged.map((record) => ({ ...record, text: bound(this.redactText(record.text), MAX_EVENT_DETAIL_CHARS) }));
   }
 
   /**
@@ -1163,9 +1229,10 @@ export class StepRecorder {
     if (step.events.length >= this.maxEventsPerStep) return;
     // Redacted before it is cut, so no cut leaves the head of a secret behind.
     const detail = event.detail === undefined ? undefined : (this.redact?.(event.detail) ?? event.detail);
-    const redacted = detail === undefined ? event : { ...event, detail: bound(detail, MAX_EVENT_DETAIL_CHARS) };
+    const told = detail === undefined ? event : { ...event, detail: bound(detail, MAX_EVENT_DETAIL_CHARS) };
+    const redacted = told.reasoning === undefined ? told : { ...told, reasoning: this.forReport(told.reasoning) };
     step.events.push(redacted);
-    this.publish(step, { phase: 'event', api: step.api, event: redacted });
+    this.onProgress?.({ phase: 'event', api: step.api, event: redacted }, step);
   }
 
   /**
@@ -1177,7 +1244,7 @@ export class StepRecorder {
   replaying(active: boolean): void {
     const current = this.current();
     if (current === undefined) return;
-    this.publish(current, { phase: 'replay', api: current.api, active });
+    this.onProgress?.({ phase: 'replay', api: current.api, active }, current);
   }
 
   /**
@@ -1188,7 +1255,7 @@ export class StepRecorder {
   activity(activity: StepActivity): void {
     const current = this.current();
     if (current === undefined) return;
-    this.publish(current, { phase: 'activity', api: current.api, activity });
+    this.onProgress?.({ phase: 'activity', api: current.api, activity }, current);
   }
 
   /** Merges agent metrics, provenance, and judgment detail into the running step. */
@@ -1211,7 +1278,14 @@ export class StepRecorder {
     if (details.visionInput !== undefined) current.visionInput = details.visionInput;
     if (details.visionDegraded !== undefined) current.visionDegraded = details.visionDegraded;
     if (details.visionOnly !== undefined) current.visionOnly = details.visionOnly;
-    if (details.turns !== undefined) current.turns = details.turns;
+    if (details.turns !== undefined) {
+      current.turns = details.turns.map((turn) => ({ ...turn, calls: turn.calls.map((call) => this.forReport(call)), outcome: this.forReport(turn.outcome) }));
+    }
+  }
+
+  /** Prose a context's agent already redacted with its own ledger, redacted again by the test's for the record they share. */
+  private forReport(text: string): string {
+    return this.report === this ? text : this.report.redactText(text);
   }
 
   /** Records the viewport a step established. */
@@ -1220,56 +1294,19 @@ export class StepRecorder {
     if (current !== undefined) current.viewport = viewport;
   }
 
+  /** Every step of the attempt, each context's among the others in the order they began. */
   all(): readonly StepRecord[] {
-    return this.steps;
+    return this.report.steps;
   }
 
-  /** Steps of the test's own session whose execution has finished, e.g. as prior-step prompt context. */
+  /** Steps of this recorder's own context whose execution has finished, e.g. as prior-step prompt context. */
   completed(): readonly StepRecord[] {
-    return this.steps.filter((step) => isOwnStep(step) && !this.active.has(step.id));
-  }
-
-  /**
-   * Files a step another session runs (`run/guest-steps.ts`) and tells
-   * reporters it started. The step takes the next index, so the report tells
-   * both sessions' steps in the order they began. It is the other session's
-   * in every other way: never the running step here, so it is not held, and
-   * it verifies nothing unless the session says it did (`GuestRecord.verified`).
-   */
-  guest(step: Pick<StepRecord, 'kind' | 'api' | 'label' | 'actor'> & { readonly source: SourceLocation | undefined }): GuestRecord {
-    const group = this.enclosingGroup();
-    // The test's own call the session's step began inside, such as an `agent.act` whose `onAction` drives the session.
-    const enclosing = this.current();
-    const record = this.file({ ...step, label: this.redactText(step.label), parent: group?.record.index });
-    let ended = (): void => undefined;
-    this.runsInside(group, new Promise<void>((resolve) => { ended = resolve; }));
-    this.publishStart(record);
-    return {
-      id: record.id,
-      index: record.index,
-      verified: () => {
-        // As a check nested in one of the test's own calls: it confirms what came before that call, never the call.
-        this.lastVerified = Math.max(this.lastVerified, enclosing !== undefined && enclosing.kind !== 'step' ? enclosing.index : record.index);
-      },
-      attachArtifact: (artifactId) => {
-        record.artifacts.push(artifactId);
-      },
-      tell: (progress) => {
-        if (progress.phase === 'event') this.push(record, progress.event);
-        else this.publish(record, progress);
-      },
-      end: (result) => {
-        const { cache, ...fields } = result;
-        Object.assign(record, fields);
-        if (cache !== undefined) record.cache = this.cacheForReport(cache);
-        this.publishEnd(record);
-        ended();
-      },
-    };
+    return this.steps.filter((step) => step.actor === this.actor && !this.active.has(step.id));
   }
 
   /** The report may know values that an older recording or a guest session did not. */
-  private cacheForReport(cache: StepCacheRecord): StepCacheRecord {
+  private cacheForReport(told: StepCacheRecord): StepCacheRecord {
+    const cache = told.detail === undefined ? told : { ...told, detail: this.forReport(told.detail) };
     if (cache.recordedBy === undefined) return cache;
     const { recordedBy, ...rest } = cache;
     const redact = this.redact ?? processSecrets.redact;
@@ -1277,9 +1314,9 @@ export class StepRecorder {
     return model === undefined ? rest : { ...rest, recordedBy: model };
   }
 
-  /** The last call on the test's own session, the one an event with no running step belongs to; a `test.step` is a name over calls, not one. */
+  /** The last call on this recorder's own context, the one an event with no running step belongs to; a `test.step` is a name over calls, not one. */
   private lastOwn(): StepRecord | undefined {
-    return this.steps.findLast((step) => isOwnStep(step) && step.kind !== 'step');
+    return this.steps.findLast((step) => step.actor === this.actor && step.kind !== 'step');
   }
 
   /** This recorder's scope in the running async context. */
@@ -1311,27 +1348,9 @@ export class StepRecorder {
     return undefined;
   }
 
-  /** Publishes a phase with the owning record's identity, including nested and finishing steps. */
-  private publish(record: StepRecord, fact: StepProgressFact): void {
-    if (this.onProgress === undefined && this.mirror === undefined) return;
-    const progress: StepProgress = {
-      ...fact,
-      identity: {
-        attemptId: this.attempt.id,
-        attemptIndex: this.attempt.index,
-        stepId: record.id,
-        stepIndex: record.index,
-        ...(record.actor === undefined ? {} : { actor: record.actor }),
-        ...(record.parent === undefined ? {} : { parentStepId: `${this.attemptId}:${record.parent}` }),
-      },
-    };
-    this.onProgress?.(progress);
-    this.mirror?.(progress, record);
-  }
-
   /** Tells that `record`'s step began, from where the test called it. */
   private publishStart(record: StepRecord): void {
     const { kind, api, label, source } = record;
-    this.publish(record, { phase: 'start', kind, api, label, ...(source === undefined ? {} : { source }) });
+    this.onProgress?.({ phase: 'start', kind, api, label, ...(source === undefined ? {} : { source }) }, record);
   }
 }

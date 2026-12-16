@@ -14,7 +14,7 @@ export interface E2BBrowsersOptions {
   readonly template?: string | undefined;
   /**
    * `worker` (default): one browser sandbox per worker slot, leased in
-   * `prepare` and released in `finish`. `attempt`: a fresh sandbox per test
+   * `provision` and released in `close`. `attempt`: a fresh sandbox per test
    * attempt.
    */
   readonly scope?: BrowserProviderScope | undefined;

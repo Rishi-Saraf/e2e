@@ -11,11 +11,11 @@ import type {
   Selection,
   TestTargetPair,
 } from '../../src/collect/select.ts';
-import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
-import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import type { SkipInfo } from '../../src/run/records.ts';
+import type { ResolvedTarget } from '../../src/config/project.ts';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
 import { classifyError, serializeError } from '@e2e-dev/core/lib/internal/errors';
-import type { AttemptRecord, ResultRecord, RunError, SerialAttemptRecord, SerialGroupRecord, SerialMemberRecord } from '@e2e-dev/core/lib/run/records';
+import type { AttemptRecord, ResultRecord, RunError, SerialAttemptRecord, SerialGroupRecord, SerialMemberRecord } from '../../src/run/records.ts';
 import { runUnits, type RunUnitsOptions, type TargetFailure } from '../../src/run/scheduler.ts';
 import { serialGroupId } from '../../src/run/serial.ts';
 import { buildWorkPlans, type TargetWorkPlan, type TimeLimit } from '../../src/run/units.ts';
@@ -60,7 +60,7 @@ const EMPTY_DECLARED: ResolvedTarget['declaredApp'] = {
   appIdentity: undefined,
   declared: {},
 };
-function makeTarget(name: string, index: number, engine: EngineHandle = stubEngine('web')): ResolvedTarget {
+function makeTarget(name: string, index: number, engine: Engine = stubEngine('web')): ResolvedTarget {
   return {
     name,
     index,
@@ -163,6 +163,8 @@ interface FakeBehaviour {
   readonly attemptsBeforeHang?: readonly AttemptRecord[];
   /** The hung pair starts its next attempt after `attemptsBeforeHang`, and the worker exits on its own once interrupted. */
   readonly exitDuringNextAttemptOnInterrupt?: boolean;
+  /** The worker exits with this signal once interrupted, as a CI runner reaping child processes on cancellation. */
+  readonly signalOnInterrupt?: NodeJS.Signals;
   readonly exitSynchronouslyOnInterrupt?: boolean;
   /** The hung pair starts its next attempt after `attemptsBeforeHang` and keeps running through an interrupt. */
   readonly startAttemptBeforeHang?: boolean;
@@ -311,6 +313,11 @@ class FakeRunner implements UnitRunner {
     }
     if (message.type === 'interrupt' && this.behaviour.exitDuringNextAttemptOnInterrupt === true) {
       setTimeout(() => this.end('code 7, signal null'), 0);
+      return;
+    }
+    if (message.type === 'interrupt' && this.behaviour.signalOnInterrupt !== undefined) {
+      const sig = this.behaviour.signalOnInterrupt;
+      setTimeout(() => this.end(`code null, signal ${sig}`, sig), 0);
       return;
     }
     if (message.type === 'shutdown') {
@@ -478,6 +485,7 @@ async function run(
     /** Worker cap `prepare` reported per target name, applied to the plans. */
     preparedWorkers?: Record<string, number>;
     interruptSignal?: AbortSignal;
+    externalInterruptSignal?: AbortSignal;
     forceSignal?: AbortSignal;
     interruptGraceMs?: number;
     forceGraceMs?: number;
@@ -498,6 +506,7 @@ async function run(
     workers: overrides.workers ?? 2,
     interruptGraceMs: overrides.interruptGraceMs ?? 1_000,
     interruptSignal: overrides.interruptSignal ?? new AbortController().signal,
+    ...(overrides.externalInterruptSignal === undefined ? {} : { externalInterruptSignal: overrides.externalInterruptSignal }),
     forceSignal: overrides.forceSignal ?? new AbortController().signal,
     forceGraceMs: overrides.forceGraceMs ?? 1_000,
     spawn: fleet.spawn,
@@ -1793,6 +1802,89 @@ describe('scheduler fault handling', () => {
       [0, FAILED_ATTEMPT.error!.code],
       [1, 'WORKER_CRASH'],
     ]);
+  });
+
+  it.each(['SIGKILL', 'SIGTERM'] as const)(
+    'treats a worker killed by %s during an external interrupt as interrupted, with no WORKER_EXIT or WORKER_CRASH',
+    async (signal) => {
+      const target = makeTarget('web', 0);
+      const pairs = [makePair(makeTest('tests/a.e2e.ts', 'a'), target)];
+      const fleet = new FakeFleet({
+        hangOn: ['file::web::tests/a.e2e.ts'],
+        startAttemptBeforeHang: true,
+        signalOnInterrupt: signal,
+      });
+      const interrupt = new AbortController();
+      const timer = setTimeout(() => interrupt.abort(), 20);
+
+      const collected = await run(
+        makeSelection([{ target, pairs }]),
+        makeCollection(['tests/a.e2e.ts'], pairs),
+        fleet,
+        { workers: 1, interruptSignal: interrupt.signal, interruptGraceMs: 30_000 },
+      );
+      clearTimeout(timer);
+
+      expect(collected.runErrors).toEqual([]);
+      expect(collected.results).toHaveLength(1);
+      expect(collected.results[0]!.status).toBe('skipped');
+      expect(collected.results[0]!.skip?.reason).toBe('run interrupted before execution');
+    },
+  );
+
+  it('still reports WORKER_EXIT when a worker dies of SIGKILL after --max-failures without an external interrupt', async () => {
+    const target = makeTarget('web', 0);
+    const first = makePair(makeTest('tests/first.e2e.ts', 'first'), target);
+    const second = makePair(makeTest('tests/second.e2e.ts', 'second'), target);
+    const fleet = new FakeFleet({
+      status: { [first.test.id]: 'failed' },
+      hangOn: ['file::web::tests/second.e2e.ts'],
+      startAttemptBeforeHang: true,
+      signalOnInterrupt: 'SIGKILL',
+    });
+
+    const collected = await run(
+      makeSelection([{ target, pairs: [first, second] }]),
+      makeCollection(['tests/first.e2e.ts', 'tests/second.e2e.ts'], [first, second]),
+      fleet,
+      { workers: 2, maxFailures: 1, interruptGraceMs: 30_000 },
+    );
+
+    expect(collected.runErrors.map((runError) => runError.error.code)).toEqual(['WORKER_EXIT']);
+    const crashed = collected.results.find((result) => result.test.title === 'second')!;
+    expect(crashed.status).toBe('failed');
+    expect(crashed.attempts[0]!.error?.code).toBe('WORKER_CRASH');
+  });
+
+  it('still reports WORKER_EXIT when a worker dies of SIGKILL after an internal run abort without external cancellation', async () => {
+    const target = makeTarget('web', 0);
+    const pairs = [makePair(makeTest('tests/a.e2e.ts', 'a'), target)];
+    const fleet = new FakeFleet({
+      hangOn: ['file::web::tests/a.e2e.ts'],
+      startAttemptBeforeHang: true,
+      signalOnInterrupt: 'SIGKILL',
+    });
+    const internalAbort = new AbortController();
+    const externalInterrupt = new AbortController();
+    const timer = setTimeout(() => internalAbort.abort(), 20);
+
+    const collected = await run(
+      makeSelection([{ target, pairs }]),
+      makeCollection(['tests/a.e2e.ts'], pairs),
+      fleet,
+      {
+        workers: 1,
+        interruptSignal: internalAbort.signal,
+        externalInterruptSignal: externalInterrupt.signal,
+        interruptGraceMs: 30_000,
+      },
+    );
+    clearTimeout(timer);
+
+    expect(collected.runErrors.map((runError) => runError.error.code)).toEqual(['WORKER_EXIT']);
+    expect(collected.results).toHaveLength(1);
+    expect(collected.results[0]!.status).toBe('failed');
+    expect(collected.results[0]!.attempts[0]!.error?.code).toBe('WORKER_CRASH');
   });
 
   it('kills a worker that ignores a forced interrupt once the force budget is spent', async () => {

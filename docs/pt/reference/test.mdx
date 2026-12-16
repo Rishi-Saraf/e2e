@@ -841,8 +841,6 @@ test('uses Face ID', { platforms: ['ios'] }, async ({ app }) => {});
 
 #### `targets`
 
-Disponível a partir do `e2e` 0.27.0.
-
 Nomes dos [alvos](/reference/config#targets) da configuração em que o teste
 roda. Os outros alvos pulam o teste. O valor mais interno prevalece. Use essa
 opção quando `platforms` não consegue diferenciar dois alvos, como dois
@@ -1016,9 +1014,6 @@ describe('reports', { parallel: true }, () => {
 
 Um nome, duas opções: em `test`, a opção lista as sessões das quais um teste
 inicia contextos, e em `test.setup`, as que uma preparação salva.
-
-`sessions` em `test` e `describe` está disponível a partir do `e2e` 0.27.0:
-versões anteriores só a aceitam em `test.setup`.
 
 Em `test` e `describe`: as sessões salvas das quais o teste inicia mais
 contextos, com [`context.create({ name, session })`](/reference/context#create).

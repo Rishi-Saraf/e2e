@@ -15,7 +15,7 @@ const foreign = defineEngine({
   name: 'other',
   version: '1',
   platform: 'other',
-  start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+  start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
 });
 
 describe('agent tool pack', () => {
@@ -172,7 +172,7 @@ describe('agent tool pack', () => {
     for (const link of ['https://example.com/verify', 'myapp://orders/42']) {
       await expect(open(link)).rejects.toMatchObject({
         code: 'INVALID_ARGUMENT',
-        message: expect.stringContaining('context.openLink'),
+        message: expect.stringContaining('screen.navigate'),
       });
     }
     expect(fake.calls.length).toBe(before);

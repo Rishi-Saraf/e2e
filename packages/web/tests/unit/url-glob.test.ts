@@ -1,6 +1,6 @@
 import { TestError, toTextPattern } from '@e2e-dev/core/engine';
 import { describe, expect, it } from 'vitest';
-import { urlPattern } from '../../src/url-glob.ts';
+import { urlPattern } from '@e2e-dev/dom';
 
 const BASE = 'http://localhost:3000/';
 

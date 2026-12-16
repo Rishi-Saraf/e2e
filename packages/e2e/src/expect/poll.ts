@@ -2,9 +2,9 @@
 
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
 import { errorMessage, isE2EError } from '@e2e-dev/core/lib/internal/errors';
-import { runningSuiteHook } from '@e2e-dev/core/lib/internal/test-timeout';
+import { runningSuiteHook } from '../internal/test-timeout.ts';
 import type { PollExpectation, PollOptions, ValueMatcherName } from '../types/expect.ts';
-import { currentAttempt } from '@e2e-dev/core/lib/expect/attempt';
+import { currentAttempt } from './attempt.ts';
 import { checkOptions, retry } from './retry.ts';
 import { createValueExpectation, VALUE_MATCHER_NAMES, type ValueMatcher } from './values.ts';
 

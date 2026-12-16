@@ -5,7 +5,7 @@ import type {
   Selection,
   TestTargetPair,
 } from '../../src/collect/select.ts';
-import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedTarget } from '../../src/config/project.ts';
 import {
   buildWorkPlans,
   failureLimitSkip,
@@ -19,7 +19,7 @@ import {
   type TargetWorkPlan,
 } from '../../src/run/units.ts';
 import { decodeResult } from '../../src/run/worker/protocol.ts';
-import { encodeResult, type ResultRecord } from '@e2e-dev/core/lib/run/records';
+import { encodeResult, type ResultRecord } from '../../src/run/records.ts';
 import { stubEngine } from '../helpers/fake-engine.ts';
 
 const EMPTY_APP: ResolvedTarget['app'] = {
@@ -400,8 +400,8 @@ describe('buildWorkPlans with parallel scopes', () => {
     expect(plan!.fileUnits).toHaveLength(3);
     expect(plannedSlots(plan!, 8)).toBe(3);
     expect(plannedSlots(plan!, 2)).toBe(2);
-    // What prepare hands over caps the workers through withWorkerCap, not the plan's slots.
-    expect(plannedSlots({ ...plan!, workers: 1, prepared: [{ device: 'a' }] }, 8)).toBe(3);
+    // Provisioning caps execution after planning the slots.
+    expect(plannedSlots({ ...plan!, workers: 1 }, 8)).toBe(3);
   });
 });
 
@@ -523,9 +523,9 @@ describe('orderWorkPlans', () => {
 
   it('keeps each plan\'s setup units, immediate pairs, and everything else it carries', () => {
     const [plan] = plansFor({ web: ['tests/a.e2e.ts', 'tests/b.e2e.ts'] });
-    const withExtras: TargetWorkPlan = { ...plan!, workers: 2, prepared: [{ device: 'a' }, { device: 'b' }] };
+    const withExtras: TargetWorkPlan = { ...plan!, workers: 2 };
     const [ordered] = orderWorkPlans([withExtras], { relevanceOf: (testId) => (testId === idOf('tests/b.e2e.ts') ? 1 : 0), durationOf: untimed });
-    expect(ordered).toMatchObject({ target: withExtras.target, setupUnits: withExtras.setupUnits, immediate: withExtras.immediate, workers: 2, prepared: [{ device: 'a' }, { device: 'b' }] });
+    expect(ordered).toMatchObject({ target: withExtras.target, setupUnits: withExtras.setupUnits, immediate: withExtras.immediate, workers: 2 });
     expect(ordered!.fileUnits.map((unit) => unit.file)).toEqual(['tests/b.e2e.ts', 'tests/a.e2e.ts']);
   });
 });

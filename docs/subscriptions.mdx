@@ -219,9 +219,9 @@ key serves, the same key `opencodeConsole()` uses in place of the login.
 Run `npx e2e login` with no arguments to see which accounts are connected,
 and `npx e2e logout` to remove one. Expired tokens refresh automatically
 (including across parallel workers). If a saved login stops working, e2e
-tells you which `npx e2e login <provider>` command to rerun. From `e2e`
-0.27.0, a refreshed login the credentials file can't save (on a full disk,
-say) fails the call with the reason, and that process keeps using the login.
+tells you which `npx e2e login <provider>` command to rerun. A refreshed login
+the credentials file can't save (on a full disk, say) fails the call with the
+reason, and that process keeps using the login.
 See the
 [CLI reference](/reference/cli#e2e-login) for all flags.
 
@@ -331,8 +331,6 @@ out of the Codex process, pass `env: { CODEX_API_KEY: '', OPENAI_API_KEY: '' }`.
 </Accordion>
   </Tab>
   <Tab title="Devin">
-Available from `@e2e-dev/acp` 0.1.6.
-
 Install the latest Devin CLI and put `devin` on your `PATH`. On macOS or
 Linux, run `curl -fsSL https://cli.devin.ai/install.sh | bash`. With
 Homebrew, run `brew install --cask devin-cli`. Run `devin auth login` or
@@ -360,8 +358,6 @@ The config file controls permissions, subagents, and settings imports.
 [Devin CLI configuration](https://docs.devin.ai/cli/reference/configuration/config-file.md)
   </Tab>
   <Tab title="Antigravity">
-Available from `@e2e-dev/acp` 0.1.6.
-
 Install Antigravity CLI and put `agy` on your `PATH`.
 [Antigravity CLI installation](https://antigravity.google/docs/install/?tab=cli)
 
@@ -395,8 +391,8 @@ argument in a separate `args` entry. If the agent needs environment overrides,
 pass them in `env`. e2e adds them to the environment it gives the agent.
 
 The agent must accept the MCP server e2e supplies when it opens the session.
-e2e uses loopback HTTP if the agent advertises MCP over HTTP. Starting with
-`@e2e-dev/acp` 0.1.6, e2e uses stdio otherwise. The agent must report tool
+e2e uses loopback HTTP if the agent advertises MCP over HTTP, and stdio
+otherwise. The agent must report tool
 calls with structured server and tool identities that e2e can recognize.
 e2e gives the MCP server a unique name for each session.
 [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
@@ -530,8 +526,8 @@ does.
     per test attempt that has no tools. There, `vision` needs an agent that takes
     images in a prompt.
   - An agents entry with an `executor` takes no `tools`, so the agent gets no
-    project tools from `defineTool`. From `@e2e-dev/acp` 0.1.6 with `e2e`
-    0.27.0, pass them to [`agent.act`](/tools#pass-a-tool-to-one-call)
+    project tools from `defineTool`. Pass them to
+    [`agent.act`](/tools#pass-a-tool-to-one-call)
     instead, each with a `z.object()` `inputSchema`.
   </Accordion>
 </AccordionGroup>

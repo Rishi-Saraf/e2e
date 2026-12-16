@@ -8,8 +8,8 @@ function lineFor(screen: Screen, name: string): Locator {
 }
 
 test.describe('cart totals', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/cart-totals');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/cart-totals');
   });
 
   test('increasing a quantity updates the line total but the order summary stays stale (planted bug)', async ({

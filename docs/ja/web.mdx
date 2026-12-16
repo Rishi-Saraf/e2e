@@ -234,7 +234,7 @@ test('the menu collapses on a narrow screen', async ({ app, screen, browser }) =
 
 ### テストを特定のサイズに限定する
 
-すべてのブラウザターゲットのプラットフォームは `web` なので、`platforms` でビューポートを選ぶことはできません。代わりにテストまたは `describe` で [`targets`](/reference/test#targets) にターゲット名を指定します。`e2e` 0.27.0 から利用できます。
+すべてのブラウザターゲットのプラットフォームは `web` なので、`platforms` でビューポートを選ぶことはできません。代わりにテストまたは `describe` で [`targets`](/reference/test#targets) にターゲット名を指定します。
 
 ```ts
 test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
@@ -278,8 +278,6 @@ test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen })
 - `permissions: 'all'` は、ターゲットのブラウザが対応するすべての権限を許可します。
 
 ## ポップアップや新しいタブを扱う
-
-`e2e` 0.27.0 と `@e2e-dev/web` 0.18.0 から利用できます。それ以前のリリースでは `screen` が新しいタブへ移動していました。
 
 `screen` はテスト全体を通して最初のタブを指します。アプリが開くタブは独立した画面になり、`context.waitForScreen()` はタブを開くステップを実行してその画面を返します。
 

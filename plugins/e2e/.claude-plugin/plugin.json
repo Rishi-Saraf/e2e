@@ -1,7 +1,7 @@
 {
   "name": "e2e",
-  "version": "0.26.1",
-  "description": "Write, run, and debug end-to-end tests for web and mobile apps with e2e, the open source agentic test runner.",
+  "version": "0.26.2",
+  "description": "Write, run and debug tests. Installs e2e@0.26.1 in Claude's plugin cache and starts its MCP server. Asks before saving a telemetry ID, installing other tools or writing config, skills, tests or reports.",
   "author": {
     "name": "e2e",
     "url": "https://e2e.com"
@@ -22,7 +22,30 @@
     "bug-bash"
   ],
   "skills": "./skills/",
-  "mcpServers": "./mcp.json",
+  "mcpServers": {
+    "e2e": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/claude-mcp.mjs",
+        "mcp"
+      ],
+      "env": {
+        "E2E_MCP_TELEMETRY": "${user_config.telemetry}"
+      }
+    }
+  },
+  "userConfig": {
+    "telemetry": {
+      "type": "string",
+      "title": "Share anonymous e2e MCP usage data?",
+      "description": "Help improve e2e by sharing usage counts and versions. Yes saves a random ID in ~/.config/e2e/telemetry.json.",
+      "options": [
+        "No",
+        "Yes"
+      ],
+      "default": "No"
+    }
+  },
   "displayName": "e2e",
   "documentationUrl": "https://e2e.com/docs",
   "privacyPolicyUrl": "https://e2e.com/privacy",

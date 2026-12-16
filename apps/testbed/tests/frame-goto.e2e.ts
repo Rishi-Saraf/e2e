@@ -17,10 +17,17 @@ import { expect } from 'e2e';
 import { PREFIX } from './helpers.ts';
 
 test.describe('frame goto', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should continue after client redirect', async ({ context }) => {
-    await context.route('**/frames/script.js', (route) => route.continue({ url: `${PREFIX}/never` }));
+  test('should continue after client redirect', async ({ context, screen }) => {
+    let requestedScript = false;
+    await context.route('**/frames/script.js', (route) => {
+      requestedScript = true;
+      return route.continue({ url: `${PREFIX}/never` });
+    });
     const url = `${PREFIX}/frames/child-redirect.html`;
-    const error = await context.goto(url, { timeout: 5000, waitUntil: 'networkidle' }).catch((caught: unknown) => caught);
-    expect(String(error)).toContain('timed out in context.goto');
+    await expect(screen.navigate(url, { timeout: 5000, waitUntil: 'networkidle' })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('timed out'),
+    });
+    expect(requestedScript).toBe(true);
   });
 });

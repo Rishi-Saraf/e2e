@@ -148,8 +148,13 @@ describe('the grammar tools have closed schemas', () => {
     expectClosed(schemaOf(tools, 'type'), { value: 'ada', replace: true }, 'type');
     expectClosed(schemaOf(tools, 'press'), { key: 'Enter' }, 'press');
     expectClosed(schemaOf(tools, 'scroll'), { direction: 'down' }, 'scroll');
-    // Without the id-addressed verb a target is not a field of type at all.
+    // Without the id-addressed verb a target is not a field of type at all, and JSON Schema serialization omits it instead of emitting z.undefined().
     expect(schemaOf(tools, 'type').safeParse({ target: 'n1', value: 'ada' }).success).toBe(false);
+    expect(schemaOf(tools, 'press').safeParse({ target: 'n1', key: 'Enter' }).success).toBe(false);
+    const typeJson = z.toJSONSchema(schemaOf(tools, 'type')) as { properties?: Record<string, unknown> };
+    const pressJson = z.toJSONSchema(schemaOf(tools, 'press')) as { properties?: Record<string, unknown> };
+    expect(typeJson.properties).not.toHaveProperty('target');
+    expect(pressJson.properties).not.toHaveProperty('target');
   });
 
   it('offers resize_viewport only with the resize verb, in whole pixels within the bounds', () => {

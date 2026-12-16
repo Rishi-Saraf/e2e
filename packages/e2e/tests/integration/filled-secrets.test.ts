@@ -41,21 +41,21 @@ test('fills nothing', async ({ app, screen }) => {
   await screen.getByLabel('Focus target').fill('plain text');
 });
 
-test('downloads after a fill', async ({ app, screen, context }) => {
-  await app.open('/exports');
+test('downloads after a fill', async ({ screen, context }) => {
+  await screen.navigate('/exports');
   await screen.getByLabel('Export key').fill(credentials.user('member').password);
   await context.waitForDownload(() => screen.getByRole('link', { name: 'Download export' }).tap());
 });
 
-test('downloads without a fill', async ({ app, screen, context }) => {
-  await app.open('/downloads');
+test('downloads without a fill', async ({ screen, context }) => {
+  await screen.navigate('/downloads');
   await context.waitForDownload(() => screen.getByRole('link', { name: 'Download report' }).tap());
 });
 
 test('fills a visible field', async ({ app, screen }) => {
   await app.open();
   await screen.getByLabel('Focus target').fill(credentials.user('member').password);
-  await app.screenshot('after-fill');
+  await screen.screenshot('after-fill');
 });
 `;
 

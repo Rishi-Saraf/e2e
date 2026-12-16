@@ -107,6 +107,8 @@ export function report(
     readonly changes?: ReportRun['changes'];
     /** An exploration's record; the fixture's own is never inherited, so a report is a test run unless it passes one. */
     readonly explore?: ReportRun['explore'];
+    /** Shard provenance for a merged report; the fixture's own is never inherited unless passed. */
+    readonly merge?: ReportRun['merge'];
   } = {},
 ): Report {
   const status = input.status ?? 'passed';
@@ -132,6 +134,7 @@ export function report(
       filters: input.filters,
       changes: input.changes,
       explore: input.explore,
+      merge: input.merge,
     },
   };
 }

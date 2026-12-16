@@ -14,14 +14,14 @@ import type { ActionTrace, TraceTargetDescriptor } from '@e2e-dev/core/lib/cache
 
 const GRAPH_SUITE = `import { test, expect } from 'e2e';
 
-test('adds a node', async ({ app, agent, screen }) => {
-  await app.open('/graph');
+test('adds a node', async ({ agent, screen }) => {
+  await screen.navigate('/graph');
   await agent.act('add a node');
   await expect(screen.getByRole('status')).toHaveText('Node added');
 });
 
-test('selects the node', async ({ app, agent, screen }) => {
-  await app.open('/graph?seeded');
+test('selects the node', async ({ agent, screen }) => {
+  await screen.navigate('/graph?seeded');
   await agent.act('select the node');
   await expect(screen.getByRole('status')).toHaveText('Node selected');
 });

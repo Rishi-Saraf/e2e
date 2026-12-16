@@ -3,16 +3,16 @@
 import { staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { ConfigurationError, CollectionError, recordedText, truncateUtf8 } from '@e2e-dev/core/lib/internal/errors';
 import { resultId } from '@e2e-dev/core/lib/internal/ids';
-import { expectedFailureOption } from '@e2e-dev/core/lib/internal/expected-failure';
+import { expectedFailureOption } from '../internal/expected-failure.ts';
 import { didYouMean, suggestionNote } from '@e2e-dev/core/lib/internal/suggest';
-import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import { attemptKeep, attemptVideo, pairRecording, type AttemptRecordings } from '@e2e-dev/core/lib/internal/recording-modes';
-import type { RecordingMode } from '@e2e-dev/core/lib/types';
+import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
+import { attemptKeep, attemptVideo, pairRecording, type AttemptRecordings } from '../run/recording-modes.ts';
+import type { RecordingMode } from '../types/project.ts';
 import type { TestOptions } from '../types/test.ts';
 import { excludingEntry, type Collection, type CollectedTest, type UncollectedFile } from './collect.ts';
 import { assertFixtureUse } from './fixture-use.ts';
 import { groupChain, type ModuleRegistration } from './registry.ts';
-import { isOffTarget, type SkipInfo } from '@e2e-dev/core/lib/run/records';
+import { isOffTarget, type SkipInfo } from '../run/records.ts';
 
 export interface ResolvedTestOptions {
   readonly timeout: number;
@@ -21,7 +21,7 @@ export interface ResolvedTestOptions {
   /** The config's targets the test names (its or a group's `targets` option); undefined runs it on every target. */
   readonly targets: readonly string[] | undefined;
   readonly session: string | undefined;
-  /** The saved sessions the test starts more contexts from (`context.create({ session })`), innermost layer's list; `[]` when it names none. */
+  /** The saved sessions the test starts more contexts from (`launch({ session })`), innermost layer's list; `[]` when it names none. */
   readonly sessions: readonly string[];
   readonly agentContext: string | undefined;
   /**

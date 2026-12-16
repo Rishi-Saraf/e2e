@@ -317,7 +317,7 @@ fica fora do relatório e da ocultação de segredos.
 | `bstack:options.local`, `lt:options.tunnel` | Aponte o app para um backend que o dispositivo hospedado consiga acessar |
 | `appium:appActivity`, `appWaitActivity`, `startActivity()` | `device.openLink(url)`, ou `client.apps.open` pelo [`unstable_raw`](/reference/mobile#unstable_raw) |
 | `appium:processArguments.env` | Passe um argumento de inicialização e leia-o no app |
-| `appium:language`, `appium:locale`, `mobile: configureLocalization` em um dispositivo local | Em um simulador iOS ou dispositivo Android, `device.setLocale('fr-FR')` antes de `app.open()` (a partir do `@e2e-dev/mobile` 0.14.0). Em um iPhone físico, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`. Veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
+| `appium:language`, `appium:locale`, `mobile: configureLocalization` em um dispositivo local | Em um simulador iOS ou dispositivo Android, `device.setLocale('fr-FR')` antes de `app.open()`. Em um iPhone físico, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`. Veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
 | `appium:disableWindowAnimation`, `reduceMotion` | No Android, `client.settings.update` pelo [`unstable_raw`](/reference/mobile#unstable_raw) |
 
 </Accordion>

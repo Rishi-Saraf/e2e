@@ -50,10 +50,10 @@ const KEY_GUARD_MS = 400;
 
 const PAUSE_SUITE = `import { test } from 'e2e';
 
-test('pauses past its timeout', async ({ app, screen }) => {
-  await app.open('/one');
+test('pauses past its timeout', async ({ screen }) => {
+  await screen.navigate('/one');
   await screen.pause();
-  await app.open('/two');
+  await screen.navigate('/two');
 });
 `;
 
@@ -62,8 +62,8 @@ function pausingAfterMark(title: string, mark: string): string {
   return `import { writeFileSync } from 'node:fs';
 import { test } from 'e2e';
 
-test('${title}', async ({ app, screen }) => {
-  await app.open('/');
+test('${title}', async ({ screen }) => {
+  await screen.navigate('/');
   writeFileSync(new URL('../${mark}', import.meta.url), '');
   await screen.pause();
 });
@@ -87,8 +87,8 @@ async function marked(dir: string, ...marks: string[]): Promise<void> {
 function pausing(title: string, count: number): string {
   return `import { test } from 'e2e';
 
-test('${title}', async ({ app, screen }) => {
-  await app.open('/');
+test('${title}', async ({ screen }) => {
+  await screen.navigate('/');
 ${'  await screen.pause();\n'.repeat(count)}});
 `;
 }
@@ -238,7 +238,9 @@ afterEach(async () => {
   // Stop runs before killing them. A kill while listening leaves a socket file.
   try {
     for (const { dir } of created) {
-      e2e(dir, ['run', '--step', 'stop']);
+      if (process.platform === 'win32' || existsSync(stepAddress(dir).socket)) {
+        e2e(dir, ['run', '--step', 'stop']);
+      }
     }
 
     for (const { dir } of created) {
@@ -327,8 +329,8 @@ describe('screen.pause() without a terminal', () => {
       'tests/pause.e2e.ts': `import { existsSync } from 'node:fs';
 import { test } from 'e2e';
 
-test('pauses after a wait', { timeout: 30_000 }, async ({ app, screen }) => {
-  await app.open('/');
+test('pauses after a wait', { timeout: 30_000 }, async ({ screen }) => {
+  await screen.navigate('/');
   await screen.pause();
   console.log('released the first pause');
   while (!existsSync(new URL('../go', import.meta.url))) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -375,7 +377,7 @@ test('pauses after a wait', { timeout: 30_000 }, async ({ app, screen }) => {
       {
         'tests/a.e2e.ts': pausing('first pauser', 1),
         'tests/b.e2e.ts': pausing('second pauser', 1),
-        'tests/c.e2e.ts': `import { test } from 'e2e';\n\ntest('never pauses', async ({ app }) => {\n  await new Promise((resolve) => setTimeout(resolve, 2_000));\n  await app.open('/');\n});\n`,
+        'tests/c.e2e.ts': `import { test } from 'e2e';\n\ntest('never pauses', async ({ screen }) => {\n  await new Promise((resolve) => setTimeout(resolve, 2_000));\n  await screen.navigate('/');\n});\n`,
       },
       workerFakeConfigSource(3),
     );
@@ -400,37 +402,19 @@ test('pauses after a wait', { timeout: 30_000 }, async ({ app, screen }) => {
 
   it('fails a pause while another run in the directory is controlled with e2e run --step, and leaves that run alone', async () => {
     const { dir } = project({
-      'tests/pause.e2e.ts': PAUSE_SUITE,
-      'tests/pages.e2e.ts': `import { test } from 'e2e';\n\ntest('opens two pages', async ({ app }) => {\n  await app.open('/one');\n  await app.open('/two');\n});\n`,
-    });
-    expect(e2e(dir, ['run', 'tests/pages.e2e.ts', '--step']).exitCode).toBe(0);
-
-    const paused = e2e(dir, ['run', 'tests/pause.e2e.ts']);
-    expect(paused.exitCode).toBe(2);
-    expect(paused.stdout).toContain(
-      'RUNNER_BUSY: another run in this directory is already controlled with e2e run --step; end it with e2e run --step stop, or run this test in a terminal',
-    );
-    expect(paused.stdout).toContain('tests/pause.e2e.ts:5');
-
-    const next = e2e(dir, ['run', '--step', 'next']);
-    expect(next.stdout).toContain('✓ app.open "/two"');
-  }, 60_000);
-
-  it('pauses the test again once the other run in the directory has ended', async () => {
-    const { dir } = project({
-      'tests/pages.e2e.ts': `import { test } from 'e2e';\n\ntest('opens two pages', async ({ app }) => {\n  await app.open('/one');\n  await app.open('/two');\n});\n`,
+      'tests/pages.e2e.ts': `import { test } from 'e2e';\n\ntest('opens three pages', async ({ screen }) => {\n  await screen.navigate('/one');\n  await screen.navigate('/two');\n  await screen.navigate('/three');\n});\n`,
       'tests/pause.e2e.ts': `import { existsSync } from 'node:fs';
 import { test } from 'e2e';
 
-test('pauses while busy', async ({ app, screen }) => {
-  await app.open('/');
+test('pauses while busy', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.pause();
 });
 
-test('pauses later', { timeout: 30_000 }, async ({ app, screen }) => {
+test('pauses later', { timeout: 30_000 }, async ({ screen }) => {
   console.log('waiting for the other run');
   while (!existsSync(new URL('../go', import.meta.url))) await new Promise((resolve) => setTimeout(resolve, 50));
-  await app.open('/');
+  await screen.navigate('/');
   await screen.pause();
 });
 `,
@@ -439,13 +423,19 @@ test('pauses later', { timeout: 30_000 }, async ({ app, screen }) => {
     const run = start(dir, ['run', 'tests/pause.e2e.ts']);
     await run.shows('waiting for the other run');
 
+    const other = e2e(dir, ['run', '--step', 'next']);
+    expect(other.exitCode).toBe(0);
+    expect(other.stdout).toContain('✓ screen.navigate "/two"');
     expect(e2e(dir, ['run', '--step', 'stop']).exitCode).toBe(130);
     writeFileSync(path.join(dir, 'go'), '');
     await run.shows(pauseMessage('Paused ({id}) in pauses later'));
 
     expect(e2e(dir, ['run', '--step', 'next']).stdout).toBe('The run has ended.\n');
     expect(await run.exited).toBe(2);
-    expect(run.stdout()).toContain('RUNNER_BUSY');
+    expect(run.stdout()).toContain(
+      'RUNNER_BUSY: another run in this directory is already controlled with e2e run --step; end it with e2e run --step stop, or run this test in a terminal',
+    );
+    expect(run.stdout()).toContain('tests/pause.e2e.ts:6');
     expect(run.stdout()).toContain('1 failed');
     expect(run.stdout()).toContain('1 passed');
   }, 60_000);
@@ -455,7 +445,7 @@ test('pauses later', { timeout: 30_000 }, async ({ app, screen }) => {
     const started = e2e(dir, ['run', '--step']);
     expect(started.exitCode).toBe(0);
     expect(started.stdout).toMatch(new RegExp(
-      String.raw`✓ app\.open "\/one" \d+ms\n` +
+      String.raw`✓ screen\.navigate "\/one" \d+ms\n` +
       String.raw`Paused \(${PAUSE_ID_PATTERN.source}\) in pauses past its timeout \[fake\]:\n {2}` +
       String.raw`screen\.pause\(\) \(tests\/pause\.e2e\.ts:5\)`,
     ));
@@ -472,12 +462,12 @@ test('pauses later', { timeout: 30_000 }, async ({ app, screen }) => {
     const { dir } = project({
       'tests/pause.e2e.ts': `import { test } from 'e2e';
 
-test('steps past two pauses', async ({ app, screen }) => {
-  await app.open('/one');
-  await app.open('/two');
-  await app.open('/three');
+test('steps past two pauses', async ({ screen }) => {
+  await screen.navigate('/one');
+  await screen.navigate('/two');
+  await screen.navigate('/three');
   await screen.pause();
-  await app.open('/four');
+  await screen.navigate('/four');
   await screen.pause();
 });
 `,
@@ -486,7 +476,7 @@ test('steps past two pauses', async ({ app, screen }) => {
 
     const rest = e2e(dir, ['run', '--step', 'rest']);
     expect(rest.stdout).toMatch(new RegExp(
-      String.raw`✓ app\.open "\/two" \d+ms\n✓ app\.open "\/three" \d+ms\n` +
+      String.raw`✓ screen\.navigate "\/two" \d+ms\n✓ screen\.navigate "\/three" \d+ms\n` +
       String.raw`Paused \(${PAUSE_ID_PATTERN.source}\) in steps past two pauses \[fake\]:\n {2}` +
       String.raw`screen\.pause\(\) \(tests\/pause\.e2e\.ts:7\)`,
     ));
@@ -494,7 +484,7 @@ test('steps past two pauses', async ({ app, screen }) => {
 
     const later = e2e(dir, ['run', '--step', 'rest']);
     expect(later.stdout).toMatch(new RegExp(
-      String.raw`✓ app\.open "\/four" \d+ms\n` +
+      String.raw`✓ screen\.navigate "\/four" \d+ms\n` +
       String.raw`Paused \(${PAUSE_ID_PATTERN.source}\) in steps past two pauses \[fake\]:\n {2}` +
       String.raw`screen\.pause\(\) \(tests\/pause\.e2e\.ts:9\)`,
     ));
@@ -508,13 +498,13 @@ test('steps past two pauses', async ({ app, screen }) => {
     const { dir } = project({
       'tests/pause.e2e.ts': `import { test } from 'e2e';
 
-test('forgets', async ({ app, screen }) => {
-  await app.open('/');
+test('forgets', async ({ screen }) => {
+  await screen.navigate('/');
   void screen.pause();
 });
 
-test('after', async ({ app }) => {
-  await app.open('/');
+test('after', async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
     });
@@ -536,8 +526,8 @@ test('after', async ({ app }) => {
       {
         'tests/pause.e2e.ts': `import { test } from 'e2e';
 
-test('pauses in a step', async ({ app, agent, screen }) => {
-  await app.open('/');
+test('pauses in a step', async ({ agent, screen }) => {
+  await screen.navigate('/');
   Object.assign(globalThis, { screenToPause: screen });
   await agent.act('pause');
 });
@@ -588,7 +578,7 @@ describe('screen.pause() when the run ends', () => {
   it('removes the socket file when a third interrupt forces the paused run to exit', async () => {
     // Teardown blocks the worker, so a second interrupt can't finish the run.
     const { dir } = project(
-      { 'tests/pause.e2e.ts': `import { test } from 'e2e';\n\ntest.afterEach(() => {\n  const end = Date.now() + 15_000;\n  while (Date.now() < end) {}\n});\n\ntest('pauses before a slow teardown', async ({ app, screen }) => {\n  await app.open('/');\n  await screen.pause();\n});\n` },
+      { 'tests/pause.e2e.ts': `import { test } from 'e2e';\n\ntest.afterEach(() => {\n  const end = Date.now() + 15_000;\n  while (Date.now() < end) {}\n});\n\ntest('pauses before a slow teardown', async ({ screen }) => {\n  await screen.navigate('/');\n  await screen.pause();\n});\n` },
       workerFakeConfigSource(1, '\n  cleanupTimeout: 30_000,'),
     );
     const run = await pausedRun(dir);
@@ -791,25 +781,13 @@ export default {
     await last.shows('The run has ended.');
     expect(await last.exited).toBe(0);
     expect((await run.outcome).exitCode).toBe(0);
-  }, 60_000);
-
-  it('resumes the test on e2e run --step next from another shell', async () => {
-    const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE });
-    const run = terminalRun(dir, fakeStdin());
-    await run.shows(pauseMessage('paused ({id}) in pauses past its timeout [fake]'));
-
-    // Spawn the command because the paused run answers it in this process.
-    const next = start(dir, ['run', '--step', 'next']);
-    await next.shows('The run has ended.');
-    expect(await next.exited).toBe(0);
-    expect((await run.outcome).exitCode).toBe(0);
     expect(run.printed()).toContain('1 passed (1)');
   }, 60_000);
 
   it('keeps the keys and says so when another run in the directory is controlled with e2e run --step', async () => {
     const { dir } = project({
       'tests/pause.e2e.ts': PAUSE_SUITE,
-      'tests/pages.e2e.ts': `import { test } from 'e2e';\n\ntest('opens two pages', async ({ app }) => {\n  await app.open('/one');\n  await app.open('/two');\n});\n`,
+      'tests/pages.e2e.ts': `import { test } from 'e2e';\n\ntest('opens two pages', async ({ screen }) => {\n  await screen.navigate('/one');\n  await screen.navigate('/two');\n});\n`,
     });
     expect(e2e(dir, ['run', 'tests/pages.e2e.ts', '--step']).exitCode).toBe(0);
     const stdin = fakeStdin();

@@ -1,5 +1,5 @@
 /**
- * `app.screenshot()` checks its label and options before it captures, cuts a
+ * `screen.screenshot()` checks its label and options before it captures, cuts a
  * clip of the viewport from the engine's screenshot at its own pixel density
  * on any engine, and hands a full page, clipped or not, to the engine, which
  * refuses one it cannot take.
@@ -99,6 +99,11 @@ describe('parseAppScreenshotCall', () => {
     }
     expect(thrown).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(message) });
   });
+
+  it('names screen.screenshot in option errors', () => {
+    expect(() => parseAppScreenshotCall({ path: 'a.png' }, undefined)).toThrow(/^screen\.screenshot\(\)/);
+  });
+
 });
 
 describe('captureAppScreenshot', () => {
@@ -170,7 +175,7 @@ describe('cutting a screenshot', () => {
     const original = pngOf(screenImage(2, { x: 10, y: 10, width: 20, height: 10 }));
     writeFileSync(file, original);
     const controller = new AbortController();
-    const cut = cutScreenshotFile(file, VIEWPORT.width, { x: 10, y: 10, width: 20, height: 10 }, 'app.screenshot()', controller.signal);
+    const cut = cutScreenshotFile(file, VIEWPORT.width, { x: 10, y: 10, width: 20, height: 10 }, 'screen.screenshot()', controller.signal);
     controller.abort(new Error('cancelled'));
     await expect(cut).rejects.toThrow('cancelled');
     expect(Buffer.compare(readFileSync(file), original)).toBe(0);

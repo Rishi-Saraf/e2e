@@ -8,9 +8,9 @@
 import { test } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 
-test('act signs in with the benchmark account', async ({ app, agent, screen }) => {
+test('act signs in with the benchmark account', async ({ agent, screen }) => {
   const account = credentials.user('benchmark');
-  await app.open('/e/login-form');
+  await screen.navigate('/e/login-form');
   await agent.act('log in with the given credentials', {
     params: { email: account.username, password: account.password },
   });

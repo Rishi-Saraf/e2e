@@ -211,7 +211,7 @@ e2e 会在终端、报告、追踪记录页面和模型输入中将下方列出�
 | `codex()` 发送给适配器的显式 `DEFAULT_AUTH_REQUEST` 中的 API 密钥 | `codex.api-key` |
 | 通过 [`registerProviderKey`](/executors#provider-keys) 注册的密钥 | 你提供的名称 |
 
-对 `WINDSURF_API_KEY` 和 `GEMINI_API_KEY` 的脱敏自 `e2e` 0.27.0 起提供。从 `@e2e-dev/acp` 0.1.6 起，在支持的对等依赖范围（`>=0.25.1 <1`）内的旧版 `e2e` 上配置 `acp()` 也会注册这两个密钥。
+在支持的对等依赖范围（`>=0.25.1 <1`）内的旧版 `e2e` 上配置 `acp()` 也会注册 `WINDSURF_API_KEY` 和 `GEMINI_API_KEY`。
 
 | 规则 | 详情 |
 | --- | --- |
@@ -330,7 +330,7 @@ e2e 会在终端、报告、追踪记录页面和模型输入中将下方列出�
 | --- | --- |
 | `eu.i.posthog.com` | 每次 CLI 调用，或 `e2e/runner` 中每次返回报告的 `run()` 或 `explore()`，发送一次遥测请求；此外 `e2e mcp` 提供的每个会话最多发送一次，除非你选择退出（[遥测](/telemetry)）。每次发送 `e2e feedback` 报告时发送一次请求；使用 `--dry-run` 或 `E2E_TELEMETRY_DEBUG`、报告缺少 `--repro` 的 Bug，或设置 `E2E_TELEMETRY_DISABLED` 或 `DO_NOT_TRACK` 时不发送。 |
 | 你的模型提供方 | 调用模型的智能体步骤。确定性测试和完全回放的步骤不会调用模型。 |
-| 订阅提供方的登录和模型列表端点 | `e2e login` 和 `e2e models`（[订阅](/subscriptions)）。自 `e2e` 0.27.0 起，返回重定向的令牌请求会失败而不再跟随重定向，且 `opencodeConsole()` 仅通过 `https:` 向 `opencode.ai` 及其子域名发送登录请求。 |
+| 订阅提供方的登录和模型列表端点 | `e2e login` 和 `e2e models`（[订阅](/subscriptions)）。返回重定向的令牌请求会失败而不再跟随重定向，且 `opencodeConsole()` 仅通过 `https:` 向 `opencode.ai` 及其子域名发送登录请求。 |
 | 应用的 `readyUrl` | 对运行器启动的应用进行就绪探测。 |
 | Playwright 浏览器下载 | 浏览器缺失时下载一次。 |
 | `web({ connect })` 中的 DevTools 端点 | 每次运行该测试目标时。 |
@@ -363,8 +363,6 @@ e2e 会在终端、报告、追踪记录页面和模型输入中将下方列出�
 | `e2e explore --changed-since` | 向模型发送从基准提交起的提交消息、已更改文件名和已提交补丁，并截断以适应上下文。在 GitHub Actions 的 `pull_request` 或 `pull_request_target` 作业，或 GitLab 合并请求流水线中，还会发送拉取请求（PR）的标题和描述。未被任何提交更改的文件（例如 CI 写入的文件），以及已提交文件后续的本地修改，只发送名称，不读取内容。配置以字符串形式提供的机密值及其连续 8 个或更多字符的片段会从所有这些内容中脱敏。机密值提供方返回的值，以及已提交到仓库但未在配置中命名的机密值，会传给模型。 |
 
 ### 附加的桌面应用
-
-自 `@e2e-dev/desktop` 0.2.0 与 `e2e` 0.27.0 起提供。
 
 [`desktop({ attach: true })`](/reference/desktop#attach) 允许 `e2e mcp` 会话驱动一个由你手动启动的 macOS 应用副本。测试运行绝不会这样做。
 

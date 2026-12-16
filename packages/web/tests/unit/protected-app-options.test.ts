@@ -7,8 +7,26 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { contextSettings } from '../../src/options.ts';
+import { webSettings } from '../../src/worker.ts';
 import { web, type WebOptions } from '../../src/index.ts';
 import { configuredHeadersFor, credentialOrigins, httpCredentials } from '../../src/protected-app.ts';
+
+describe('per-context web options', () => {
+  it('checks overrides against the shared browser settings and rejects engine-only keys', () => {
+    const settings = webSettings({ headers: { 'Accept-Language': 'en' }, deviceScaleFactor: 2 }, undefined);
+    expect(() => contextSettings(settings, { locale: 'de-DE' })).toThrow(/accept-language/);
+    expect(() => contextSettings(settings, { viewport: null })).toThrow(/deviceScaleFactor/);
+    expect(() => contextSettings(settings, { viewport: { width: 0, height: 800 } })).toThrow(/viewport/);
+    expect(() => contextSettings(settings, { timezoneId: 'unknown' })).toThrow(/timezoneId/);
+    const invalid = expect.objectContaining({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('web launch overrides') });
+    expect(() => contextSettings(settings, { locale: '!!' })).toThrow(invalid);
+    // @ts-expect-error engine settings cannot be changed on a single context
+    expect(() => contextSettings(settings, { browser: 'firefox' })).toThrow(
+      expect.objectContaining({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('"browser"') }),
+    );
+  });
+});
 
 describe('web({ headers })', () => {
   it('rejects a header name outside the token grammar as INVALID_CONFIG', () => {

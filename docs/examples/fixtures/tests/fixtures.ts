@@ -3,13 +3,13 @@ import { expect, unique } from 'e2e';
 
 export const test = base.extend<{ project: string; task: string }>({
   /** A fresh project, created and deleted through the app. */
-  project: async ({ app, agent, screen }, use) => {
+  project: async ({ agent, screen }, use) => {
     const name = `Launch plan ${Date.now()}`;
-    await app.open('/projects');
+    await screen.navigate('/projects');
     await agent.act('create a project named {name}', { params: { name: unique(name) } });
     await expect(screen.getByRole('heading', name)).toBeVisible();
     await use(name);
-    await app.open('/projects');
+    await screen.navigate('/projects');
     await agent.act('delete the project {name}', { params: { name: unique(name) } });
     await expect(screen.getByRole('link', name)).toBeHidden();
   },

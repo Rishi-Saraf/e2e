@@ -13,8 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveModuleURL } from 'exsolve';
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
-import { isEngineHandle } from '@e2e-dev/core/lib/engine/manifest';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
+import { isEngine } from '@e2e-dev/core/lib/engine/results';
 import { ConfigurationError, errorMessage, isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 
@@ -62,12 +62,12 @@ export function userEnginesDir(): string {
  * Builds the engine `ref` names. Each package is looked up in the project,
  * then beside this copy of e2e (an `npx -p` tree, a global install), then in
  * `lookup.enginesDir`. An engine that brings its own copy of e2e is fine:
- * the handle's brand is all that crosses.
+ * the engine is checked by shape, not by identity.
  */
-export async function loadEngine(ref: FactoryRef, lookup: EngineLookup): Promise<EngineHandle> {
+export async function loadEngine(ref: FactoryRef, lookup: EngineLookup): Promise<Engine> {
   const engine = await callFactory(ref, lookup, 'engine');
-  if (!isEngineHandle(engine)) {
-    throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} did not return an engine; it must return what defineEngine returns`);
+  if (!isEngine(engine)) {
+    throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} did not return an engine; it must return an Engine with name, version, and platform`);
   }
   return engine;
 }

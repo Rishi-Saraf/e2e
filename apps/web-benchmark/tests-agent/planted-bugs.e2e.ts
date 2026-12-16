@@ -20,8 +20,8 @@ async function caughtTheBug(flow: () => Promise<void>): Promise<boolean> {
   }
 }
 
-test('cart totals: a judgment catches the stale order summary', { tags: [LIVE] }, async ({ app, agent }) => {
-  await app.open('/e/cart-totals');
+test('cart totals: a judgment catches the stale order summary', { tags: [LIVE] }, async ({ screen, agent }) => {
+  await screen.navigate('/e/cart-totals');
   const caught = await caughtTheBug(async () => {
     await agent.act('increase the quantity of the first item in the cart by two');
     await agent.assert('the subtotal and the order total in the summary equal the sum of the line totals');
@@ -29,16 +29,16 @@ test('cart totals: a judgment catches the stale order summary', { tags: [LIVE] }
   expect(caught).toBe(true);
 });
 
-test('checkout review: a judgment catches the broken copy', async ({ app, agent }) => {
-  await app.open('/e/checkout-review');
+test('checkout review: a judgment catches the broken copy', async ({ screen, agent }) => {
+  await screen.navigate('/e/checkout-review');
   const caught = await caughtTheBug(() =>
     agent.assert('the greeting addresses the customer by a real first name and the delivery estimate names a date'),
   );
   expect(caught).toBe(true);
 });
 
-test('wishlist: a judgment catches the lost saved items', { tags: [LIVE] }, async ({ app, agent }) => {
-  await app.open('/e/wishlist');
+test('wishlist: a judgment catches the lost saved items', { tags: [LIVE] }, async ({ screen, agent }) => {
+  await screen.navigate('/e/wishlist');
   const caught = await caughtTheBug(async () => {
     await agent.act('save the first product to the wishlist, then open the wishlist tab');
     await agent.assert('the wishlist tab lists the product that was just saved');
@@ -68,8 +68,8 @@ async function judgmentFails(judgment: () => Promise<void>): Promise<boolean> {
 test(
   'profile settings: a judgment catches the name that was never stored and passes the time zone that was',
   { skip: UNRECORDED },
-  async ({ app, agent, screen }) => {
-    await app.open('/e/profile-settings');
+  async ({ agent, screen }) => {
+    await screen.navigate('/e/profile-settings');
     await expect(screen.getByLabel('Display name')).toBeEnabled();
     await screen.getByLabel('Display name').fill('Jordan Rivera');
     await screen.getByRole('button', 'Save changes').tap();
@@ -83,7 +83,7 @@ test(
     expect(caught).toBe(true);
 
     // The healthy view: the time zone does save, so the same judge must pass it.
-    await app.open('/e/profile-settings');
+    await screen.navigate('/e/profile-settings');
     await expect(screen.getByLabel('Display name')).toBeEnabled();
     await screen.getByLabel('Time zone').selectOption({ value: 'Asia/Tokyo' });
     await screen.getByRole('button', 'Save changes').tap();
@@ -96,8 +96,8 @@ test(
 test(
   'audit log: a judgment catches the event missing from page 2 and passes a page that matches its footer',
   { skip: UNRECORDED },
-  async ({ app, agent, screen }) => {
-    await app.open('/e/audit-log');
+  async ({ agent, screen }) => {
+    await screen.navigate('/e/audit-log');
     const rows = screen.getByRole('table', 'Audit log').getByRole('row');
     await screen.getByRole('button', 'Next').tap();
     await expect(screen.getByTestId('page-range')).toHaveText('Showing 11-20 of 47 · page 2 of 5');
@@ -111,7 +111,7 @@ test(
     expect(caught).toBe(true);
 
     // The healthy view: page 4 lists what its footer names, so the same judge must pass it.
-    await app.open('/e/audit-log');
+    await screen.navigate('/e/audit-log');
     for (let page = 2; page <= 4; page += 1) await screen.getByRole('button', 'Next').tap();
     await expect(screen.getByTestId('page-range')).toContainText('page 4 of 5');
     await agent.assert(

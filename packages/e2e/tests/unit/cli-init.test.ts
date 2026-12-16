@@ -28,7 +28,7 @@ import { readSkillFiles } from '../../src/cli/skill.ts';
 const CORE_ENGINE = import.meta.resolve('@e2e-dev/core/engine');
 
 /** The lines that declare `engine`, a web engine that drives nothing, for an existing config init loads. */
-const WEB_ENGINE = `import { defineEngine } from ${JSON.stringify(CORE_ENGINE)};\nconst engine = defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });\n`;
+const WEB_ENGINE = `import { defineEngine } from ${JSON.stringify(CORE_ENGINE)};\nconst engine = defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });\n`;
 
 vi.mock('@clack/prompts', { spy: true });
 vi.mock('../../src/cli/skill.ts', { spy: true });
@@ -146,7 +146,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(read('tests/example.e2e.ts')).toContain("import { expect } from 'e2e';");
     expect(read('tests/example.e2e.ts')).toContain("import { test } from './e2e-fixtures.js';");
     expect(read('tests/example.e2e.ts')).toContain("test('app opens'");
-    expect(read('tests/example.e2e.ts')).toContain("await app.open('/');");
+    expect(read('tests/example.e2e.ts')).toContain("await screen.navigate('/');");
     expect(read('tests/example.e2e.ts')).toContain("await expect(screen.locator('body')).toBeVisible();");
     expect(read('tests/example.e2e.ts')).toContain('// test(');
     expect(read('tests/example.e2e.ts')).not.toContain('fetch(');
@@ -161,7 +161,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(read('.gitignore')).toContain('.e2e/cache/');
     expect(output()).toContain('.e2e/cache/ is ignored; committing agent.act replays is opt-in, see https://e2e.com/docs/cache#commit-the-replay-cache');
     expect(read('.agents/skills/e2e/SKILL.md')).toMatch(/^---\nname: e2e\n/);
-    expect(read('.claude/skills/e2e/references/setup.md')).toContain('# Setting up e2e');
+    expect(read('.claude/skills/e2e/SKILL.md')).toContain('node_modules/e2e/docs/');
     expect(clack.confirm).not.toHaveBeenCalled();
     expect(clack.select).not.toHaveBeenCalled();
     expect(clack.multiselect).not.toHaveBeenCalled();
@@ -385,10 +385,10 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
   workers: 1,
 }`);
     expect(existsSync(path.join(dir, 'tests/example.e2e.ts'))).toBe(false);
-    expect(read('tests/web.e2e.ts')).toContain("test('app opens', { platforms: ['web'] }, async ({ app, screen }) => {");
-    expect(read('tests/web.e2e.ts')).toContain("// test('the agent drives a flow', { platforms: ['web'] }, async ({ app, agent }) => {");
+    expect(read('tests/web.e2e.ts')).toContain("test('app opens', { platforms: ['web'] }, async ({ screen }) => {");
+    expect(read('tests/web.e2e.ts')).toContain("// test('the agent drives a flow', { platforms: ['web'] }, async ({ agent, screen }) => {");
     expect(read('tests/mobile.e2e.ts')).toContain("test('Settings opens', { platforms: ['ios'] }, async ({ app, screen }) => {");
-    expect(read('tests/mobile.e2e.ts')).toContain("// test('the agent opens General', { platforms: ['ios'] }, async ({ agent, app, context }) => {");
+    expect(read('tests/mobile.e2e.ts')).toContain("// test('the agent opens General', { platforms: ['ios'] }, async ({ agent, app, screen }) => {");
     expect(output()).toContain('  - Create tests/web.e2e.ts\n');
     expect(output()).toContain('  - Create tests/mobile.e2e.ts\n');
     expect(output()).toContain('Next: npm install, then APP_URL=http://localhost:3000 npm run test:e2e');
@@ -1422,13 +1422,13 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(clack.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: 'Apply these changes?' }));
     expect(existsSync(path.join(dir, '.agents/skills'))).toBe(false);
     expect(output()).toContain('Created .claude/skills/e2e/');
-    const reference = path.join(dir, '.claude/skills/e2e/references/setup.md');
-    const shipped = read('.claude/skills/e2e/references/setup.md');
+    const skillFile = path.join(dir, '.claude/skills/e2e/SKILL.md');
+    const shipped = read('.claude/skills/e2e/SKILL.md');
 
-    writeFileSync(reference, 'stale\n');
+    writeFileSync(skillFile, 'stale\n');
     stdoutSpy.mockClear();
     expect((await init(dir, { yes: true })).exitCode).toBe(0);
-    expect(read('.claude/skills/e2e/references/setup.md')).toBe(shipped);
+    expect(read('.claude/skills/e2e/SKILL.md')).toBe(shipped);
     expect(existsSync(path.join(dir, '.agents/skills'))).toBe(false);
     expect(clack.multiselect).toHaveBeenCalledTimes(3);
     expect(output()).toContain('Updated .claude/skills/e2e/');
@@ -1606,14 +1606,13 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 
   it('removes a file an earlier e2e shipped and this one does not, and keeps the user\'s own', async () => {
     writeCopy('.agents/skills');
+    mkdirSync(path.join(dir, '.agents/skills/e2e/references'), { recursive: true });
+    writeFileSync(path.join(dir, '.agents/skills/e2e/references/explore.md'), 'old topic\n');
     writeFileSync(path.join(dir, '.agents/skills/e2e/references/notes.md'), 'mine\n');
-    const bundle = readSkillFiles();
-    expect(bundle.some((file) => file.relative === 'references/explore.md')).toBe(true);
-    vi.mocked(readSkillFiles).mockReturnValue(bundle.filter((file) => file.relative !== 'references/explore.md'));
     expect((await init(dir, { yes: true, skills: ['.agents/skills'], mcp: [] })).exitCode).toBe(0);
     expect(existsSync(path.join(dir, '.agents/skills/e2e/references/explore.md'))).toBe(false);
     expect(read('.agents/skills/e2e/references/notes.md')).toBe('mine\n');
-    expect(output()).toContain(`Updated .agents/skills/e2e/ (${bundle.length - 1} files; removed references/explore.md)`);
+    expect(output()).toContain('Updated .agents/skills/e2e/ (1 file; removed references/explore.md)');
   });
 
   it('repairs a damaged copy without asking and leaves other locations alone', async () => {
@@ -1621,7 +1620,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     writeFileSync(path.join(dir, '.agents/skills/e2e/references/setup.md'), 'stale\n');
     expect((await init(dir, { yes: true })).exitCode).toBe(0);
     expect(read('.agents/skills/e2e/SKILL.md')).toMatch(/^---\nname: e2e\n/);
-    expect(read('.agents/skills/e2e/references/setup.md')).toContain('# Setting up e2e');
+    expect(existsSync(path.join(dir, '.agents/skills/e2e/references/setup.md'))).toBe(false);
     expect(existsSync(path.join(dir, '.claude'))).toBe(false);
     expect(clack.multiselect).not.toHaveBeenCalled();
     expect(output()).toContain('Updated .agents/skills/e2e/');
@@ -1717,7 +1716,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(output()).toContain('reinstall e2e');
   });
 
-  it('offers the skill to an initialized project and points at e2e guide when declined', async () => {
+  it('offers the skill to an initialized project and points at how to install or read it when declined', async () => {
     writeFileSync(path.join(dir, 'e2e.config.ts'), '// custom config\n');
     answers = { engines: ['web'], skills: [], mcp: [] };
     vi.mocked(clack.confirm).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
@@ -1727,7 +1726,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(existsSync(path.join(dir, '.agents'))).toBe(false);
     expect(existsSync(path.join(dir, '.claude'))).toBe(false);
     expect(existsSync(path.join(dir, '.mcp.json'))).toBe(false);
-    expect(output()).toContain('npm exec -- e2e guide');
+    expect(output()).toContain('node_modules/e2e/skills/e2e/SKILL.md');
     expect(output()).toContain('e2e init --yes --skills none --mcp .codex/config.toml,.mcp.json,.cursor/mcp.json');
   });
 
@@ -1762,6 +1761,10 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
   });
 
   it('skips a copy with a directory where a file goes or a file where a directory goes, naming each', async () => {
+    vi.mocked(readSkillFiles).mockReturnValue([
+      ...readSkillFiles(),
+      { relative: 'references/setup.md', content: '# Setting up e2e\n' },
+    ]);
     mkdirSync(path.join(dir, '.agents/skills/e2e/SKILL.md'), { recursive: true });
     writeFileSync(path.join(dir, '.agents/skills/e2e/references'), 'not a directory\n');
     expect((await init(dir, { yes: true })).exitCode).toBe(0);
@@ -1889,7 +1892,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
         expect(clack.confirm).toHaveBeenNthCalledWith(5, expect.objectContaining({ message: 'Apply these changes?' }));
         expect(lstatSync(path.join(dir, '.claude/skills/e2e')).isSymbolicLink()).toBe(false);
         expect(read('.claude/skills/e2e/SKILL.md')).toMatch(/^---\nname: e2e\n/);
-        expect(read('.claude/skills/e2e/references/setup.md')).toContain('# Setting up e2e');
+        expect(read('.claude/skills/e2e/SKILL.md')).toContain('node_modules/e2e/docs/');
         untouched(target);
         expect(output()).toContain('Replaced .claude/skills/e2e/');
       } finally {
@@ -1927,7 +1930,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
       expect(clack.confirm).toHaveBeenNthCalledWith(2, expect.objectContaining({ message: 'Apply these changes?' }));
       expect(readlinkSync(link)).toBe('../../.agents/skills/e2e');
       expect(read('.claude/skills/e2e/SKILL.md')).toMatch(/^---\nname: e2e\n/);
-      expect(read('.claude/skills/e2e/references/setup.md')).toContain('# Setting up e2e');
+      expect(read('.claude/skills/e2e/SKILL.md')).toContain('node_modules/e2e/docs/');
       expect(existsSync(path.join(dir, 'gone'))).toBe(false);
       expect(output()).toContain('Linked .claude/skills/e2e -> ../../.agents/skills/e2e (replaced the symlink)');
     });
@@ -2397,7 +2400,7 @@ export default {
       writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ devDependencies: { e2e: '*', '@e2e-dev/web': '*', '@e2e-dev/mobile': '*' } }));
       writeFileSync(path.join(dir, 'e2e.config.ts'), [
         `import { defineEngine } from ${JSON.stringify(CORE_ENGINE)};`,
-        "const engine = (platform: string) => defineEngine({ name: 'stub', version: '1.0.0', platform, start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });",
+        "const engine = (platform: string) => defineEngine({ name: 'stub', version: '1.0.0', platform, start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });",
         "export default { targets: [{ name: 'chromium', engine: engine('web') }, { name: 'iphone', engine: engine('ios') }, { name: 'pixel', engine: engine('android') }] };",
         '',
       ].join('\n'));

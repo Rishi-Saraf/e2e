@@ -15,16 +15,16 @@ import type { LaunchPermissions, MobilePlatform, PermissionState } from './optio
 import { assertPermissions } from './permissions.ts';
 
 /** The fields of a target's `app` this engine reads, as declared. */
-export interface MobileApp {
+export interface MobileAppDeclaration {
   /** The bundle id, package, or display name `app.open()` launches. */
   readonly bundleId?: string | undefined;
-  /** The build the suite installs with `context.installApp()`, relative to the project root. */
+  /** The build the suite installs with `app.install()`, relative to the project root. */
   readonly appPath?: string | undefined;
   /** Arguments a relaunch of the pinned app hands it. */
   readonly launchArguments?: ResolvedLaunchArguments | undefined;
   /** Permissions the pinned app holds before a relaunch. */
   readonly permissions?: LaunchPermissions | undefined;
-  /** The link base a path `navigate` opens joins: `app.open('/orders/42')` opens `shopapp://orders/42` under `shopapp://`. */
+  /** The link base a path `navigate` opens joins: `screen.navigate('/orders/42')` opens `shopapp://orders/42` under `shopapp://`. */
   readonly linkBase?: string | undefined;
 }
 
@@ -34,13 +34,13 @@ const LOOPBACK_NOTES: Readonly<Record<MobilePlatform, string>> = {
   android: "127.0.0.1 on an Android emulator is the emulator itself (this machine is 10.0.2.2), and a hosted device cannot reach this machine's loopback at all",
 };
 
-/** Every key a `mobile()` target's `app` takes: core's own fields, then this engine's, kept equal to `MobileApp` by the compiler. */
+/** Every key a `mobile()` target's `app` takes: core's own fields, then this engine's, kept equal to `MobileAppDeclaration` by the compiler. */
 const APP_KEYS: readonly string[] = [
   'url',
   'basicAuth',
   'identity',
   'environment',
-  ...Object.keys({ bundleId: true, appPath: true, launchArguments: true, permissions: true, linkBase: true } satisfies Record<keyof MobileApp, true>),
+  ...Object.keys({ bundleId: true, appPath: true, launchArguments: true, permissions: true, linkBase: true } satisfies Record<keyof MobileAppDeclaration, true>),
 ];
 
 function optionalString(value: unknown): string | undefined {
@@ -48,7 +48,7 @@ function optionalString(value: unknown): string | undefined {
 }
 
 /** A field `validate` requires to be a non-blank string when declared. */
-function nonBlank(declared: EngineAppDeclaration, field: keyof MobileApp): void {
+function nonBlank(declared: EngineAppDeclaration, field: keyof MobileAppDeclaration): void {
   const value = declared[field];
   if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) {
     throw new ConfigurationError('INVALID_CONFIG', `app.${field} must be a non-empty string`);
@@ -61,7 +61,7 @@ function nonBlank(declared: EngineAppDeclaration, field: keyof MobileApp): void 
  * and a permission left `undefined`, as a config writes one it leaves out,
  * is dropped.
  */
-export function mobileApp(declared: EngineAppDeclaration): MobileApp {
+export function mobileApp(declared: EngineAppDeclaration): MobileAppDeclaration {
   const { permissions } = declared;
   return {
     bundleId: optionalString(declared['bundleId']),
@@ -81,7 +81,7 @@ export function mobileApp(declared: EngineAppDeclaration): MobileApp {
  * A device target launches an installed app or a build: one of `bundleId`
  * and `appPath` is required, each a non-blank string. A URL (a website in
  * the device's browser) is not supported yet, a `file:` URL never is, and a
- * link in `bundleId` is a mistake: a test opens one with `context.openLink`.
+ * link in `bundleId` is a mistake: a test opens one with `screen.navigate`.
  * An unknown key is refused, naming the nearest. Returns the identity a
  * saved session binds to: the bundle id, else the build path as declared.
  */
@@ -111,7 +111,7 @@ export function validateApp(declared: EngineAppDeclaration, fileApp: boolean, pl
   if (app.bundleId !== undefined && isLink(app.bundleId)) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      'app.bundleId names an app by bundle id, package, or display name, not a link; a test opens a deep link or web link with context.openLink',
+      'app.bundleId names an app by bundle id, package, or display name, not a link; a test opens a deep link or web link with screen.navigate',
     );
   }
   checkLinkBase(declared['linkBase']);

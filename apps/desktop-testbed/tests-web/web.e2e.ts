@@ -81,7 +81,7 @@ test.describe('web content in Chrome', () => {
     await app.open();
     await screen.getByRole('textbox', 'Password').fill('hunter2');
     const boxes = await Promise.all(['Password', 'Shadow PIN', 'Frame PIN', 'Username'].map((name) => screen.getByRole('textbox', name).boundingBox()));
-    const file = await app.screenshot('masked');
+    const file = await screen.screenshot('masked');
     const image = decodeSync(new Uint8Array(readFileSync(file)));
     // The window is 1000 points wide (`--window-size` in the config): the capture's width over that is its scale.
     const scale = image.width / 1000;

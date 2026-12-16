@@ -534,10 +534,9 @@ async function swipe(budget: Budget, window: AppWindow, at: ViewportPoint, box: 
 /**
  * A wheel turn where the pointer is, then a frame. Chromium answers the send
  * once the compositor took the event, and the page gets it with its next
- * frame: in a `show: false` window, which still reports visible and paints,
- * up to a second later on Linux after a repaint (a caret after an edit). The
- * frame makes the event the page's before this resolves. A document that
- * reports hidden renders no frame, and this resolves after the send.
+ * frame. Wait for that frame even in a `show: false` window that reports
+ * visible. A document that reports hidden might never render a frame, so
+ * the send alone is enough there.
  */
 export async function sendWheel(budget: Budget, window: AppWindow, deltaX: number, deltaY: number): Promise<void> {
   await budget.send(() => window.page.mouse.wheel(deltaX, deltaY));
@@ -556,7 +555,7 @@ export async function withModifiers(budget: Budget, window: AppWindow, modifiers
   const pinned: string[] = [];
   try {
     for (const modifier of modifiers) {
-      // One the test already holds (`context.keyboard.down('Shift')`) stays the test's to release, and is pinned here in case another window closes.
+      // One the test already holds (`screen.keyboard.down('Shift')`) stays the test's to release, and is pinned here in case another window closes.
       if (keyboard.holds(modifier)) {
         keyboard.pinModifier(modifier);
         pinned.push(modifier);

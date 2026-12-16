@@ -118,8 +118,6 @@ desktop({ maxDepth: 40 }); // default: 24
 
 #### `attach`
 
-自 `@e2e-dev/desktop` 0.2.0 配合 `e2e` 0.27.0 起可用。
-
 ```ts
 readonly attach?: boolean | undefined;
 ```
@@ -271,7 +269,7 @@ expect(desktop.platform).toBe('macos'); // 'windows' on Windows
 windows(): Promise<readonly DesktopWindow[]>;
 ```
 
-自 `@e2e-dev/desktop` 0.2.0 起已弃用：请改用 [`context.screens()`](/reference/context#screens)。最早将于 2027 年 6 月 7 日移除。
+已弃用：请改用 [`context.screens()`](/reference/context#screens)。最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const windows = await desktop.windows();
@@ -288,7 +286,7 @@ const windows = await desktop.windows();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
 ```
 
-自 `@e2e-dev/desktop` 0.2.0 起已弃用：请改用 [`context.waitForScreen()`](/reference/context#waitforscreen)，当需要 `desktop.keyboard` 或智能体作用于该窗口时再调用其 `activate()`。最早将于 2027 年 6 月 7 日移除。
+已弃用：请改用 [`context.waitForScreen()`](/reference/context#waitforscreen)，当需要 `desktop.keyboard` 或智能体作用于该窗口时再调用其 `activate()`。最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const settings = await desktop.waitForWindow(() =>
@@ -311,7 +309,7 @@ const settings = await desktop.waitForWindow(() =>
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
 ```
 
-自 `@e2e-dev/desktop` 0.2.0 起已弃用：请改用 [`context.waitForScreen({ title })`](/reference/context#waitforscreen)。最早将于 2027 年 6 月 7 日移除。
+已弃用：请改用 [`context.waitForScreen({ title })`](/reference/context#waitforscreen)。最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const main = await desktop.window({ title: 'My App' });
@@ -349,7 +347,7 @@ await desktop.keyboard.type('hello');
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | `press`：按键不在按键语法中、当前操作系统上没有对应按键（如 macOS 上的 `Insert`、`+` 或 `!`、`é` 等字符）、在 Windows 后台应用上需要真实键盘，或属于引擎拒绝的快捷键。 |
 | `APP_NOT_OPEN` | `press` 或 `type`：应用未运行。请先调用 `app.open()`。 |
-| `ACTION_FAILED` | `press`：应用正在运行但没有窗口；或者未开启 `physicalInput` 时，活动窗口不是应用的主键窗口（key window），或（在 macOS 上，自 `@e2e-dev/desktop` 0.2.0 起）应用处于后台时该快捷键对应的菜单项已禁用。此时未发送任何输入。 |
+| `ACTION_FAILED` | `press`：应用正在运行但没有窗口；或者未开启 `physicalInput` 时，活动窗口不是应用的主键窗口（key window），或（在 macOS 上）应用处于后台时该快捷键对应的菜单项已禁用。此时未发送任何输入。 |
 | `INVALID_ARGUMENT` | `type`：`text` 不是字符串。 |
 | `ACTION_FAILED` | `type`：没有任何字段拥有键盘焦点、焦点控件不接受文本输入，或文本包含 NUL 字符。此时未发送任何输入。 |
 
@@ -368,8 +366,6 @@ await app.open(); // launches it again
 
 #### 窗口与活动窗口
 
-自 `@e2e-dev/desktop` 0.2.0 配合 `e2e` 0.27.0 起可用：在早期版本中，`screen` 读取活动窗口。
-
 在整个测试期间，`screen` 始终读取应用的第一个窗口，即启动时显示的窗口。其他所有窗口都是测试 [`context`](/reference/context) 的屏幕，`context.screens()` 会按顺序返回它们，首个窗口排在第一位。
 
 `desktop` 测试夹具和智能体作用于单个活动窗口，优先级如下：
@@ -379,7 +375,7 @@ await app.open(); // launches it again
 3. 否则为应用的主窗口。
 4. 否则为第一个可见窗口。
 
-下方的窗口句柄 `DesktopWindow` 自 `@e2e-dev/desktop` 0.2.0 起已弃用：窗口对应的[屏幕](/reference/context#which-screen-a-call-goes-to)已包含其全部方法。最早将于 2027 年 6 月 7 日移除。
+下方的窗口句柄 `DesktopWindow` 已弃用：窗口对应的[屏幕](/reference/context#which-screen-a-call-goes-to)已包含其全部方法。最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const main = await desktop.window({ title: 'My App' });
@@ -440,7 +436,7 @@ expect(await main.isActive()).toBe(true);
   | Windows | 所有带 `Meta`（Windows 键）的快捷键、`Alt+F4`、`Alt+Tab`、`Alt+Escape`、`Control+Alt+Delete`、`Control+Shift+Escape` |
 - 单独传入大写字母会输入大写，等同于 `Shift+a`。配合 `ControlOrMeta`、`Meta`、`Control` 或 `Alt` 使用时，字母大小写不敏感（与网页端一致）：`ControlOrMeta+A` 等同于 `ControlOrMeta+a`。如果快捷键需要 Shift，请显式加上 `Shift`。
 - 在 macOS 上，快捷键中的字母遵循 Mac 当前的键盘布局，因此在 AZERTY 布局上 `ControlOrMeta+a` 同样是全选。带数字或标点的快捷键要求当前布局无需 Shift 即可输入该字符：在 AZERTY 布局上，`ControlOrMeta+2` 会因不支持而失败。
-- 在 macOS 上未开启 `physicalInput` 时，`ControlOrMeta` 快捷键只会发送到应用菜单栏。菜单项处于启用状态时其快捷键可以工作。后台应用会禁用作用于窗口内容的菜单项（如加粗、关闭、保存），因此 `press` 会以 `ACTION_FAILED` 失败、指出该菜单项名称，且不发送任何输入。它最多先用 1 秒读取菜单栏；如果在此时限内无法完整读取，或菜单及菜单项数量超过检查范围，则会发送按键。该行为自 `@e2e-dev/desktop` 0.2.0 起可用：早期版本会直接发送按键且 `press` 返回成功但无效果。可使用 `--headed` 运行（将应用置前且不占用指针），或开启 `physicalInput: true`。由焦点控件或主键窗口处理的快捷键（如复制、粘贴、全选、SwiftUI 按钮的 `.keyboardShortcut`）不会产生效果，且 `press` 仍会返回成功。需要这些快捷键时请开启 `physicalInput: true`。
+- 在 macOS 上未开启 `physicalInput` 时，`ControlOrMeta` 快捷键只会发送到应用菜单栏。菜单项处于启用状态时其快捷键可以工作。后台应用会禁用作用于窗口内容的菜单项（如加粗、关闭、保存），因此 `press` 会以 `ACTION_FAILED` 失败、指出该菜单项名称，且不发送任何输入。它最多先用 1 秒读取菜单栏；如果在此时限内无法完整读取，或菜单及菜单项数量超过检查范围，则会发送按键。可使用 `--headed` 运行（将应用置前且不占用指针），或开启 `physicalInput: true`。由焦点控件或主键窗口处理的快捷键（如复制、粘贴、全选、SwiftUI 按钮的 `.keyboardShortcut`）不会产生效果，且 `press` 仍会返回成功。需要这些快捷键时请开启 `physicalInput: true`。
 - 在 Windows 上未开启 `physicalInput` 时，按键和文本会进入焦点控件的消息队列，应用保持在后台。带修饰键的快捷键需要真实键盘，因此即使应用位于前台也会以 `UNSUPPORTED_CAPABILITY` 失败且不发送任何输入。唯一例外是 `Shift` 加字母，会作为大写字母发送。开启 `physicalInput: true` 时，应用会被置前，并在发送快捷键前立即检查窗口状态，因此当时刚好切到前台的窗口仍可能收到完整快捷键。
 
 ### 选择项

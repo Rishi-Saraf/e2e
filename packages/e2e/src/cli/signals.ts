@@ -5,7 +5,7 @@
  * caller that is the process.
  */
 
-import { killManagedProcessGroups } from '@e2e-dev/core/lib/run/managed-process';
+import { killManagedProcessGroups } from '../run/managed-process.ts';
 
 /**
  * The escalation ladder behind SIGINT and SIGTERM. The next rung is the first

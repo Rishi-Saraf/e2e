@@ -18,7 +18,7 @@ import { sleep } from '../internal/time.ts';
 import { clampToViewport, requireFinitePoint, requireViewportSize, viewportShare } from '../internal/geometry.ts';
 import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue, Momentum, ScrollDirection, Secret } from '../types.ts';
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
-import { actionEvent, containerKey, describeAction, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
+import { actionEvent, containerText, describeAction, withinKey, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
 import { describePosition, hasTwinsWithoutTestId } from '../cache/relocate.ts';
 import type { CompletedToolCall } from '../cache/recorder.ts';
 import { jsonWords, plainToolOutput, sanitizeToolInput } from '../cache/tool-call.ts';
@@ -37,13 +37,13 @@ import {
 import type { AgentContext } from './invocation.ts';
 import type { ObservationFeed, Resolved } from './observation-feed.ts';
 import { resolveScrollTarget } from './scroll-target.ts';
-import type { OperationQueue } from './operation-queue.ts';
+import type { OperationQueue } from '../internal/operation-queue.ts';
 import { instrumentPhase, recordPolicyEvent } from './phases.ts';
 import { describePointAction, describePointDrag, describePointHit, hitTest, POINT_VERBS, type PointProse } from './point-tap.ts';
 import { nodeReading, normalizeReading, pageLanded, pageMoved, readPage, type PageReading } from './reading.ts';
 import { SETTLE_POLL_MS, type AgentObservation, type RedactedNode, type SemanticAgentObservation } from './observation.ts';
 import { authorizeSecretFill } from './secrets.ts';
-import { HELD_STILL_MS, SETTLE_AFTER } from './settle-policy.ts';
+import { changeWaitAfter, HELD_STILL_MS, SETTLE_AFTER } from './settle-policy.ts';
 import type { StepAccounting } from './step-accounting.ts';
 import type { StepTraceSession } from './step-cache.ts';
 import { authorizeUploadPaths } from './upload-paths.ts';
@@ -498,7 +498,7 @@ export class ActionDispatcher {
         const output = input === undefined || overlapped ? undefined : plainToolOutput(value, redact);
         if (input !== undefined && output !== undefined) completed = { tool: call.name, input, output };
         if (call.mutates) {
-          this.armAfter('tool');
+          this.armAfter({ name: 'tool' });
           await this.notify('tool', (fields) => ({ ...fields, action: `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`, summary: `ran ${call.name}` }));
         }
         return value;
@@ -861,7 +861,7 @@ export class ActionDispatcher {
     }
     await this.runAction('navigate', async () => {
       // The engine's `navigate` resolves the URL and enforces its scheme policy.
-      await this.session.app.open(trimmed, this.accounting.operation());
+      await this.session.app.navigate(trimmed, this.accounting.operation());
       // Recorded without the app's origin, so replay opens the same path wherever the app runs then.
       return { name: 'navigate', url: appNavigation(trimmed, this.runtime.app.base?.origin) };
     });
@@ -937,7 +937,7 @@ export class ActionDispatcher {
     // text on the look in hand took no page and no look, and leaves the mark.
     if (action.name !== 'scrollUntil' || this.verbs.has('scrollTo')) this.actedFrom = this.feed.latest;
     else if (action.screens > 0) this.actedFrom = undefined;
-    this.armAfter(action.name);
+    this.armAfter(action);
     this.recordTrace(action);
     await this.notify(action.name, (fields) => actionEvent(action, { ...fields, summary: describeAction(action, redaction).summary }));
   }
@@ -1066,11 +1066,11 @@ export class ActionDispatcher {
    * before. Scrolling to text already settled its final page unless the
    * engine then scrolled that node into view: waiting for another change
    * would wait against the destination screen. An action whose effect the
-   * tree cannot show arms nothing.
+   * tree cannot show, or shows at once (`changeWaitAfter`), arms nothing.
    */
-  private armAfter(name: RecordedAction['name']): void {
-    if (name === 'scrollUntil' && !this.verbs.has('scrollTo')) return;
-    const { changeWaitMs } = SETTLE_AFTER[name];
+  private armAfter(action: RecordableAction | { readonly name: 'tool' }): void {
+    if (action.name === 'scrollUntil' && !this.verbs.has('scrollTo')) return;
+    const changeWaitMs = changeWaitAfter(action, { replaying: this.options.trace()?.replaying === true });
     if (changeWaitMs !== undefined) this.feed.armChange(changeWaitMs);
   }
 
@@ -1129,12 +1129,13 @@ export class ActionDispatcher {
    * ran from is marked: that action may have changed the twins.
    */
   private placementOf({ node, observation }: Resolved): Placement {
-    const within = containerKey(node.ref.id, observation.nodes, observation.parents);
+    const whole = containerText(node.ref.id, observation.nodes, observation.parents);
+    const within = whole === undefined ? undefined : withinKey(whole);
     const position = describePosition(node, within, observation.nodes);
     const twinned = hasTwinsWithoutTestId(node, within, observation.nodes);
     const earlier = (position !== undefined || twinned) && observation === this.actedFrom;
     return {
-      ...(within === undefined ? {} : { within }),
+      ...(whole === undefined ? {} : { within: whole }),
       ...(position === undefined ? {} : { position }),
       ...(twinned ? { twinsWithoutTestId: true } : {}),
       ...(earlier ? { countedOnEarlierLook: true } : {}),

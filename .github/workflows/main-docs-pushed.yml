@@ -1,0 +1,20 @@
+name: main-docs-pushed
+
+# Starts docs-cherry-pick.yml through workflow_run on pushes to `main`.
+# `anthropics/claude-code-action` does not accept `push` events directly, so
+# this lightweight trigger workflow bridges `push` to `workflow_run` (the same
+# pattern pr-pushed-docs.yml uses). No workflow-level `paths:` filter is used:
+# GitHub evaluates push path filters against at most 300 changed files, and
+# `docs-cherry-pick.yml` checks git history directly before spending any tokens.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  pushed:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - run: 'true'

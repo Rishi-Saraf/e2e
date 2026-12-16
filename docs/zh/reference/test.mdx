@@ -674,8 +674,6 @@ test('uses Face ID', { platforms: ['ios'] }, async ({ app }) => {});
 
 #### `targets`
 
-自 `e2e` 0.27.0 起提供。
-
 测试运行的配置中[测试目标](/reference/config#targets)的名称。其他测试目标跳过该测试。最内层设置优先。当 `platforms` 无法区分两个测试目标时使用，例如两个浏览器或同一个应用的两个构建版本。
 
 ```ts
@@ -806,8 +804,6 @@ describe('reports', { parallel: true }, () => {
 #### `sessions`
 
 同一个名称，两种用途：在 `test` 上用于列出测试从中启动上下文的会话，在 `test.setup` 上用于列出准备测试要保存的会话。
-
-在 `test` 和 `describe` 上使用 `sessions` 自 `e2e` 0.27.0 起提供：更早的版本仅在 `test.setup` 上支持该选项。
 
 在 `test` 和 `describe` 上：测试通过 [`context.create({ name, session })`](/reference/context#create) 从中启动更多上下文的已保存会话。对应的准备测试会先运行，与 `session` 相同。最内层的列表优先。
 

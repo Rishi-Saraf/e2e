@@ -60,7 +60,7 @@ export interface TraceCacheKey {
   readonly policyVersion: string;
   /**
    * The context the step ran on (`StepRecord.actor`), when it is one
-   * `context.create()` made. Absent for the test's own, so its keys are
+   * `launch()` made. Absent for the test's own, so its keys are
    * the ones they were before a test could make a context.
    */
   readonly actor?: string;
@@ -219,7 +219,7 @@ const KEY_CONTEXT_WORDS: Readonly<Record<keyof TraceKeyContext, { readonly name:
 
 /**
  * What differs between the context an entry was recorded under and this
- * run's: `the engine (web -> bidi)`, `the app's identity ...`. Empty
+ * run's: `the engine (web -> mobile)`, `the app's identity ...`. Empty
  * when nothing differs or the entry recorded no context.
  */
 export function keyContextChanges(recorded: TraceKeyContext | undefined, now: TraceKeyContext): string[] {

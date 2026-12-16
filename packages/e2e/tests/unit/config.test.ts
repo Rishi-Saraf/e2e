@@ -4,11 +4,12 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { discoverConfig } from '../../src/config/load.ts';
 import { engineApp } from '@e2e-dev/core/lib/config/app';
-import { isCiMode, type CliOverrides } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode, type CliOverrides } from '../../src/config/project.ts';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { ConfigurationError, defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { secrets } from '@e2e-dev/core/lib/secrets';
-import type { CommandConfig, Target, TargetApp } from '@e2e-dev/core/lib/types';
+import type { CommandConfig, TargetApp } from '../../src/types/project.ts';
+import type { Target } from '../../src/types/project.ts';
 import { dot, junit, line, list } from '../../src/reporters.ts';
 import type { BuiltinReporter, E2EConfig, FinishedRun, Reporter, TestFilter } from '../../src/run-types.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -416,7 +417,7 @@ describe('resolveConfig', () => {
       'unknown config key "testDir"; test files are selected by tests, a glob such as "tests/**/*.e2e.ts"',
     );
     expect(() => resolve({ targets: [{ ...WEB, engine: 'playwright' }] } as never)).toThrow(
-      'target "web" engine must be an engine handle, got the string "playwright"; call the engine\'s factory',
+      'target "web" engine must be an engine, got the string "playwright"; call the engine\'s factory',
     );
   });
 
@@ -578,10 +579,12 @@ describe('resolveConfig', () => {
     );
   });
 
-  it('accepts defineEngine handles and rejects plain objects', () => {
+  it('accepts any object shaped like an engine and names the member an incomplete one lacks', () => {
+    const plain = { name: 'plain', version: '1', platform: 'web' };
+    expect(resolve({ targets: [{ ...WEB, engine: plain }] }).targets[0]?.engine).toBe(plain);
     expect(() =>
       resolve({ targets: [{ ...WEB, engine: { name: 'x', version: '1' } }] } as never),
-    ).toThrow(/defineEngine/);
+    ).toThrow('target "web" engine "x": platform must be a non-empty string');
   });
 
   it('defaults environment to test for loopback/.localhost/.test hosts and production elsewhere', () => {

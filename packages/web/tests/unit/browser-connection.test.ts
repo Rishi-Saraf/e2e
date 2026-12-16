@@ -19,6 +19,14 @@ it('closes the browser a first launch produces when dispose arrives before that 
   expect(close).toHaveBeenCalledOnce();
 });
 
+it('reports a browser that failed to close', async () => {
+  const { browser, close } = fakeBrowser();
+  close.mockRejectedValueOnce(new Error('browser still running'));
+  const connection = new BrowserConnection();
+  await connection.acquire({ name: 'chromium', headed: false, timeoutMs: 1_000, chromiumSandbox: true, connect: async () => browser });
+  await expect(connection.dispose()).rejects.toThrow('browser still running');
+});
+
 it('launches nothing for an acquire after dispose, such as a relaunch racing the worker\'s end', async () => {
   const { browser } = fakeBrowser();
   const connect = vi.fn(async () => browser);

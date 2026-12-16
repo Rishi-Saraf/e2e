@@ -8,24 +8,24 @@ import { buildEngine, mobileRuntime } from '../../src/engine.ts';
 import type { AgentDeviceClient, MobileOptions } from '../../src/options.ts';
 import type { MobileHandle } from '../../src/handle.ts';
 import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { deviceOn, PROJECT_ROOT, stepFactory } from '../helpers/harness.ts';
+import { contextOn, PROJECT_ROOT, stepFactory } from '../helpers/harness.ts';
 
 /** A worker on the one scripted device, its handle open, and a way to end both. */
 async function opened(options: MobileOptions, client: AgentDeviceClient, bundleId: string): Promise<{ handle: MobileHandle; dispose(): Promise<void> }> {
   const engine = buildEngine(mobileRuntime(options, () => client));
-  const worker = await engine.start({
+  const worker = await engine.start!({
     app: { declared: { bundleId } },
     projectRoot: PROJECT_ROOT,
-    worker: { binding: {}, session: 'input-cancel', runId: 'run', targetName: options.platform },
+    resource: { binding: {}, session: 'input-cancel', runId: 'run', targetName: options.platform },
     headed: false,
     signal: new AbortController().signal,
     onEvent: () => undefined,
   });
-  const handle = await worker.open({ signal: new AbortController().signal });
+  const handle = await worker.launch({ signal: new AbortController().signal });
   return { handle, dispose: () => worker.dispose({ signal: AbortSignal.timeout(1_000) }) };
 }
 
-it.each(['caller abort', 'input deadline', 'context.device abort'] as const)('cancels a pending press at the SDK boundary after %s', async (reason) => {
+it.each(['caller abort', 'input deadline', 'keyboard dismiss abort'] as const)('cancels a pending press at the SDK boundary after %s', async (reason) => {
   const stateDir = mkdtempSync(path.join(tmpdir(), 'e2e-input-cancel-'));
   let releaseRequest!: () => void;
   let markStarted!: () => void;
@@ -35,7 +35,7 @@ it.each(['caller abort', 'input deadline', 'context.device abort'] as const)('ca
   const finished = new Promise<void>((resolve) => { markFinished = resolve; });
   const controller = new AbortController();
   let delivered = 0;
-  const snapshot = reason === 'context.device abort'
+  const snapshot = reason === 'keyboard dismiss abort'
     ? {
       ...SETTINGS_SNAPSHOT,
       nodes: [
@@ -63,11 +63,10 @@ it.each(['caller abort', 'input deadline', 'context.device abort'] as const)('ca
   const operation: EngineCall = { signal: controller.signal, timeoutMs: reason === 'input deadline' ? 100 : 30000, origin: 'test' };
   const { handle, dispose } = await opened({ platform: 'ios', transition: 0, settle: false }, client, 'Settings');
   try {
-    await handle.restart!(operation);
+    await handle.openApp!({ restart: true }, operation);
     let pressing: Promise<void>;
-    if (reason === 'context.device abort') {
-      const device = deviceOn(handle, stepFactory(controller.signal));
-      pressing = device.dismissKeyboard();
+    if (reason === 'keyboard dismiss abort') {
+      pressing = handle.keyboard!.dismiss!(operation);
     } else {
       const [target] = await handle.locate!({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'ABOUT', exact: true } } }, operation);
       expect(target).toBeDefined();
@@ -113,8 +112,8 @@ it('cancels a hardware button press still pending when the input budget runs out
   const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 30000, origin: 'test' };
   const { handle, dispose } = await opened({ platform: 'android', transition: 0, settle: false }, client, 'com.android.settings');
   try {
-    await handle.restart!(operation);
-    const device = deviceOn(handle, stepFactory(new AbortController().signal, 100));
+    await handle.openApp!({ restart: true }, operation);
+    const device = contextOn(handle, stepFactory(new AbortController().signal, 100));
     const rejected = expect(device.pressButton('power')).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     await started;
     await rejected;

@@ -486,7 +486,7 @@ function shortenLoopback(text: string): string {
   return text.replaceAll(/https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?=\/)/g, '');
 }
 
-/** A video artifact with the span it covers; a recording a step stopped (`app.stopRecording`) ends with that step. */
+/** A video artifact with the span it covers; a recording a step stopped (`screen.stopRecording`) ends with that step. */
 interface TimedVideo {
   readonly artifact: ReportArtifact;
   readonly startsAt: number;

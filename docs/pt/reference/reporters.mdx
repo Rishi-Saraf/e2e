@@ -679,8 +679,6 @@ type RunEventFact =
 - `runner`, `environment` (`os`, `arch`, `runtime`), `git`, `ci` e `shard` em
   `run-started` contêm o que o relatório registra sob os mesmos nomes em
   `run`, então um reporter pode descrever a execução antes do primeiro teste.
-  Eles estão disponíveis a partir do `e2e` 0.27.0: releases anteriores enviam
-  um booleano `ci` em `run-started` e registram o checkout como `run.vcs`.
   `runner.version` é a versão do e2e, que diz quais eventos esperar.
 - `git` é o `commit` do checkout, e o `branch` e o `dirty` dele quando o git
   os informa. Fica ausente fora do git, exceto no GitHub Actions, que nomeia
@@ -778,7 +776,7 @@ interface CollectedTestInfo {
   andamento.
 - Testes comuns emitem `test-started` uma vez para essa combinação. Membros
   seriais o emitem em cada tentativa do grupo em que rodam.
-- A partir do `e2e` 0.27.0, cada tentativa de um teste comum ou de preparação
+- Cada tentativa de um teste comum ou de preparação
   emite `attempt-started`, depois `attempt-finished` com o resultado dela,
   antes da próxima nova tentativa e antes de `test-finished`. `index` conta a
   partir de 0. Uma tentativa não tem `attempt-finished` quando o worker dela
@@ -993,8 +991,6 @@ jq '.run.serialGroups[] | (.attempts | map(select(.cutRetry != true)) | last).me
   os arquivos que `artifacts` nomeia.
 
 ### Carga do sistema
-
-Disponível a partir do `e2e` 0.27.0.
 
 Enquanto os testes rodam, o e2e mede por amostragem o quanto a máquina está
 carregada. `run.systemLoad` guarda o resultado, ausente quando nenhuma amostra

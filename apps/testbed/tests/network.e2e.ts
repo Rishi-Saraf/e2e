@@ -4,7 +4,7 @@ import { expect } from 'e2e';
 test('observes the first navigation response', { platforms: ['web'], tags: ['network'] }, async ({ context, screen }) => {
   const [response] = await Promise.all([
     context.waitForResponse('**/network'),
-    context.goto('/network'),
+    screen.navigate('/network'),
   ]);
   expect(response.url).toMatch(/\/network$/);
   expect(response.status).toBe(200);
@@ -32,8 +32,8 @@ test('calls the API through the request fixture', { tags: ['network'] }, async (
 });
 
 test.describe('network', { platforms: ['web'], tags: ['network'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/network');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/network');
   });
 
   test('loads users from the real API', async ({ screen, context }) => {
@@ -51,10 +51,10 @@ test.describe('network', { platforms: ['web'], tags: ['network'] }, () => {
     await expect(screen.getByText('Grace')).toBeVisible();
   });
 
-  test('evaluate inspects live page state', async ({ screen, context }) => {
+  test('evaluate inspects live page state', async ({ screen }) => {
     await screen.getByRole('button', 'Load users').tap();
     await expect(screen.getByRole('status', 'Network state')).toHaveText('loaded 3');
-    const names = await context.evaluate(() =>
+    const names = await screen.evaluate(() =>
       Array.from(document.querySelectorAll('#users li')).map((item) => item.textContent),
     );
     expect(names).toEqual(['Ada', 'Grace', 'Margaret']);

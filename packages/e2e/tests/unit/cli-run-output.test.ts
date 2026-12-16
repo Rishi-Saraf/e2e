@@ -4,8 +4,8 @@ const { killManagedProcessGroups, stopsSettled } = vi.hoisted(() => ({
   killManagedProcessGroups: vi.fn(),
   stopsSettled: vi.fn<() => Promise<void>>(),
 }));
-vi.mock('@e2e-dev/core/lib/run/managed-process', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@e2e-dev/core/lib/run/managed-process')>()),
+vi.mock('../../src/run/managed-process.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/run/managed-process.ts')>()),
   killManagedProcessGroups,
   stopsSettled,
 }));

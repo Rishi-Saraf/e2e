@@ -30,9 +30,7 @@ test('checkout looks right', async ({ app, screen }) => {
 `expect(screen)` compara a tela inteira. `expect(locator)` rola até a única
 correspondência dele ficar visível e compara essa região. `clip` compara um
 retângulo da tela, e na web e no Electron `{ fullPage: true }` compara a
-página rolável inteira. Os dois estão disponíveis a partir do `e2e` 0.27.0, e
-`fullPage` também precisa do `@e2e-dev/web` 0.18.0 ou do
-`@e2e-dev/electron` 0.2.0:
+página rolável inteira:
 
 ```ts
 await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
@@ -58,8 +56,7 @@ teste: `checkout-looks-right-1-web-linux.png`.
 
 Para mantê-las em outro lugar, ou para compartilhar um arquivo entre sistemas
 operacionais, defina
-[`snapshotPathTemplate`](/reference/config#snapshotpathtemplate), disponível a
-partir do `e2e` 0.27.0:
+[`snapshotPathTemplate`](/reference/config#snapshotpathtemplate):
 
 ```ts title="e2e.config.ts"
 snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
@@ -116,8 +113,7 @@ delas.
 
 Uma máquina sem capturas de tela próprias, como um Mac quando a CI armazena
 as de Linux, pode pular as comparações. Todo `toHaveScreenshot` passa então.
-Passe `--ignore-snapshots` para uma execução, ou defina isso na configuração.
-Os dois estão disponíveis a partir do `e2e` 0.27.0:
+Passe `--ignore-snapshots` para uma execução, ou defina isso na configuração:
 
 ```ts title="e2e.config.ts"
 ignoreSnapshots: process.platform !== 'linux',
@@ -163,9 +159,8 @@ await expect(screen).toHaveScreenshot('dashboard.png', {
 | `maskColor` | `#ff00ff` | Cor das caixas da máscara |
 | `timeout` | `expect.timeout` | Orçamento da asserção em milissegundos |
 
-Para definir uma tolerância para todas as chamadas, coloque-a na configuração
-(disponível a partir do `e2e` 0.27.0). Uma opção que uma chamada define
-prevalece sobre ela:
+Para definir uma tolerância para todas as chamadas, coloque-a na configuração.
+Uma opção que uma chamada define prevalece sobre ela:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';

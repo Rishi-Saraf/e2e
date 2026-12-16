@@ -53,8 +53,8 @@ it('redacts a guest step cache with the host ledger and drops attribution that n
     mode: 'self-finalized', replayedActions: 2, totalActions: 2, entry: 'entry-key',
     recordedBy: { provider: 'provider!', model: 'model!' },
   };
-  const guest = steps.guest({ kind: 'agent', api: 'agent.act', label: 'guest step', actor: 'fixture-guest', source: undefined });
-  guest.end({ status: 'passed', durationMs: 1, cache });
+  const guest = steps.forContext('fixture-guest', {});
+  await guest.run('agent', 'agent.act', 'guest step', async () => guest.attachAgentDetails({ cache }));
   expect(steps.all()[0]?.cache?.recordedBy).toEqual({ provider: 'provider<secret:fixture>', model: 'model<secret:fixture>' });
   expect(cache.recordedBy).toEqual({ provider: 'provider!', model: 'model!' });
 
@@ -86,7 +86,8 @@ describe('StepRecorder.lastVerifiedStepIndex', () => {
   });
 
   it('keeps counting step indexes when it retains only the newest steps', async () => {
-    const steps = new StepRecorder('attempt', { retainSteps: 2 });
+    const steps = new StepRecorder('attempt');
+    steps.limitHistory(2);
     for (let index = 0; index < 5; index += 1) await steps.run('locator', 'locator.textContent', `row ${index}`, pass);
     await steps.run('locator', 'locator.waitFor', 'toast → visible', pass, { verifies: true });
     expect(steps.all().map((step) => step.index)).toEqual([4, 5]);

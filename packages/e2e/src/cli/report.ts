@@ -5,7 +5,7 @@
 import { access, constants, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { resolveOutputDir } from '@e2e-dev/core/lib/config/resolve';
+import { resolveOutputDir } from '../config/project.ts';
 import { errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import { discoverConfig, loadConfigModule } from '../config/load.ts';

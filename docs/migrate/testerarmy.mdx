@@ -11,7 +11,7 @@ export const migrationPrompt = `Migrate this project's TesterArmy saved tests to
 2. If you have no \`testerarmy\` MCP tools, add the server with \`npx add-mcp --global --name testerarmy https://tester.army/mcp\`. If Claude Code uses a custom \`CLAUDE_CONFIG_DIR\`, run \`claude mcp add --transport http testerarmy https://tester.army/mcp\` instead. Ask me to sign in and restart the session, then wait until I confirm.
 3. Call \`list_projects\` and ask me which project to migrate. Read it with \`get_project\`, \`list_project_environments\`, \`list_project_credentials\`, \`list_project_memories\`, \`list_project_files\`, \`list_groups\`, and \`list_tests\`. Use only read tools. Never create, update, delete, or run anything in TesterArmy.
 4. If the project has no e2e config (\`e2e.config.ts\`, \`.mts\`, \`.js\`, or \`.mjs\`), run \`npx e2e init --yes\` (or the pnpm or bun equivalent), with \`--engine mobile\` for a mobile project. Rewrite \`tests/example.e2e.ts\` for the app or delete it.
-5. Read the e2e skill (\`npx e2e guide\` prints it, \`npx e2e guide <topic>\` prints a topic) and follow it for every step below.
+5. Read the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\`, or \`node_modules/e2e/skills/e2e/SKILL.md\`; if none exist yet, run \`npx skills add e2e-inc/e2e\` or install dependencies first) and follow it for every step below.
 6. If you ran init, ask me which model to use for agent steps: a ChatGPT, GitHub Copilot, OpenCode Console, or SuperGrok subscription, an API key, or a local model. Configure it with its provider package. If it needs a sign-in, give me the \`npx e2e login\` command and wait until I confirm.
 7. Port the project into the e2e config with the guide's "Port the project" table. TesterArmy never returns passwords. Name each credential in \`credentials\`, read its password from an environment variable, and ask me to set it.
 8. List the groups and their tests, and ask me which group to move first. Suggest a small one, or the one with the preparation test the others need.
@@ -33,7 +33,7 @@ and writes the e2e tests.
 
 </SetupPrompt>
 
-For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migrate#let-an-agent-migrate-the-suite) records what moved in a progress file and keeps the TesterArmy tests until you retire each one.
+For a migration that spans several sessions, install the [`e2e` skill](/migrate#let-an-agent-migrate-the-suite) so your agent keeps porting one slice at a time while the old suite stays green.
 
 ## Connect the TesterArmy MCP server
 
@@ -70,7 +70,7 @@ your tests there.
 | TesterArmy | e2e |
 | --- | --- |
 | web project `url` | `app: { url }` on a `web()` target |
-| mobile project and its uploaded builds | a `mobile({ platform })` target with `app: { bundleId, appPath }`. You build the app, and `context.installApp()` installs it, see [Mobile](/mobile) |
+| mobile project and its uploaded builds | a `mobile({ platform })` target with `app: { bundleId, appPath }`. You build the app, and `app.install()` installs it, see [Mobile](/mobile) |
 | static environments (Staging, QA) | one target per environment, each with its own `app.url`. `--target staging` runs one |
 | PR preview environment | a CI job that sets `app.url` to the preview URL, see [Protected previews](/web#protected-previews) |
 | `login` credential | a `credentials` entry. TesterArmy never returns the password or TOTP secret, so read it from an environment variable, see [Authentication](/authentication#credentials) |
@@ -107,8 +107,8 @@ signs in once and saves a session:
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('creates a project', { session: 'admin' }, async ({ app, agent, screen }) => {
-  await app.open('/');
+test('creates a project', { session: 'admin' }, async ({ agent, screen }) => {
+  await screen.navigate('/');
   await agent.act('open Projects from the sidebar and click New Project');
   await agent.act('name the project {name} and save', { params: { name: 'Apollo' } });
   await agent.assert('Apollo appears in the project list');
@@ -123,10 +123,10 @@ test('creates a project', { session: 'admin' }, async ({ app, agent, screen }) =
 import { test } from '@e2e-dev/web';
 import { credentials } from 'e2e';
 
-test.setup('log in as the admin', { sessions: ['admin'] }, async ({ app, agent, session }) => {
+test.setup('log in as the admin', { sessions: ['admin'] }, async ({ agent, session, screen }) => {
   const admin = credentials.user('admin');
 
-  await app.open('/login');
+  await screen.navigate('/login');
   await agent.act('log in', { params: { username: admin.username, password: admin.password } });
   await agent.assert('the dashboard is shown');
   await session.save('admin');
@@ -137,7 +137,8 @@ test.setup('log in as the admin', { sessions: ['admin'] }, async ({ app, agent, 
 </Tabs>
 
 TesterArmy opens the project URL before the first step. In e2e, nothing
-opens on its own, so each test starts with `app.open()`.
+opens on its own: each web test starts with `app.open()` or
+`screen.navigate('/path')`, and each mobile test starts with `app.open()`.
 
 ## Map each step
 
@@ -147,8 +148,8 @@ opens on its own, so each test starts with `app.open()`.
 | `assert` step | `agent.assert('...')`, then a locator assertion when a label or test id names the end state |
 | `login` step | a `test.setup` that signs in and calls `session.save()`, and `{ session }` on each test, see [Authentication](/authentication) |
 | `files` step, `@receipt.jpg` in a step, on web | the file's repository path in the goal: `agent.act('attach tests/fixtures/receipt.jpg')`, or `locator.setInputFiles()` |
-| `screenshot` step | `app.screenshot('label')` |
-| `javascript` step | `context.evaluate()`. It fails only when the code throws, so check a `{ success: false }` return with `expect` |
+| `screenshot` step | `screen.screenshot('label')` |
+| `javascript` step | `screen.evaluate()`. It fails only when the code throws, so check a `{ success: false }` return with `expect` |
 | step with `disabled: true` | leave it out |
 | disabled test | `test.skip` |
 | group | `describe` with `tags`, run with `npx e2e run --tag <tag>` |
@@ -171,7 +172,7 @@ purpose. Use the workaround, or keep the test in TesterArmy.
 | TesterArmy | Use today |
 | --- | --- |
 | `inbox` credential, `login` with `temporaryEmail` | Call your own test inbox from a [fixture](/fixtures) |
-| `files` step on mobile (photo library) | On an iOS simulator, `xcrun simctl addmedia` before `app.open()`, then pick the photo in the system picker; Android is unchecked. See "Photos for a picker test" under [Control the device](/mobile#control-the-device) |
+| `files` step on mobile (photo library) | On an iOS simulator, `xcrun simctl addmedia` before the app launches, then pick the photo in the system picker; Android is unchecked. See "Photos for a picker test" under [Control the device](/mobile#control-the-device) |
 | `accessibilityAuditEnabled` | - |
 
 ### Not yet

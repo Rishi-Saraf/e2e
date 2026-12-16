@@ -6,66 +6,32 @@
  */
 
 import inspector from 'node:inspector';
+import type { CollectedTest } from '../../collect/collect.ts';
 import type { ModuleRegistration } from '../../collect/registry.ts';
 import type { TestTargetPair } from '../../collect/select.ts';
-import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { ConfigurationError, E2EError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
-import { TargetExecutor, type InMemoryAttempts } from '../execute.ts';
-import { encodeResult, type RunError } from '@e2e-dev/core/lib/run/records';
-import type { SessionStore } from '@e2e-dev/core/lib/run/sessions';
+import { TargetExecutor, type TargetExecutorOptions } from '../execute.ts';
+import { encodeResult } from '../records.ts';
 import type { HoldReads, StepHold } from '../step-hold.ts';
 import type { HeldTestTools } from './held-test-tools.ts';
 import { countsTowardFailureLimit, disappearedResult } from '../units.ts';
-import type { MainToWorker, RunUnitMessage, WirePair, WorkerToMain } from './protocol.ts';
+import type { MainToWorker, RunUnitMessage, WorkerToMain } from './protocol.ts';
 
-/** Pairs resolved locally for one unit, plus identities that vanished. */
-export interface ResolvedUnitPairs {
-  readonly pairs: readonly TestTargetPair[];
-  /** Planned pairs whose test is absent from this worker's view of the file. */
-  readonly missing: readonly WirePair[];
-  /**
-   * The module registration the pairs were resolved against, when there is
-   * one: `reusable`, or the resolver's own import, in which nothing has run.
-   * The executor adopts it as the unit's first realm instead of importing the
-   * file again.
-   */
-  readonly registration?: ModuleRegistration;
-}
+/** Only loading the test module depends on how the worker runs. */
+type LoadTests = (unit: RunUnitMessage, reusable: ModuleRegistration | undefined) => Promise<{
+  readonly tests: ReadonlyMap<string, CollectedTest>;
+  readonly registration: ModuleRegistration | undefined;
+}>;
 
-/**
- * Turns a unit's wire pairs into executable pairs. A child-process worker
- * imports the file, unless an earlier unit of the file left `reusable`; an
- * in-process worker looks the pairs up in the selection the runner already
- * collected.
- */
-export type ResolveUnitPairs = (unit: RunUnitMessage, reusable: ModuleRegistration | undefined) => Promise<ResolvedUnitPairs>;
-
-export interface TargetWorkerDeps {
-  readonly config: ResolvedConfig;
-  readonly target: ResolvedTarget;
-  readonly sessionStore: SessionStore;
-  readonly runId: string;
-  readonly artifactsRoot: string;
-  /** See `TargetExecutorOptions.rerunDir`. */
-  readonly rerunDir: string | undefined;
-  readonly headed: boolean;
-  /** See `WorkerBootstrap.workerSlot`. */
+export interface TargetWorkerDeps extends Pick<TargetExecutorOptions,
+  'config' | 'target' | 'sessionStore' | 'runId' | 'artifactsRoot' | 'rerunDir' | 'headed' | 'resource' |
+  'reserveHost' | 'isolated' | 'debug' | 'inMemory' | 'services'> {
   readonly workerSlot: number;
-  /** See `WorkerEngineOptions.worker`. */
-  readonly worker?: unknown;
-  /** Whether the worker has a process of its own; see `TargetExecutorOptions.isolated`. */
-  readonly isolated: boolean;
-  readonly resolvePairs: ResolveUnitPairs;
-  readonly debug?: DebugTrace;
-  /** See `TargetExecutorOptions.inMemory`; only an in-process worker has tests registered in memory. */
-  readonly inMemory?: InMemoryAttempts | undefined;
-  /** Whether steps wait for the runner's `step-release` (`e2e run --step`). Pauses always wait. */
+  readonly loadTests: LoadTests;
+  /** Wait for a release at every step in step mode. Pauses always wait. */
   readonly holdSteps: boolean;
-  /** This worker's copy of the started service values. See `TargetExecutorOptions.services`. */
-  readonly services: Readonly<Record<string, unknown>>;
 }
 
 /** Transport callbacks a target worker needs. */
@@ -85,9 +51,8 @@ type WorkerHold = HoldReads & {
 export class TargetWorker {
   private readonly interruptController = new AbortController();
   private readonly reuseController = new AbortController();
-  private deps: TargetWorkerDeps | undefined;
+  private loadTests: LoadTests | undefined;
   private executor: TargetExecutor | undefined;
-  private runErrorWatermark = 0;
   /**
    * The pair executing now, for attributing output the process writes: set
    * when a pair starts, cleared at its result and when its unit is done. A
@@ -127,32 +92,21 @@ export class TargetWorker {
   /** Boots the worker and announces readiness. Enqueued like any other work. */
   start(): void {
     this.enqueue(async () => {
-      const deps = await this.bootstrap();
-      this.deps = deps;
+      const { loadTests, workerSlot, holdSteps, ...options } = await this.bootstrap();
+      this.loadTests = loadTests;
       this.executor = new TargetExecutor({
-        config: deps.config,
-        target: deps.target,
-        runId: deps.runId,
-        artifactsRoot: deps.artifactsRoot,
-        rerunDir: deps.rerunDir,
-        sessionStore: deps.sessionStore,
-        headed: deps.headed,
-        ...(deps.worker === undefined ? {} : { worker: deps.worker }),
-        isolated: deps.isolated,
-        services: deps.services,
+        ...options,
         interruptSignal: this.interruptController.signal,
         hold: {
           ask: (step, signal, reads, tools) => this.holdStep(step, signal, reads, tools),
-          steps: deps.holdSteps,
+          steps: holdSteps,
         },
-        ...(deps.debug !== undefined ? { debug: deps.debug } : {}),
-        inMemory: deps.inMemory,
         beforePair: () => this.failuresAnswered(),
         // The runner reports notices; what the app did is the attempt's evidence, and its failures settle the attempt.
         onEvent: (event) => {
           if (event.type === 'notice') this.host.emit({ type: 'notice', message: event.message });
         },
-        noticeLabel: `worker ${String(deps.workerSlot)}`,
+        noticeLabel: `worker ${String(workerSlot)}`,
         onTargetNotice: (message) => this.host.emit({ type: 'notice', message, perTarget: true }),
         events: {
           onResult: (result) => {
@@ -196,7 +150,7 @@ export class TargetWorker {
               startedAt: attempt.startedAt,
               timeoutMs: attempt.timeoutMs,
               ...(attempt.remainingMs === undefined ? {} : { remainingMs: attempt.remainingMs }),
-              graceMs: deps.config.cleanupTimeout,
+              graceMs: options.config.cleanupTimeout,
             });
           },
           onAttemptEnd: () => this.host.emit({ type: 'attempt-end' }),
@@ -404,9 +358,9 @@ export class TargetWorker {
   }
 
   private async runUnit(message: RunUnitMessage): Promise<void> {
-    const deps = this.deps;
+    const loadTests = this.loadTests;
     const executor = this.executor;
-    if (deps === undefined || executor === undefined) {
+    if (loadTests === undefined || executor === undefined) {
       throw new Error('received a work unit before the worker finished starting');
     }
     // `unit-done` is sent only when the unit ran to completion. A throw here
@@ -417,12 +371,18 @@ export class TargetWorker {
     this.answersFailures = message.answersFailures === true;
     // A setup test owns its realm, so only a file unit runs in an instance an earlier one left.
     const reusable = message.kind === 'file' ? executor.realms.takeReusable(message.file) : undefined;
-    const { pairs, missing, registration } = await deps.resolvePairs(message, reusable);
-    for (const wire of missing) {
+    const { tests, registration } = await loadTests(message, reusable);
+    const pairs: TestTargetPair[] = [];
+    for (const wire of message.pairs) {
+      const test = tests.get(wire.test.id);
+      if (test) {
+        pairs.push({ ...wire, test, target: executor.target, disposition: 'run', skip: undefined });
+        continue;
+      }
       executor.recordDisappeared(
         `test ${wire.test.id} disappeared before execution; registration must be deterministic`,
       );
-      executor.emit(disappearedResult(wire, deps.target));
+      executor.emit(disappearedResult(wire, executor.target));
     }
     if (message.kind === 'setup') {
       // The imported registration has run nothing yet, so only the first
@@ -442,16 +402,8 @@ export class TargetWorker {
     this.host.emit({
       type: 'unit-done',
       unitId: message.unitId,
-      runErrors: this.drainRunErrors(executor),
+      runErrors: executor.runErrors.splice(0),
     });
-  }
-
-  /** Run errors accumulate on the executor; forward only the new ones. */
-  private drainRunErrors(executor: TargetExecutor): readonly RunError[] {
-    const runErrors = executor.collectedRunErrors();
-    const delta = runErrors.slice(this.runErrorWatermark);
-    this.runErrorWatermark = runErrors.length;
-    return delta;
   }
 
   private shutdown(): Promise<void> {
@@ -470,7 +422,7 @@ export class TargetWorker {
     }
     this.host.emit({
       type: 'shutdown-done',
-      runErrors: executor === undefined ? [] : this.drainRunErrors(executor),
+      runErrors: executor === undefined ? [] : executor.runErrors.splice(0),
     });
     this.host.finished();
   }

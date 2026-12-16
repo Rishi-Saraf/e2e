@@ -2,13 +2,10 @@
  * The versions a docs page may name for an e2e package: one its changelog
  * lists, or the one the pending changesets will release next.
  *
- * The site builds the docs from `main`, so a page documents APIs before they
- * ship. Such an API carries the version that will ship it, such as
- * "Available from `e2e` 0.27.0." (authoring-docs, "Unreleased APIs"), and
- * the marker stays after the release. Checking every version a page names
- * against the changelogs and the release plan keeps a marker from naming a
- * version that never ships: `0.26.2` written while a pending `minor` makes
- * the next release `0.27.0`.
+ * Checking every version a page names against the changelogs and the release
+ * plan keeps prose (such as migration notes) from naming a version that never
+ * ships: `0.26.2` written while a pending `minor` makes the next release
+ * `0.27.0`.
  */
 
 import type { Changeset } from './changeset-bumps.ts';

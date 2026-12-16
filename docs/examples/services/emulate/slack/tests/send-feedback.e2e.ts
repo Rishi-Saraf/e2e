@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('sending feedback posts it to #feedback', async ({ app, screen, services }) => {
+test('sending feedback posts it to #feedback', async ({ screen, services }) => {
   const feedback = `The new search is great ${randomUUID()}`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Feedback' }).fill(feedback);
   await screen.getByRole('button', { name: 'Send' }).click();
   await expect(screen.getByRole('heading', { name: 'Thanks for your feedback' })).toBeVisible();

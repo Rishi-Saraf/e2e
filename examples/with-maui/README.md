@@ -57,7 +57,7 @@ model calls. Results are in `e2e/.e2e/report.json`.
   filled field reads `name, Ada`. [MainPage.xaml](MainPage.xaml) sets it on
   iOS only, and Android reads the visible `name` label instead.
 - A Debug build for Android keeps its assemblies outside the APK (Fast
-  Deployment), and `app.clearState()` deletes them with the app data. The
+  Deployment), and `context.storage.clear()` deletes them with the app data. The
   app then exits at start. For tests that clear app data, build with
   `-p:EmbedAssembliesIntoApk=true`.
 - On a CI Mac, the first read after a Debug build launches on iOS took 4 to

@@ -12,7 +12,7 @@ import type { TargetSession } from '../engine/surface.ts';
 import { writeBlob } from '../internal/blob.ts';
 import type { SecretLedger } from '../internal/redact.ts';
 import { redactDownloadBlob } from './artifacts.ts';
-import type { ArtifactSink } from './fixtures.ts';
+import type { ArtifactSink } from './client.ts';
 
 /**
  * The extensions a download keeps, so its media type (and whether it is text
@@ -56,15 +56,18 @@ export function routeDownloads(
   captureAttach: () => { readonly stepId: string | undefined; readonly attach: (artifactId: string) => void },
   ledger: () => SecretLedger | undefined,
 ): void {
+  const { downloadSignal } = sink;
   session.downloads.route((download) => {
     // Capture the active step synchronously when the download event fires,
     // before the async Blob write lets `waitForDownload` return.
     const { stepId, attach } = captureAttach();
     return async () => {
+      if (downloadSignal?.aborted) return;
       const extension = downloadExtension(download.suggestedFilename ?? '');
       // Named by its extension alone, which is all that says whether it is text to scan.
       const { data, redaction } = await redactDownloadBlob(`download${extension}`, download.data, ledger());
-      const relative = await writeNumbered(path.join(sink.dir, 'downloads'), extension, data);
+      if (downloadSignal?.aborted) return;
+      const relative = await writeNumbered(path.join(sink.dir, 'downloads'), extension, data, downloadSignal);
       attach(sink.register('download', path.join('downloads', relative), { ...(stepId === undefined ? {} : { stepId }), ...(redaction === undefined ? {} : { redaction }) }));
     };
   });
@@ -77,13 +80,13 @@ export function routeDownloads(
  * the file is whole, so registration never measures a file still being
  * written.
  */
-async function writeNumbered(directory: string, extension: string, blob: Blob): Promise<string> {
+async function writeNumbered(directory: string, extension: string, blob: Blob, signal?: AbortSignal): Promise<string> {
   await mkdir(directory, { recursive: true });
   const taken = (await readdir(directory)).map((name) => Number.parseInt(name, 10)).filter((index) => Number.isSafeInteger(index));
   const name = (index: number): string => `${String(index).padStart(3, '0')}${extension}`;
   for (let index = Math.max(0, ...taken) + 1; ; index += 1) {
     try {
-      await writeBlob(path.join(directory, name(index)), blob, { exclusive: true });
+      await writeBlob(path.join(directory, name(index)), blob, { exclusive: true, signal });
       return name(index);
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;

@@ -71,8 +71,10 @@ describe('dot reporter output at the process boundary', () => {
   });
 
   it('ends unfinished user output on both destinations', () => {
-    const result = runReporters(['dot'], `process.stdout.write('stdout tail'); process.stderr.write('stderr tail');`);
-    expect(result.stdout).toContain('\nstdout tail\n');
+    const result = runReporters(['dot'], `process.stdout.write('runner log\\n'); process.stdout.write('stdout tail'); process.stderr.write('stderr tail');`);
+    expect(result.stdout).toContain('\nrunner log\nstdout tail\n');
+    expect(result.stdout).not.toContain('stdout | runner');
+    expect(result.stdout).not.toContain('stderr | runner');
     expect(result.stderr).toBe('stderr tail\n');
   });
 
@@ -94,14 +96,6 @@ describe('dot reporter output at the process boundary', () => {
     const result = runReporters(['dot'], '', { args: ['--reporter', 'list,dot'], exitCode: 2 });
     expect(result.stdout + result.stderr).toContain('INVALID_CONFIG');
     expect(result.stdout + result.stderr).toMatch(/list.*dot|dot.*list/u);
-  });
-
-  it('prints genuine runner output without adding list headings', () => {
-    const result = runReporters(['dot'], `process.stdout.write('runner log\\n');`);
-    const output = result.stdout + result.stderr;
-    expect(output).toContain('\nrunner log\n');
-    expect(output).not.toContain('stdout | runner');
-    expect(output).not.toContain('stderr | runner');
   });
 
   it.each([

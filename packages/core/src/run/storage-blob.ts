@@ -6,7 +6,7 @@
  */
 
 import type { ResolvedTarget } from '../config/resolve.ts';
-import type { RestoredState } from './worker-engine.ts';
+import type { RestoredState } from './engine-host.ts';
 import { ConfigurationError } from '../internal/errors.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
 import type { SecretLedger } from '../internal/redact.ts';

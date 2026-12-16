@@ -365,7 +365,7 @@ export function appNotInstalled(error: unknown, app: string, where: string | und
   const location = where === undefined ? '' : ` (${where})`;
   return new ConfigurationError(
     'TEST_SETUP_FAILED',
-    `${operation} ${app} failed: ${app} is not installed on the device${location}. Check the bundle id or package name. Install the build with context.installApp(path), or set the target's app.appPath and call context.installApp().`,
+    `${operation} ${app} failed: ${app} is not installed on the device${location}. Check the bundle id or package name. Install the build with app.install(path), or set the target's app.appPath and call app.install().`,
     { cause: error.cause },
   );
 }

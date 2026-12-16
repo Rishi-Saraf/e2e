@@ -145,7 +145,7 @@ async function markedTarget(dir: string): Promise<Target> {
     name: 'fake',
     engine: {
       ...fake,
-      async prepare() {
+      async provision() {
         writeFileSync(path.join(dir, 'prepared'), '');
         return {};
       },
@@ -337,7 +337,7 @@ describe('test filters on a run', () => {
       name: 'fake',
       engine: {
         ...fake,
-        prepare() {
+        provision() {
           throw new Error('no simulator');
         },
       },

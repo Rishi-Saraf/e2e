@@ -3,8 +3,8 @@ import { expect } from 'e2e';
 import { readCode } from './support.ts';
 
 test.describe('iframe form', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/iframe-form');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/iframe-form');
   });
 
   test('a wrong code is refused by the host page', async ({ screen }) => {

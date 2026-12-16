@@ -179,10 +179,10 @@ test('runs with the worker fixture', async ({ kept }) => {});
     'tells a worker\'s watchdog the new timeout, so a body that blocks its event loop is killed past that one',
     async () => {
       // The watchdog pings once the timeout is spent and kills a worker that
-      // has not answered after at least 5 s; told only the test's own 500 ms,
-      // it would kill this one about 3.5 s sooner and name 500 ms.
-      const raised = 4_000;
-      const file = `import { test } from 'e2e';\ntest('blocks after raising', { timeout: 500 }, async () => { test.setTimeout(${raised}); const end = Date.now() + 60_000; while (Date.now() < end) {} });\n`;
+      // has not answered after at least 5 s. The error must name the new
+      // timeout rather than the test's original 500 ms.
+      const raised = 1_750;
+      const file = `import { test } from 'e2e';\ntest('blocks after raising', { timeout: 500 }, async () => { test.setTimeout(${raised}); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000); });\n`;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/block.e2e.ts': file },
         { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 500,') },

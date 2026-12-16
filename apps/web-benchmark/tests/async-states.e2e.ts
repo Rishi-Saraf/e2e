@@ -3,8 +3,8 @@ import { expect } from 'e2e';
 import { readCode } from './support.ts';
 
 test.describe('async states', () => {
-  test.beforeEach(async ({ app, screen }) => {
-    await app.open('/e/async-states');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/async-states');
     await expect(screen.getByTestId('initial-loading')).toBeVisible();
     await expect(screen.getByTestId('initial-loading')).toBeHidden();
   });

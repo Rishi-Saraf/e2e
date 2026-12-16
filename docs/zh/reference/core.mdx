@@ -113,7 +113,7 @@ const shop = await launch(web(), {
 | `platform` | `string` |
 | [`newSession`](#newsession) | `Promise<Session>` |
 | [`secret`](#secret) | `Secret` |
-| [`close`](#close) | `Promise<void>` |
+| [`close`](#dispose) | `Promise<void>` |
 
 `platform` 为 `web`、`ios`、`android`，或自定义引擎自身的标签。
 
@@ -166,8 +166,6 @@ await session.screen.getByLabel('Password').fill(shop.secret('SHOP_PASSWORD'));
 `close` 会结束会话，`await using` 也一样。仍在运行的调用会以 `CANCELLED` 失败，`close` 之后的所有操作也是如此。
 
 #### `context`
-
-自 `@e2e-dev/core` 0.27.0 起提供。
 
 以 [`context`](/reference/context) 形式表示的会话：包含其 `name`、`target`、`app` 和 `screen`，以及在支持标签页或窗口的引擎上的 `screens()` 和 `waitForScreen()`。`session.screen` 始终停留在第一个标签页或窗口上。
 

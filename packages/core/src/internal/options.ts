@@ -6,6 +6,7 @@
  */
 
 import { ConfigurationError, TestError } from './errors.ts';
+import { checkStepTimeout } from './time.ts';
 import { didYouMean } from './suggest.ts';
 
 /**
@@ -41,7 +42,7 @@ export function rejectUnknownOptions(
   });
   throw new TestError(
     code,
-    `${api} options has no ${unknown.length === 1 ? 'key' : 'keys'} ${described.join(', ')}; it takes ${known.join(', ')}`,
+    `${api} options has no ${unknown.length === 1 ? 'key' : 'keys'} ${described.join(', ')}; it takes ${known.length ? known.join(', ') : 'no options'}`,
   );
 }
 
@@ -73,4 +74,11 @@ export function rejectUnknownKeys(
   const message = unknownKeyMessage(label, value, keys);
   if (message === undefined) return;
   throw code === 'INVALID_CONFIG' ? new ConfigurationError(code, message) : new TestError(code, message);
+}
+
+/** Reads a step's optional timeout from unchecked arguments. Reject internal budget selectors supplied as option values. */
+export function timeoutOption(options: unknown): number | undefined {
+  const timeout = typeof options === 'object' && options !== null && 'timeout' in options ? options.timeout : undefined;
+  checkStepTimeout(timeout, 'step');
+  return timeout;
 }

@@ -19,13 +19,23 @@ import { createProject, workerFakeConfigSource, type FixtureProject } from '../h
 
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 const projects: FixtureProject[] = [];
+const POLL = { timeout: 30_000, interval: 20 };
+
+const WAIT_FOR_RELEASE = `import { existsSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+async function waitForRelease() {
+  const release = new URL('../release', import.meta.url);
+  while (!existsSync(release)) await sleep(20);
+}
+`;
 
 const SUITE = `import { test } from 'e2e';
 
-test('opens three pages', async ({ app }) => {
-  await app.open('/one');
-  await app.open('/two');
-  await app.open('/three');
+test('opens three pages', async ({ screen }) => {
+  await screen.navigate('/one');
+  await screen.navigate('/two');
+  await screen.navigate('/three');
 });
 `;
 
@@ -55,26 +65,31 @@ async function logShows(dir: string, text: string): Promise<void> {
   const { log } = stepAddress(dir);
   const folder = path.dirname(log);
   const id = path.basename(log).replace(/-\d+\.log$/, '');
-  for (let tries = 0; tries < 600; tries += 1) {
+  await expect.poll(() => {
     const logs = fs.readdirSync(folder).filter((name) => name.startsWith(`${id}-`) && name.endsWith('.log'));
-    if (logs.some((name) => fs.readFileSync(path.join(folder, name), 'utf8').includes(text))) return;
-    await sleep(50);
-  }
-  throw new Error(`the stepped run's log never showed ${text}`);
+    return logs.some((name) => fs.readFileSync(path.join(folder, name), 'utf8').includes(text));
+  }, POLL).toBe(true);
 }
 
 /** Starts `e2e run --step next` in `dir` and kills it once step `/two` has run, while it waits. */
 async function nextKilledAfterTwo(dir: string): Promise<void> {
   const killed = spawn(process.execPath, [CLI, 'run', '--step', 'next'], { cwd: dir, env: { ...process.env, CI: '', NO_COLOR: '1' }, stdio: 'ignore' });
-  await logShows(dir, '✓ app.open "/two"');
-  killed.kill('SIGKILL');
+  const exited = new Promise<void>((resolve) => killed.once('close', () => resolve()));
+  try {
+    await logShows(dir, '✓ screen.navigate "/two"');
+  } finally {
+    killed.kill('SIGKILL');
+    await exited;
+  }
+  fs.writeFileSync(path.join(dir, 'release'), '');
 }
 
 afterEach(() => {
   for (const created of projects.splice(0)) {
-    e2e(created.dir, ['run', '--step', 'stop']);
+    const { socket } = stepAddress(created.dir);
+    if (process.platform === 'win32' || fs.existsSync(socket)) e2e(created.dir, ['run', '--step', 'stop']);
     created.cleanup();
-    expect(fs.existsSync(stepAddress(created.dir).socket), `the socket file of ${created.dir}`).toBe(false);
+    expect(fs.existsSync(socket), `the socket file of ${created.dir}`).toBe(false);
   }
 });
 
@@ -84,19 +99,19 @@ describe('e2e run --step without a terminal', () => {
     const started = e2e(dir, ['run', '--step', '--', 'tests/pages.e2e.ts']);
     expect(started.exitCode).toBe(0);
     const id = printedPauseId(started.stdout);
-    expect(started.stdout).toMatch(/✓ app\.open "\/one" \d+ms\nPaused \([a-hjkmnp-z2-9]{4}\) before step 2 of opens three pages \[fake\]:/);
-    expect(started.stdout).toContain('app.open "/two" (tests/pages.e2e.ts:5)');
+    expect(started.stdout).toMatch(/✓ screen\.navigate "\/one" \d+ms\nPaused \([a-hjkmnp-z2-9]{4}\) before step 2 of opens three pages \[fake\]:/);
+    expect(started.stdout).toContain('screen.navigate "/two" (tests/pages.e2e.ts:5)');
     expect(started.stdout).toContain('button "Submit"');
 
     const next = e2e(dir, ['run', '--step', 'next']);
     expect(next.exitCode).toBe(0);
-    expect(next.stdout).toContain('✓ app.open "/two"');
+    expect(next.stdout).toContain('✓ screen.navigate "/two"');
     expect(next.stdout).toContain(`Paused (${id}) before step 3 of opens three pages [fake]:`);
-    expect(next.stdout).toContain('app.open "/three"');
+    expect(next.stdout).toContain('screen.navigate "/three"');
 
     const last = e2e(dir, ['run', '--step', 'rest']);
     expect(last.exitCode).toBe(0);
-    expect(last.stdout).toContain('✓ app.open "/three"');
+    expect(last.stdout).toContain('✓ screen.navigate "/three"');
     expect(last.stdout).toContain('1 passed (1)');
     expect(last.stdout).toMatch(/The stepped run has ended\.\n$/);
 
@@ -172,9 +187,9 @@ test.afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 60_000));
 });
 
-test('holds before a slow teardown', async ({ app }) => {
-  await app.open('/one');
-  await app.open('/two');
+test('holds before a slow teardown', async ({ screen }) => {
+  await screen.navigate('/one');
+  await screen.navigate('/two');
 });
 `,
       workerFakeConfigSource(1, '\n  cleanupTimeout: 30_000,'),
@@ -194,76 +209,74 @@ test('holds before a slow teardown', async ({ app }) => {
 
     const exited = new Promise<number | null>((resolve) => run.once('exit', resolve));
 
-    for (let tries = 0; tries < 600; tries += 1) {
-      if (fs.readFileSync(log, 'utf8').includes('✓ app.open "/one"')) {
-        break;
-      }
-
-      await sleep(50);
-    }
-
+    const contents = () => fs.readFileSync(log, 'utf8');
+    await expect.poll(contents, POLL).toContain('✓ screen.navigate "/one"');
     expect(fs.existsSync(stepAddress(dir).socket)).toBe(true);
 
     // One at a time: signals sent together reach the run as one.
     run.kill('SIGINT');
-
-    for (let tries = 0; tries < 600; tries += 1) {
-      if (fs.readFileSync(log, 'utf8').includes('interrupt again to force')) {
-        break;
-      }
-
-      await sleep(50);
-    }
-
+    await expect.poll(contents, POLL).toContain('interrupt again to force');
     run.kill('SIGINT');
-    await sleep(1_000);
-    run.kill('SIGINT');
+    await expect.poll(contents, POLL).toContain('interrupted again: tearing every worker down now');
+    expect(run.kill('SIGINT')).toBe(true);
     expect(await exited).toBe(130);
     expect(fs.existsSync(stepAddress(dir).socket)).toBe(false);
   }, 60_000);
 
   it('prints the step a killed command missed, without running it, and says the action was not applied', async () => {
-    const { dir } = project(`import { test } from 'e2e';
+    const config = workerFakeConfigSource(1, `
+  reporters: ['list', { name: 'record held step', onEvent(event) {
+    if (event.type === 'paused' && event.steps.some((step) => step.number === 3)) {
+      console.log('The third step is held.');
+    }
+  } }],`);
+    const { dir } = project(`${WAIT_FOR_RELEASE}
+import { test } from 'e2e';
 
-test('waits between pages', async ({ app }) => {
-  await app.open('/one');
-  await app.open('/two');
-  await new Promise((resolve) => setTimeout(resolve, 1_000));
-  await app.open('/three');
+test('waits between pages', async ({ screen }) => {
+  await screen.navigate('/one');
+  await screen.navigate('/two');
+  await waitForRelease();
+  await screen.navigate('/three');
 });
-`);
+`, config);
     expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
 
     // Runs step 2, then dies while the test waits before step 3.
     await nextKilledAfterTwo(dir);
-    // Past the test's wait, so step 3 is held with no command waiting.
-    await sleep(4_000);
+    await logShows(dir, 'The third step is held.');
 
     const missed = e2e(dir, ['run', '--step', 'next']);
     expect(missed.exitCode).toBe(0);
     expect(missed.stdout).toContain('e2e run --step next was not applied: the step below was held while no command waited');
     expect(missed.stdout).toContain(`Paused (${printedPauseId(missed.stdout)}) before step 3`);
-    expect(missed.stdout).not.toContain('✓ app.open "/three"');
+    expect(missed.stdout).not.toContain('✓ screen.navigate "/three"');
 
     const last = e2e(dir, ['run', '--step', 'next']);
-    expect(last.stdout).toContain('✓ app.open "/three"');
+    expect(last.stdout).toContain('✓ screen.navigate "/three"');
     expect(last.stdout).toContain('1 passed (1)');
   });
 
   it('delivers a long answer before a stopped run exits', async () => {
-    const { dir } = project(`import { test } from 'e2e';
+    const { dir } = project(`${WAIT_FOR_RELEASE}
+import { test } from 'e2e';
 
-test('prints a lot while held', async ({ app }) => {
-  await app.open('/one');
-  setTimeout(() => {
-    for (let line = 0; line < 500; line += 1) console.log(\`\${line} \${'x'.repeat(1_000)}\`);
-  }, 1_000);
-  await app.open('/two');
+async function printWhileHeld() {
+  await waitForRelease();
+  for (let line = 0; line < 500; line += 1) console.log(line, 'x'.repeat(1_000));
+}
+
+test('prints a lot while held', async ({ screen }) => {
+  await screen.navigate('/one');
+  const printed = printWhileHeld();
+  await screen.navigate('/two');
+  await printed;
 });
 `);
     expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
     // The output lands while step 2 is held, after the start's answer.
-    await sleep(3_000);
+    fs.writeFileSync(path.join(dir, 'release'), '');
+    await logShows(dir, `499 ${'x'.repeat(1_000)}`);
     const stopped = e2e(dir, ['run', '--step', 'stop']);
     expect(stopped.exitCode).toBe(130);
     expect(stopped.stdout).toContain(`499 ${'x'.repeat(1_000)}`);
@@ -274,8 +287,8 @@ test('prints a lot while held', async ({ app }) => {
     const { dir } = project(
       `import { test } from 'e2e';
 
-test('acts', async ({ app, agent }) => {
-  await app.open('/one');
+test('acts', async ({ screen, agent }) => {
+  await screen.navigate('/one');
   await agent.act('press the button');
 });
 `,
@@ -288,19 +301,24 @@ test('acts', async ({ app, agent }) => {
   });
 
   it('keeps the end of a run that ended with no command waiting for the next command', async () => {
-    const { dir } = project(`import { test } from 'e2e';
+    // The summary prints before the reporters finish, and the run ends after the last onSummary.
+    const config = workerFakeConfigSource(1, `
+  reporters: ['list', { name: 'record end', onSummary() {
+    console.log('The reporters have finished.');
+  } }],`);
+    const { dir } = project(`${WAIT_FOR_RELEASE}
+import { test } from 'e2e';
 
-test('waits after the last page', async ({ app }) => {
-  await app.open('/one');
-  await app.open('/two');
-  await new Promise((resolve) => setTimeout(resolve, 1_000));
+test('waits after the last page', async ({ screen }) => {
+  await screen.navigate('/one');
+  await screen.navigate('/two');
+  await waitForRelease();
 });
-`);
+`, config);
     expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
     // Runs the last step, then dies while the test finishes.
     await nextKilledAfterTwo(dir);
-    // Past the test's wait, so the run has ended with no command waiting.
-    await sleep(4_000);
+    await logShows(dir, 'The reporters have finished.');
 
     const end = e2e(dir, ['run', '--step', 'next']);
     expect(end.exitCode).toBe(0);
@@ -313,8 +331,8 @@ test('waits after the last page', async ({ app }) => {
     const { dir } = project(
       `import { test } from 'e2e';
 
-test('taps', async ({ app, screen }) => {
-  await app.open('/one');
+test('taps', async ({ screen }) => {
+  await screen.navigate('/one');
   await screen.getByRole('button', 'Submit').tap();
 });
 `,

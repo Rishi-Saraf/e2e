@@ -175,8 +175,7 @@ w obserwacji. Każde inne
 `dragAt` kończy się błędem `UNSUPPORTED_CAPABILITY`. `swipeAt(from, to)`
 wykonuje swipe między punktami przez rodzaj wskaźnika `swipeTo`. Początek
 tego gestu jest nagrywany jak punkt `tapAt`, a odtwarzanie zachowuje ścieżkę
-od tego miejsca. `swipeAt` jest dostępne od `e2e`
-0.27.0. `hitTest(point)` znajduje kontrolkę w danym punkcie
+od tego miejsca. `hitTest(point)` znajduje kontrolkę w danym punkcie
 bez wykonywania akcji. Silniki z klawiaturą dodają `typeText`, `pressKey`
 i `dismissKeyboard` dla kontrolki z fokusem. `upload(target, paths)`
 przyjmuje ścieżki względem katalogu projektu i pliki `sample:` wymienione w
@@ -200,7 +199,7 @@ i `timeout` agenta. Przy `assert` opcja `vision` trafia do
 w przeciwnym razie wywołanie kończy się błędem `UNSUPPORTED_CAPABILITY`.
 `screenshot` nadal dołącza dowody po twoim werdykcie.
 
-`tools` wywołania `act` (dostępne od `e2e` 0.27.0) podlegają tej samej
+`tools` wywołania `act` podlegają tej samej
 zasadzie: trafiają do `ctx.step.tools` tylko wtedy, gdy executor deklaruje
 `tools: true`. Udostępnij je swojemu modelowi przez
 `createProjectTools(ctx, ctx.step.tools ?? {})`. Ta funkcja uruchamia je
@@ -214,9 +213,8 @@ na `judge` albo `model` agenta. Gdy żaden z nich nie jest skonfigurowany, trafi
 opcjonalnej metody `answer(question)` executora: e2e wysyła zamaskowany
 ekran i instrukcję jako tekst, a gdy wywołanie prosi o `vision`, także
 zrzut ekranu w `images`. Potem e2e sprawdza zwrócony JSON. Bez `answer` obie metody kończą się błędem `MODEL_UNAVAILABLE`.
-JSON może być podany bezpośrednio albo w bloku kodu z tagiem `json` lub bez tagu.
-Od `e2e` 0.27.0 tagiem może być też `jsonc`, a każdy z tych tagów może mieć
-dowolną wielkość liter, na przykład `JSON`. Wpisz tag zaraz po trzech
+JSON może być podany bezpośrednio albo w bloku kodu z tagiem `json`, `jsonc`
+(z dowolną wielkością liter, na przykład `JSON`) albo bez tagu. Wpisz tag zaraz po trzech
 backtickach, bez spacji: odpowiedź, która zaczyna się od ```` ``` json ````,
 nie przechodzi sprawdzenia, tak samo jak odpowiedź `jsonc` z komentarzami.
 
@@ -271,8 +269,7 @@ przycięty wynik JSON narzędzia, o ile nie ma w nim sekretu.
 Cache nagrywa akcje wykonane przez `ctx.actions` (w tym narzędzia
 z `createGrammarTools`) i narzędzia tylko do odczytu z `ctx.step.tools`
 udostępnione przez `createProjectTools(ctx, ctx.step.tools ?? {})`, także
-w executorach `@e2e-dev/acp`, takich jak `claudeCode()` i `codex()`. Od
-`e2e` 0.27.0 cache decyduje wyłącznie na podstawie nazwy, czy wywołanie
+w executorach `@e2e-dev/acp`, takich jak `claudeCode()` i `codex()`. Cache decyduje wyłącznie na podstawie nazwy, czy wywołanie
 narzędzia tylko do odczytu w executorze może zostać odtworzone. Jeśli
 narzędzie tylko do odczytu opakowane przez `createProjectTools` ma tę samą
 nazwę co narzędzie z wywołania `agent.act` albo z konfiguracji agenta, cache

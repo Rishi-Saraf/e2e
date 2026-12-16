@@ -74,7 +74,7 @@ exemplos, é enviado como está escrito. Veja
 ## Passe uma ferramenta para uma chamada
 
 Para oferecer uma ferramenta a um único passo, passe-a nas `tools` daquela
-chamada `agent.act`. Isso está disponível a partir do `e2e` 0.27.0:
+chamada `agent.act`:
 
 ```ts
 await agent.act('seed the cart with SKU {sku}, then check out', {
@@ -106,8 +106,6 @@ ferramentas configuradas em [execuções em cache](#cached-runs).
 
 Um passo que chama uma ferramenta somente leitura (`mutates: false`) pode ser
 reproduzido do [cache](/cache#limits-and-gaps) sem chamar o modelo.
-Disponível a partir do `e2e` 0.27.0. Versões anteriores pulam as ferramentas
-somente leitura durante o replay.
 
 No replay, o e2e roda a ferramenta de novo com a entrada gravada e compara a
 nova saída com a gravada. Se a saída corresponde, o replay continua, inclusive
@@ -202,9 +200,8 @@ Para manter uma ferramenta somente leitura reproduzível:
 ## Use um serviço a partir de uma ferramenta
 
 Para chamar um [serviço](/services) a partir de uma ferramenta, transforme a
-entrada de `tools` em uma função. Isso está disponível a partir do `e2e`
-0.27.0. A função recebe os `services` da sua configuração e retorna a
-ferramenta:
+entrada de `tools` em uma função. A função recebe os `services` da sua
+configuração e retorna a ferramenta:
 
 ```ts title="e2e.config.ts"
 import { defineConfig } from 'e2e';

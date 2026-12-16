@@ -9,20 +9,20 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('hover reveals the card menu and the agent archives the card', async ({ context, agent, screen }) => {
-  await context.goto('/board');
+test('hover reveals the card menu and the agent archives the card', async ({ agent, screen }) => {
+  await screen.navigate('/board');
   await agent.act('archive the Design review card; the archive action shows when the card actions are hovered');
   await expect(screen.getByLabel('Board state')).toHaveText('Design review is archived');
 });
 
-test('a right-click opens the file menu and the agent renames the file', async ({ context, agent, screen }) => {
-  await context.goto('/controls');
+test('a right-click opens the file menu and the agent renames the file', async ({ agent, screen }) => {
+  await screen.navigate('/controls');
   await agent.act('open the context menu of report.pdf with a right-click and choose Rename');
   await expect(screen.getByRole('status', 'File state')).toHaveText('renamed');
 });
 
-test('a long press and a double tap are chosen over a plain tap', async ({ context, agent, screen }) => {
-  await context.goto('/controls');
+test('a long press and a double tap are chosen over a plain tap', async ({ agent, screen }) => {
+  await screen.navigate('/controls');
   const gesture = screen.getByRole('status', 'Gesture state');
   await agent.act('long-press the Hold me button until the gesture state reads long-pressed');
   await expect(gesture).toHaveText('long-pressed');
@@ -30,35 +30,35 @@ test('a long press and a double tap are chosen over a plain tap', async ({ conte
   await expect(gesture).toHaveText('double-tapped');
 });
 
-test('a drag moves the card into the done column', async ({ context, agent, screen }) => {
-  await context.goto('/board');
+test('a drag moves the card into the done column', async ({ agent, screen }) => {
+  await screen.navigate('/board');
   await agent.act('move the Design review card into the Done column');
   await expect(screen.getByLabel('Board state')).toHaveText('Design review is done');
 });
 
-test('check sets the checkbox and the radio without flipping them back', async ({ context, agent, screen }) => {
-  await context.goto('/controls');
+test('check sets the checkbox and the radio without flipping them back', async ({ agent, screen }) => {
+  await screen.navigate('/controls');
   await agent.act('agree to the terms and pick the Medium size, then confirm both are set');
   await expect(screen.getByLabel('Agree to terms')).toBeChecked();
   await expect(screen.getByRole('radio', 'Medium')).toBeChecked();
 });
 
-test('upload attaches the named project files', async ({ context, agent, screen }) => {
-  await context.goto('/controls');
+test('upload attaches the named project files', async ({ agent, screen }) => {
+  await screen.navigate('/controls');
   await agent.act('attach both files to the Attachments input', {
     params: { files: ['fixtures/attachment.txt', 'fixtures/second.txt'] },
   });
   await expect(screen.getByLabel('Attachments state')).toHaveText('attachment.txt, second.txt');
 });
 
-test('scroll_to brings the footnote into view', async ({ context, agent, screen }) => {
-  await context.goto('/controls');
+test('scroll_to brings the footnote into view', async ({ agent, screen }) => {
+  await screen.navigate('/controls');
   await agent.act('bring the Footnote paragraph at the bottom of the page into view');
   await expect(screen.getByLabel('Footnote state')).toHaveText('in view');
 });
 
-test('back returns to the previous page', async ({ context, agent }) => {
-  await context.goto('/controls');
+test('back returns to the previous page', async ({ agent, screen }) => {
+  await screen.navigate('/controls');
   await agent.act('open the Docs link, then go back to the controls page');
-  await expect(context).toHaveURL('/controls');
+  await expect(screen).toHaveURL('/controls');
 });

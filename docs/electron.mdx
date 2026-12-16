@@ -77,16 +77,16 @@ reference lists every [option](/reference/electron#options), the
 
 Import `test` from `@e2e-dev/electron`. `app.open()` launches the app and
 waits for a window to load. Every test starts with an empty user-data
-directory and quits the app when it ends. Call `app.restart()` to relaunch on
-the same data, or `app.clearState()` to relaunch on empty data.
+directory and quits the app when it ends. Call
+`app.open({ restart: true })` to relaunch on the same data.
 
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/electron';
 import { credentials, expect } from 'e2e';
 
 test('signs in and opens settings', async ({ app, screen, context }) => {
-  const ada = credentials.user('ada');
   await app.open();
+  const ada = credentials.user('ada');
   await screen.getByRole('textbox', 'Username').fill(ada.username);
   await screen.getByRole('textbox', 'Password').fill(ada.password);
   await screen.getByRole('button', 'Sign in').tap();
@@ -95,50 +95,47 @@ test('signs in and opens settings', async ({ app, screen, context }) => {
   const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
   await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
 
-  const userData = await context.evaluate(({ app: main }) => main.getPath('userData'));
+  const userData = await app.evaluate(({ app: main }) => main.getPath('userData'));
   expect(userData).toContain('e2e-electron-');
 });
 ```
 
 ## Control the app
 
-`context` on an Electron target controls the app itself: its launch,
-windows, main process, keys, menu bar, dialogs, and downloads. The sections below show
-each one. The [Electron engine reference](/reference/electron#context-members)
-lists every member with its parameters, defaults, and errors.
+`app` on an Electron target controls the app itself: its launch, main
+process, and menu bar. `context` holds its windows, dialogs, and downloads.
+The sections below show each one. The
+[Electron engine reference](/reference/electron#app) lists every member with
+its parameters, defaults, and errors.
 
 ## Launch with per-test arguments
 
-`context.launch()` launches the app as `app.open()` does, and adds arguments
-and environment variables for this test to the target's. `cwd` sets the
-directory the process starts in. `app.open()`, `app.restart()`, and
-`app.clearState()` keep them until the test ends. Another `launch()` replaces
-them.
+`app.open(options)` adds arguments and environment variables for one launch.
+`cwd` sets the process's working directory for that launch. The next launch
+uses the target's defaults unless you pass the options again. If the app
+is running, include `restart: true`.
 
-`context.userDataDir` exists before the app is launched, so a test can put
+`app.userDataDir` exists before the app is launched, so a test can put
 data in it first:
 
 ```ts
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-test('opens on saved settings', async ({ screen, context }) => {
-  writeFileSync(path.join(context.userDataDir, 'settings.json'), '{"theme":"dark"}');
-  await context.launch({
+test('opens on saved settings', async ({ app, screen }) => {
+  writeFileSync(path.join(app.userDataDir, 'settings.json'), '{"theme":"dark"}');
+  await app.open({
     launchArguments: ['--skip-onboarding'],
-    env: { APP_DATA_PATH: context.userDataDir },
+    env: { APP_DATA_PATH: app.userDataDir },
   });
   await expect(screen.getByRole('heading', 'Projects')).toBeVisible();
 });
 ```
 
-To launch this way in every test, call `context.launch()` from a
+To launch this way in every test, call `app.open(options)` from a
 [fixture](/fixtures).
 
 ## Work with several windows
-
-Available from `e2e` 0.27.0 with `@e2e-dev/electron` 0.2.0: earlier
-releases read the active window through `screen`.
 
 Each window is a screen of the test's [`context`](/reference/context).
 `screen` is the first window for the whole test.
@@ -163,22 +160,17 @@ window the app opens by itself, wait for it by title or URL:
 const updates = await context.waitForScreen({ title: 'Updates' });
 ```
 
-The app members on `context`, `expect(context)`, and the agent act on one active
-window instead, starting with the first that loads. A window the app opens
-doesn't become active on its own: `activate()` on its screen or the agent
-makes it active. The agent sees
-windows as tabs and switches between them on its own. See
-[Windows and the active window](/reference/electron#windows-and-the-active-window)
-for the `electron` window methods, including
-[`evaluate()`](#run-code-in-a-window).
+The agent starts in the first window. Call `updates.activate()` to point
+it at the Updates window. You can use `expect(updates).toHaveTitle('Updates')`
+without activating it. See [Windows and the active window](/reference/electron#windows-and-the-active-window).
 
 ## Run code in the main process
 
-Use `context.evaluate()` for main-process APIs that aren't reachable from a
+Use `app.evaluate()` for main-process APIs that aren't reachable from a
 window, such as stubbing a native dialog:
 
 ```ts
-await context.evaluate(({ dialog }, filePath) => {
+await app.evaluate(({ dialog }, filePath) => {
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
 }, '/tmp/report.csv');
 ```
@@ -191,7 +183,7 @@ values as `arg` (plain JSON only; secrets are refused) and return plain data.
 ## Run code in a window
 
 A screen's `evaluate()` runs a function in its window's page, where the
-app's own globals are. It follows the same rules as `context.evaluate()`:
+app's own globals are. It follows the same rules as `app.evaluate()`:
 `fn` is sent as text, and `arg` and the result are plain JSON.
 
 ```ts
@@ -201,45 +193,47 @@ await screen.reload();
 
 ## Wait and assert on the window
 
-`expect(context)` asserts on the active window and retries until the
-assertion timeout, as [`expect(context)`](/reference/expect) does on the web:
+`expect(screen)` asserts on that screen's window and retries until the
+assertion timeout, as [`expect(screen)`](/reference/expect#browser-matchers)
+does on the web:
 
 ```ts
-await expect(context).toHaveURL(/\/settings$/);
-await expect(context).toHaveTitle('Settings');
-await expect(context).toHaveClass(screen.getByRole('row', 'Draft'), /selected/);
-await expect(context).not.toHaveTitle('Sign in');
+await expect(screen).toHaveURL(/\/settings$/);
+await expect(screen).toHaveTitle('Settings');
+await expect(screen.getByRole('row', 'Draft')).toHaveClass(/selected/);
+await expect(screen).not.toHaveTitle('Sign in');
 ```
 
 - `toHaveURL` and `waitForURL` take an absolute URL or a `RegExp`. An Electron
   app has no base URL, so a string with no scheme, such as `'settings.html'`
   or `'**/settings'`, is `INVALID_ARGUMENT`. A string is never a glob: use a
   `RegExp` for a pattern.
-- `toHaveClass` takes the locator first. A string is the whole class list. An
-  element with no `class` attribute matches no string, `''` included.
+- `expect(locator).toHaveClass(expected)` matches a string against the whole
+  normalized class list, or tests a `RegExp` against it. An element with no
+  `class` attribute matches no string, `''` included.
 - Every matcher takes `{ timeout }`, and `toHaveURL` also `{ ignoreCase }`.
 
-`context.waitForURL()` runs the same wait as a step of its own:
+`screen.waitForURL()` runs the same wait as a step of its own:
 
 ```ts
-await context.waitForURL(/\/workspace\/[^/]+\/debug$/);
+await screen.waitForURL(/\/workspace\/[^/]+\/debug$/);
 ```
 
 For any other condition of the page, such as a computed style, poll
-[`window.evaluate()`](#run-code-in-a-window) with
+[`screen.evaluate()`](#run-code-in-a-window) with
 [`expect.poll`](/reference/expect#polling-a-value).
 
 ## Keyboard and mouse
 
-`context.keyboard` and `context.mouse` send input to the active window,
-wherever its focus and pointer are. Prefer `locator.press()` and
-`locator.fill()` when there is an element to name.
+`screen.keyboard` and `screen.mouse` send input to that screen's window,
+even when another window is active. Prefer
+`locator.press()` and `locator.fill()` when there is an element to name.
 
 ```ts
-await context.keyboard.press('Escape');
-await context.keyboard.press('ControlOrMeta+P');
-await context.keyboard.type('hello', { delay: 20 });
-await context.mouse.move(0, 0);
+await screen.keyboard.press('Escape');
+await screen.keyboard.press('ControlOrMeta+P');
+await screen.keyboard.type('hello', { delay: 20 });
+await screen.mouse.move(0, 0);
 ```
 
 - `keyboard` has `press`, `down`, `up`, `type`, and `insertText`. `mouse` has
@@ -252,25 +246,24 @@ await context.mouse.move(0, 0);
 
 ## Use the menu bar
 
-On macOS, `context.menu` reads and clicks the app's menu bar with the menus
+On macOS, `app.menu` reads and clicks the app's menu bar with the menus
 closed, so nothing opens on screen and the app can stay in the background.
-Available from `@e2e-dev/electron` 0.2.0.
 
 ```ts
-await context.menu.click(['File', 'Save']);
-await context.menu.click(['View', /^Zoom In/]);
+await app.menu.click(['File', 'Save']);
+await app.menu.click(['View', /^Zoom In/]);
 
-const items = await context.menu.items();
+const items = await app.menu.items();
 const save = items.find((item) => item.label === 'File')?.submenu?.find((item) => item.label === 'Save');
 expect(save).toMatchObject({ enabled: true, shortcut: 'Meta+S' });
 ```
 
 To test the accelerator itself, press it with `{ native: true }`. The key
-goes through macOS to the active window, the way a real keyboard sends it,
+goes through macOS to the screen's window, the way a real keyboard sends it,
 so the menu and `before-input-event` receive it:
 
 ```ts
-await context.keyboard.press('ControlOrMeta+S', { native: true });
+await screen.keyboard.press('ControlOrMeta+S', { native: true });
 ```
 
 <Note>
@@ -286,7 +279,7 @@ terminal. Grant it in System Settings > Privacy & Security > Accessibility.
 - Electron updates a checkbox item's `checked` up to a second after a click:
   check it with `expect.poll`.
 - On Windows and Linux, trigger a menu item with
-  [`context.evaluate()`](#run-code-in-the-main-process):
+  [`app.evaluate()`](#run-code-in-the-main-process):
   `Menu.getApplicationMenu()?.getMenuItemById('save')?.click()`, with the
   `id` your app gave the item in its menu template.
 
@@ -338,7 +331,7 @@ for the file. It is copied into the test's artifacts:
 ```ts
 const file = await context.waitForDownload(() => screen.getByRole('link', 'Export').tap());
 expect(file.suggestedFilename).toBe('report.csv');
-// file.absolutePath is the saved file
+// file.path is the saved file's absolute path
 ```
 
 Downloads go inside the test's user-data directory, not your own Downloads
@@ -349,9 +342,9 @@ first window loads. A name already taken there gets a number, as
 ## Record video
 
 Run with `--video on`, or set `video` in the config, to record every test.
-The video follows the window `screen` reads, through `app.restart()` too, and
+The video follows the window `screen` reads, through `app.open({ restart: true })` too, and
 is saved as one `.webm` with the test's results. To record part of a test,
-call `app.startRecording()` and `app.stopRecording()`.
+call `screen.startRecording()` and `screen.stopRecording()`.
 
 Encoding needs ffmpeg: the engine finds one, or downloads it on the first
 recording. Set `E2E_FFMPEG_PATH` to use your own.
@@ -386,7 +379,7 @@ Forge's default) keeps a launcher of the same name beside its `app-<version>`
 folders. Name the `.exe` inside the version folder.
 
 - If the build disables the `EnableNodeCliInspectArguments` fuse, `screen`,
-  `expect`, and the agent still work, but `context.evaluate()` and
+  `expect`, and the agent still work, but `app.evaluate()` and
   `context.waitForDownload()` fail and a screen's `title()` is the
   document's only. On Windows and
   Linux, a screenshot of a window the app hid with `hide()` also times out,
@@ -427,7 +420,8 @@ The engine adds `--no-sandbox` on Linux automatically.
 | Long press | Holds for 800 ms by default, compared to 500 ms on the web |
 | CSS selectors | `screen.locator()` searches the window document and its shadow roots one root at a time, and never enters frames. A closed root is searched when a script attaches it; a declarative one (`shadowrootmode="closed"`) is not, and one attached while the app starts can be missed |
 | Large windows | A locator fails in a window with more than 50,000 elements |
-| Crashed renderers | A crashed window fails reads until you reload it with `context.evaluate()` or restart the app |
+| Crashed renderers | A crashed window fails reads until you reload it with `screen.reload()` or restart the app |
+| Console and errors | [`app.logs`](/reference/app#logs) captures console messages from every window and from the main process, with main-process lines prefixed with `[main] `. [`app.errors`](/reference/app#errors) captures uncaught errors and renderer crashes from every window |
 
 [Behavior on Electron](/reference/electron#behavior-on-electron) has the full
 list.
@@ -438,7 +432,7 @@ The app runs in an isolated environment, password fields are never read and
 are painted black in screenshots, and a window that leaves your app's
 directory for another local file is not observed or captured. During each
 test the main process listens on an unauthenticated loopback port for
-`context.evaluate()`. See [Security](/reference/electron#security) for the
+`app.evaluate()`. See [Security](/reference/electron#security) for the
 details.
 
 ## Limits
@@ -459,9 +453,8 @@ details.
 ### Not supported yet
 
 - Content inside an `iframe` or `webview` (a `webview` guest is listed as a window, so `context.screens()` reaches it)
-- Routes and cookies (use `session.defaultSession` in `context.evaluate()` instead)
+- Routes and cookies (use `session.defaultSession` in `app.evaluate()` instead)
 - Session save and restore
-- Reading the app's console from a test
 
 ## Next
 

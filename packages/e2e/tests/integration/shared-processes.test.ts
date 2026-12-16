@@ -11,18 +11,18 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AppProcesses } from '@e2e-dev/core/lib/run/managed-process';
-import type { ProcessPool } from '@e2e-dev/core/lib/run/process-pool';
-import type { ProcessHooks } from '@e2e-dev/core/lib/run/provision';
-import type { Target } from '@e2e-dev/core/lib/types';
+import type { AppProcesses } from '../../src/run/managed-process.ts';
+import type { ProcessPool } from '../../src/run/process-pool.ts';
+import type { ProcessHooks } from '../../src/run/app-processes.ts';
+import type { Target } from '../../src/types/project.ts';
 import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { freePort } from '../helpers/free-port.ts';
 import { startupLog, writeStartupScripts } from '../helpers/startup-scripts.ts';
 
-const provisionModule = '@e2e-dev/core/lib/run/provision';
-const { startDeclaredProcesses } = (await import(provisionModule)) as typeof import('@e2e-dev/core/lib/run/provision');
-const poolModule = '@e2e-dev/core/lib/run/process-pool';
-const { SharedProcesses } = (await import(poolModule)) as typeof import('@e2e-dev/core/lib/run/process-pool');
+const provisionModule = new URL('../../dist/run/app-processes.js', import.meta.url).href;
+const { startDeclaredProcesses } = (await import(provisionModule)) as typeof import('../../src/run/app-processes.ts');
+const poolModule = new URL('../../dist/run/process-pool.js', import.meta.url).href;
+const { SharedProcesses } = (await import(poolModule)) as typeof import('../../src/run/process-pool.ts');
 const resolveModule = new URL('../../dist/config/resolve-run.js', import.meta.url).href;
 const { resolveConfig } = (await import(resolveModule)) as typeof import('../../src/config/resolve-run.ts');
 const debugModule = '@e2e-dev/core/lib/internal/debug';

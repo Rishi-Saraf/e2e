@@ -99,8 +99,9 @@ test('runs the ACP package, whose CLI tests run the web engine, for the web engi
   }
 });
 
-test("runs e2e's unit tests for limrun, whose source e2e's package-imports test reads", () => {
+test("runs e2e's unit tests for limrun and argent, whose sources e2e's package-imports test reads", () => {
   assert.deepEqual(jobs(plan('packages/limrun/src/index.ts')), { suites: [RUNNER_UNIT, 'packages'], packages: ['@e2e-dev/limrun'], ...NOTHING });
+  assert.deepEqual(jobs(plan('packages/argent-cloud/src/index.ts')), { suites: [RUNNER_UNIT, 'packages'], packages: ['@e2e-dev/argent-cloud'], ...NOTHING });
 });
 
 test('installs a browser for the packages leg only when it tests a package that launches one', () => {
@@ -125,13 +126,13 @@ test("runs the web engine's legs, the testbed, and the packages built on it for 
   });
 });
 
-test('runs every engine on the DOM package for the DOM package', () => {
-  const planned = plan('packages/dom/src/aria.ts');
-  assert.deepEqual(planned.suites, [...RUNNER, 'web', 'packages']);
-  assert.ok(planned.packages !== 'all');
-  for (const name of ['@e2e-dev/dom', '@e2e-dev/bidi', '@e2e-dev/electron', '@e2e-dev/kernel']) assert.ok(planned.packages.includes(name), name);
-  assert.ok(!planned.packages.includes('@e2e-dev/eas'));
-  assert.deepEqual({ ...jobs(planned), suites: [], packages: [] }, { suites: [], packages: [], ...NOTHING, testbed: true, install: true, electron: true });
+test('runs the DOM package and every runner job when the DOM matchers change', () => {
+  const runner = jobs(plan('packages/e2e/src/run/runner.ts'));
+  assert.ok(runner.packages !== 'all');
+  assert.deepEqual(jobs(plan('packages/dom/src/testing.ts')), {
+    ...runner,
+    packages: [...runner.packages, '@e2e-dev/dom'].toSorted(),
+  });
 });
 
 test('runs the desktop legs and the native jobs for the desktop engine, and no Rust-only job', () => {
@@ -155,7 +156,7 @@ test("runs the desktop engine and Electron for a platform package of the desktop
 test('runs the mobile leg, its providers, and the runner tests that read its source for the mobile engine', () => {
   assert.deepEqual(jobs(plan('packages/mobile/src/engine.ts')), {
     suites: [...RUNNER, 'desktop and mobile', 'packages'],
-    packages: ['@e2e-dev/browserstack', '@e2e-dev/e2b', '@e2e-dev/eas', '@e2e-dev/limrun', '@e2e-dev/revyl', '@e2e-dev/testmu'],
+    packages: ['@e2e-dev/argent-cloud', '@e2e-dev/browserstack', '@e2e-dev/e2b', '@e2e-dev/eas', '@e2e-dev/limrun', '@e2e-dev/revyl', '@e2e-dev/testmu'],
     ...NOTHING,
     install: true,
   });
@@ -166,17 +167,13 @@ test('runs the Electron jobs and the DOM conformance for the Electron engine and
   assert.deepEqual(jobs(plan('apps/electron-testbed/tests/window.e2e.ts')), { suites: [], packages: [], ...NOTHING, electron: true });
 });
 
-test('runs the DOM conformance, its package, and the testbed for the bidi engine', () => {
-  assert.deepEqual(jobs(plan('packages/bidi/src/read.ts')), { suites: ['web', 'packages'], packages: ['@e2e-dev/bidi'], ...NOTHING, testbed: true });
-});
-
-test('runs the web leg alone for the DOM conformance app, and the testbed job alone for the testbed', () => {
+test('runs the web leg alone for the DOM conformance app and the testbed job alone for the testbed', () => {
   assert.deepEqual(jobs(plan('apps/dom-conformance/src/compare.ts')), { suites: ['web'], packages: [], ...NOTHING });
   assert.deepEqual(jobs(plan('apps/testbed/tests/login.e2e.ts')), { suites: [], packages: [], ...NOTHING, testbed: true });
 });
 
 test('runs no spec job for the apps only other workflows run', () => {
-  for (const file of ['apps/web-benchmark/tests/forms.e2e.ts', 'apps/mobile-benchmark/tests/list.e2e.ts', 'apps/bidi-testbed/tests/home.e2e.ts']) {
+  for (const file of ['apps/web-benchmark/tests/forms.e2e.ts', 'apps/mobile-benchmark/tests/list.e2e.ts']) {
     assert.deepEqual(jobs(plan(file)), { suites: [], packages: [], ...NOTHING }, file);
   }
 });
@@ -242,6 +239,7 @@ test('runs every job for the lockfile, root config, the workflow, its actions, t
     '.github/actions/chromium/action.yml',
     '.github/scripts/agent-device.cjs',
     'scripts/stamp-dist.ts',
+    'scripts/compact-in-page.ts',
     'scripts/ci-plan/plan.ts',
   ]) {
     assertFull(plan('AGENTS.md', file));

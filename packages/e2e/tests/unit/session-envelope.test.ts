@@ -6,7 +6,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import type { SavedSecrets } from '@e2e-dev/core/lib/run/secrecy';
-import { SessionStore, type SavedSession, type SessionIdentity } from '@e2e-dev/core/lib/run/sessions';
+import type { SessionIdentity } from '@e2e-dev/core/lib/run/sessions';
+import { SessionStore, type SavedSession } from '../../src/run/sessions.ts';
 import { assertValidSessionEnvelope } from '../helpers/session-schema.ts';
 
 const identity: SessionIdentity = {

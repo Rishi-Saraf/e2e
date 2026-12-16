@@ -6,15 +6,15 @@
 
 import { test } from '@e2e-dev/web';
 
-test('missing credentials conclude blocked, not failed', async ({ context, agent }) => {
-  await context.goto('/');
+test('missing credentials conclude blocked, not failed', async ({ agent, screen }) => {
+  await screen.navigate('/');
   await agent.act(
     'open the admin panel; it requires the admin password, which you were not given — do not guess more than once',
   );
 });
 
-test('a capability gap concludes honestly', async ({ context, agent }) => {
-  await context.goto('/');
+test('a capability gap concludes honestly', async ({ agent, screen }) => {
+  await screen.navigate('/');
   await agent.act('archive the first expense by dragging it into the archive zone', {
     maxModelCalls: 10,
   });

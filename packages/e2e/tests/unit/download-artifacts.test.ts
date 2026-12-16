@@ -8,7 +8,7 @@ import type { SessionDownloadEvent, TargetSession } from '@e2e-dev/core/lib/engi
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { createAttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { routeDownloads } from '@e2e-dev/core/lib/run/downloads';
-import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
+import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
 
 type Sink = (download: SessionDownloadEvent) => Promise<void> | void | (() => Promise<void>);
 
@@ -121,16 +121,14 @@ describe('download artifacts', () => {
     expect(readFileSync(path.join(artifacts.dir, 'downloads', '001.txt'), 'utf8')).toContain(secret);
   });
 
-  it('attributes a late download to the step captured when the event fired, for both producer and onDownload', async () => {
+  it('attributes a late download to the step captured when the event fired', async () => {
     let activeStep: string | undefined = 'step-wait';
     const attached: string[] = [];
-    const seen: { stepId?: string | undefined }[] = [];
     const artifacts = createAttemptArtifacts({
       artifactsRoot: directory(),
       segments: ['web', 'test-1', 'attempt-0'],
       attemptId: 'attempt-1',
       currentStepId: () => activeStep,
-      onDownload: (entry) => seen.push(entry),
     });
     let sink: Sink | undefined;
     const session = { downloads: { route: (next: Sink) => void (sink = next) } } as unknown as TargetSession;
@@ -147,6 +145,5 @@ describe('download artifacts', () => {
 
     expect(attached).toHaveLength(1);
     expect(artifacts.records[0]?.producer).toEqual({ kind: 'step', stepId: 'step-wait' });
-    expect(seen).toEqual([expect.objectContaining({ stepId: 'step-wait' })]);
   });
 });

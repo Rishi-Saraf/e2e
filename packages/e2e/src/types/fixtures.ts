@@ -4,11 +4,50 @@
  * add. The ones `test.extend()` takes are re-exported from the package entry.
  */
 
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
-import type { targetAnnotation } from '@e2e-dev/core/lib/internal/brands';
-import type { FixtureScope } from '@e2e-dev/core/lib/types';
-import type { EngineAliasesOf, EngineAppOf, EnginePlatformOf, EngineScreenOf, EngineTestContextOf } from '@e2e-dev/core/lib/types/fixtures';
+import type { Engine as CoreEngine } from '@e2e-dev/core/lib/engine/index';
+import type { targetAnnotation } from './project.ts';
+import type { LaunchFixture, TestContext, TestLaunchOptions } from './context.ts';
+import type { Agent, APIRequest, App, Screen } from '@e2e-dev/core/lib/types';
+import type { ContextBase, EngineContextOf, EngineOverridesOf, EnginePlatformOf, SupportsMultipleContexts } from '@e2e-dev/core';
 import type { ServiceValues } from './services.ts';
+
+/**
+ * How long one fixture instance lives. `test`, the default, is one instance
+ * per test attempt that names it, shared by its `beforeEach` hooks, its
+ * body, and its `afterEach` hooks. `worker` is one instance per worker and
+ * target, set up the first time a test or suite hook names it and torn down
+ * when the worker ends.
+ */
+export type FixtureScope = 'test' | 'worker';
+
+export interface SetupSession {
+  /** Saves state under a setup-declared name. */
+  save(name: string): Promise<void>;
+}
+
+export interface TestFixtures {
+  /** Agent steps. Acquiring the built-in agent without a configured model is `MODEL_UNAVAILABLE`. */
+  readonly agent: Agent;
+  /** The app under test: `app.open()` and `app.close()`; `context.app` is the same object. */
+  readonly app: App;
+  /** Semantic queries and the actions on their matches, on the first screen of the test's context for the whole test. */
+  readonly screen: Screen;
+  /** The test's own context: its `app`, `screen`, and `agent`, and on an engine with tabs or windows, its other screens. */
+  readonly context: TestContext;
+  /** Opens another client, closed automatically at the end of the test. */
+  readonly launch: LaunchFixture;
+  /** The target's platform label: `web`, `ios`, `android`, or an engine's own string. */
+  readonly platform: string;
+  /** HTTP calls, each one a step; a path resolves against the app URL. */
+  readonly request: APIRequest;
+  /**
+   * Values yielded by the config's `services`, keyed by name. Each worker and
+   * each `e2e mcp` session receives a copy of the data. Each function becomes
+   * an async
+   * function called in the process that started the services.
+   */
+  readonly services: Readonly<Record<string, unknown>>;
+}
 
 /**
  * The fixtures that outlive a test: what `beforeAll`, `afterAll`, and a
@@ -74,7 +113,7 @@ export type WorkerFixtureDefinition<Worker, Value> = readonly [
  * a worker fixture is declared with `scope: 'worker'` here, since the
  * fixtures this call returns keep it a worker fixture:
  *
- *   base.extend({ app: async ({ app }, use) => { await app.open('/'); await use(app); } })
+ *   base.extend({ app: async ({ app }, use) => { await app.open(); await use(app); } })
  */
 export type FixtureDefinitions<Base, Extra, Worker = {}, ExtraWorker = {}> = {
   readonly [K in keyof Extra]: K extends keyof Base
@@ -135,30 +174,70 @@ export type OmitEach<Worker, Names extends PropertyKey> = Worker extends unknown
  */
 export type PickEach<Worker, Names extends PropertyKey> = Worker extends unknown ? Pick<Worker, Extract<Names | 'platform', keyof Worker>> : never;
 
+/** Project an automation context onto the runner fixtures. */
+export type ContextFixtures<C extends ContextBase, Multiple extends boolean = true, Overrides extends object = never> = {
+  readonly app: C['app'];
+  readonly screen: C['screen'];
+  readonly context: C & TestContext;
+  readonly launch: LaunchFixture<Multiple extends false ? never : C & TestContext, Overrides>;
+};
+
+type NamedTargets<Config> = Config extends { readonly targets: readonly (infer Entry)[] }
+  ? Entry extends { readonly engine: infer Engine }
+    ? { name: Entry extends { readonly name: infer Name extends string } ? Name : EnginePlatformOf<Engine>; engine: Engine }
+    : never
+  : never;
+
+type EngineByName<Entry, Name> = Entry extends { name: infer Target; engine: infer Engine } ? Name extends Target ? Engine : never : never;
+type LaunchEngine<Config, Engine, Name> = Name extends string ? EngineByName<NamedTargets<Config>, Name> : Engine;
+
+type LaunchRequest<Config, Engine, Name> = Name extends string
+  ? { target: Name } & TestLaunchOptions<EngineOverridesOf<LaunchEngine<Config, Engine, Name>>>
+  : SupportsMultipleContexts<Engine> extends false ? never : { target?: never } & TestLaunchOptions<EngineOverridesOf<Engine>>;
+
+type KnownKeys<Options, Shape> = Record<Exclude<keyof Options, keyof Shape>, never>;
+
+// The config's launch signatures intersect at a call. Check the inferred
+// options against each request without expanding every combination of unions.
+type CheckedLaunch<Options extends TestLaunchOptions, Request extends TestLaunchOptions> = Options
+  & KnownKeys<Options, Request>
+  & { overrides?: KnownKeys<NonNullable<Options['overrides']>, NonNullable<Request['overrides']>> | undefined }
+  & ([Options] extends [Request] ? {} : never);
+
+/** A target name selects the engine. A union name is safe without engine-specific overrides. */
+export interface ConfigLaunch<Config, Engine, Self extends string = NamedTargets<Config>['name']> {
+  <
+    Name extends NamedTargets<Config>['name'] | undefined = undefined,
+    const Options extends TestLaunchOptions = LaunchRequest<Config, Engine, Name>,
+  >(
+    options: { target?: Name; session?: [Name] extends [Self | undefined] ? string : never }
+      & (SupportsMultipleContexts<Engine> extends false ? { target: Exclude<Name, Self> } : {})
+      & CheckedLaunch<Options,
+        | LaunchRequest<Config, Engine, Name>
+        | ({ target: Name & string; session?: never } & TestLaunchOptions<never>)
+      >,
+  ): Promise<EngineContextOf<LaunchEngine<Config, Engine, Name>> & TestContext>;
+}
+
 /**
  * Test or worker fixture types for each target in `Config`, the third type
  * argument of `test.extend`. Each union member is one target, its `context`
  * with the target's `platform` and the members and `metadata` that target's
  * engine adds (`EngineExtension`), so checking `context.platform` narrows
- * to one engine's members. The deprecated fixtures the engine keeps
- * (`EngineExtension.aliases`) are test fixtures of their names.
+ * to one engine's members.
  *
- * `app`, `screen`, and `context` are test fixtures on every target.
+ * `app`, `screen`, `context`, and `launch` are test fixtures on every target.
  * `platform` is in both halves, so an intersection of members with
  * different platforms reduces to `never`. The `services` fixture lives in the
  * worker half and gets its type from the config's `services`.
  */
-export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEngines<Config>> = {} extends Config
+export type ConfigFixtures<Config, Half extends FixtureScope, Entry = NamedTargets<Config>> = {} extends Config
   ? {}
-  : Engine extends unknown
+  : Entry extends { name: infer Self extends string; engine: infer Engine }
     ? { readonly platform: EnginePlatformOf<Engine> }
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
       & (Half extends 'test'
-        ? { readonly app: EngineAppOf<Engine>; readonly screen: EngineScreenOf<Engine> }
-          & { readonly context: EngineTestContextOf<Engine> }
-          & EngineAliasesOf<Engine>
-          // Another target's aliases, as undefined here, so a test can destructure every alias of the config.
-          & { readonly [Name in Exclude<ConfigMemberNames<ConfigEngines<Config>>, keyof EngineAliasesOf<Engine>>]?: undefined }
+        ? Omit<ContextFixtures<EngineContextOf<Engine> & { readonly target: Self }>, 'launch'> & { readonly launch: ConfigLaunch<Config, Engine, Self> }
         : {})
     : never;
 
@@ -167,7 +246,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEng
  * this, a fixture typed on the base `test` would keep that type on every
  * target, whatever the target's engine adds.
  */
-export type ConfigBase<Base, Config> = {} extends Config ? Base : Omit<Base, 'app' | 'screen' | 'context' | 'services' | ConfigMemberNames<ConfigEngines<Config>>>;
+export type ConfigBase<Base, Config> = {} extends Config ? Base : Omit<Base, 'app' | 'screen' | 'context' | 'launch' | 'services'>;
 
 /** Mapped service values from `Config`, keyed by name. Empty when the config doesn't declare any services. */
 type ConfigServices<Config> = Config extends { readonly services?: infer Services } ? ServiceValues<NonNullable<Services>> : {};
@@ -191,39 +270,28 @@ type InferredTargets<Targets> = Targets extends readonly (infer Each)[]
 
 /**
  * Targets typed by an annotation, or `never`: they carry the key only the
- * `Target` type declares, and their engine is still the `EngineHandle` it
+ * `Target` type declares, and their engine is still the `Engine` it
  * declares. A target spread from an annotated one that sets an inferred
  * engine of its own keeps the key but has engine types again.
  */
 type UninferredTarget<Each> = Each extends unknown
   ? typeof targetAnnotation extends keyof Each
     ? Each extends { readonly engine: infer Engine }
-      ? [EngineHandle] extends [Engine]
+      ? [CoreEngine] extends [Engine]
         ? Each
         : never
       : Each
     : never
   : never;
 
-/**
- * `Fixtures` without the targets that a test's `platforms` option skips: a
- * target whose platform isn't in `Platform`. A target whose platform type is
- * `string` is kept for any `Platform`.
- */
-export type SelectedFixtures<Fixtures, Platform> = Fixtures extends unknown
-  ? Fixtures extends { readonly platform: infer Own }
-    ? [Extract<Own, Platform> | Extract<Platform, Own>] extends [never]
-      ? never
-      : Fixtures
+type FixtureTarget<Fixtures> = Fixtures extends { readonly context: { readonly target: infer Name } } ? Name : string;
+
+// An optional filter may be absent when the test runs.
+type FilterValues<Options, Key extends string> = Options extends Record<Key, readonly (infer Name)[]> ? Name : string;
+
+/** Keep each target that can match both filters, including names inferred as `string`. */
+export type SelectedFixtures<Fixtures, Options> = Fixtures extends { readonly platform: infer Own }
+  ? [Own & FilterValues<Options, 'platforms'>] extends [never] ? never
+    : [FixtureTarget<Fixtures> & FilterValues<Options, 'targets'>] extends [never] ? never
     : Fixtures
-  : never;
-
-/** The engine handle of each target in `Config`. */
-type ConfigEngines<Config> = Config extends { readonly targets: readonly (infer Each)[] }
-  ? Each extends { readonly engine: infer Engine }
-    ? Engine
-    : never
-  : never;
-
-/** The names of the deprecated top-level fixtures any of `Engine` keeps. */
-type ConfigMemberNames<Engine> = Engine extends unknown ? keyof EngineAliasesOf<Engine> : never;
+  : Fixtures;

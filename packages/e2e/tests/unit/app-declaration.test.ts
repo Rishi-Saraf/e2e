@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defineEngine, type EngineAppDeclaration } from '@e2e-dev/core/lib/engine/index';
-import { checkTargetApp, engineApp, resolveTargetApp } from '@e2e-dev/core/lib/config/app';
+import { engineApp } from '@e2e-dev/core/lib/config/app';
+import { checkTargetApp, resolveTargetApp } from '../../src/config/app.ts';
 import { idleStart, startWith } from '../helpers/fake-engine.ts';
 
 /** An engine that navigates and records what its `validate` saw. */

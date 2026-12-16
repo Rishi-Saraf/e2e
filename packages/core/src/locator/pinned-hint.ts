@@ -22,8 +22,10 @@ export async function pinnedScreenHint(windows: TargetSession['windows'], screen
   if (screen !== FIRST_SCREEN || !windows.addressable) return '';
   let title: string;
   try {
-    const active = (await windows.list(diagnosticCall(operation()))).find((each) => each.focused);
-    if (active === undefined || active.first) return '';
+    const { screens, activeId, primaryId } = await windows.list(diagnosticCall(operation()));
+    if (activeId === primaryId) return '';
+    const active = screens.find((each) => each.id === activeId);
+    if (active === undefined) return '';
     ({ title } = active);
   } catch {
     return '';

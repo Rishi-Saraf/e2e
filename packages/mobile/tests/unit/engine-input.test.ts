@@ -266,7 +266,7 @@ describe('deterministic actions', () => {
     const timings: [string, number][] = [];
     await h.start();
     await h.open({ onTiming: (phase, ms) => timings.push([phase, ms]) });
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     const root = await screenRootOf(h);
     await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, test());
     await sleep(2_000);
@@ -286,7 +286,7 @@ describe('deterministic actions', () => {
     await h.start();
     const listener = vi.fn(() => { throw new Error('diagnostic failure'); });
     await h.open({ onTiming: listener });
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     const root = await screenRootOf(h);
     h.fake.respond('interactions.scroll', () => { throw new Error('scroll failed'); });
     await expect(h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, operation())).rejects.toThrow('scroll failed');
@@ -987,7 +987,7 @@ describe('deterministic actions', () => {
     await sleep(150);
     await observed(h, 'About');
     // A relaunch: the same About cell at the same place is on the new screen too.
-    await h.handle.restart!(test());
+    await h.handle.openApp!({ restart: true }, test());
     const startedAt = Date.now();
     await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(100);

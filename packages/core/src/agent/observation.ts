@@ -679,8 +679,10 @@ export interface SettleOptions<T> {
  * body, a submit rendering), then it waits for the new shape to hold still.
  * A screen that never leaves the pre-action shape is returned as it is once
  * the change wait runs out: the caller reports it unchanged rather than
- * guessing. Evidence with no comparable shape returns immediately; another
- * capture cannot establish semantic stability while semantics are unavailable.
+ * guessing, and the change wait's own captures, a poll apart and alike,
+ * already proved it holds still. Evidence with no comparable shape returns
+ * immediately; another capture cannot establish semantic stability while
+ * semantics are unavailable.
  */
 export async function settleObservation<T>(
   capture: () => Promise<T>,
@@ -693,6 +695,9 @@ export async function settleObservation<T>(
   let value = await capture();
   let shape = shapeOf(value);
   if (shape === undefined) return value;
+  // Whether the change wait's last two captures agreed: the proof the
+  // stability check would take again, a poll later.
+  let held = false;
   if (options.changedFrom !== undefined) {
     const changeShapeOf = options.changeShapeOf ?? shapeOf;
     while (
@@ -702,11 +707,13 @@ export async function settleObservation<T>(
     ) {
       await sleep(pollMs, clock.signal);
       value = await capture();
-      shape = shapeOf(value);
-      if (shape === undefined) return value;
+      const next = shapeOf(value);
+      if (next === undefined) return value;
+      held = next === shape && !transitional(value);
+      shape = next;
     }
   }
-  if (options.settledWhen?.(value) === true) return value;
+  if (held || options.settledWhen?.(value) === true) return value;
   const deadlineMs = Date.now() + options.stableWaitMs;
   while (Date.now() < deadlineMs && clock.remainingMs() > pollMs) {
     await sleep(pollMs, clock.signal);

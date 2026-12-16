@@ -5,17 +5,13 @@
  * asked for a free one.
  */
 
-import type { EngineApp, EngineAppDeclaration, EngineBasicAuth, EngineHandle } from '../engine/index.ts';
+import type { Engine, EngineApp, EngineAppDeclaration, EngineBasicAuth } from '../engine/index.ts';
 import { ConfigurationError, errorMessage, isE2EError } from '../internal/errors.ts';
 import { isRecord, obj } from '../internal/objects.ts';
 import { isSecret } from '../secrets.ts';
-import { isPlainObject, rejectUnknownKeys } from '../internal/options.ts';
-import { didYouMean } from '../internal/suggest.ts';
-import { isFileBase, isImplicitTestHost, namesFile, normalizeBaseUrl, portOf, requestsFreePort, siteOf, withPort, type NormalizedBaseUrl } from '../internal/urls.ts';
-import type { CommandConfig } from '../types.ts';
-import { checkLog, digestCommand, envVariables, normalizeCommand } from './command.ts';
+import { rejectUnknownKeys } from '../internal/options.ts';
+import { isFileBase, isImplicitTestHost, namesFile, normalizeBaseUrl, requestsFreePort, siteOf, withPort, type NormalizedBaseUrl } from '../internal/urls.ts';
 import { isSecretValue, secretValueProblem } from './secrets.ts';
-import { describeValue, httpUrl } from './validate.ts';
 
 /** A target's `app` as checked: the core fields' shapes, and what the engine's `validate` accepted; nothing resolved yet. */
 export interface TargetAppDeclaration {
@@ -23,8 +19,6 @@ export interface TargetAppDeclaration {
   readonly basicAuth: EngineBasicAuth | undefined;
   readonly identity: string | undefined;
   readonly environment: 'test' | 'staging' | 'production' | undefined;
-  readonly command: CommandConfig | undefined;
-  readonly readyUrl: string | undefined;
   /** The identity the engine's `validate` returned for the app, if any. */
   readonly appIdentity: string | undefined;
   /** What the engine's `validate` accepted, every field but `command` and `readyUrl`, and what `EngineApp.declared` hands it back. */
@@ -72,34 +66,13 @@ export interface ResolvedApp {
   readonly basicAuth: EngineBasicAuth | undefined;
   /** What the engine's `validate` accepted, as written; `engineApp` hands it to the engine. */
   readonly declared: EngineAppDeclaration;
-  /** `app.command` with `{port}` expanded to the port the app is served on. */
-  readonly command: CommandConfig | undefined;
-  /** Readiness probe for `command`; defined whenever `command` is. */
-  readonly readyUrl: string | undefined;
+  readonly unreachableHint?: string;
 }
 
 const ENVIRONMENTS: ReadonlySet<unknown> = new Set(['test', 'staging', 'production']);
 
-/** Keys a target itself takes; anything else is refused, naming where it belongs. */
-export const TARGET_KEYS: ReadonlySet<string> = new Set(['name', 'engine', 'app', 'trace', 'video', 'fullyParallel']);
-
-/** Keys a target took before, each with what to do instead. */
-const REMOVED_TARGET_KEYS: ReadonlyMap<string, string> = new Map([
-  ['platform', 'A target gets its platform from the engine, so delete platform here or declare it on the engine'],
-]);
-
-/** Why a key is not a target's: removed, with what to do instead, or unknown, with the nearest one when it reads like a typo. */
-export function unknownTargetKey(where: string, key: string): ConfigurationError {
-  const removed = REMOVED_TARGET_KEYS.get(key);
-  if (removed !== undefined) return new ConfigurationError('INVALID_CONFIG', `${where} sets ${key}, which targets no longer accept. ${removed}`);
-  return new ConfigurationError(
-    'INVALID_CONFIG',
-    `${where} has unknown key "${key}"; a target is { name?, engine, app?, trace?, video?, fullyParallel? }${didYouMean(key, [...TARGET_KEYS])}`,
-  );
-}
-
 /** A present value that is not a non-empty string is a config error naming the field. */
-function nonEmptyString(value: unknown, label: string): string | undefined {
+export function nonEmptyString(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || value.trim() === '') {
     throw new ConfigurationError('INVALID_CONFIG', `${label} must be a non-empty string`);
@@ -107,17 +80,9 @@ function nonEmptyString(value: unknown, label: string): string | undefined {
   return value;
 }
 
-/**
- * Checks a target's `app`: core checks the fields it reads itself (`url`,
- * `basicAuth`, `identity`, `environment`, `command`, `readyUrl`) here,
- * where the error can name the target, and hands every
- * field but `command` and `readyUrl` to the engine's `validate`, which owns
- * the rest, unknown keys included; its error is prefixed with the target's name.
- */
-export function checkTargetApp(targetName: string, engine: EngineHandle, declared: unknown): TargetAppDeclaration {
+/** Check automation settings before handing platform-specific fields to the engine. */
+export function checkTargetApp(targetName: string, engine: Engine, rest: Record<string, unknown>, overrides?: object): TargetAppDeclaration {
   const where = `target "${targetName}" app`;
-  if (declared !== undefined && !isRecord(declared)) throw new ConfigurationError('INVALID_CONFIG', `${where} must be an object`);
-  const { command: rawCommand, readyUrl: rawReadyUrl, ...rest } = declared ?? {};
   const environment = rest['environment'];
   if (environment !== undefined && !isEnvironment(environment)) {
     throw new ConfigurationError('INVALID_CONFIG', `${where}.environment must be one of test, staging, production, got ${JSON.stringify(environment)}`);
@@ -133,10 +98,7 @@ export function checkTargetApp(targetName: string, engine: EngineHandle, declare
     basicAuth,
     identity,
     environment,
-    // Its shape is `normalizeCommand`'s to check.
-    command: rawCommand === undefined ? undefined : normalizeCommand(rawCommand as CommandConfig, `${where}.command`),
-    readyUrl: nonEmptyString(rawReadyUrl, `${where}.readyUrl`),
-    appIdentity: validateApp(targetName, engine, withheldPassword(engineDeclaration), fileApp),
+    appIdentity: validateApp(targetName, engine, withheldPassword(engineDeclaration), fileApp, overrides),
     declared: engineDeclaration,
   };
 }
@@ -153,7 +115,7 @@ const WITHHELD_PASSWORD = '<withheld>';
  * The declaration as `validate` sees it: `basicAuth.password` is a
  * placeholder, so an engine's config error can never echo the credential.
  * An engine checks there whether the app sends Basic credentials at all; the
- * password itself reaches `open`.
+ * password itself reaches `launch`.
  */
 function withheldPassword(declared: EngineAppDeclaration): EngineAppDeclaration {
   const { basicAuth } = declared;
@@ -165,10 +127,10 @@ function withheldPassword(declared: EngineAppDeclaration): EngineAppDeclaration 
  * `appIdentity` it gave. A throw is rethrown as a config error prefixed with
  * the target's name, keeping a runner error's code.
  */
-function validateApp(targetName: string, engine: EngineHandle, declared: EngineAppDeclaration, fileApp: boolean): string | undefined {
+function validateApp(targetName: string, engine: Engine, declared: EngineAppDeclaration, fileApp: boolean, overrides?: object): string | undefined {
   let result: unknown;
   try {
-    result = engine.validate?.(declared, fileApp ? { fileApp: true } : {});
+    result = engine.validate?.(declared, obj({ fileApp: fileApp || undefined, overrides }));
   } catch (cause) {
     throw new ConfigurationError(isE2EError(cause) ? cause.code : 'INVALID_CONFIG', `target "${targetName}": ${errorMessage(cause)}`, { cause });
   }
@@ -205,102 +167,15 @@ function checkBasicAuth(value: unknown, url: string | undefined, fileApp: boolea
   return { username, password };
 }
 
-/** The token a command or a readiness URL writes where the app's port goes. */
-const PORT_TOKEN = '{port}';
-
-/**
- * Substitutes `{port}` in one configured string. A target without a URL has
- * no port to offer, so the token there is a config error naming the field.
- */
-function expandPort(value: string, port: number | undefined, label: string): string {
-  if (!value.includes(PORT_TOKEN)) return value;
-  if (port === undefined) {
-    throw new ConfigurationError('INVALID_CONFIG', `${label} uses ${PORT_TOKEN}, but the target declares no url to take the port from`);
-  }
-  return value.replaceAll(PORT_TOKEN, String(port));
-}
-
-/**
- * Expands `{port}` in every `args` entry and `env` value of `command`.
- * An `env` function is kept as is for the run to call, and `returnedEnv`
- * expands the values it returns.
- */
-function expandCommandPort(command: CommandConfig, label: string, port: number | undefined): CommandConfig {
-  const { args, env } = command;
-
-  return obj({
-    ...command,
-    args: args?.map((arg) => expandPort(arg, port, `${label}.args`)),
-    env: env === undefined || typeof env === 'function' ? env : expandEnvPort(env, label, port),
-  });
-}
-
-/** Expands `{port}` in every value of `env`. */
-function expandEnvPort(env: Readonly<Record<string, string>>, label: string, port: number | undefined): Readonly<Record<string, string>> {
-  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, expandPort(value, port, `${label}.env.${key}`)]));
-}
-
-/**
- * Validates the object returned by an `app.command.env` function the same
- * way as an `env` object at config load, and expands `{port}` to the
- * target URL's `port`. `label` names the command in errors
- * (`target "web" app.command`).
- */
-export function returnedEnv(returned: unknown, label: string, port: number | undefined): Readonly<Record<string, string>> {
-  if (!isPlainObject(returned)) {
-    throw new ConfigurationError('INVALID_CONFIG', `${label}.env must return an object of variable names to strings, like { PORT: '3000' }, got ${typeof returned === 'string' ? 'a string' : describeValue(returned)}`);
-  }
-
-  return expandEnvPort(envVariables(returned, `${label}.env`), label, port);
-}
-
-/**
- * Resolves one target's app from its checked declaration. `port` is the free
- * port the run assigned to a URL declared with port 0: it replaces the 0 in
- * the base URL and the default readiness probe. The default identity keeps
- * the declared `:0`, so cache and session entries survive the port changing
- * every run. `{port}` in the command and its readiness URL expands to the
- * port the app is served on, assigned or fixed; while a requested port is
- * unassigned that is 0, so the config resolves the same way before and
- * after assignment. A free port nothing starts on, and `reuseExisting` on a
- * free port, are refused: what already answers cannot serve a port the run
- * assigns.
- */
-export function resolveTargetApp(targetName: string, app: TargetAppDeclaration, projectRoot: string, port?: number): ResolvedApp {
-  const where = `target "${targetName}"`;
+// Keep identity based on the declared URL when a caller binds a free port.
+export function resolveApp(app: TargetAppDeclaration, port?: number): ResolvedApp {
   const declaredBase = app.url === undefined ? undefined : normalizeBaseUrl(app.url);
   const portRequest =
     declaredBase === undefined || !requestsFreePort(declaredBase) ? undefined : { host: new URL(declaredBase.href).hostname, port };
   const base = declaredBase !== undefined && portRequest?.port !== undefined ? withPort(declaredBase, portRequest.port) : declaredBase;
-  const appPort = base === undefined ? undefined : portOf(base);
   // A file has no host: no site to read frames on, no origin, and nothing to poll.
   const file = isFileApp({ base });
   const hostname = base === undefined || file ? undefined : new URL(base.href).hostname;
-
-  if (app.command === undefined && portRequest !== undefined) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `${where} app.url asks for a free port (port 0), but nothing starts on it: add app.command to start the app there on {port}`,
-    );
-  }
-  const command = app.command === undefined ? undefined : expandCommandPort(app.command, `${where} app.command`, appPort);
-  if (command !== undefined) checkLog(command, `${where} app.command`, projectRoot);
-  if (command?.reuseExisting === true && portRequest !== undefined) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `${where} app.command.reuseExisting cannot find an app already running on a free port: port 0 is a new port every run; give the app a fixed port, or drop reuseExisting`,
-    );
-  }
-  const readyUrl =
-    httpUrl(app.readyUrl === undefined ? undefined : expandPort(app.readyUrl, appPort, `${where} app.readyUrl`), `${where} app.readyUrl`) ?? (file ? undefined : base?.href);
-  if (command !== undefined && readyUrl === undefined) {
-    throw new ConfigurationError(
-      'APP_URL_REQUIRED',
-      file
-        ? `${where} declares app.command beside a file app.url, and a file answers no readiness poll: declare app.readyUrl, the http(s) URL the command serves once it is ready`
-        : `${where} declares app.command without a URL to poll: declare app.url or app.readyUrl beside it`,
-    );
-  }
 
   return {
     base,
@@ -314,8 +189,6 @@ export function resolveTargetApp(targetName: string, app: TargetAppDeclaration, 
     appIdentity: app.appIdentity,
     basicAuth: app.basicAuth,
     declared: app.declared,
-    command,
-    readyUrl: command === undefined ? undefined : readyUrl,
   };
 }
 
@@ -338,25 +211,4 @@ export function engineApp(app: ResolvedApp): EngineApp {
   // A file has no origin to scope a credential to.
   const origin = resolvable === undefined || isFileBase(resolvable) ? undefined : resolvable.origin;
   return obj({ origin, base: resolvable, site, declared });
-}
-
-/**
- * A target's app as it enters the config digest: the declaration, with the
- * command's env values reduced to their names and a basic-auth password to
- * its secret's name. The run's port never enters it, so a worker handed the
- * port reads the same digest. `declared` holds the password, so it enters
- * without it.
- */
-export function digestTargetApp(app: TargetAppDeclaration) {
-  const { command, basicAuth, declared, ...facts } = app;
-  const { basicAuth: _basicAuth, ...engineFields } = declared;
-  return obj({
-    ...facts,
-    declared: engineFields,
-    basicAuth:
-      basicAuth === undefined
-        ? undefined
-        : { username: basicAuth.username, password: { secretName: typeof basicAuth.password === 'string' ? 'plain' : basicAuth.password.name } },
-    command: command === undefined ? undefined : digestCommand(command),
-  });
 }

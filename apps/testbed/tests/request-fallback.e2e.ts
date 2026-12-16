@@ -23,12 +23,12 @@ import { PREFIX } from './helpers.ts';
 const EMPTY_PAGE = `${PREFIX}/empty.html`;
 
 test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ context }) => {
+  test('should work', async ({ context, screen }) => {
     await context.route('**/*', (route) => route.fallback());
-    await context.goto(EMPTY_PAGE);
+    await screen.navigate(EMPTY_PAGE);
   });
 
-  test('should fall back', async ({ context }) => {
+  test('should fall back', async ({ context, screen }) => {
     const intercepted: number[] = [];
     for (const index of [1, 2, 3]) {
       await context.route('**/empty.html', async (route) => {
@@ -36,11 +36,11 @@ test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'
         await route.fallback();
       });
     }
-    await context.goto(EMPTY_PAGE);
+    await screen.navigate(EMPTY_PAGE);
     expect(intercepted).toEqual([3, 2, 1]);
   });
 
-  test('should fall back async', async ({ context }) => {
+  test('should fall back async', async ({ context, screen }) => {
     const intercepted: number[] = [];
     for (const index of [1, 2, 3]) {
       await context.route('**/empty.html', async (route) => {
@@ -49,11 +49,11 @@ test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'
         await route.fallback();
       });
     }
-    await context.goto(EMPTY_PAGE);
+    await screen.navigate(EMPTY_PAGE);
     expect(intercepted).toEqual([3, 2, 1]);
   });
 
-  test('should not chain fulfill', async ({ context }) => {
+  test('should not chain fulfill', async ({ context, screen }) => {
     let failed = false;
     await context.route('**/empty.html', async (route) => {
       failed = true;
@@ -61,12 +61,12 @@ test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'
     });
     await context.route('**/empty.html', (route) => route.fulfill({ status: 200, body: 'fulfilled' }));
     await context.route('**/empty.html', (route) => route.fallback());
-    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), context.goto(EMPTY_PAGE)]);
+    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), screen.navigate(EMPTY_PAGE)]);
     expect(await response.text()).toEqual('fulfilled');
     expect(failed).toBeFalsy();
   });
 
-  test('should not chain abort', async ({ context }) => {
+  test('should not chain abort', async ({ context, screen }) => {
     let failed = false;
     await context.route('**/empty.html', async (route) => {
       failed = true;
@@ -74,12 +74,12 @@ test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'
     });
     await context.route('**/empty.html', (route) => route.abort());
     await context.route('**/empty.html', (route) => route.fallback());
-    const e = await context.goto(EMPTY_PAGE).catch((caught: Error) => caught);
+    const e = await screen.navigate(EMPTY_PAGE).catch((caught: Error) => caught);
     expect(e).toBeTruthy();
     expect(failed).toBeFalsy();
   });
 
-  test('should fall back after exception', async ({ context }) => {
+  test('should fall back after exception', async ({ context, screen }) => {
     await context.route('**/empty.html', (route) => route.continue());
     await context.route('**/empty.html', async (route) => {
       try {
@@ -88,6 +88,6 @@ test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'
         await route.fallback();
       }
     });
-    await context.goto(EMPTY_PAGE);
+    await screen.navigate(EMPTY_PAGE);
   });
 });

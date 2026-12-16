@@ -15,40 +15,16 @@ function brand<const Name extends string>(name: Name): Name {
   return key as Name;
 }
 
+export const preparedBrand = brand('e2e.prepared.v1');
 export const secretBrand = brand('e2e.secret');
 /** Runtime-only brand marking handles created by `secrets.get()`, which resolve only against `config.secrets`. */
 export const secretReferenceBrand: unique symbol = Symbol.for('e2e.secret.reference.v1');
 export const credentialBrand = brand('e2e.credential');
 export const uniqueBrand = brand('e2e.unique');
 export const testCaseBrand = brand('e2e.testCase');
-export const engineBrand = brand('e2e.engine.v2');
-/**
- * Type-only slot naming what an engine's `extend` adds to `context`; no
- * handle carries a value under it. Declared, not defined, so it has no runtime
- * value: import it with `import type`.
- */
-export declare const engineExtension: 'e2e.engine.extension.v2';
-/**
- * Type-only slot on an engine's extension naming what its screens add, how
- * many screens it holds, and its app; no extension carries a value under
- * it. Declared, not defined, like `engineExtension`.
- */
+// Type-only annotation for a named context checked against the handle's implementation.
 export declare const engineSurfaceTypes: 'e2e.engine.surface.v2';
-/**
- * Type-only slot that only the `Target` type declares, so a target typed by an
- * annotation is told apart from one the config wrote; no target carries a
- * value under it. Declared, not defined, like `engineExtension`.
- */
-export declare const targetAnnotation: 'e2e.target.annotated.v1';
 export const locatorBrand = brand('e2e.locator');
-/** Slot under which a fixture carries its attached expectation surface. */
-export const expectationBrand = brand('e2e.expectation.v1');
-/** Slot on `globalThis` naming the running attempt for `expect.poll`. */
-export const attemptBrand: unique symbol = Symbol.for('e2e.attempt.v1');
-/** Slot on `globalThis` naming the running `beforeAll` or `afterAll` hook for `test.setTimeout`. */
-export const suiteHookBrand: unique symbol = Symbol.for('e2e.suiteHook.v1');
-/** Slot on `globalThis` holding the attempts and suite hooks `test.slow()` already slowed. */
-export const slowedBrand: unique symbol = Symbol.for('e2e.slowed.v1');
 /** Slot on `globalThis` holding the runner's view of which phase owns an `expect.poll`. */
 export const pollScopesBrand: unique symbol = Symbol.for('e2e.pollScopes.v1');
 /** Slot on `globalThis` holding the secret values the sessions open in the process share. */

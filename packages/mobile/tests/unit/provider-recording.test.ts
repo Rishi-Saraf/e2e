@@ -65,7 +65,7 @@ async function leasedWorker(impl: DeviceProvider): Promise<Harness> {
   const runner = harness({ device: impl });
   const prepared = await runner.prepare();
   const worker = harness({ device: impl });
-  await worker.start({ worker: prepared.workers![0]! });
+  await worker.start({ resource: prepared.resources![0]! });
   await worker.open();
   return worker;
 }
@@ -129,11 +129,11 @@ describe('device provider recording', () => {
     expect(new Set(stopDirs(cloud.stopped)).size).toBe(2);
   });
 
-  it('names the recording by the attempt id the open hands it', async () => {
+  it('passes the handle id to the provider as its recording attemptId', async () => {
     const cloud = recordingProvider();
     const worker = await leasedWorker(cloud.impl);
     await worker.handle.dispose(cleanup());
-    await worker.open({ attemptId: 'attempt-1' });
+    await worker.open({ id: 'attempt-1' });
     await worker.handle.artifacts!.startVideo!(testCall());
     await worker.handle.artifacts!.stopVideo!(testCall());
     expect(cloud.recorded.map(({ context }) => context.attemptId)).toEqual(['attempt-1']);
@@ -332,7 +332,7 @@ describe('device provider recording', () => {
     const runner = harness({ device: plainProvider });
     const prepared = await runner.prepare();
     const worker = harness({ device: plainProvider });
-    await worker.start({ worker: prepared.workers![0]! });
+    await worker.start({ resource: prepared.resources![0]! });
     let active = false;
     let failStop = true;
     const recording = (args: unknown) => {
@@ -357,7 +357,7 @@ describe('device provider recording', () => {
     const replacement = harness({ device: plainProvider });
     replacement.fake.respond('recording.record', recording);
     failStop = false;
-    await replacement.start({ worker: prepared.workers![0]! });
+    await replacement.start({ resource: prepared.resources![0]! });
     await replacement.open();
     await replacement.handle.artifacts!.startVideo!(testCall());
     expect(await replacement.handle.artifacts!.stopVideo!(testCall())).toEqual([]);

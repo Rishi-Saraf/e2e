@@ -1,5 +1,5 @@
 /**
- * The part of the screen a screenshot keeps, as `app.screenshot()` and
+ * The part of the screen a screenshot keeps, as `screen.screenshot()` and
  * `toHaveScreenshot` take it, and the cut of an engine's screenshot file,
  * which `locator.screenshot()` shares.
  */

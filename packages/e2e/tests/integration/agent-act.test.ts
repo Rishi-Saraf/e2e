@@ -2,7 +2,8 @@
  * `agent.act()` coverage: the harness-owned step dispatch,
  * the raw StepExecutor socket driven by a hand-rolled executor with no AI SDK,
  * and the default ToolLoopAgent executor driven by a scripted tool-calling
- * model. Real Playwright observations and actions throughout.
+ * model. Real Playwright observations and actions, except where the fake
+ * engine decides the same: the verdict mapping and the loop guard.
  */
 
 import { readFileSync } from 'node:fs';
@@ -10,7 +11,8 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
-import { resultByTitle, runProject, type FixtureProject } from '../helpers/run-project.ts';
+import { counterTarget, resultByTitle, runProject, type FixtureProject } from '../helpers/run-project.ts';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import type { RunOutcome } from '../helpers/run-project.ts';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 
@@ -180,7 +182,7 @@ describe('agent.act verdict mapping', () => {
     };
     const { outcome, project } = await runProject(
       { 'tests/blocked.e2e.ts': BLOCKED_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
+      { config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
     );
     try {
       const result = resultByTitle(outcome, 'executor reports a blocked step');
@@ -206,7 +208,7 @@ describe('agent.act verdict mapping', () => {
       name: 'over-budget-executor',
       async runStep(context: StepExecutorContext) {
         const observation = await context.observe();
-        const id = nodeIdFor(observation.text, /button "Increment"/);
+        const id = nodeIdFor(observation.text, /button "Submit"/);
         // Swallow every failure and claim success; the harness must not let
         // the verdict outrank its own budget accounting.
         for (let round = 0; round < 5; round += 1) {
@@ -221,7 +223,7 @@ describe('agent.act verdict mapping', () => {
     };
     const { outcome, project } = await runProject(
       { 'tests/budget.e2e.ts': BUDGET_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
+      { config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
     );
     try {
       const result = resultByTitle(outcome, 'executor overruns the action budget');
@@ -239,7 +241,7 @@ describe('agent.act verdict mapping', () => {
     };
     const { outcome, project } = await runProject(
       { 'tests/hang.e2e.ts': HANG_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
+      { config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
     );
     try {
       const result = resultByTitle(outcome, 'executor hangs past the step timeout');
@@ -264,7 +266,7 @@ describe('agent.act verdict mapping', () => {
     };
     const { outcome, project } = await runProject(
       { 'tests/overspend.e2e.ts': OVERSPEND_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
+      { config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
     );
     try {
       const result = resultByTitle(outcome, 'executor overspends the model-call budget');
@@ -280,7 +282,7 @@ describe('agent.act verdict mapping', () => {
       name: 'code-less-executor',
       async runStep(context: StepExecutorContext) {
         const observation = await context.observe();
-        const id = nodeIdFor(observation.text, /button "Increment"/);
+        const id = nodeIdFor(observation.text, /button "Submit"/);
         try {
           await context.actions.tap({ id });
           await context.actions.tap({ id });
@@ -292,7 +294,7 @@ describe('agent.act verdict mapping', () => {
     };
     const { outcome, project } = await runProject(
       { 'tests/inherit.e2e.ts': INHERIT_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
+      { config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
     );
     try {
       const result = resultByTitle(outcome, 'failed verdict inherits the runtime code');
@@ -467,7 +469,7 @@ describe('agent.act verdict mapping', () => {
     };
     const { outcome, project } = await runProject(
       { 'tests/blocked.e2e.ts': BLOCKED_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
+      { config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } } } },
     );
     try {
       const result = resultByTitle(outcome, 'executor reports a blocked step');
@@ -518,6 +520,7 @@ describe('agent.act engine operations are bounded by actionTimeout', () => {
       expect(step.error?.code).not.toBe('STEP_TIMEOUT');
       expect(step.durationMs).toBeLessThan(15_000);
       expect(step.explanation).toContain('navigation gave up');
+      expect(app.hangRequests()).toBeGreaterThan(0);
     } finally {
       project.cleanup();
       await app.close();
@@ -605,16 +608,6 @@ test('agent goes in circles', async ({ app, agent }) => {
 `;
 
 describe('loop guards and transcripts', () => {
-  let app: FixtureApp;
-
-  beforeAll(async () => {
-    app = await startFixtureApp();
-  });
-
-  afterAll(async () => {
-    await app?.close();
-  });
-
   it('forces a verdict when the model repeats itself, and persists the transcript', async () => {
     const model = installFakeLoopModel((call) => {
       if (call.toolNames.length === 1 && call.toolNames[0] === 'complete_step') {
@@ -635,8 +628,7 @@ describe('loop guards and transcripts', () => {
     const { outcome, project } = await runProject(
       { 'tests/loop-guard.e2e.ts': LOOP_GUARD_SUITE },
       {
-        appUrl: app.url,
-        config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } },
+        config: { tests: 'tests/**/*.e2e.ts', targets: [counterTarget('counter')], agents: { default: { model } } },
         runOptions: { debug: true },
       },
     );
@@ -779,8 +771,8 @@ describe('agent.act with the default ToolLoopAgent executor', () => {
 
 const DELAYED_SUITE = `import { test, expect } from 'e2e';
 
-test('default agent reads the second view', async ({ app, agent, screen }) => {
-  await app.open('/delayed');
+test('default agent reads the second view', async ({ agent, screen }) => {
+  await screen.navigate('/delayed');
   await agent.act('continue to the second view');
   await expect(screen.getByRole('heading', { name: 'Second view' })).toBeVisible();
 });
@@ -788,8 +780,8 @@ test('default agent reads the second view', async ({ app, agent, screen }) => {
 
 const DEAD_END_SUITE = `import { test } from 'e2e';
 
-test('default agent taps a control with no effect', async ({ app, agent }) => {
-  await app.open('/delayed');
+test('default agent taps a control with no effect', async ({ screen, agent }) => {
+  await screen.navigate('/delayed');
   await agent.act('tap the dead end button once and report what happened');
 });
 `;
@@ -860,10 +852,10 @@ describe('the default agent reads action results after their effect', () => {
         },
       ];
     });
-    const { outcome, project } = await runProject(
+    const { outcome, project } = await withAcceleratedClock(() => runProject(
       { 'tests/dead-end.e2e.ts': DEAD_END_SUITE },
       { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
-    );
+    ));
     try {
       expect(resultByTitle(outcome, 'default agent taps a control with no effect').status).toBe('passed');
       expect(loopCalls[1]!.lastToolResult).toContain('No listed node changed within the wait after this action');
@@ -917,8 +909,8 @@ describe('the default agent reads action results after their effect', () => {
 
 const CHURN_SUITE = `import { test, expect } from 'e2e';
 
-test('default agent taps a control that remounts under it', async ({ app, agent, screen }) => {
-  await app.open('/churn');
+test('default agent taps a control that remounts under it', async ({ agent, screen }) => {
+  await screen.navigate('/churn');
   await agent.act('tap the "Tap me" button three times');
   await expect(screen.getByRole('status')).toHaveText('3 / 3');
 });

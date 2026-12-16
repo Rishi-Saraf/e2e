@@ -10,7 +10,7 @@ export const migrationPrompt = `Migrate this project's XCUITest suite to e2e, on
 1. Read the migration guide above. It maps Xcode test setup, \`XCUIApplication\`, element queries, gestures, and \`XCTAssert\` calls to e2e, and lists what e2e doesn't have yet. The mobile guide covers simulators, physical iPhones, and app builds.
 2. e2e tests run in Node, in TypeScript. If the project has no \`package.json\`, create the test project in an \`e2e/\` folder beside the \`.xcodeproj\` or \`.xcworkspace\`.
 3. If the test project has no e2e config (\`e2e.config.ts\`, \`.mts\`, \`.js\`, or \`.mjs\`), run \`npx e2e init --yes --engine mobile\` (or the pnpm or bun equivalent) there. It writes a mobile config with one iOS target and an example test against the Settings app, and installs nothing yet. Rewrite \`tests/example.e2e.ts\` for your app or delete it.
-4. Read the e2e skill (\`npx e2e guide\` prints it, \`npx e2e guide <topic>\` prints a topic) and follow it for every step below.
+4. Read the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\`, or \`node_modules/e2e/skills/e2e/SKILL.md\`; if none exist yet, run \`npx skills add e2e-inc/e2e\` or install dependencies first) and follow it for every step below.
 5. If you ran init, ask me which model to use for agent steps: a ChatGPT, GitHub Copilot, OpenCode Console, or SuperGrok subscription, an API key, or a local model. Configure it with its provider package. If it needs a sign-in, give me the \`npx e2e login\` command and wait until I confirm.
 6. Port the Xcode scheme and test plan into \`e2e.config.ts\`: \`mobile({ platform: 'ios', device })\`, \`app: { bundleId, appPath, launchArguments, permissions }\` from \`PRODUCT_BUNDLE_IDENTIFIER\` and the test setup. Move passwords and tokens into \`credentials\` or \`secrets\`.
 7. Install dependencies, then run \`npx e2e doctor\` (e2e 0.23.0 or newer) and fix what it reports.
@@ -32,7 +32,7 @@ a time.
 
 </SetupPrompt>
 
-For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migrate#let-an-agent-migrate-the-suite) records what moved in a progress file and keeps the XCUITest target running until you retire each test.
+For a migration that spans several sessions, install the [`e2e` skill](/migrate#let-an-agent-migrate-the-suite) so your agent keeps porting one slice at a time while the old suite stays green.
 
 ## Port the setup
 
@@ -42,7 +42,7 @@ For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migra
 | --- | --- |
 | UI Testing Bundle target (`*UITests.swift`) | `e2e/` folder with `tests/**/*.e2e.ts` |
 | `PRODUCT_BUNDLE_IDENTIFIER` | `app: { bundleId }` on the target |
-| DerivedData `.app` build product | `app: { appPath }`, installed with `xcrun simctl install` or `context.installApp()` |
+| DerivedData `.app` build product | `app: { appPath }`, installed with `xcrun simctl install` or `app.install()` |
 | `-destination 'platform=iOS Simulator,name=iPhone 17'` | `mobile({ platform: 'ios', device: 'iPhone 17' })` |
 | `app.launchArguments` | `app.launchArguments` on the target: a list of strings for `ProcessInfo.processInfo.arguments`, or an object for `UserDefaults` arguments |
 | Test Plan parallel execution (simulator clones) | `workers` with a `device: ['iPhone 17', 'iPhone 17 Pro']` pool |
@@ -155,7 +155,7 @@ await agent.act('sign in as {username}', { params: { username: ada.username, pas
 | `app.tables["orders"].cells.element(boundBy: 2)` | `screen.getByTestId('orders').getByRole('listitem').nth(2)` |
 | `.firstMatch` | `.first()` |
 | `NSPredicate(format: "label CONTAINS[c] %@", "Ada")` | `screen.getByLabel(/ada/i)` or `screen.getByLabel('Ada', { exact: false })` |
-| `NSPredicate(format: "identifier == %@ AND label == %@", "row", "Total")` | `context.locator('id=row label="Total"')` (compares case-insensitively after collapsing whitespace); when `row` is already unique, `screen.getByTestId('row')` with `expect(...).toHaveAttribute('label', 'Total')` |
+| `NSPredicate(format: "identifier == %@ AND label == %@", "row", "Total")` | `screen.locator('id=row label="Total"')` (compares case-insensitively after collapsing whitespace); when `row` is already unique, `screen.getByTestId('row')` with `expect(...).toHaveAttribute('label', 'Total')` |
 
 `getByText`, `getByLabel`, and `getByTestId` match the whole string, case
 included. Like XCUITest without `.firstMatch`, an e2e action fails with
@@ -171,7 +171,7 @@ included. Like XCUITest without `.firstMatch`, an e2e action fails with
 | `.press(forDuration: 1.5)` | `.longPress({ duration: 1500 })` (default 1000 ms) |
 | `.typeText("Ada")` | `.fill('Ada')` (clears first) or `.pressSequentially('Ada')` (types without clearing) |
 | `.typeText("\n")`, `.typeText(XCUIKeyboardKey.delete.rawValue)` | `.press('Enter')`, `.press('Backspace')`. On Revyl iOS, Backspace is [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard): `.fill()` the shorter text there |
-| `app.keys["Return"].tap()` | `context.keyboard.press('Enter')` |
+| `app.keys["Return"].tap()` | `screen.keyboard.press('Enter')` |
 | `.swipeUp()`, `.swipeDown()`, `.swipeLeft()`, `.swipeRight()` | `.swipe({ direction: 'down' })`, `'up'`, `'right'`, `'left'`. XCUITest names the finger's direction, e2e the content's |
 | `.press(forDuration: 0.5, thenDragTo: target)` | `.dragTo(target)` |
 | `el.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()` | `.tap()`; for another 0-1 normalized offset, multiply by `el.boundingBox()` width and height for `.tap({ position: { x, y } })`, and add the box's `x` and `y` for `screen.tapAt({ x, y })` |
@@ -185,8 +185,8 @@ included. Like XCUITest without `.firstMatch`, an e2e action fails with
 | --- | --- |
 | `XCTAssertTrue(el.waitForExistence(timeout: 10))` | `await expect(el).toBeAttached({ timeout: 10_000 })` (or `toBeVisible` when it must also be uncovered) |
 | `XCTAssertTrue(el.exists)`, `XCTAssertFalse(el.exists)` | `await expect(el).toBeAttached()`, `toBeAttached({ attached: false })` |
-| `XCTAssertTrue(el.isHittable)` | `await expect(el).toBeVisible()`, or `await expect(context.locator('id=... hittable')).toBeAttached()` when hittability itself is what the test guards |
-| `XCTAssertFalse(el.isHittable)` | `await expect(el).toBeHidden()`, `toBeDisabled()` when the element stays visible but disabled, or `await expect(context.locator('id=... hittable')).toBeAttached({ attached: false })` |
+| `XCTAssertTrue(el.isHittable)` | `await expect(el).toBeVisible()`, or `await expect(screen.locator('id=... hittable')).toBeAttached()` when hittability itself is what the test guards |
+| `XCTAssertFalse(el.isHittable)` | `await expect(el).toBeHidden()`, `toBeDisabled()` when the element stays visible but disabled, or `await expect(screen.locator('id=... hittable')).toBeAttached({ attached: false })` |
 | `el.waitForNonExistence(timeout: 5)` | `await expect(el).toBeAttached({ attached: false, timeout: 5_000 })` (use a test-id, label, or text locator when the keyboard can cover it) |
 | `XCTAssertEqual(el.label, "Welcome")` | `await expect(el).toHaveAccessibleName('Welcome')` or `toHaveText('Welcome')` |
 | `XCTAssertEqual(el.value as? String, "ada@example.test")` | `await expect(el).toHaveValue('ada@example.test')` |
@@ -195,18 +195,18 @@ included. Like XCUITest without `.firstMatch`, an e2e action fails with
 | `XCTAssertTrue(el.isSelected)` | `await expect(el).toBeSelected()` |
 | `XCTAssertEqual(app.cells.count, 5)` | `await expect(screen.getByRole('listitem')).toHaveCount(5)` |
 | `XCTNSPredicateExpectation`, `wait(for:timeout:)` | `await expect.poll(async () => ...).toBe(...)` |
-| `XCTAttachment(screenshot: app.screenshot())` | `app.screenshot('label')`, `locator.screenshot('label')`, or [`toHaveScreenshot`](/visual-testing) to compare |
+| `XCTAttachment(screenshot: app.screenshot())` | `screen.screenshot('label')`, `locator.screenshot('label')`, or [`toHaveScreenshot`](/visual-testing) to compare |
 
 </Accordion>
 <Accordion title="App, device, and lifecycle">
 
 | XCUITest | e2e |
 | --- | --- |
-| `app.launch()` | `await app.open()` (or `app.restart()` for a fresh launch mid-test) |
-| `app.activate()` | `await context.openApp('com.example.app')` without `relaunch` |
-| `app.terminate()` | `await context.closeApp()` |
-| `XCUIApplication(bundleIdentifier: "com.apple.Preferences").launch()` | `await context.openApp('com.apple.Preferences', { relaunch: true })` |
-| `app.open(URL(string: "myapp://orders/42")!)` | `await context.openLink('myapp://orders/42')` |
+| `app.launch()` | `await app.open()` (or `app.open({ restart: true })` for a fresh launch mid-test) |
+| `app.activate()` | `await app.open()` |
+| `app.terminate()` | `await app.close()` |
+| `XCUIApplication(bundleIdentifier: "com.apple.Preferences").launch()` | `await app.open({ app: 'com.apple.Preferences', restart: true })` |
+| `app.open(URL(string: "myapp://orders/42")!)` | `await screen.navigate('myapp://orders/42')` |
 | `XCUIDevice.shared.orientation = .landscapeLeft` | `await context.setOrientation('landscape-left')` |
 | `XCUIDevice.shared.press(.home)` | `await context.home()` |
 | `XCUIDevice.shared.press(.volumeUp)` | `await context.pressButton('volume-up')` (physical iPhone or iPad only) |
@@ -267,7 +267,7 @@ the report and secret redaction.
 | `app.launchEnvironment` | Pass a flag in `app.launchArguments` and read `ProcessInfo.processInfo.arguments` in the app |
 | `pickerWheels.adjust(toPickerWheelValue:)`, `sliders.adjust(toNormalizedSliderPosition:)` | Swipe with `screen.swipe({ from, to })` and read `.inputValue()`, or use an `agent.act` goal |
 | `pinch(withScale:velocity:)`, `rotate(_:withVelocity:)`, `twoFingerTap()` | `client.interactions.pinch()` or `client.interactions.gesture()` through [`unstable_raw`](/reference/mobile#unstable_raw) |
-| `app.state` (`.runningBackground`, `.notRunning`) | Partial: `context.isAppInstalled()` for installed. On iOS, `context.foregroundApp()` names the app the session opened, not the one in front, so foreground and background state have no equivalent |
+| `app.state` (`.runningBackground`, `.notRunning`) | Partial: `app.isInstalled()` for installed. On iOS, `context.foregroundApp()` names the app the session opened, not the one in front, so foreground and background state have no equivalent |
 | SpringBoard (`com.apple.springboard`) for notification center or alerts | `context.home()`, `context.alert('accept' \| 'dismiss')`, or `screen.swipe({ from, to })` from the top edge. Push a notification with `xcrun simctl push` from Node |
 | `resetAuthorizationStatus` for `health`, `homekit`, `speech`, `userTracking` | Tap the prompt's button, or `context.alert('accept')` |
 | System logs and crash logs in `.xcresult` | Run `xcrun simctl spawn <udid> log stream` from a CI step or hook |
@@ -299,7 +299,7 @@ the report and secret redaction.
 ## What differs on purpose
 
 - e2e installs nothing on its own. Install the `.app` before the run, or call
-  `context.installApp()` once per device in a fixture.
+  `app.install()` once per device in a fixture.
 - e2e doesn't wait for the app's main queue or animations to go idle the way
   XCUITest's quiescence check does. Actions wait for their target and
   assertions retry. For a control that is still arriving, raise

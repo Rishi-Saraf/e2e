@@ -233,7 +233,7 @@ reporters: ['list', 'ctrf'],
   set). A file outside it, and every download, is left out. A test in a
   serial group lists only its own files, plus files of the group, such as
   its video, that belong to no single test. A video of a context a test
-  made with `context.create()` counts as the group's. Files of a cut retry,
+  made with `launch({ name })` counts as the group's. Files of a cut retry,
   or of a group attempt no test ran in, are in `report.json` only.
 - Every text copied from the report passes the run's secret redaction
   again. A link the redaction would change is left out.
@@ -639,8 +639,6 @@ type RunEventFact =
 - `runner`, `environment` (`os`, `arch`, `runtime`), `git`, `ci`, and
   `shard` on `run-started` hold what the report records under the same
   names in `run`, so a reporter can describe the run before its first test.
-  They're available from `e2e` 0.27.0: earlier releases send a `ci` boolean
-  on `run-started` and record the checkout as `run.vcs`.
   `runner.version` is the e2e version, which says which events to expect.
 - `git` is the checkout's `commit`, and its `branch` and `dirty` when git
   says. It's absent outside git, except on GitHub Actions, which names the
@@ -734,7 +732,7 @@ interface CollectedTestInfo {
   running state by test id, target, and agent together.
 - Ordinary tests emit `test-started` once for that combination. Serial
   members emit it on each group attempt they execute.
-- From `e2e` 0.27.0, each attempt of an ordinary or setup test emits
+- Each attempt of an ordinary or setup test emits
   `attempt-started`, then `attempt-finished` with its outcome, before the
   next retry and before `test-finished`. `index` counts from 0. An attempt has no
   `attempt-finished` when its worker died, a `beforeAll` or `beforeEach`
@@ -808,7 +806,7 @@ Every step phase the runner emits includes `progress.identity`:
 - Use `stepId` to match start, activity, event, replay, and end phases,
   including nested steps.
 - `actor` names the context a step ran on when it is not the test's own: one
-  the test made with [`context.create()`](/reference/context#create).
+  the test made with [`launch({ name })`](/reference/context#launch).
 - `parentStepId` is the `stepId` of the [`test.step`](/reference/test#test-step)
   the step runs inside. A `test.step` is itself a step of kind `step` with
   the api `test.step` and its title as the label.
@@ -923,8 +921,21 @@ result holds:
 | `error` | The code, message, source line, and assertion details |
 | `failure` | The screen and screenshot artifacts, and any locator candidates |
 | `steps` | The calls that led to the failure. Each step's `events` hold what it did (`engine`), what it polled (`poll`), and where the app went (`navigation`). Agent steps add `cache` and recent model turns. `observationTruncated: true` means at least one semantic observation was incomplete. |
-| `appLog` | What the app logged. Each line's `step` is the `index` of its step, absent before the first step. |
+| `appLog` | Captured app events. Each line's `step` is the `index` of its step, absent before the first step. |
 | `artifacts` | The captured files |
+
+On `web()`, `appLog` records uncaught exceptions, failed requests, and HTTP
+5xx responses as errors. HTTP 4xx responses appear as warnings. The log
+skips 404 responses for `/favicon.ico` and requests the browser reports as
+cancelled (`net::ERR_ABORTED`, `NS_BINDING_ABORTED`, or an error containing
+`cancelled`).
+
+For console output, `web()` captures `log`, `info`, `warn`, `error`, and failed
+`assert` calls. It skips other methods such as `debug` and any console
+message that starts with `Failed to load resource:`.
+
+On `electron()`, a string over 100 characters inside a logged object or array
+is written as `…` instead of its first 50 and last 49 characters.
 
 A serial group's tests have no `attempts` of their own. Their results are in
 `run.serialGroups`, one member for each test in each attempt. A retry the run
@@ -942,8 +953,6 @@ jq '.run.serialGroups[] | (.attempts | map(select(.cutRetry != true)) | last).me
   files `artifacts` names.
 
 ### System load
-
-Available from `e2e` 0.27.0.
 
 While tests run, e2e samples how loaded the machine is. `run.systemLoad`
 holds the result, absent when no sample was taken. When the load was high

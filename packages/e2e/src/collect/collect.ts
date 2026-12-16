@@ -9,7 +9,7 @@ import { setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
 import { explainModuleError } from '../config/diagnose.ts';
 import { collectFile } from './collect-file.ts';
 import { realPath } from './real-path.ts';
-import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig } from '../config/project.ts';
 import { staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { declarationSite } from './fixture-errors.ts';
 import {
@@ -22,7 +22,7 @@ import {
 } from './registry.ts';
 import { parallelPlacements, type ParallelPlacement } from './parallel.ts';
 import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
-import type { TestIdentity } from '@e2e-dev/core/lib/run/records';
+import type { TestIdentity } from '../run/records.ts';
 
 export interface CollectedTest extends RegisteredTest, TestIdentity {
   /** Outermost serial group, when the test is a serial-group member. */
@@ -540,6 +540,8 @@ async function collectFiles(
         uncollected.push({ file, reason: isCollectionError(cause) ? cause.message : explainModuleError(cause, absolutePath) });
         continue;
       }
+      // A test can be the first file to need the native parser, even after a TypeScript config loaded.
+      if (isE2EError(cause) && cause.code === 'TYPESCRIPT_COMPILER_UNAVAILABLE') throw cause;
       // A registration error names the option but not the module it came from.
       if (isCollectionError(cause)) throw new CollectionError(`${declarationSite(cause, config.projectRoot, file)}: ${cause.message}`, { cause });
       throw new CollectionError(

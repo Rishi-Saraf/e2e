@@ -2,12 +2,13 @@
 
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { StepRecorder, type StepProgress } from '@e2e-dev/core/lib/run/steps';
+import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import { reportProgress, type StepProgress } from '../../src/run/records.ts';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
 
 function recorder(): { steps: StepRecorder; heard: StepProgress[] } {
   const heard: StepProgress[] = [];
-  return { steps: new StepRecorder('attempt', { onProgress: (progress) => heard.push(progress) }), heard };
+  return { steps: new StepRecorder('attempt', { onProgress: reportProgress('attempt', 0, (progress) => heard.push(progress)) }), heard };
 }
 
 describe('StepRecorder.replaying', () => {
@@ -74,8 +75,7 @@ describe('StepRecorder progress identity', () => {
   it('keeps every nested phase attached to its report step and the shared retry attempt', async () => {
     const heard: StepProgress[] = [];
     const steps = new StepRecorder('member-attempt', {
-      attempt: { id: 'group-attempt', index: 1 },
-      onProgress: (progress) => heard.push(progress),
+      onProgress: reportProgress('member-attempt', 1, (progress) => heard.push(progress), 'group-attempt'),
     });
     await steps.run('agent', 'agent.act', 'outer', async () => {
       steps.replaying(true);
@@ -115,7 +115,7 @@ describe('StepRecorder progress identity', () => {
   ] as const)('publishes the redacted $status error as the step ends', async ({ code, blocked, status }) => {
     const heard: StepProgress[] = [];
     const steps = new StepRecorder('attempt', {
-      onProgress: (progress) => heard.push(progress),
+      onProgress: reportProgress('attempt', 0, (progress) => heard.push(progress)),
       redact: (text) => text.replaceAll('private-value', '[REDACTED]'),
     });
     await expect(steps.run('agent', 'agent.act', 'login', async () => {
@@ -136,7 +136,7 @@ describe('StepRecorder progress identity', () => {
   it('records and publishes a label with a secret the test spelled into it redacted', async () => {
     const heard: StepProgress[] = [];
     const steps = new StepRecorder('attempt', {
-      onProgress: (progress) => heard.push(progress),
+      onProgress: reportProgress('attempt', 0, (progress) => heard.push(progress)),
       redact: (text) => text.replaceAll('private-value', '[REDACTED]'),
     });
     await steps.run('agent', 'agent.act', 'inspect private-value', async () => undefined);

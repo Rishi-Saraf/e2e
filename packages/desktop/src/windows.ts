@@ -15,7 +15,6 @@ import type { ProjectedScreen } from './nodes.ts';
  * which macOS 27 shows over an app after a press in a SwiftUI sheet, and
  * lists first) is left out, though it may take focus: read in place of an
  * unreadable window of the app, it would let a negative assertion pass.
- * `activate()` on its window still picks it.
  */
 export function byPreference(windows: readonly RawWindow[]): RawWindow[] {
   const rank = (window: RawWindow): number => (window.is_focused === true ? 0 : window.is_main === true ? 1 : window.visible !== false ? 2 : 3);
@@ -23,7 +22,7 @@ export function byPreference(windows: readonly RawWindow[]): RawWindow[] {
 }
 
 /** Whether a window is one of the app's own that accessibility reads: not a dialog macOS put over the app, nor one only the window server lists. */
-export function isReadable(window: RawWindow): boolean {
+function isReadable(window: RawWindow): boolean {
   return window.system !== true && window.accessible !== false;
 }
 

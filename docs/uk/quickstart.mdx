@@ -69,7 +69,7 @@ export const setupPrompt = `Налаштуй end-to-end тести e2e у цьо
   Оберіть **Web** або **Mobile**, а потім підписку, провайдера моделей або
   **Skip for now** для тестів без AI. Майстер налаштування створює конфіг,
   типізований файл `tests/e2e-fixtures.ts`
-  ([`createTest`](/reference/test#createtest), доступно з `e2e` 0.27.0) і
+  ([`createTest`](/reference/test#createtest)) і
   приклад тесту, додає залежності та пропонує налаштувати вашого кодинг-агента.
   Наявні конфіги й тести залишаються без змін.
 
@@ -209,8 +209,8 @@ test('Settings opens', async ({ app, screen }) => {
 
   <ModelProvider show="env" />
 
-  Майстер налаштування створює конфіг для Vercel AI Gateway, OpenRouter та
-  OpenAI-сумісних ендпоїнтів, а з версії `e2e` 0.27.0 також для
+  Майстер налаштування створює конфіг для Vercel AI Gateway, OpenRouter,
+  OpenAI-сумісних ендпоїнтів і
   [Claude Code і Codex](/subscriptions#use-your-coding-agent). Для іншого
   провайдера замініть імпорт моделі й значення `model` у файлі
   `e2e.config.ts`, а `agent` використайте як `agents.default`:

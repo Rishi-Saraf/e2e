@@ -79,8 +79,7 @@ const shop = await launch(web(), {
 - `cwd`: a base a partir da qual os caminhos de upload, `artifactsDir` e o
   diretório de cache de um agente são resolvidos.
 - `env`: o ambiente a partir do qual `secrets` e o app são resolvidos. A
-  engine lê o próprio `process.env`. A partir do `@e2e-dev/core` 0.27.0: as
-  releases anteriores também passavam `env` para a engine.
+  engine lê o próprio `process.env`.
 - `onEvent`: o que aconteceu fora das operações, no host ou em qualquer sessão
   dele. Veja [`onEvent`](#onevent).
 
@@ -152,9 +151,6 @@ const host = await launch(web(), {
 });
 ```
 
-A partir do `@e2e-dev/core` 0.27.0. As releases anteriores aceitavam
-`onNotice(message)` em vez disso, e não tinham eventos do app nem `error`.
-
 ### Host
 
 | Membro | Retorna |
@@ -162,7 +158,7 @@ A partir do `@e2e-dev/core` 0.27.0. As releases anteriores aceitavam
 | `platform` | `string` |
 | [`newSession`](#newsession) | `Promise<Session>` |
 | [`secret`](#secret) | `Secret` |
-| [`close`](#close) | `Promise<void>` |
+| [`close`](#dispose) | `Promise<void>` |
 
 `platform` é `web`, `ios`, `android` ou o rótulo próprio de uma engine
 personalizada.
@@ -223,8 +219,6 @@ rodando falha com `CANCELLED`, assim como toda operação depois de `close`.
 </Note>
 
 #### `context`
-
-Disponível a partir do `@e2e-dev/core` 0.27.0.
 
 A sessão como um [`context`](/reference/context): seu `name`, `target`,
 `platform`, `metadata`, `app` e `screen`, o que a engine acrescenta, direto

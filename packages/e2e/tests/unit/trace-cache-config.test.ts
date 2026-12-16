@@ -6,6 +6,8 @@ import { chmod, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { createAgentCacheContext, settleStagedTraces } from '@e2e-dev/core/lib/cache/context';
+import { web } from '@e2e-dev/web/engine';
+import { replayIdentity, targetIdentity } from '@e2e-dev/core/lib/run/sessions';
 import { recordedProvenance } from '@e2e-dev/core/lib/cache/recorder';
 import { FileCacheStore } from '@e2e-dev/core/lib/cache/store';
 import { buildTraceEntry } from '@e2e-dev/core/lib/cache/trace';
@@ -28,6 +30,29 @@ function resolve(
 }
 
 const APP = {};
+
+it('keys web replays by effective settings and keeps saved storage independent of the profile', () => {
+  const profile = { viewport: { width: 390, height: 844 }, locale: 'pl-PL', timezoneId: 'Europe/Warsaw' };
+  const target = (engine: ReturnType<typeof web>) => resolve({ targets: [{ engine, app: { url: 'https://shop.test' } }] }).targets[0]!;
+  const base = target(web());
+  const narrow = target(web(profile));
+  const key = replayIdentity(narrow);
+  expect(replayIdentity(base, profile)).toEqual(key);
+  expect(replayIdentity(base, { dedicatedProcess: true })).toEqual(replayIdentity(base));
+  expect(replayIdentity(target(web({ ...profile, dedicatedProcess: true })))).toEqual(key);
+  expect(replayIdentity(narrow, {})).toEqual(key);
+  expect(replayIdentity(base, { viewport: { width: 1280, height: 720 } })).toEqual(replayIdentity(base));
+  for (const change of [{ viewport: { width: 1280, height: 844 } }, { locale: 'de-DE' }, { timezoneId: 'UTC' }]) {
+    expect(replayIdentity(narrow, change)).not.toEqual(key);
+  }
+  expect(targetIdentity(narrow)).toEqual(targetIdentity(base));
+});
+
+it('rejects non-JSON replay profiles instead of silently sharing the default recordings', () => {
+  const target = resolve({ targets: [{ engine: web(), app: { url: 'https://shop.test' } }] }).targets[0]!;
+  const engine = { ...target.engine, replayProfile: () => new Map([['locale', 'de-DE']]) };
+  expect(() => replayIdentity({ ...target, engine })).toThrow(/replayProfile.*JSON-safe/u);
+});
 
 /**
  * In-memory store standing in for a remote (Redis-shaped) implementation:
@@ -184,7 +209,7 @@ describe('REPLAY_STALE advice', () => {
   const adviceFor = (raw: Partial<E2EConfig>, cli: Parameters<typeof resolveConfig>[1]['cli'] = {}) => {
     const config = resolve(raw, BASE_ENV, cli);
     const context = createAgentCacheContext({
-      cache: config.cache, projectRoot: config.projectRoot, projectId: 'p', testId: 't', target: TARGET, attemptIndex: 0,
+      cache: config.cache, projectRoot: config.projectRoot, projectId: 'p', testId: 't', target: TARGET,
     });
     return context?.strict === false || context?.strict === undefined ? undefined : context.strict.advice;
   };
@@ -221,7 +246,6 @@ describe('settleStagedTraces', () => {
         engineName: 'playwright',
         appIdentity: 'a'.repeat(64),
       },
-      attemptIndex: 0,
     });
     expect(context).toBeDefined();
     return context!;

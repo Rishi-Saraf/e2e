@@ -176,12 +176,12 @@ O corpo de um alvo. Todo membro exceto `name`, `version`, `spiVersion` e
 | [`screens`](#screens) | `EngineScreens` |
 | [`fixtures`](#extensions) | factories |
 | [`members`](#context-and-screen-members) | factories |
-| [`sibling`](#open) | método |
+| [`sibling`](#launch) | método |
 | [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
 | [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | método |
-| [`secrets`](#open) | `Secret[]` |
+| [`secrets`](#launch) | `Secret[]` |
 | [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | hooks |
 
@@ -290,7 +290,7 @@ qual membro. Duas ausências têm outro desfecho:
 | `grantsAllPermissions: true` | - | - | `app.permissions: 'all'`, que a engine recebe como `EngineAppInfo.allPermissions`. Sem esse membro, o carregamento da configuração recusa `'all'`. |
 | `launchArgumentValues: true` | - | - | A forma de objeto de `app.launchArguments`, em `EngineAppInfo.launchArgumentValues`. |
 | `fileApps: true` | - | - | Um alvo cujo `app.url` é uma URL `file:`, lida do disco da máquina em que o harness roda. `validateApp` recebe a informação com `fileApp: true`. Sem esse membro, o carregamento da configuração recusa um `app.url` de arquivo. |
-| `fullPageScreenshots: true` | - | `artifacts` | `app.screenshot({ fullPage })` e `expect(screen).toHaveScreenshot({ fullPage })`, com todo campo seguro da página mascarado. Um `clip` do viewport não precisa da flag: o harness faz o recorte. Disponível a partir do `e2e` 0.27.0. |
+| `fullPageScreenshots: true` | - | `artifacts` | `app.screenshot({ fullPage })` e `expect(screen).toHaveScreenshot({ fullPage })`, com todo campo seguro da página mascarado. Um `clip` do viewport não precisa da flag: o harness faz o recorte. |
 | `performAt` + `pointerActions` | `pointer` | `observe` | Uma ação de ponteiro em um ponto do viewport, sem nenhum nó por trás. |
 | `keyboard.{type,press,dismiss?}` | `keyboard` | `observe` | Entrada para o que estiver com o foco. |
 | `screens.{list,activate,close,open?}` | `screens` | `observe` | `context.screens()`, `context.waitForScreen()`, os membros de janela de cada tela e, com `open`, `context.newScreen()`. Veja [Telas](#screens). |
@@ -355,7 +355,7 @@ Um verbo não declarado fica fora do conjunto de ferramentas.
 | `close_tab` | `session.closeTab` |
 | `tap_at`, `hover_at` | o tipo `tap` ou `hover`, em `actions` ou em `pointerActions` |
 | `drag_at` | o tipo `dragTo`, em `actions` ou em `pointerActions` |
-| `swipe_at` | o tipo `swipeTo` em `pointerActions`, sem `dragTo` ali. Disponível a partir do `e2e` 0.27.0 |
+| `swipe_at` | o tipo `swipeTo` em `pointerActions`, sem `dragTo` ali |
 | `type_at` | `fill` ou `keyboard` |
 | `press_at` | `press` ou `keyboard` |
 | `select_at` | `selectOption` |
@@ -395,8 +395,8 @@ chegar à engine.
 | Sessões de `test.setup`, a opção `session:` | `state` |
 | `app.screenshot()`, a evidência de asserções, a captura de tela da falha | `artifacts` |
 | `locator.screenshot()` | `artifacts`, com `observe` e `locate`; a ação `scrollIntoView`, quando declarada |
-| `app.screenshot({ clip })` | `artifacts`, com `observe`. Disponível a partir do `e2e` 0.27.0 |
-| `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `fullPageScreenshots: true`. Disponível a partir do `e2e` 0.27.0 |
+| `app.screenshot({ clip })` | `artifacts`, com `observe` |
+| `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `fullPageScreenshots: true` |
 | todo [modo `video`](/reference/config#recording) exceto `off`, vindo da configuração, de um alvo, de um teste ou de `--video` | `artifacts` |
 | `app.open()` | `session.open`; em um alvo sem URL de app, `session.restart`, ou `session.openLink` para um caminho em um alvo com `app.linkBase` |
 | `app.back()` | `session.back` |
@@ -461,11 +461,11 @@ opcional. A entrada de cada hook abaixo define o contrato dele.
 
 | Hook | Roda |
 | --- | --- |
-| [`prepare(info)`](#prepare) | Uma vez por alvo, antes de qualquer worker |
+| [`prepare(info)`](#provision) | Uma vez por alvo, antes de qualquer worker |
 | [`finish(info)`](#dispose) | Depois que o último worker do alvo se encerra |
 | [`doctor(info)`](#doctor) | Uma vez por alvo em `e2e doctor`, nunca em uma execução |
 | [`init(info)`](#start) | Uma vez por worker, antes do primeiro passo desse worker |
-| [`startAttempt(context)`](#open) | Antes de cada tentativa |
+| [`startAttempt(context)`](#launch) | Antes de cada tentativa |
 | [`settleAttempt(context)`](#flush) | Depois do corpo e depois da desmontagem |
 | [`endAttempt(context)`](#dispose) | Depois de cada tentativa |
 | [`dispose(context)`](#dispose) | No encerramento do worker |
@@ -660,7 +660,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 | `app` | O app que o alvo declara; veja [`EngineAppInfo`](#engineapp). |
 | `env` | O ambiente deste worker: o da execução, mais o que o `prepare` deste alvo retornou no `env` do resultado. Leia daqui o que `prepare` provisionou, nunca de `process.env`: um worker no mesmo processo compartilha o processo com o runner e com todos os outros alvos. |
 | `headed` | Se a execução pediu uma superfície visível (`--headed`). |
-| `liveSession` | `true` quando o worker serve uma sessão ao vivo que um agente de código controla (`e2e mcp`), nunca em uma execução de testes (`e2e run`, `openHost`, um host de `launch()` ou `open_session {test}`, que roda um teste primeiro). Uma engine pode oferecer a uma sessão o que um teste não pode fazer, como controlar um app que o usuário já tem aberto. Um harness mais antigo omite o campo: trate a ausência como uma execução de testes. Disponível a partir do `e2e` 0.27.0. |
+| `liveSession` | `true` quando o worker serve uma sessão ao vivo que um agente de código controla (`e2e mcp`), nunca em uma execução de testes (`e2e run`, `openHost`, um host de `launch()` ou `open_session {test}`, que roda um teste primeiro). Uma engine pode oferecer a uma sessão o que um teste não pode fazer, como controlar um app que o usuário já tem aberto. Um harness mais antigo omite o campo: trate a ausência como uma execução de testes. |
 | `workerSlot` | O slot deste worker entre os workers do alvo, contado a partir de 0: o menor slot livre quando o worker foi iniciado, então um worker substituto assume o slot do que se encerrou. Uma engine com vários dispositivos entrega a cada slot um dispositivo próprio. `config.workers` limita os slots que um alvo pode alcançar. |
 | `signal` | Aborta em uma interrupção e quando `init` passa do tempo limite de inicialização; `init` precisa parar logo. |
 | `log` | Informa uma linha de progresso. O runner a transmite como um evento de execução `notice`, prefixado com o alvo e o slot do worker, ao reporter e a todo receptor de eventos do host. Use-o para um fato que só existe depois que o worker sobe, como a URL em que dá para acompanhar um navegador hospedado. Uma linha registrada depois de `init` é entregue enquanto o worker vive e descartada depois que ele se encerra. A linha aparece como está, então não coloque tokens nem outros segredos nela. |
@@ -867,7 +867,7 @@ export interface EngineObserveOptions {
 | `options.pixels` | Pede pixels mascarados do viewport, ou da página inteira com `fullPage`, para a mesma revisão da árvore. |
 | `options.pixelFallback` | Permite o [fallback de pixels](#pixel-fallback). |
 | `options.comparable` | Os pixels são comparados com uma captura de tela armazenada: mantenha a interface do sistema, como o relógio e a bateria de uma barra de status, em um estado fixo onde a plataforma permitir. |
-| `options.fullPage` | Com `pixels`, a página rolável inteira em vez do viewport. Mascare todo campo seguro da página e conte todos eles em `maskedRegionCount`: o harness confere a contagem com os nós seguros da árvore, então uma árvore lida só até o viewport não prova nada abaixo dele. Só uma engine que declara `fullPageScreenshots` recebe essa opção. Disponível a partir do `e2e` 0.27.0. |
+| `options.fullPage` | Com `pixels`, a página rolável inteira em vez do viewport. Mascare todo campo seguro da página e conte todos eles em `maskedRegionCount`: o harness confere a contagem com os nós seguros da árvore, então uma árvore lida só até o viewport não prova nada abaixo dele. Só uma engine que declara `fullPageScreenshots` recebe essa opção. |
 
 Pixels de página inteira definem `ObservationPixels.scroll` como o quanto a
 página está rolada, em pixels CSS, e `scale` como os pixels de imagem por
@@ -1344,8 +1344,6 @@ export interface EngineSession {
 
 ### Telas
 
-Disponível a partir do `e2e` 0.27.0.
-
 Uma engine com abas ou janelas declara `screens`, para que um teste possa
 endereçar cada uma delas pelo [`context`](/reference/context) dele. Tudo isso
 é opcional e aditivo: `spiVersion` continua `1`.
@@ -1641,7 +1639,7 @@ async locate(expression) {
 - Com `offTree`, uma consulta `role` deixa de fora cada nó para o qual a opção
   responde `true`: um nó fora da árvore de acessibilidade que ainda é
   renderizado, como sob `aria-hidden` na web. Outros tipos de consulta e
-  `visible` ainda o mantêm. Disponível a partir do `e2e` 0.27.0.
+  `visible` ainda o mantêm.
 - Uma engine cuja árvore é toda a verdade (um dispositivo, um app desktop)
   chama essa função. Uma engine de navegador responde com o próprio motor de
   consultas, em que `text` lê o conteúdo de texto e nunca um nome acessível.
@@ -1998,8 +1996,8 @@ nesse diretório ou em um provedor.
 captura de tela sai com os dados ocultados: mascare os campos seguros na origem.
 Todo caminho é relativo ao diretório de artefatos da tentativa que a engine
 recebeu em `startAttempt`.
-Só uma engine que declara `fullPageScreenshots` recebe `options`, a partir do
-`e2e` 0.27.0: a página inteira, na densidade de uma captura de tela do
+Só uma engine que declara `fullPageScreenshots` recebe `options`: a página
+inteira, na densidade de uma captura de tela do
 viewport, e um `clip` em pixels CSS da página para recortá-la. Mascare todo
 campo seguro da página, não só os do viewport, e lance
 `TestError('INVALID_ARGUMENT')` quando nenhuma parte do clip estiver na
@@ -2206,7 +2204,7 @@ A factory roda uma vez por tentativa com um `EngineFixtureContext`:
 | `attachArtifact(kind, relativePath)` | Registra um arquivo que o passo atual produziu no diretório de artefatos da tentativa. Um caminho absoluto ou que leva para fora desse diretório lança `ENGINE_FAILURE`. |
 | `attachViewport(viewport)` | Registra o viewport que o passo atual estabeleceu. |
 | `locator(expression)` | Cria um localizador público a partir de uma expressão bruta, como um seletor da plataforma. |
-| `expressionOf(api, locator)` | Lê a expressão por trás do localizador de um teste. Disponível a partir do `e2e` 0.27.0. |
+| `expressionOf(api, locator)` | Lê a expressão por trás do localizador de um teste. |
 | `screen(scope)` | Cria um escopo de tela em que toda consulta é envolvida por `scope`, como um documento aninhado. |
 | [`expectable(target, factory)`](#expectations) | Faz `expect(fixture)` retornar matchers. |
 
@@ -2415,7 +2413,7 @@ export interface SemanticNode {
 | `origin` | O ponto a partir do qual um deslocamento dentro do nó é medido, no espaço de `rect`, quando não é o canto superior esquerdo de `rect`: a padding box de um elemento de documento, dentro da borda, ou o canto de uma caixa da qual um frame recortou `rect`. `tap({ position })` soma o deslocamento a esse ponto. |
 | `selector` | Um seletor da plataforma que endereça o nó dentro do próprio documento, quando a plataforma tem um. Ele é estrutural, não semântico: sobrevive às mudanças de conteúdo que renomeiam um nó, e um runner pode armazená-lo para encontrar o nó de novo em uma execução posterior. Ele nunca faz parte da identidade do nó, então o resultado da resolução ainda é verificado antes do uso. Ancore o seletor em um atributo que nomeia o nó ou um dos ancestrais dele. Deixe o seletor de fora em vez de torná-lo posicional até a raiz do documento, já que qualquer coisa inserida acima do nó desloca um caminho assim. |
 | `framePath` | A cadeia de documentos aninhados que envolve o nó, como o seletor de cada nó de fronteira, do mais externo para o mais interno. Ausente para nós no documento principal. |
-| `childrenOutOfView` | Quantos filhos a engine deixou de fora de `children` porque estão inteiramente fora de vista, como as linhas de uma lista longa que saíram da área visível com a rolagem; uma rolagem os traz para uma observação posterior. Ausente quando todo filho lido está listado. O harness mostra o valor na linha do nó, `(1125 more out of view)`, para que o modelo não tome as linhas listadas pela lista inteira. Disponível a partir do `e2e` 0.27.0. |
+| `childrenOutOfView` | Quantos filhos a engine deixou de fora de `children` porque estão inteiramente fora de vista, como as linhas de uma lista longa que saíram da área visível com a rolagem; uma rolagem os traz para uma observação posterior. Ausente quando todo filho lido está listado. O harness mostra o valor na linha do nó, `(1125 more out of view)`, para que o modelo não tome as linhas listadas pela lista inteira. |
 
 ### Limites dos campos observados
 
@@ -2437,8 +2435,8 @@ O tipo de expressão `selector` carrega uma string de seletor nativa da
 plataforma; `frame` restringe uma consulta a um documento aninhado.
 
 Um `selector` com um `scope` roda a partir de cada nó que o escopo encontra,
-do jeito que a plataforma encadeia um seletor depois do outro. `scope` está
-disponível a partir do `e2e` 0.27.0. A engine web usa o
+do jeito que a plataforma encadeia um seletor depois do outro. A engine web
+usa o
 `scope.locator(selector)` do Playwright, e `resolveExpression` busca nos
 descendentes do escopo. `browser.locator(selector, { within })` monta um
 seletor assim por meio de [`expressionOf`](#extensions). Uma engine

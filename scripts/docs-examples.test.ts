@@ -8,7 +8,7 @@ describe('exampleFiles', () => {
     // Regression: these are the files a page shows; the map in
     // check-docs-examples.ts must cover them.
     assert.ok(files.includes('docs/examples/web/browser-provider.ts'), files.join(', '));
-    assert.ok(files.includes('docs/examples/skill/e2e.setup.config.ts'), files.join(', '));
+    assert.ok(files.includes('docs/examples/skill/tasks.e2e.ts'), files.join(', '));
     assert.ok(files.includes('docs/examples/javascript/e2e.config.js'), files.join(', '));
   });
 });

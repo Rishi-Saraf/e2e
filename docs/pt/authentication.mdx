@@ -298,8 +298,6 @@ disso.
 
 ## Dois usuários em um teste
 
-Disponível a partir do `e2e` 0.27.0 com o `@e2e-dev/web` 0.18.0.
-
 `context.create()` adiciona um segundo usuário a um teste: outro contexto de
 navegador no mesmo navegador, com os próprios cookies, `app`, `screen` e `agent`.
 Indique a sessão salva da qual ele começa e liste essa sessão na opção
@@ -324,7 +322,7 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 - Sem `session`, o novo contexto começa sem login.
 - O relatório lista os passos e o vídeo desse contexto sob `name`, e o
   contexto fecha junto com o teste.
-- Funciona em alvos web, bidi e Electron. O Electron não salva sessões, então
+- Funciona em alvos web e Electron. O Electron não salva sessões, então
   o segundo processo do app começa com dados vazios. Em um alvo desktop ou
   mobile, [abra um segundo host](/core) em vez
   disso.

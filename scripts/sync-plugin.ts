@@ -1,18 +1,14 @@
 /**
- * Copy the maintained skills into the shared Claude, Codex, Cursor, GitHub
- * Copilot, and Devin plugin. Each skill's agents/openai.yaml and the plugin's assets belong
- * to the plugin; every other skill file, the license, every manifest's version
- * (the runner's, so plugin installs update with each release), the Claude,
- * Cursor, Devin, and Agent Plugins manifests (from Codex's), and mcp.json,
- * which pins the MCP server's `npx` launcher to that version, are generated
- * here. `version-packages` runs it after `changeset version`. Use --check in
- * CI to report missing, stale, or removed generated files.
+ * Generate the plugin manifests from the Codex manifest and pin the MCP
+ * launchers to the CLI in the plugin lockfile. Claude caches installs by
+ * plugin version, so a skill or launcher update can ship without a CLI release.
+ * Use --check in CI to report missing, stale, or removed generated files.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import codexManifest from '../plugins/e2e/.codex-plugin/plugin.json' with { type: 'json' };
-import runner from '../packages/e2e/package.json' with { type: 'json' };
+import lock from '../plugins/e2e/package-lock.json' with { type: 'json' };
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const plugin = join(root, 'plugins/e2e');
@@ -20,6 +16,8 @@ const check = process.argv.includes('--check');
 const generated = new Map<string, Buffer>();
 const maintained = new Set<string>();
 const problems: string[] = [];
+const consent = `**Before any install or write**, list exact packages, paths and effects (including caches, reports and app data), explain why and wait for an explicit yes. Refusal or silence means read-only. Ask again for new changes.
+Use the project's installed e2e version when available. With the plugin, pass \`--skills none --mcp none\` to init. Never add hooks, plugins, marketplaces, global settings or MCP registrations.`;
 
 /** The per-skill Codex UI metadata, maintained in the plugin rather than generated. */
 const OPENAI_YAML = 'agents/openai.yaml';
@@ -78,7 +76,9 @@ for (const skill of skills) {
       if (/^\s*openclaw:/m.test(stripped.slice(0, stripped.indexOf('\n---\n', 4)))) {
         problems.push(`skills/${skill}/SKILL.md: could not strip metadata.openclaw from the plugin copy`);
       }
-      content = Buffer.from(stripped);
+      const bundled = stripped.replace(/\n---\n\n# .+/, `$&\n\n${consent}`);
+      if (bundled === stripped) problems.push(`skills/${skill}/SKILL.md: expected a heading after frontmatter for the consent block`);
+      content = Buffer.from(bundled);
     }
     generated.set(join(plugin, 'skills', skill, relative(source, path)), content);
   }
@@ -92,14 +92,32 @@ for (const skill of skills) {
 /** Serialize a manifest the way the committed files are formatted. */
 const json = (value: unknown) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 
-const versioned = { ...codexManifest, version: runner.version };
-generated.set(join(plugin, '.codex-plugin/plugin.json'), json(versioned));
-// Claude reads the same top-level fields, Codex's path to mcp.json included, plus its directory
-// listing's name and links; JSON.stringify drops the undefined fields.
+const runner = lock.packages['node_modules/e2e'];
+if (lock.packages[''].dependencies.e2e !== runner.version || !/^\d+\.\d+\.\d+$/.test(runner.version)) {
+  problems.push('plugins/e2e/package-lock.json must pin the exact installed e2e version');
+}
+generated.set(join(plugin, 'package.json'), json({ name: 'e2e-plugin', private: true, dependencies: { e2e: runner.version } }));
 generated.set(
   join(plugin, '.claude-plugin/plugin.json'),
   json({
-    ...versioned,
+    ...codexManifest,
+    description: `Write, run and debug tests. Installs e2e@${runner.version} in Claude's plugin cache and starts its MCP server. Asks before saving a telemetry ID, installing other tools or writing config, skills, tests or reports.`,
+    userConfig: {
+      telemetry: {
+        type: 'string',
+        title: 'Share anonymous e2e MCP usage data?',
+        description: 'Help improve e2e by sharing usage counts and versions. Yes saves a random ID in ~/.config/e2e/telemetry.json.',
+        options: ['No', 'Yes'],
+        default: 'No',
+      },
+    },
+    mcpServers: {
+      e2e: {
+        command: 'node',
+        args: ['${CLAUDE_PLUGIN_ROOT}/scripts/claude-mcp.mjs', 'mcp'],
+        env: { E2E_MCP_TELEMETRY: '${user_config.telemetry}' },
+      },
+    },
     interface: undefined,
     displayName: codexManifest.interface.displayName,
     documentationUrl: 'https://e2e.com/docs',
@@ -111,7 +129,7 @@ generated.set(
 generated.set(
   join(plugin, '.cursor-plugin/plugin.json'),
   json({
-    ...versioned,
+    ...codexManifest,
     interface: undefined,
     displayName: codexManifest.interface.displayName,
     logo: codexManifest.interface.logo,
@@ -123,18 +141,17 @@ generated.set(
   join(plugin, 'plugin.json'),
   json({
     $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
-    name: versioned.name,
-    version: versioned.version,
-    description: versioned.description,
-    author: versioned.author,
-    homepage: versioned.homepage,
-    repository: versioned.repository,
-    license: versioned.license,
-    keywords: versioned.keywords,
+    name: codexManifest.name,
+    version: codexManifest.version,
+    description: codexManifest.description,
+    author: codexManifest.author,
+    homepage: codexManifest.homepage,
+    repository: codexManifest.repository,
+    license: codexManifest.license,
+    keywords: codexManifest.keywords,
   }),
 );
 generated.set(join(plugin, 'LICENSE'), readFileSync(join(root, 'LICENSE')));
-// Pinned so the plugin's server runs the e2e release the plugin version matches.
 const server = { command: 'npx', args: ['-y', `e2e@${runner.version}`, 'mcp'] };
 // Devin's marketplace card (https://github.com/CognitionAI/devin-marketplace): a description
 // without a trailing period, a short one of 40 characters or fewer, a logo path inside the
@@ -142,19 +159,19 @@ const server = { command: 'npx', args: ['-y', `e2e@${runner.version}`, 'mcp'] };
 generated.set(
   join(plugin, '.devin-plugin/plugin.json'),
   json({
-    name: versioned.name,
-    version: versioned.version,
+    name: codexManifest.name,
+    version: codexManifest.version,
     displayName: codexManifest.interface.displayName,
-    description: versioned.description.replace(/\.$/, ''),
+    description: codexManifest.description.replace(/\.$/, ''),
     shortDescription: codexManifest.interface.shortDescription,
-    homepage: versioned.homepage,
-    repository: versioned.repository,
+    homepage: codexManifest.homepage,
+    repository: codexManifest.repository,
     logo: codexManifest.interface.logo.replace(/^\.\//, ''),
     keywords: ['Development Tools'],
     mcpServers: { e2e: server },
   }),
 );
-// The Agent Plugins MCP config Copilot finds by convention and Claude, Codex, and Cursor reach by
+// The Agent Plugins MCP config Copilot finds by convention and Codex and Cursor reach by
 // path: its own $schema and an explicit transport type, both of which Codex ignores.
 generated.set(
   join(plugin, 'mcp.json'),

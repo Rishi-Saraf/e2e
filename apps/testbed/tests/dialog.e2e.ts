@@ -29,49 +29,49 @@ async function failure(act: () => unknown): Promise<unknown> {
 }
 
 test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should fire', async ({ context }) => {
-    await context.goto('/empty.html');
+  test('should fire', async ({ context, screen }) => {
+    await screen.navigate('/empty.html');
     await context.onDialog(async (dialog) => {
       expect(dialog.type).toBe('alert');
       expect(dialog.message).toBe('yo');
       await dialog.accept();
     });
-    await context.evaluate("() => alert('yo')");
+    await screen.evaluate("() => alert('yo')");
   });
 
-  test('should allow accepting prompts', async ({ context }) => {
-    await context.goto('/empty.html');
+  test('should allow accepting prompts', async ({ context, screen }) => {
+    await screen.navigate('/empty.html');
     await context.onDialog(async (dialog) => {
       expect(dialog.type).toBe('prompt');
       expect(dialog.message).toBe('question?');
       await dialog.accept('answer!');
     });
-    const result = await context.evaluate("() => prompt('question?', 'yes.')");
+    const result = await screen.evaluate("() => prompt('question?', 'yes.')");
     expect(result).toBe('answer!');
   });
 
-  test('should dismiss the prompt', async ({ context }) => {
-    await context.goto('/empty.html');
+  test('should dismiss the prompt', async ({ context, screen }) => {
+    await screen.navigate('/empty.html');
     await context.onDialog((dialog) => dialog.dismiss());
-    const result = await context.evaluate("() => prompt('question?')");
+    const result = await screen.evaluate("() => prompt('question?')");
     expect(result).toBe(null);
   });
 
-  test('should accept the confirm prompt', async ({ context }) => {
-    await context.goto('/empty.html');
+  test('should accept the confirm prompt', async ({ context, screen }) => {
+    await screen.navigate('/empty.html');
     await context.onDialog(async (dialog) => {
       await dialog.accept();
     });
-    const result = await context.evaluate("() => confirm('boolean?')");
+    const result = await screen.evaluate("() => confirm('boolean?')");
     expect(result).toBe(true);
   });
 
-  test('should dismiss the confirm prompt', async ({ context }) => {
-    await context.goto('/empty.html');
+  test('should dismiss the confirm prompt', async ({ context, screen }) => {
+    await screen.navigate('/empty.html');
     await context.onDialog(async (dialog) => {
       await dialog.dismiss();
     });
-    const result = await context.evaluate("() => confirm('boolean?')");
+    const result = await screen.evaluate("() => confirm('boolean?')");
     expect(result).toBe(false);
   });
 
@@ -79,7 +79,7 @@ test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () =>
     await context.onDialog(async (dialog) => {
       await dialog.accept().catch(() => {});
     });
-    await context.goto(content(`
+    await screen.navigate(content(`
       <p>Hello World</p>
       <script>
         alert('Please dismiss this dialog');
@@ -94,7 +94,7 @@ test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () =>
     await context.onDialog(async (dialog) => {
       await dialog.accept().catch(() => {});
     });
-    await context.goto(content(`
+    await screen.navigate(content(`
       <p>Hello World</p>
       <script>
         confirm('Please confirm me?');
@@ -105,20 +105,20 @@ test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () =>
     expect(await screen.locator('p').textContent()).toBe('Hello World');
   });
 
-  test('should auto-dismiss the prompt without listeners', async ({ context }) => {
-    await context.goto('/empty.html');
-    const result = await context.evaluate("() => prompt('question?')");
+  test('should auto-dismiss the prompt without listeners', async ({ screen }) => {
+    await screen.navigate('/empty.html');
+    const result = await screen.evaluate("() => prompt('question?')");
     expect(result).toBe(null);
-    expect(String(await failure(() => context.title()))).toContain('unhandled prompt dialog: question?');
+    expect(String(await failure(() => screen.title()))).toContain('unhandled prompt dialog: question?');
   });
 
-  test('should auto-dismiss the alert without listeners', async ({ screen, context }) => {
-    await context.goto(content(`<div onclick="window.alert(123); window._clicked=true">Click me</div>`));
+  test('should auto-dismiss the alert without listeners', async ({ screen }) => {
+    await screen.navigate(content(`<div onclick="window.alert(123); window._clicked=true">Click me</div>`));
     const error = await failure(async () => {
       await screen.locator('div').tap();
-      await context.title();
+      await screen.title();
     });
     expect(String(error)).toContain('unhandled alert dialog: 123');
-    expect(await context.evaluate('window._clicked')).toBe(true);
+    expect(await screen.evaluate('window._clicked')).toBe(true);
   });
 });

@@ -3,7 +3,9 @@
  * driven by a scripted tool-calling model: the first run records each flow,
  * the second replays it with no model call, and every promise `docs/cache.mdx`
  * makes about what replays, what relocates, what invalidates an entry, and what
- * an entry may hold is checked against the report and the entry files.
+ * an entry may hold is checked against the report and the entry files. The
+ * suites about cache keys, targets, and repeats run the counter flow on the
+ * fake engine's counter scene.
  */
 
 import { createHash } from 'node:crypto';
@@ -17,7 +19,7 @@ import type { E2EConfig } from '../../src/index.ts';
 import { loopCalls } from '../helpers/fake-loop-model.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { createProject, runExisting, webTarget, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
+import { counterTarget, createProject, runExisting, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
 import {
   actSteps,
   cacheConfig,
@@ -264,20 +266,21 @@ describe('trace cache: a changed screen hands the step to the agent, which re-re
 const COUNTER_SUITE = flowsSuite([flowByTitle('increments the counter')], 'record');
 
 describe('trace cache: --strict-cache fails a step whose key changed under its recording', () => {
-  let app: FixtureApp;
   let project: FixtureProject;
   let oldEntry = '';
 
+  /** The counter flow's config on the counter scene. */
+  const counterConfig = (): E2EConfig => ({ ...cacheConfig(flowsModel()), targets: [counterTarget('counter')] });
+
   /** The agent's context is part of every key, so changing it re-keys every recorded step. */
-  const rekeyed = (): Omit<E2EConfig, 'targets'> => {
+  const rekeyed = (): E2EConfig => {
     const model = flowsModel();
-    return { ...cacheConfig(model), agents: { default: { model, context: 'The counter starts at zero.' } } };
+    return { ...cacheConfig(model), targets: [counterTarget('counter')], agents: { default: { model, context: 'The counter starts at zero.' } } };
   };
 
   beforeAll(async () => {
-    app = await startFixtureApp();
     project = createProject({ [FLOWS_FILE]: COUNTER_SUITE });
-    expectPassed(await runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()) }));
+    expectPassed(await runExisting(project, { config: counterConfig() }));
     const entries = readEntries(project);
     expect(entries).toHaveLength(1);
     const { file, entry } = entries[0]!;
@@ -288,20 +291,19 @@ describe('trace cache: --strict-cache fails a step whose key changed under its r
     // An entry from before the occurrence fields: a read-write replay completes it.
     const { testId, targetId, instructionDigest } = recordedFor;
     writeFileSync(file, JSON.stringify({ ...entry, payload: { ...entry.payload, recordedFor: { testId, targetId, instructionDigest } } }), 'utf8');
-    const replayed = await runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()) });
+    const replayed = await runExisting(project, { config: counterConfig() });
     expectPassed(replayed);
     expectReplayed(onlyActStep(replayed, 'increments the counter'), 2);
     expect(readEntries(project)[0]!.entry.payload.recordedFor).toEqual(recordedFor);
     oldEntry = path.basename(file);
   }, 120_000);
 
-  afterAll(async () => {
+  afterAll(() => {
     project?.cleanup();
-    await app?.close();
   });
 
   it('fails the step with REPLAY_STALE naming the old entry, without a model call', async () => {
-    const outcome = await runExisting(project, { appUrl: app.url, config: rekeyed(), runOptions: { strictCache: true } });
+    const outcome = await runExisting(project, { config: rekeyed(), runOptions: { strictCache: true } });
     expect(outcome.exitCode).toBe(2);
     expect(loopCalls).toHaveLength(0);
     const step = onlyActStep(outcome, 'increments the counter');
@@ -314,13 +316,13 @@ describe('trace cache: --strict-cache fails a step whose key changed under its r
   }, 120_000);
 
   it('runs the step live without the flag, and a strict run then replays the new recording', async () => {
-    const lenient = await runExisting(project, { appUrl: app.url, config: rekeyed() });
+    const lenient = await runExisting(project, { config: rekeyed() });
     expectPassed(lenient);
     expect(loopCalls.length).toBeGreaterThan(0);
     expectMissed(onlyActStep(lenient, 'increments the counter'), 'no-entry', 0);
     expect(readEntries(project)).toHaveLength(2);
 
-    const strict = await runExisting(project, { appUrl: app.url, config: rekeyed(), runOptions: { strictCache: true } });
+    const strict = await runExisting(project, { config: rekeyed(), runOptions: { strictCache: true } });
     expectPassed(strict);
     expectReplayed(onlyActStep(strict, 'increments the counter'), 2);
   }, 120_000);
@@ -330,7 +332,7 @@ describe('trace cache: --strict-cache fails a step whose key changed under its r
 async function cacheCli(project: FixtureProject, command: 'ls' | 'stats'): Promise<string> {
   writeFileSync(
     path.join(project.dir, 'e2e.config.ts'),
-    `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'web', engine: defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`,
+    `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'web', engine: defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`,
     'utf8',
   );
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -346,26 +348,23 @@ async function cacheCli(project: FixtureProject, command: 'ls' | 'stats'): Promi
 }
 
 describe('trace cache: two targets keep separate entries', () => {
-  let app: FixtureApp;
   let project: FixtureProject;
 
   const twoTargets = (): E2EConfig => ({
     ...cacheConfig(flowsModel()),
-    targets: [webTarget('web', app.url), webTarget('web-b', app.url)],
+    targets: [counterTarget('web'), counterTarget('web-b')],
   });
 
-  beforeAll(async () => {
-    app = await startFixtureApp();
+  beforeAll(() => {
     project = createProject({ [FLOWS_FILE]: COUNTER_SUITE });
-  }, 60_000);
+  });
 
-  afterAll(async () => {
+  afterAll(() => {
     project?.cleanup();
-    await app?.close();
   });
 
   it('records one entry per target and lists both', async () => {
-    const outcome = await runExisting(project, { appUrl: app.url, config: twoTargets() });
+    const outcome = await runExisting(project, { config: twoTargets() });
     expectPassed(outcome);
     expect(outcome.results.map((result) => result.target.name).toSorted()).toEqual(['web', 'web-b']);
     const entries = readEntries(project);
@@ -376,7 +375,7 @@ describe('trace cache: two targets keep separate entries', () => {
   }, 120_000);
 
   it('replays on both targets without a model call', async () => {
-    const outcome = await runExisting(project, { appUrl: app.url, config: twoTargets() });
+    const outcome = await runExisting(project, { config: twoTargets() });
     expectPassed(outcome);
     expect(loopCalls).toHaveLength(0);
     for (const result of outcome.results) {
@@ -387,23 +386,19 @@ describe('trace cache: two targets keep separate entries', () => {
 });
 
 describe('trace cache: --repeat-each records on the first repeat and replays on the second', () => {
-  let app: FixtureApp;
   let project: FixtureProject;
 
-  beforeAll(async () => {
-    app = await startFixtureApp();
+  beforeAll(() => {
     project = createProject({ [FLOWS_FILE]: COUNTER_SUITE });
-  }, 60_000);
+  });
 
-  afterAll(async () => {
+  afterAll(() => {
     project?.cleanup();
-    await app?.close();
   });
 
   it('serves the second repeat from the entry the first one confirmed', async () => {
     const outcome = await runExisting(project, {
-      appUrl: app.url,
-      config: cacheConfig(flowsModel()),
+      config: { ...cacheConfig(flowsModel()), targets: [counterTarget('counter')] },
       runOptions: { repeatEach: 2 },
     });
     expectPassed(outcome);

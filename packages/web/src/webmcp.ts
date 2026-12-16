@@ -1,5 +1,5 @@
 /**
- * `context.webmcp`: the tools a page registers through WebMCP, listed and
+ * `screen.webMcp`: the tools a tab's page registers through WebMCP, listed and
  * called from test code, and the launch settings that turn WebMCP on.
  *
  * The engine talks to the page's own `modelContext` from one in-page
@@ -38,14 +38,14 @@ export interface WebMcpTool {
   };
 }
 
-/** `context.webmcp`. */
+/** `screen.webMcp`. */
 export interface WebMcp {
   /**
    * Returns the tools the page has registered now. A listing cut off by the
    * page loading another document on its own is read again once that
    * document has loaded.
    */
-  tools(): Promise<readonly WebMcpTool[]>;
+  listTools(): Promise<readonly WebMcpTool[]>;
   /**
    * Calls one tool with `input`, a JSON object (an empty one when left out or
    * `null`), and resolves with what its `execute` resolved to, usually an object with a
@@ -60,7 +60,7 @@ export interface WebMcp {
   callTool(name: string, input?: { readonly [key: string]: JsonValue } | null): Promise<JsonValue>;
 }
 
-/** The Chromium argument that turns WebMCP on; also named in the error `context.webmcp` gives without it. */
+/** The Chromium argument that turns WebMCP on; also named in the error `screen.webMcp` gives without it. */
 const WEBMCP_LAUNCH_ARG = '--enable-features=WebMCP';
 
 /**
@@ -211,7 +211,7 @@ async function ask(page: Page, label: string, call: PageCall | null): Promise<Ex
   }
   throw new EngineError(
     'UNSUPPORTED_CAPABILITY',
-    `${label}: this browser runs without WebMCP; set web({ webmcp: true }), or start a browser the engine attaches to with ${WEBMCP_LAUNCH_ARG}`,
+    `${label}: this browser runs without WebMCP; set web({ webMcp: true }), or start a browser the engine attaches to with ${WEBMCP_LAUNCH_ARG}`,
     { retryable: false },
   );
 }
@@ -256,16 +256,18 @@ function resultOf(text: string): JsonValue {
   }
 }
 
-/** Creates `context.webmcp` for the active tab of `surface`. */
+/** Creates `screen.webMcp` for the tab named by `step`, without activating it. */
 export function createWebMcp(surface: PlaywrightSurface, step: EngineStepFactory): WebMcp {
   return {
-    tools: step({ name: 'context.webmcp.tools' }, async (operationCall) => {
-      const label = 'context.webmcp.tools';
-      const answer = await surface.guard(operationCall, label, (operation) => list(surface.requirePage(), operation, label));
+    listTools: step({ name: 'screen.webMcp.listTools' }, async (operationCall) => {
+      const label = 'screen.webMcp.listTools';
+      const answer = await surface.guard(operationCall, label, (operation) =>
+        surface.onTab(operation, ({ page }) => list(page, operation, label)),
+      );
       return answer.tools;
     }),
-    callTool: step({ name: 'context.webmcp.callTool', label: (name) => String(name) }, async (operationCall, name: string, input?: { readonly [key: string]: JsonValue } | null) => {
-      const label = 'context.webmcp.callTool';
+    callTool: step({ name: 'screen.webMcp.callTool', label: (name) => String(name) }, async (operationCall, name: string, input?: { readonly [key: string]: JsonValue } | null) => {
+      const label = 'screen.webMcp.callTool';
       if (typeof name !== 'string' || name === '') {
         throw new TestError('INVALID_ARGUMENT', `${label}: name must be a non-empty string`);
       }
@@ -280,16 +282,16 @@ export function createWebMcp(surface: PlaywrightSurface, step: EngineStepFactory
       const answer = await surface.guard(
         operationCall,
         label,
-        async (operation) => {
-          const page = surface.requirePage();
-          const listed = await list(page, operation, label);
-          if (!listed.tools.some((tool) => tool.name === name)) throw missingTool(label, name, listed.tools);
-          // The listing can resolve after the deadline abandoned this call; a tool must not run with nobody waiting.
-          operation.signal.throwIfAborted();
-          called = true;
-          // A tool may send the page elsewhere; that document loads before the call fails, so the next step does not race it.
-          return throughNavigation(page, operation, () => ask(page, label, call));
-        },
+        (operation) =>
+          surface.onTab(operation, async ({ page }) => {
+            const listed = await list(page, operation, label);
+            if (!listed.tools.some((tool) => tool.name === name)) throw missingTool(label, name, listed.tools);
+            // The listing can resolve after the deadline abandoned this call; a tool must not run with nobody waiting.
+            operation.signal.throwIfAborted();
+            called = true;
+            // A tool may send the page elsewhere; that document loads before the call fails, so the next step does not race it.
+            return throughNavigation(page, operation, () => ask(page, label, call));
+          }),
         (cause, operationLabel) => (called ? translateUnanswered(cause, operationLabel, name) : translatePwError(cause, operationLabel)),
       );
       // The page dropped the tool between the listing and the call.

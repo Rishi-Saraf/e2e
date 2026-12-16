@@ -1,53 +1,70 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { EngineAppDeclaration, EngineSessionHandle, EngineValidateOptions, EngineWorker, Screen } from '@e2e-dev/core/engine';
+import type { EngineAppDeclaration, EngineSessionHandle, EngineValidateOptions, EngineRuntime, Screen } from '@e2e-dev/core/engine';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { electron } from '../../src/engine.ts';
-import type { ElectronExtension } from '../../src/fixtures.ts';
+import type { ElectronApp, ElectronExtension } from '../../src/fixtures.ts';
 import { checkCwd, checkLaunchArguments, checkLaunchOptions, ownedArgument, resolveOptions } from '../../src/options.ts';
 import { testSteps } from './helpers/steps.ts';
 
 describe('electron()', () => {
   const signal = new AbortController().signal;
 
-  /** A worker over the running Node binary, disposed with the test. */
-  async function startWorker(): Promise<EngineWorker<ElectronExtension>> {
-    const root = mkdtempSync(path.join(tmpdir(), 'e2e-electron-worker-'));
-    const worker = await electron({ executablePath: process.execPath }).start({ app: { declared: {} }, projectRoot: root, headed: false, signal, onEvent: () => undefined });
+  /** A runtime over the running Node binary, disposed with the test. */
+  async function startRuntime(): Promise<EngineRuntime<ElectronExtension>> {
+    const root = mkdtempSync(path.join(tmpdir(), 'e2e-electron-runtime-'));
+    const runtime = await electron({ executablePath: process.execPath }).start!({ app: { declared: {} }, projectRoot: root, headed: false, signal, onEvent: () => undefined });
     onTestFinished(async () => {
-      await worker.dispose({ signal });
+      await runtime.dispose({ signal });
       rmSync(root, { recursive: true, force: true });
     });
-    return worker;
+    return runtime;
   }
 
   /** The user-data directory a handle's app runs on, read through what it adds to `context`. */
   function dataDirectory(handle: EngineSessionHandle<ElectronExtension>): string {
-    return handle.extend!(testSteps(1_000), {} as Screen).context!.userDataDir;
+    return (handle.extend!(testSteps(1_000), {} as Screen).app as ElectronApp).userDataDir;
   }
 
+  it('checks the executable without reserving resources or limiting concurrency', async () => {
+    const engine = electron({ executablePath: process.execPath });
+    await expect(engine.provision?.({
+      runId: 'run', targetName: 'electron', app: { declared: {} },
+      projectRoot: process.cwd(), headed: false, demand: 4, signal, onEvent: () => undefined,
+    })).resolves.toEqual({});
+  });
+
+  it('rejects unsupported launch options before opening a handle', async () => {
+    const runtime = await startRuntime();
+    await expect(runtime.launch({ signal, overrides: { locale: 'fr' } })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
   it('opens a plain handle with the operations of a Chromium window driven over the DevTools protocol', async () => {
-    const handle = await (await startWorker()).open({ signal });
+    const handle = await (await startRuntime()).launch({ signal });
     expect(Object.getPrototypeOf(handle)).toBe(Object.prototype);
-    // No `navigate`: the app loads its own pages, so the runner serves app.open() with restart. No `resize` or `storage` either.
+    // No `navigate`: the app loads its own pages, so openApp launches the process. No `resize` or `storage` either.
     expect(Object.keys(handle).toSorted()).toEqual([
       'actions',
       'artifacts',
       'back',
+      'closeApp',
       'dispose',
+      'domClasses',
+      'errors',
       'extend',
       'flush',
       'info',
       'keyboard',
       'locate',
+      'logs',
       'measureViewportIntersection',
       'observe',
+      'openApp',
       'perform',
       'performAt',
       'pointerActions',
       'reset',
-      'restart',
       'screens',
     ]);
     expect(handle.actions?.kinds).toContain('setInputFiles');
@@ -57,8 +74,11 @@ describe('electron()', () => {
     expect(handle.artifacts?.startVideo).toBeTypeOf('function');
     expect(handle.artifacts?.stopVideo).toBeTypeOf('function');
     // Its windows are screens a call can name; only the app opens one.
-    expect(Object.keys(handle.screens!).toSorted()).toEqual(['close', 'focus', 'list']);
+    expect(Object.keys(handle.screens!).toSorted()).toEqual(['close', 'focus', 'list', 'title', 'url']);
     expect(Object.keys(handle.keyboard!).toSorted()).toEqual(['press', 'type']);
+    // The windows' console and uncaught errors reach `app.logs`, `app.errors`, and each window screen's.
+    expect(handle.logs).toBe(true);
+    expect(handle.errors).toBe(true);
     expect(await handle.info!({ signal, timeoutMs: 1_000, origin: 'test' })).toEqual({});
   });
 
@@ -94,44 +114,41 @@ describe('electron()', () => {
   });
 
   it('opens handles that each launch an app of their own, on a user-data directory of their own', async () => {
-    const worker = await startWorker();
-    const first = await worker.open({ signal });
-    const second = await worker.open({ signal });
+    const runtime = await startRuntime();
+    const first = await runtime.launch({ signal });
+    const second = await runtime.launch({ signal });
     const [one, two] = [dataDirectory(first), dataDirectory(second)];
     expect(one).not.toBe(two);
     expect(existsSync(one) && existsSync(two)).toBe(true);
     await first.dispose({ signal });
     expect(existsSync(one)).toBe(false);
     expect(existsSync(two)).toBe(true);
-    // The worker closes what it opened and the test did not.
-    await worker.dispose({ signal });
+    // The runtime closes what it opened and the test did not.
+    await runtime.dispose({ signal });
     expect(existsSync(two)).toBe(false);
   });
 
-  it('refuses an open once its dispose began, so no app outlives the worker', async () => {
-    const worker = await startWorker();
-    const first = await worker.open({ signal });
+  it('refuses an open once its dispose began, so no app outlives the runtime', async () => {
+    const runtime = await startRuntime();
+    const first = await runtime.launch({ signal });
     const directory = dataDirectory(first);
-    const disposing = worker.dispose({ signal });
-    await expect(worker.open({ signal })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    const disposing = runtime.dispose({ signal });
+    await expect(runtime.launch({ signal })).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await disposing;
     expect(existsSync(directory)).toBe(false);
   });
 
-  it('adds the app members to context flat, its versions to metadata, and keeps electron as the deprecated alias', async () => {
-    const worker = await startWorker();
-    const handle = await worker.open({ signal });
+  it('adds the app members to app, dialogs and downloads to context, its versions to metadata without fixture aliases', async () => {
+    const runtime = await startRuntime();
+    const handle = await runtime.launch({ signal });
     const extension = handle.extend!(testSteps(1_000), {} as Screen);
-    expect(typeof extension.context?.launch).toBe('function');
-    // The deprecated alias keeps the window members and locator; context leaves them out.
-    expect(typeof extension.aliases?.electron.windows).toBe('function');
-    expect(typeof extension.aliases?.electron.locator).toBe('function');
-    expect(extension.context && 'windows' in extension.context).toBe(false);
-    expect(extension.context && 'locator' in extension.context).toBe(false);
+    expect(Object.keys(extension.app ?? {}).toSorted()).toEqual(['evaluate', 'menu', 'userDataDir']);
+    expect(Object.keys(extension.context ?? {}).toSorted()).toEqual(['onDialog', 'waitForDownload']);
+    expect(typeof handle.openApp).toBe('function');
     // Before the app first launched, only an installed binary's version is known.
     expect(Object.keys(extension.metadata ?? {}).toSorted()).toEqual(['chromium', 'version']);
     expect(extension.metadata?.chromium).toBeUndefined();
-    await worker.dispose({ signal });
+    await runtime.dispose({ signal });
   });
 });
 
@@ -192,8 +209,8 @@ describe('checkLaunchOptions', () => {
   const root = import.meta.dirname;
 
   it('gives a test\'s launch its arguments, variables, and directory, with nothing by default', () => {
-    expect(checkLaunchOptions(undefined, root)).toEqual({ args: [], env: {} });
-    expect(checkLaunchOptions({ launchArguments: ['--flag'], env: { A: '1' }, cwd: '.', timeout: 1000 }, root)).toEqual({ args: ['--flag'], env: { A: '1' }, cwd: '.' });
+    expect(checkLaunchOptions(undefined, root)).toEqual({ restart: false });
+    expect(checkLaunchOptions({ launchArguments: ['--flag'], env: { A: '1' }, cwd: '.' }, root)).toEqual({ restart: false, extra: { args: ['--flag'], env: { A: '1' }, cwd: '.' } });
   });
 
   it('refuses what the config refuses, as the test\'s own mistake', () => {
@@ -202,13 +219,12 @@ describe('checkLaunchOptions', () => {
     refused({ headless: true }, /headless/);
     refused({ args: ['--flag'] }, /args/);
     refused({ launchArguments: '--flag' }, /launchArguments \}\) must be a list of strings/);
-    refused({ launchArguments: ['--user-data-dir=/tmp/x'] }, /context\.launch\(\{ launchArguments \}\) must not set --user-data-dir/);
+    refused({ launchArguments: ['--user-data-dir=/tmp/x'] }, /app\.open\(\{ launchArguments \}\) must not set --user-data-dir/);
     refused({ launchArguments: ['--inspect=9229'] }, /--inspect/);
     refused({ env: { A: 1 } }, /string value/);
     refused({ env: { node_options: '--inspect' } }, /node_options: the engine starts the app with its own Node\.js switches/);
     refused({ cwd: '' }, /cwd \}\) must be a path/);
     refused({ cwd: 'no-such-directory' }, /not a directory/);
-    refused(null, /takes an object/);
   });
 
   it('refuses owned switches with one dash, surrounding whitespace, any letter case, or other inspector flags', () => {

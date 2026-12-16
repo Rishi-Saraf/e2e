@@ -1,9 +1,9 @@
 /** Compile-time checks of what `launch({ onEvent })` hears: notices, the app's own events, and background failures, named by `@e2e-dev/core`. */
 
 import { launch, type LaunchOptions, type SessionEvent } from '@e2e-dev/core';
-import type { EngineEvent, EngineHandle } from '@e2e-dev/core/engine';
+import type { Engine, EngineEvent } from '@e2e-dev/core/engine';
 
-declare const engine: EngineHandle;
+declare const engine: Engine;
 
 const heard: SessionEvent[] = [];
 await launch(engine, { onEvent: (event) => heard.push(event) });
@@ -17,11 +17,15 @@ const listener: NonNullable<LaunchOptions['onEvent']> = (event: SessionEvent) =>
       event.error satisfies unknown;
       return;
     case 'console':
+      event.level satisfies 'error' | 'warning' | 'info' | 'debug';
+      event.location?.url satisfies string | undefined;
+      return;
     case 'system':
       event.level satisfies 'error' | 'warning' | 'info';
       return;
     case 'pageError':
       event.text satisfies string;
+      event.error?.stack satisfies string | undefined;
       return;
     case 'network':
       event.url satisfies string;

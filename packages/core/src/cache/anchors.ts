@@ -118,16 +118,14 @@ export function describeDelta(
 }
 
 /**
- * On an exact-key miss, search only nodes sharing a required field.
- * Alerts mask volatile text. Only use the test id when no semantic field can replace it.
+ * On an exact-key miss, search the smallest group sharing a required field.
+ * A whole form can share one value but have a different name for each input.
  */
 function anchorCandidates(nodes: readonly AnchorNode[]): (anchor: TraceTargetDescriptor) => readonly AnchorNode[] {
   const fields = ['value', 'name', 'text', 'placeholder', 'testId'] as const;
   const groups = new Map<(typeof fields)[number], Map<string, AnchorNode[]>>();
-  return (anchor) => {
-    if (isAlert(anchor)) return nodes;
-    const field = fields.find((key) => anchor[key] !== undefined);
-    if (field === undefined) return nodes;
+  /** Build each index on demand so a unique value needs no other indexes. */
+  const group = (field: (typeof fields)[number], key: string): readonly AnchorNode[] => {
     let buckets = groups.get(field);
     if (buckets === undefined) {
       buckets = new Map<string, AnchorNode[]>();
@@ -140,7 +138,22 @@ function anchorCandidates(nodes: readonly AnchorNode[]): (anchor: TraceTargetDes
       }
       groups.set(field, buckets);
     }
-    return buckets.get(anchor[field]!) ?? [];
+    return buckets.get(key) ?? [];
+  };
+  return (anchor) => {
+    // Alerts match after masking volatile text, so raw text cannot narrow them.
+    if (isAlert(anchor)) return nodes;
+    let best = nodes;
+    for (const field of fields) {
+      const key = anchor[field];
+      if (key === undefined) continue;
+      // A semantic match can survive a changed test id.
+      if (field === 'testId' && descriptorTiers(anchor).some((tier) => tier.kind === 'semantic')) continue;
+      const matches = group(field, key);
+      if (matches.length <= 1) return matches;
+      if (matches.length < best.length) best = matches;
+    }
+    return best;
   };
 }
 

@@ -210,14 +210,12 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(tools.find((tool) => tool.name === 'open_session')?.inputSchema).toMatchObject({ properties: { target: {}, config: {}, headed: { type: 'boolean' } } });
     expect(client.getInstructions()).toContain('call {tool, args} runs one of those tools');
     expect(client.getInstructions()).toContain('Several sessions can be open at once');
-    expect(client.getInstructions()).toContain('Before you write or edit a test, read the writing-tests guide: the resource e2e://guide/writing-tests, or npx e2e guide writing-tests in a shell.');
+    expect(client.getInstructions()).toContain('Before you write or edit a test, read the e2e skill: the resource e2e://guide, or .agents/skills/e2e/SKILL.md.');
 
     const { resources } = await client.listResources();
-    expect(resources.map((resource) => resource.uri)).toEqual(
-      expect.arrayContaining(['e2e://guide', 'e2e://guide/mcp', 'e2e://guide/writing-tests']),
-    );
-    const guide = await client.readResource({ uri: 'e2e://guide/mcp' });
-    expect((guide.contents[0] as { text: string }).text).toContain('# Driving the app over MCP');
+    expect(resources.map((resource) => resource.uri)).toEqual(['e2e://guide']);
+    const guide = await client.readResource({ uri: 'e2e://guide' });
+    expect((guide.contents[0] as { text: string }).text).toContain('# e2e');
   });
 
   it('refuses tools and call before a session is open', async () => {
@@ -253,7 +251,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(opened.text).toContain(`App: ${app.url}/`);
     expect(opened.text).toContain('Credentials: "admin" (username "admin", password secret "admin.password")');
     expect(opened.text).toContain('Tools (run one with call {tool, args}; tools {tool} shows a tool\'s arguments):');
-    expect(opened.text).toContain('Before you write or edit a test, read the writing-tests guide: the resource e2e://guide/writing-tests, or npx e2e guide writing-tests in a shell.');
+    expect(opened.text).toContain('Before you write or edit a test, read the e2e skill: the resource e2e://guide, or .agents/skills/e2e/SKILL.md.');
     expect(catalogNames(opened.text).toSorted()).toEqual([
       'observe',
       'tap',
@@ -376,7 +374,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(afterFill.images).toBe(1);
     expect(afterFill.text).not.toContain('admin-pass');
 
-    // With a path, the masked capture app.screenshot keeps is saved there, relative to the project root, beside the attached image.
+    // With a path, the masked capture screen.screenshot keeps is saved there, relative to the project root, beside the attached image.
     const saved = await call('screenshot', { path: 'shots/after-fill.png' });
     expect(saved.isError, saved.text).toBe(false);
     expect(saved.images).toBe(1);
@@ -476,7 +474,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(opened.text).toMatch(/\n\nScreen: revision b\d+, path \/echo, \d+ nodes, not listed\..*$/);
     expect((await call('observe')).text).toContain('textbox "Token"');
     const drafted = await call('test_lines');
-    expect(drafted.text.split('\n').filter((line) => line.startsWith('await '))).toEqual(['await app.open("/echo");']);
+    expect(drafted.text.split('\n').filter((line) => line.startsWith('await '))).toEqual(['await screen.navigate("/echo");']);
     const closed = await invoke('close_session');
     expect(closed.isError, closed.text).toBe(false);
   });
@@ -554,6 +552,9 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     const opened = await invoke('open_session', { config: 'custom.config.ts', target: 'kiosk' });
     expect(opened.isError, opened.text).toBe(false);
     expect(opened.text).toContain('platform kiosk, engine fake');
+    // With no app.url nothing opens the kiosk until a navigate does.
+    expect(opened.text).toContain('No screen to show: target "kiosk" has no app.url');
+    expect((await call('navigate', { url: 'https://kiosk.example.com/' })).isError).toBe(false);
     expect((await call('observe')).text).toContain('button "Start order"');
     expect(opened.text).toContain('- seed_data {tenant}: Seed a tenant with demo data.');
     expect(opened.text).toContain('- count_nodes: Count the nodes on screen. [read-only]');

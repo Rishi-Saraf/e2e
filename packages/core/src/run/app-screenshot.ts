@@ -1,4 +1,4 @@
-/** `app.screenshot()`: the engine's screenshot of the viewport or the whole page, cut to a clip when the call gives one. */
+/** `screen.screenshot()`: the engine's screenshot of the viewport or the whole page, cut to a clip when the call gives one. */
 
 import { rmSync } from 'node:fs';
 import { describeValue } from '../config/validate.ts';
@@ -9,16 +9,20 @@ import { clipOutsideViewport, cutScreenshotFile, describeClip, parseScreenshotRe
 import type { LocatorEngine } from '../locator/engine.ts';
 import { artifactFile, requireScreenshot } from './artifacts.ts';
 
-/** One checked `app.screenshot()` call. */
+/** One checked `screen.screenshot()` call. */
 export interface AppScreenshotCall {
   readonly label: string | undefined;
   readonly region: ScreenshotRegion;
 }
 
-const API = 'app.screenshot()';
+const API = 'screen.screenshot()';
 const OPTION_KEYS = ['fullPage', 'clip'] as const;
 
-/** Checks the arguments of `app.screenshot(label?, options?)` or `app.screenshot(options)`; `INVALID_ARGUMENT` before anything is captured. */
+/**
+ * Checks the arguments of `screen.screenshot(label?, options?)` or
+ * `screen.screenshot(options)`, throwing `INVALID_ARGUMENT` before
+ * anything is captured.
+ */
 export function parseAppScreenshotCall(labelOrOptions: unknown, maybeOptions: unknown): AppScreenshotCall {
   const label = typeof labelOrOptions === 'string' ? labelOrOptions : undefined;
   if (label === undefined && labelOrOptions !== undefined && maybeOptions !== undefined) {
@@ -45,7 +49,7 @@ export function describeAppScreenshot({ label, region }: AppScreenshotCall): str
 }
 
 /**
- * Captures one `app.screenshot()` call and returns the file's path relative
+ * Captures one `screen.screenshot()` call and returns the file's path relative
  * to `artifactsDir`, as the engine named it. A full page, clipped or not, is
  * the engine's to capture. A clip of the viewport is cut here from the
  * engine's screenshot, at the screenshot's own pixel density, so it works on

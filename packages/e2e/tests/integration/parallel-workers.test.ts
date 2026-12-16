@@ -62,8 +62,8 @@ test('${name} runs', async ({ app }) => {
     async () => {
       const setupFile = `import { test, expect } from 'e2e';
 
-test.setup('seed storage', { sessions: ['seeded'] }, async ({ app, screen, session }) => {
-  await app.open('/storage');
+test.setup('seed storage', { sessions: ['seeded'] }, async ({ screen, session }) => {
+  await screen.navigate('/storage');
   await screen.getByRole('button', { name: 'Save marker' }).tap();
   await expect(screen.getByRole('status', { name: 'Marker' })).toHaveText('saved');
   await session.save('seeded');
@@ -71,13 +71,13 @@ test.setup('seed storage', { sessions: ['seeded'] }, async ({ app, screen, sessi
 `;
       const consumerFile = `import { test, expect } from 'e2e';
 
-test('starts with the seeded state', { session: 'seeded' }, async ({ app, screen }) => {
-  await app.open('/storage');
+test('starts with the seeded state', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/storage');
   await expect(screen.getByRole('status', { name: 'Marker' })).toHaveText('saved');
 });
 
-test('without a session starts clean', async ({ app, screen }) => {
-  await app.open('/storage');
+test('without a session starts clean', async ({ screen }) => {
+  await screen.navigate('/storage');
   await expect(screen.getByRole('status', { name: 'Marker' })).toHaveText('empty');
 });
 `;
@@ -335,7 +335,7 @@ test.describe('wizard', { serial: true }, () => {
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/serial-crash.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1) },
+        { configSource: workerFakeConfigSource(1) },
       );
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('failed');
@@ -376,7 +376,7 @@ test('fails, then crashes on retry', { retries: 1 }, async () => {
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/retry-crash.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1) },
+        { configSource: workerFakeConfigSource(1) },
       );
       const result = resultByTitle(outcome, 'fails, then crashes on retry');
       expect(result.status).toBe('failed');
@@ -413,7 +413,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/serial-retry-crash.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1) },
+        { configSource: workerFakeConfigSource(1) },
       );
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('failed');
@@ -452,7 +452,7 @@ test('always fails', { retries: 1 }, async () => {
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/teardown-crash.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1) },
+        { configSource: workerFakeConfigSource(1) },
       );
       const result = resultByTitle(outcome, 'always fails');
       expect(result.status).toBe('failed');
@@ -476,20 +476,20 @@ test.afterAll(() => {
   process.exit(7);
 });
 
-test.setup('seed storage', { sessions: ['seeded'] }, async ({ app, session }) => {
-  await app.open('/storage');
+test.setup('seed storage', { sessions: ['seeded'] }, async ({ screen, session }) => {
+  await screen.navigate('/storage');
   await session.save('seeded');
 });
 `;
       const consumerFile = `import { test } from 'e2e';
 
-test('starts with the seeded state', { session: 'seeded' }, async ({ app }) => {
-  await app.open('/storage');
+test('starts with the seeded state', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/storage');
 });
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/auth.setup.e2e.ts': setupFile, 'tests/consumer.e2e.ts': consumerFile },
-        { appUrl: app.url, configSource: workerConfigSource(1) },
+        { configSource: workerFakeConfigSource(1) },
       );
       const setup = resultByTitle(outcome, 'seed storage');
       expect(setup.status).toBe('passed');
@@ -513,8 +513,8 @@ test.afterAll(() => {
   process.exit(7);
 });
 
-test.setup('never saves', { sessions: ['seeded'] }, async ({ app }) => {
-  await app.open('/storage');
+test.setup('never saves', { sessions: ['seeded'] }, async ({ screen }) => {
+  await screen.navigate('/storage');
 });
 `;
       const { outcome, project } = await runProjectWithConfigFile(
@@ -522,12 +522,12 @@ test.setup('never saves', { sessions: ['seeded'] }, async ({ app }) => {
           'tests/auth.setup.e2e.ts': setupFile,
           'tests/consumer.e2e.ts': `import { test } from 'e2e';
 
-test('starts with the seeded state', { session: 'seeded' }, async ({ app }) => {
-  await app.open('/storage');
+test('starts with the seeded state', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/storage');
 });
 `,
         },
-        { appUrl: app.url, configSource: workerConfigSource(1) },
+        { configSource: workerFakeConfigSource(1) },
       );
       const setup = resultByTitle(outcome, 'never saves');
       expect(setup.status).toBe('failed');
@@ -559,7 +559,7 @@ test('fails once', { retries: 1 }, async () => {
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/retry-hook-crash.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1) },
+        { configSource: workerFakeConfigSource(1) },
       );
       const result = resultByTitle(outcome, 'fails once');
       expect(result.status).toBe('failed');
@@ -594,7 +594,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/serial-retry-hook-crash.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1) },
+        { configSource: workerFakeConfigSource(1) },
       );
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('failed');
@@ -629,7 +629,7 @@ test.describe('wizard', { serial: true }, () => {
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/serial-teardown-crash.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1) },
+        { configSource: workerFakeConfigSource(1) },
       );
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('failed');
@@ -651,12 +651,12 @@ test.describe('wizard', { serial: true }, () => {
       const file = `import { test } from 'e2e';
 
 test('blocks the event loop at once', { timeout: 1000 }, () => {
-  while (true) {}
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 });
 
 test('blocks the event loop after a step', { timeout: 1000 }, async ({ app }) => {
   await app.open();
-  while (true) {}
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 });
 
 test('runs after the blocked tests', async ({ app }) => {
@@ -665,7 +665,7 @@ test('runs after the blocked tests', async ({ app }) => {
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/busy.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1, '\n  cleanupTimeout: 1000,') },
+        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
       );
       for (const title of ['blocks the event loop at once', 'blocks the event loop after a step']) {
         const blocked = resultByTitle(outcome, title);
@@ -695,14 +695,14 @@ test('fails, then blocks on retry', { retries: 1, timeout: 1000 }, () => {
     writeFileSync(${JSON.stringify(marker)}, '');
     throw new Error('first attempt fails');
   }
-  while (true) {}
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 });
 
 test('runs after the blocked retry', async () => {});
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/retry-hang.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1, '\n  cleanupTimeout: 1000,') },
+        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
       );
       const result = resultByTitle(outcome, 'fails, then blocks on retry');
       expect(result.status).toBe('timed-out');
@@ -740,7 +740,7 @@ test('times out and tears down slowly', { timeout: 1000 }, async ({ app }) => {
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/slow-teardown.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1, '\n  cleanupTimeout: 1000,') },
+        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
       );
       const result = resultByTitle(outcome, 'times out and tears down slowly');
       expect(result.status).toBe('timed-out');
@@ -762,7 +762,7 @@ test('times out and tears down slowly', { timeout: 1000 }, async ({ app }) => {
 test.describe('group', { serial: true }, () => {
   test('first member', async () => {});
   test('second member blocks', { timeout: 1000 }, () => {
-    while (true) {}
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
   });
   test('third member', async () => {});
 });
@@ -771,7 +771,7 @@ test('outside the group', async () => {});
 `;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/serial-busy.e2e.ts': file },
-        { appUrl: app.url, configSource: workerConfigSource(1, '\n  cleanupTimeout: 1000,') },
+        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
       );
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('timed-out');
@@ -1029,7 +1029,7 @@ import { test } from 'e2e';
 test('is running when it surfaces', async ({ app }) => {
   await app.open();
   writeFileSync(new URL('./running', import.meta.url), '');
-  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  await new Promise(() => {});
 });
 `;
       const { outcome, project } = await runProjectWithConfigFile(
@@ -1130,7 +1130,7 @@ test('throws off the stack', async ({ app }) => {
   setTimeout(() => {
     throw new Error('boom-uncaught');
   });
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await new Promise(() => {});
 });
 
 test('never starts', async ({ app }) => {
@@ -1164,7 +1164,7 @@ test('never starts', async ({ app }) => {
 
 test.beforeAll(async () => {
   void Promise.reject(new Error('early'));
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await new Promise(() => {});
 });
 
 test('is on its way when it surfaces', async ({ app }) => {

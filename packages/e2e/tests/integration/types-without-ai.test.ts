@@ -33,9 +33,9 @@ const PEER_SEGMENTS = ['/node_modules/ai/', '/node_modules/@ai-sdk/'];
 
 /** The documented AI-SDK-free project: a hand-rolled executor and the engine contract, nothing from `e2e/agent`. */
 const PROBE = `import { credentials, expect, secrets, test, type E2EConfig, type RunEvent, type StepExecutor } from 'e2e';
-import { defineEngine, type EngineHandle } from 'e2e/engine';
+import { defineEngine, type Engine } from 'e2e/engine';
 
-declare const engine: EngineHandle;
+declare const engine: Engine;
 declare const event: RunEvent;
 const own: StepExecutor = {
   name: 'own',

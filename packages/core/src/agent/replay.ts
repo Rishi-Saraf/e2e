@@ -39,8 +39,13 @@ import {
 } from './executor.ts';
 import { SETTLE_AFTER, type SettleMode } from './settle-policy.ts';
 
-/** Backoff between looks at the screen while it settles. */
-const RETRY_DELAYS_MS = [100, 300, 600, 1_000, 3_000] as const;
+/**
+ * Backoff between looks at the screen while it settles; the last delay
+ * repeats until `RETRY_TIMEOUT_MS`. Capped at half a second: a capture costs
+ * far less than that, and a tail of seconds read a debounced search or a
+ * slow fetch seconds after it had rendered.
+ */
+export const RETRY_DELAYS_MS = [100, 200, 300, 400, 500] as const;
 
 /** Ceiling on one poll's total wait, inside whatever the deadline allows. */
 const RETRY_TIMEOUT_MS = 15_000;

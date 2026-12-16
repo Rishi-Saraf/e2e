@@ -104,6 +104,17 @@ describe('nodeOp', () => {
     expect(await window.inputValue('#tint')).toBe('#ff8800');
   });
 
+  it('refuses a value a range input would sanitize to its midpoint, and keeps the value it held', async () => {
+    await window.setContent(`<input id="range" type="range" min="0" max="200" value="25">`);
+    const range = await element('#range');
+    for (const invalid of ['not-a-number', '', 'Infinity', '+25', '0x10', '5.', '1e500']) {
+      expect(await run(range, 'setValue', invalid)).toEqual({ ok: false, reason: `the range input does not take ${JSON.stringify(invalid)}` });
+    }
+    expect(await window.inputValue('#range')).toBe('25');
+    expect(await run(range, 'setValue', ' .5e2 ')).toEqual({ ok: true });
+    expect(await window.inputValue('#range')).toBe('50');
+  });
+
   it('fails a check on a node the document dropped, so the harness locates it again', async () => {
     await window.setContent(`<button id="gone">Gone</button>`);
     const gone = await element('#gone');
@@ -208,7 +219,7 @@ describe('nodeOp', () => {
     // followLabel reads the label's control once; the text it returned stays the node the checks and writes act on.
     await window.setContent(`<label><span id="text">Name</span></label>`);
     const text = await element('#text');
-    expect(await run(text, 'followLabel')).toBeDefined();
+    expect(await devtools.followLabel(window.page, text)).toBe(text);
     await window.inPage(() => {
       document.querySelector('label')!.append(Object.assign(document.createElement('input'), { id: 'late' }));
     });

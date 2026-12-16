@@ -15,8 +15,8 @@ function engine(startDaemon: () => Promise<void>) {
 describe('agent-device daemon start', () => {
   it('starts no daemon for a target with no workers', async () => {
     const startDaemon = vi.fn(async () => undefined);
-    const prepared = await engine(startDaemon).prepare!({ ...common, runId: 'run-1', targetName: 'ios', maxWorkers: 0, signal: new AbortController().signal });
-    expect(prepared.workers ?? []).toEqual([]);
+    const prepared = await engine(startDaemon).provision!({ ...common, runId: 'run-1', targetName: 'ios', demand: 0, signal: new AbortController().signal });
+    expect(prepared.resources ?? []).toEqual([]);
     expect(startDaemon).not.toHaveBeenCalled();
   });
 
@@ -24,19 +24,19 @@ describe('agent-device daemon start', () => {
     const startDaemon = vi.fn(async () => undefined);
     const provider = { name: 'toy-cloud', acquire: vi.fn(), release: vi.fn() };
     const handle = buildEngine(mobileRuntime({ platform: 'ios', device: provider }, () => createFakeClient().client, startDaemon));
-    await expect(handle.start({ ...common, signal: new AbortController().signal })).rejects.toThrow(/provider|prepare/i);
+    await expect(handle.start!({ ...common, signal: new AbortController().signal })).rejects.toThrow(/provider|prepare/i);
     expect(startDaemon).not.toHaveBeenCalled();
   });
 
-  it.each(['prepare', 'doctor', 'start'] as const)('%s settles as cancelled when interrupted during the daemon start', async (step) => {
+  it.each(['provision', 'doctor', 'prepare'] as const)('%s settles as cancelled when interrupted during the daemon start', async (step) => {
     const startDaemon = vi.fn(() => new Promise<void>(() => undefined));
     const handle = engine(startDaemon);
     const controller = new AbortController();
     const { signal } = controller;
     const pending =
-      step === 'prepare' ? handle.prepare!({ ...common, runId: 'run-1', targetName: 'ios', maxWorkers: 1, signal })
+      step === 'provision' ? handle.provision!({ ...common, runId: 'run-1', targetName: 'ios', demand: 1, signal })
       : step === 'doctor' ? handle.doctor!({ ...common, signal })
-      : handle.start({ ...common, signal });
+      : handle.start!({ ...common, signal });
     await vi.waitFor(() => expect(startDaemon).toHaveBeenCalledOnce());
     controller.abort();
     await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });

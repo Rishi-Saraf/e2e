@@ -12,7 +12,7 @@ import type { EngineDisposeOptions } from '@e2e-dev/core/engine';
 import { web } from '../../src/index.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
-import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { appAt, driverOf, call, openHandle, startWorker } from '../helpers/harness.ts';
 
 function cleanup(): EngineDisposeOptions {
   return { signal: AbortSignal.timeout(30_000) };
@@ -71,18 +71,18 @@ describe('web engine over CDP', () => {
     const { worker } = await startWorker(web({ connect: { cdpEndpoint: () => chrome.endpoint } }), { app: appAt(app.url) });
     try {
       const { handle, close } = await openHandle(worker);
-      const browser = browserOf(handle, [], { action: 30_000, test: 30_000 });
-      await browser.goto('/');
-      await browser.evaluate(() => {
+      const browser = driverOf(handle, [], { action: 30_000, test: 30_000 });
+      await browser.shown.navigate('/');
+      await browser.shown.evaluate(() => {
         history.pushState({}, '', '/next');
         return null;
       });
       await handle.back(operation());
-      expect(await browser.url()).toBe(`${app.url}/`);
-      await browser.forward();
-      expect(await browser.url()).toBe(`${app.url}/next`);
-      await expect(browser.forward()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: 'the tab has no page to go forward to' });
-      expect(await browser.url()).toBe(`${app.url}/next`);
+      expect(await browser.shown.url()).toBe(`${app.url}/`);
+      await browser.shown.forward();
+      expect(await browser.shown.url()).toBe(`${app.url}/next`);
+      await expect(browser.shown.forward()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: 'the tab has no page to go forward to' });
+      expect(await browser.shown.url()).toBe(`${app.url}/next`);
       await close();
     } finally {
       await worker.dispose(cleanup());

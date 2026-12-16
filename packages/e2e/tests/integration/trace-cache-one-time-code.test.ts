@@ -18,8 +18,8 @@ import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/
 
 const CODE_SUITE = `import { test, expect } from 'e2e';
 
-test('confirms with the code', async ({ app, agent, screen }) => {
-  await app.open('/one-time-code');
+test('confirms with the code', async ({ agent, screen }) => {
+  await screen.navigate('/one-time-code');
   await agent.act('type the code shown on the page into the code boxes');
   await expect(screen.getByRole('status')).toHaveText('Code verified');
 });

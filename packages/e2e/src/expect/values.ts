@@ -3,12 +3,12 @@
 import { types } from 'node:util';
 import { arrayBufferEquality, equals, iterableEquality, sparseArrayEquality, subsetEquality, typeEquality } from '@vitest/expect';
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
-import { currentAttempt } from '@e2e-dev/core/lib/expect/attempt';
+import { currentAttempt } from './attempt.ts';
 import { errorMessage, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { abortError, cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import { describeIssue, requireStandardSchema } from '@e2e-dev/core/lib/internal/standard-schema';
-import { runningSuiteHook } from '@e2e-dev/core/lib/internal/test-timeout';
+import { runningSuiteHook } from '../internal/test-timeout.ts';
 import { toTextPattern } from '@e2e-dev/core/lib/internal/text';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import type { PassOptions, StandardSchemaV1, WebResponse } from '@e2e-dev/core/lib/types';
@@ -24,9 +24,9 @@ function fail(message: string): never {
   throw new TestError('ASSERTION_FAILED', message);
 }
 
-/** A RegExp has no enumerable keys by default, so a subset check alone would accept any value. */
-function regexpEquality(actual: unknown, expected: unknown): boolean | undefined {
-  return types.isRegExp(expected) ? equals(actual, expected) : undefined;
+/** A RegExp or a URL has no enumerable keys by default, so a subset check alone would accept any value. */
+function keylessEquality(actual: unknown, expected: unknown): boolean | undefined {
+  return types.isRegExp(expected) || expected instanceof URL ? equals(actual, expected) : undefined;
 }
 
 /** A promised expectation of either polarity: one object serves both, as the class below does. */
@@ -128,7 +128,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
       fail(`toMatchObject takes an object to match against, got ${format(expected)}`);
     }
     this.check(
-      equals(actual, expected, [iterableEquality, regexpEquality, subsetEquality]),
+      equals(actual, expected, [iterableEquality, keylessEquality, subsetEquality]),
       () => `expected ${format(actual)} to match object ${format(expected)}`,
       () => `expected ${format(actual)} not to match object ${format(expected)}`,
     );

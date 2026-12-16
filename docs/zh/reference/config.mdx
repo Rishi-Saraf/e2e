@@ -167,8 +167,6 @@ actionTimeout: 10_000, // default: 30000
 
 #### `expect`
 
-自 `e2e` 0.27.0 起可用。早期版本在顶层使用 [`assertionTimeout`](#assertiontimeout) 和 [`toPass`](#topass)。
-
 匹配器的默认值。
 
 ```ts
@@ -189,16 +187,12 @@ expect: {
 
 #### `expect.timeout`
 
-自 `e2e` 0.27.0 起可用，此前为 `assertionTimeout`。
-
 默认的 `expect` 截止时间，以毫秒为单位。
 
 - 匹配器自身的 `timeout` 选项优先。`timeout: 0` 表示该匹配器不设截止时间；测试超时或 `afterEach` 中的 `cleanupTimeout` 仍会限制它。
 - `--assertion-timeout <ms>` 可在单次运行中覆盖此值。
 
 #### `expect.toPass`
-
-自 `e2e` 0.27.0 起可用，此前为顶层 `toPass`。
 
 [重试代码块](/reference/expect#retrying-a-block)的默认超时和间隔。每次调用传入的选项优先于对应的配置字段。
 
@@ -213,8 +207,6 @@ expect: {
 在 `beforeAll`、`afterAll` 和工作进程测试夹具清理中，配置的默认值适用于 `expect.poll` 和 `toPass`。重试受钩子截止时间限制。
 
 #### `expect.toHaveScreenshot`
-
-自 `e2e` 0.27.0 起可用。
 
 每次 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 调用的默认容差。
 
@@ -254,7 +246,7 @@ retries: 2, // default: 1 in CI, else 0
 ```
 
 - 0 到 10。
-- 无论失败原因是测试、引擎、设备、应用还是模型提供方，失败或超时的尝试都会重试。随后通过的测试记为 `flaky`。重试引擎、设备、应用和模型提供方失败的功能自 `e2e` 0.27.0 起可用：早期版本仅重试测试失败和超时。
+- 无论失败原因是测试、引擎、设备、应用还是模型提供方，失败或超时的尝试都会重试。随后通过的测试记为 `flaky`。
 - 不重试的情况：配置失败（退出码 2），因为重跑会以同样方式失败；引擎无法在其工作进程上启动；[`HOOK_FAILED`](/reference/test#hooks) 套件钩子失败；[预期失败](/reference/test#test-fail)；以及工作进程崩溃或挂起的尝试。
 
 #### `failOnSkippedFailure`
@@ -337,8 +329,6 @@ ID 等同于不带选项调用其工厂函数。未知 ID 会导致 `INVALID_CON
 
 #### `snapshotPathTemplate`
 
-自 `e2e` 0.27.0 起可用。
-
 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 保存每张基准截图的路径，相对于项目根目录。
 
 ```ts
@@ -365,8 +355,6 @@ snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
 
 #### `telemetry`
 
-自 `e2e` 0.27.0 起可用。
-
 为整个项目关闭匿名使用[遥测](/telemetry)，在每台机器和 CI 上均生效。
 
 ```ts
@@ -380,8 +368,6 @@ telemetry: false, // default: true
 - 不会影响回放缓存。
 
 #### `ignoreSnapshots`
-
-自 `e2e` 0.27.0 起可用。
 
 跳过比对并让所有 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 直接通过，适用于本地没有对应基准截图的机器。
 
@@ -791,7 +777,7 @@ artifacts: {
 - [`trace` 和 `video`](#recording) 决定录制内容。只要引擎支持，运行器就会捕获失败时的截图和屏幕文本。
 - 每个工作进程根据配置模块构建自己的存储。
 - `put` 或 `putLink` 失败不会导致运行失败。
-- 尝试对每次调用最多等待 5 分钟。超时后会中止调用的 `signal`，不记录 `ref` 并继续前进，因此挂起的存储最多使对应测试延迟 5 分钟。如需重试，请在此时限内完成。该时限和 `signal` 自 `e2e` 0.27.0 起可用。
+- 尝试对每次调用最多等待 5 分钟。超时后会中止调用的 `signal`，不记录 `ref` 并继续前进，因此挂起的存储最多使对应测试延迟 5 分钟。如需重试，请在此时限内完成。
 
 旧写法（`artifacts: ['screenshot', 'trace']`、`artifacts.kinds`、`artifacts.trace`、`artifacts.video`）会以 `INVALID_CONFIG` 失败，并指出对应的顶层 [`trace` 或 `video`](#recording) 选项。
 
@@ -808,7 +794,7 @@ async put(artifact, { signal }) {
 ```
 
 - 每个存储都必须提供。
-- `artifact.file` 是文件的绝对路径。请从该路径流式读取，避免长视频常驻内存。该字段自 `e2e` 0.27.0 起可用：早期版本通过 `artifact.bytes` 传入文件内容。
+- `artifact.file` 是文件的绝对路径。请从该路径流式读取，避免长视频常驻内存。
 - `artifact.bytes` 已弃用：首次访问时会同步读取整个文件，最早于 2027 年 4 月 1 日移除。
 - `artifact.redaction` 是报告中的标签。如果存储只导出运行器确认已脱敏的内容，就应拦下 `incomplete` 产物：即运行器未改写的视频或下载文件。
 
@@ -1071,7 +1057,7 @@ system: 'You are a first-time buyer.',
 
 #### `tools`
 
-智能体可与内置操作一同调用的自定义工具。每个条目可以是 `defineTool`（`e2e/agent`）的返回值，或用于读取已配置[服务](#services)的同步函数 `({ services }) => defineTool(...)`。函数形式条目自 `e2e` 0.27.0 起可用。
+智能体可与内置操作一同调用的自定义工具。每个条目可以是 `defineTool`（`e2e/agent`）的返回值，或用于读取已配置[服务](#services)的同步函数 `({ services }) => defineTool(...)`。
 
 ```ts
 tools: {
@@ -1160,7 +1146,7 @@ maxInputTokens: 128_000, // default: 64000
 
 - 1 到 1000000。
 - 内容密集的屏幕会被裁剪以符合此上限。
-- 步骤的指令和 `params` 会计入该上限，从而压缩屏幕可用空间。自 `e2e` 0.27.0 起，`agent.act` 步骤以及探索式或在自定义执行器上运行的 `agent.assert` 会计入其 `params`：早期版本仅计入其指令。
+- 步骤的指令和 `params` 会计入该上限，从而压缩屏幕可用空间。`agent.act` 步骤以及探索式或在自定义执行器上运行的 `agent.assert` 会同时计入其指令和 `params`。
 
 #### `maxContextBytes`
 
@@ -1444,7 +1430,6 @@ cache: { strict: true }, // default: false
 
 - `--strict-cache` 可在单次运行中启用此选项。
 - 启用后，运行绝不会写入缓存。
-- `REPLAY_MISSING` 自 `e2e` 0.27.0 起可用：早期版本会实时运行没有可回放录制的步骤。
 - 与 `mode: 'off'` 同用会导致 `INVALID_CONFIG`。`--no-cache` 仍会覆盖设置了该选项的配置。
 - `agent.assert`、`agent.waitFor` 和 `agent.extract` 仍会调用模型。
 - 仅在使用缓存的场景生效：`e2e explore`、`e2e mcp` 会话（[`open_session {test}`](/reference/mcp#running-a-test) 除外）和 `openHost` 会话不使用缓存，因此它们仍会实时运行 `agent.act`。
@@ -1735,8 +1720,6 @@ export interface StoredArtifactLink {
 
 ### `AgentConfig`
 
-`AgentToolFactory` 和 `AgentToolEntry` 自 `e2e` 0.27.0 起可用。
-
 ```ts
 export interface AgentTool {
   readonly tool: object;
@@ -1836,7 +1819,7 @@ interface TestFilterResult {
 | `TestFilterCandidate.titlePath` | describe 标题，最后是测试标题。 |
 | `TestFilterCandidate.tags` | describe 链上的标签，最后是测试自身的标签。 |
 | `TestFilterCandidate.setupFile` | 保存该测试会话的准备测试文件相对于项目根目录的路径。没有时省略。 |
-| `TestFilterCandidate.setupFiles` | 保存该测试的 `session` 及各个 [`sessions`](/reference/test#sessions) 的准备测试文件相对于项目根目录的路径。没有时省略。自 `e2e` 0.27.0 起可用。 |
+| `TestFilterCandidate.setupFiles` | 保存该测试的 `session` 及各个 [`sessions`](/reference/test#sessions) 的准备测试文件相对于项目根目录的路径。没有时省略。 |
 | `TestFilterContext.projectRoot` | 项目根目录的绝对路径，拼写与磁盘上一致，与 `changes.root` 相同。 |
 | `TestFilterContext.configFile` | 本次运行加载的配置文件，相对于 `changes.root`（与 `changes.files` 一致）。对于配置对象或仓库外的文件为 `undefined`。 |
 | `TestFilterContext.signal` | 运行被中断时中止，或在 5 分钟后以 `TimeoutError` 中止。 |

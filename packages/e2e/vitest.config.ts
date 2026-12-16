@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 
 /**
@@ -49,7 +50,7 @@ export default defineConfig({
           // processes, and worker processes, and starving them of CPU produces
           // timeouts indistinguishable from product failures. Vitest 4 requires
           // projects with different maxWorkers to run in separate groups.
-          maxWorkers: 3,
+          maxWorkers: process.env['CI'] ? 3 : Math.max(1, Math.min(9, Math.floor(availableParallelism() / 2))),
           minWorkers: 1,
           sequence: { groupOrder: 1 },
         },

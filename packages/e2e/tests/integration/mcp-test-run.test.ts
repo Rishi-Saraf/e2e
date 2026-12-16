@@ -53,14 +53,14 @@ test.afterEach(() => {
   writeFileSync(new URL('../after-each.txt', import.meta.url), 'ran');
 });
 
-test('counts to one', async ({ app, screen }) => {
-  await app.open('/');
+test('counts to one', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await expect(screen.getByRole('status', { name: 'Counter' })).toHaveText('1');
 });
 
-test('taps a button that is not there', async ({ app, screen }) => {
-  await app.open('/');
+test('taps a button that is not there', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await screen.getByRole('button', { name: missing }).tap();
 });
@@ -68,66 +68,74 @@ test('taps a button that is not there', async ({ app, screen }) => {
 
 const OTHERS = `import { test } from 'e2e';
 
-test('first', async ({ app }) => {
-  await app.open('/');
+test('first', async ({ screen }) => {
+  await screen.navigate('/');
 });
 
-test('second', async ({ app }) => {
-  await app.open('/about');
+test('second', async ({ screen }) => {
+  await screen.navigate('/about');
 });
 
 test.describe('flow', { serial: true }, () => {
-  test('step one', async ({ app }) => {
-    await app.open('/');
+  test('step one', async ({ screen }) => {
+    await screen.navigate('/');
   });
 });
 
-test('signed in', { session: 'member' }, async ({ app }) => {
-  await app.open('/');
+test('signed in', { session: 'member' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `;
 
-const SLOPPY = `import { test } from 'e2e';
+const SLOPPY = `import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'e2e';
 
 async function seed(): Promise<void> {
   throw new Error('seed endpoint returned 500');
 }
 
-test('forgets an await', async ({ app, screen }) => {
-  await app.open('/');
+test('forgets an await', async ({ screen }) => {
+  await screen.navigate('/');
   seed();
   await screen.getByRole('button', { name: 'Increment' }).tap();
 });
 
-test('leaves a promise behind', async ({ app }) => {
-  await app.open('/');
-  setTimeout(() => {
-    void Promise.reject(new Error('late failure'));
-  }, 50);
+async function rejectOnSignal(signal: string, message: string) {
+  const file = new URL('../' + signal, import.meta.url);
+  while (!existsSync(file)) await delay(20, undefined, { ref: false });
+  // Node delivers the unhandled rejection before the next event loop turn.
+  setImmediate(() => unlinkSync(file));
+  throw new Error(message);
+}
+
+test('leaves a promise behind', async ({ screen }) => {
+  await screen.navigate('/');
+  void rejectOnSignal('after-body', 'late failure');
 });
 
-test('leaves a promise for after the close', async ({ app }) => {
-  await app.open('/');
-  setTimeout(() => {
-    void Promise.reject(new Error('later failure'));
-  }, 1_500);
+test('leaves a promise for after the close', async ({ screen }) => {
+  await screen.navigate('/');
+  void rejectOnSignal('after-close', 'later failure');
 });
 
-test('outlives its timeout', { timeout: 1_000 }, async ({ app }) => {
-  await app.open('/');
+test('outlives its timeout', { timeout: 1_000 }, async ({ screen, launch }) => {
+  await screen.navigate('/');
   await new Promise((resolve) => setTimeout(resolve, 2_000));
-  await app.open('/about');
+  const result = await launch({ name: 'late' }).then(() => 'opened', (error) => error.code);
+  writeFileSync(new URL('../late-launch.txt', import.meta.url), result);
+  await screen.navigate('/about');
 });
-test('lowers its timeout', { timeout: 30_000 }, async ({ app }) => {
-  await app.open('/');
+test('lowers its timeout', { timeout: 30_000 }, async ({ screen }) => {
+  await screen.navigate('/');
   test.setTimeout(500);
-  await new Promise((resolve) => setTimeout(resolve, 5_000));
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
 });
 
-test('raises its timeout', { timeout: 300 }, async ({ app }) => {
+test('raises its timeout', { timeout: 300 }, async ({ screen }) => {
   test.setTimeout(10_000);
   await new Promise((resolve) => setTimeout(resolve, 800));
-  await app.open('/');
+  await screen.navigate('/');
 });
 
 `;
@@ -138,8 +146,22 @@ beforeAll(() => {
   throw new Error('database is down');
 });
 
-test('needs the database', async ({ app }) => {
-  await app.open('/');
+test('needs the database', async ({ screen }) => {
+  await screen.navigate('/');
+});
+`;
+
+const WORKER_FIXTURE = `import { test as base } from 'e2e';
+
+const test = base.extend<{}, { value: string }>({
+  value: [async ({}, use) => {
+    await use('ready');
+    throw new Error('worker teardown failed');
+  }, { scope: 'worker' }],
+});
+
+test('uses the worker fixture', ({ value }) => {
+  if (value !== 'ready') throw new Error('missing worker fixture');
 });
 `;
 
@@ -149,44 +171,44 @@ beforeAll(() => {
   throw new Error('database is down');
 });
 
-test('needs the database', { fail: 'the database gap' }, async ({ app }) => {
-  await app.open('/');
+test('needs the database', { fail: 'the database gap' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `;
 
 const EXPECTED = `import { expect, test } from 'e2e';
 
-test('counter gap', { fail: 'the counter starts at one' }, async ({ app, screen }) => {
-  await app.open('/');
+test('counter gap', { fail: 'the counter starts at one' }, async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('status', { name: 'Counter' })).toHaveText('1', { timeout: 200 });
 });
 
-test('fixed gap', async ({ app }) => {
+test('fixed gap', async ({ screen }) => {
   test.fail('the home page is broken');
-  await app.open('/');
+  await screen.navigate('/');
 });
 `;
 
 const VISUAL = `import { expect, test } from 'e2e';
 
-test('matches its screenshot', async ({ app, screen }) => {
-  await app.open('/about');
+test('matches its screenshot', async ({ screen }) => {
+  await screen.navigate('/about');
   await expect(screen).toHaveScreenshot('about.png');
 });
 `;
 
 const SETUP = `import { test } from 'e2e';
 
-test.setup('member signs in', { sessions: ['member'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('member signs in', { sessions: ['member'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('member');
 });
 `;
 
 const PAUSE = `import { expect, test } from 'e2e';
 
-test('counts past a pause', async ({ app, screen }) => {
-  await app.open('/');
+test('counts past a pause', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.pause();
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await expect(screen.getByRole('status', { name: 'Counter' })).toHaveText('1');
@@ -231,11 +253,45 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       project = createProject({
         'e2e.config.ts': CONFIG,
         'tests/counter.e2e.ts': COUNTER,
+        'tests/clients.e2e.ts': `import { expect, test } from 'e2e';
+test('two users', async ({ screen, launch }) => {
+  await screen.navigate('/');
+  const bob = await launch({ name: 'bob' });
+  await bob.screen.navigate('/');
+  await bob.screen.getByRole('button', { name: 'Increment' }).tap();
+  await expect(bob.screen.getByRole('status', { name: 'Counter' })).toHaveText('1');
+});
+`,
+        'tests/client-error.e2e.ts': `import { writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+let bob;
+test.afterEach(async () => {
+  await bob.screen.navigate('/about');
+  writeFileSync(new URL('../bob-closed.txt', import.meta.url), 'ran');
+});
+
+test('named handler fails', async ({ launch }) => {
+  bob = await launch({ name: 'bob' });
+  await bob.screen.navigate('/');
+  const called = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  await bob.route('**/late', async () => {
+    called.resolve();
+    await finish.promise;
+    throw new Error('bob route failed');
+  });
+  await bob.screen.evaluate(() => { void fetch('/late').catch(() => {}); });
+  await called.promise;
+  finish.resolve();
+});
+`,
         'tests/label.ts': `export const missing = 'Incremnt';\n`,
         'tests/others.e2e.ts': OTHERS,
         'tests/auth.setup.e2e.ts': SETUP,
         'tests/sloppy.e2e.ts': SLOPPY,
         'tests/hooks.e2e.ts': HOOKS,
+        'tests/worker.e2e.ts': WORKER_FIXTURE,
         'tests/visual.e2e.ts': VISUAL,
         'tests/expected.e2e.ts': EXPECTED,
         'tests/marked-hooks.e2e.ts': MARKED_HOOKS,
@@ -260,6 +316,23 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       project?.cleanup();
     });
 
+    it('runs named clients in the test and keeps the default screen for MCP', async () => {
+      const opened = await invoke('open_session', { test: 'tests/clients.e2e.ts' });
+      expect(opened.text).toMatch(/^Test "two users" .* passed after .*4 steps ran/);
+      expect(await observe()).toContain('status "Counter" text="0"');
+      expect((await invoke('close_session')).isError).toBe(false);
+    });
+
+    it('reports a named client handler failure before handing off and keeps the client for teardown', async () => {
+      const marker = path.join(project.dir, 'bob-closed.txt');
+      const opened = await invoke('open_session', { test: 'tests/client-error.e2e.ts' });
+      expect(opened.text).toMatch(/^Test "named handler fails" .* failed/);
+      expect(opened.text).toContain('bob route failed');
+      expect(existsSync(marker)).toBe(false);
+      expect((await invoke('close_session')).isError).toBe(false);
+      expect(readFileSync(marker, 'utf8')).toBe('ran');
+    });
+
     it('leaves a passing test on its final screen and runs its afterEach at close_session', async () => {
       const marker = path.join(project.dir, 'after-each.txt');
       const opened = await invoke('open_session', { test: `tests/counter.e2e.ts:${PASSING}` });
@@ -273,6 +346,15 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       const closed = await invoke('close_session');
       expect(closed.text).toMatch(/^Session \S+ closed/);
       expect(readFileSync(marker, 'utf8')).toBe('ran');
+    });
+
+    it('reports a worker fixture teardown failure once at close_session', async () => {
+      const line = lineOf(WORKER_FIXTURE, "test('uses the worker fixture'");
+      const opened = await invoke('open_session', { test: `tests/worker.e2e.ts:${line}` });
+      expect(opened.text).toContain('passed after');
+      expect(opened.text).not.toContain('worker teardown failed');
+      const closed = await invoke('close_session');
+      expect(closed.text.match(/worker teardown failed/g)).toHaveLength(1);
     });
 
     it('runs the test past its screen.pause() right away', async () => {
@@ -348,17 +430,23 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
 
       // One that rejects after the body ended is the test's too, reported at close.
       const left = await invoke('open_session', { test: `tests/sloppy.e2e.ts:${lineOf(SLOPPY, "test('leaves a promise behind'")}` });
+      const signal = path.join(project.dir, 'after-body');
+      let closed: ToolText;
+      try {
+        writeFileSync(signal, '');
+        await expect.poll(() => existsSync(signal), { timeout: 5_000 }).toBe(false);
+      } finally {
+        closed = await invoke('close_session');
+      }
       expect(left.text).toMatch(/^Test "leaves a promise behind" \(tests\/sloppy\.e2e\.ts:\d+\) passed/);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const closed = await invoke('close_session');
       expect(closed.text).toContain('Cleanup: UNHANDLED_REJECTION: a promise rejected after the test\'s body ended, most likely left by "leaves a promise behind": late failure');
 
       // One that rejects once its session closed is a warning for the operator, not a crash.
       const early = await invoke('open_session', { test: `tests/sloppy.e2e.ts:${lineOf(SLOPPY, "test('leaves a promise for after the close'")}` });
-      expect(early.text).toMatch(/^Test "leaves a promise for after the close" .* passed/);
       await invoke('close_session');
-      await new Promise((resolve) => setTimeout(resolve, 2_500));
-      expect(stderr).toContain('e2e mcp: [warning] a promise rejected after its session closed, most likely left by test "leaves a promise for after the close": later failure');
+      expect(early.text).toMatch(/^Test "leaves a promise for after the close" .* passed/);
+      writeFileSync(path.join(project.dir, 'after-close'), '');
+      await expect.poll(() => stderr, { timeout: 5_000 }).toContain('e2e mcp: [warning] a promise rejected after its session closed, most likely left by test "leaves a promise for after the close": later failure');
 
       const after = await invoke('open_session', { test: `tests/counter.e2e.ts:${PASSING}` });
       expect(after.text).toMatch(/^Test "counts to one" .* passed/);
@@ -368,13 +456,14 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
     it('keeps a body its timeout cut short from driving the session', async () => {
       const opened = await invoke('open_session', { test: `tests/sloppy.e2e.ts:${lineOf(SLOPPY, "test('outlives its timeout'")}` });
       expect(opened.text).toMatch(/^Test "outlives its timeout" .* timed out after \S+; 1 step ran\.\nTEST_TIMEOUT: test timed out after 1000 ms in phase body\n/);
-      expect(opened.text).not.toContain("app.open('/about')");
+      expect(opened.text).not.toContain("screen.navigate('/about')");
       expect(await observe()).toContain('heading "Home"');
       // Past the time the body's last line would have run: it ran out of budget and opened nothing.
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       const observed = await observe();
       expect(observed).toContain('heading "Home"');
       expect(observed).not.toContain('document "About page"');
+      expect(readFileSync(path.join(project.dir, 'late-launch.txt'), 'utf8')).toBe('CANCELLED');
       await invoke('close_session');
     });
 
@@ -523,8 +612,8 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
     // Each body polls for a while, so two bodies overlap unless they take turns.
     const polling = (title: string, preamble = '') => `import { expect, test } from 'e2e';
 ${preamble}
-test(${JSON.stringify(title)}, async ({ app }) => {
-  await app.open('/');
+test(${JSON.stringify(title)}, async ({ screen }) => {
+  await screen.navigate('/');
   await expect.poll(async () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     return 1;
@@ -541,8 +630,8 @@ test(${JSON.stringify(title)}, async ({ app }) => {
         // Holds its turn until the case releases it, through the process both share.
         'tests/held.e2e.ts': `import { test } from 'e2e';
 
-test('holds its turn', async ({ app }) => {
-  await app.open('/');
+test('holds its turn', async ({ screen }) => {
+  await screen.navigate('/');
   const shared = globalThis as unknown as { f1Held: () => void; f1Gate: Promise<void> };
   shared.f1Held();
   await shared.f1Gate;
@@ -555,8 +644,8 @@ beforeAll(() => {
   writeFileSync(new URL('../marked.txt', import.meta.url), 'ran');
 });
 
-test('marks', async ({ app }) => {
-  await app.open('/');
+test('marks', async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       });

@@ -4,7 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { describe, expect, it } from 'vitest';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
-import { ManagedProcess } from '@e2e-dev/core/lib/run/managed-process';
+import { ManagedProcess } from '../../src/run/managed-process.ts';
 import { freePort } from '../helpers/free-port.ts';
 
 const SERVER_SCRIPT = `

@@ -203,7 +203,7 @@ test('the menu collapses on a narrow screen', async ({ app, screen, browser }) =
 
 ### 将测试限定为一种尺寸
 
-`platforms` 不能选择视口，因为每个浏览器测试目标的平台都是 `web`。请改为在测试或 `describe` 上使用 [`targets`](/reference/test#targets) 指定测试目标。该选项自 `e2e` 0.27.0 起提供：
+`platforms` 不能选择视口，因为每个浏览器测试目标的平台都是 `web`。请改为在测试或 `describe` 上使用 [`targets`](/reference/test#targets) 指定测试目标：
 
 ```ts
 test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
@@ -238,8 +238,6 @@ test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen })
 - `permissions: 'all'` 授予目标浏览器支持的所有权限。
 
 ## 处理弹窗或新标签页
-
-自 `e2e` 0.27.0 与 `@e2e-dev/web` 0.18.0 起提供：更早的版本会将 `screen` 切换到新标签页。
 
 `screen` 在整个测试期间始终指向第一个标签页。应用打开的标签页是独立的屏幕：`context.waitForScreen()` 会执行打开它的步骤并将其返回。
 

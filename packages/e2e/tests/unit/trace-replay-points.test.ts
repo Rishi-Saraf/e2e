@@ -388,10 +388,10 @@ describe('replayTrace: bare-point taps', () => {
     );
     expect(outcome).toMatchObject({ completed: true, executed: 1 });
     expect(targets).toEqual(Array.from({ length: 4 }, () => ({ direction: 'down', t: undefined })));
-    // One relocation backoff (the first look and eight raw ones over 14s),
+    // One relocation backoff (the first look and 32 raw ones over 15s),
     // then one settled look before each later repeat, as a viewport scroll takes.
-    expect(Date.now() - startedMs).toBe(14_000);
-    expect(host.looks).toEqual(['held-still', ...Array.from({ length: 8 }, () => 'raw'), 'held-still', 'held-still', 'held-still']);
+    expect(Date.now() - startedMs).toBe(15_000);
+    expect(host.looks).toEqual(['held-still', ...Array.from({ length: 32 }, () => 'raw'), 'held-still', 'held-still', 'held-still']);
   });
 
   it('counts the repeats of a folded scroll that ran before a later one lost the list', async () => {

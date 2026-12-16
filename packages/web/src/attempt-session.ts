@@ -1,6 +1,7 @@
 /** Owns one attempt's live binding, its tabs, recovery, references, and recordings. */
-import type { Browser, BrowserContext, BrowserContextOptions, Page, Request } from 'playwright-core';
+import type { Browser, BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
 import { callAborted, EngineError, FIRST_SCREEN, raceAbort, TestError, withinCleanupBudget, type EngineCall, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
+import { PageLogTracker, setContextOffline } from './app-log.ts';
 import { attachPersistent, recoveryFailed, targetIdentity, type CdpEndpointResolver, type SessionBinding, type TargetIdentity } from './cdp-recovery.ts';
 import { withConnectionBudget, withOperationDeadline, type ConnectionBudget, type OperationBound } from './operation-budget.ts';
 import { RefIds, RefRegistry } from './refs.ts';
@@ -56,6 +57,8 @@ interface SessionOptions {
  */
 export interface AttemptTab {
   page: Page;
+  /** A navigation created this tab but has not yet succeeded. */
+  needsNavigation?: boolean;
   /** The tab it was opened from; undefined for the attempt's own page, a tab a test opened, and one whose opener closed before it loaded. */
   readonly opener: AttemptTab | undefined;
   /** The page's CDP target on a persistent browser, which a reconnect finds it by. */
@@ -93,7 +96,7 @@ export class AttemptSession {
   /** The emulation each page got as it appeared, so the attempt's own page is ready before it shows. */
   private readonly emulated = new WeakMap<Page, Promise<void>>();
   /** The active page being opened for the current binding, shared by concurrent callers. */
-  private pendingPage: { readonly binding: SessionBinding; readonly work: Promise<Page> } | undefined;
+  private pendingPage: { readonly binding: SessionBinding; readonly signal: AbortSignal | undefined; readonly work: Promise<Page> } | undefined;
   /** The attempt's tabs, their ids, and the first one; the binding's page is the one shown. */
   private readonly tabs = new TabSet();
   /** The setup of each background tab a call named, and the viewport request it was made for. */
@@ -106,13 +109,13 @@ export class AttemptSession {
    * has finished; never rejects. Every operation waits for it first.
    */
   private tabWork: Promise<void> = Promise.resolve();
-  /** Waiting for the next tab the app opens (`browser.waitForPopup`), each told the tab and the work that shows it. */
-  private readonly popupWaiters = new Set<(tab: AttemptTab, shown: Promise<void>) => void>();
-  /** Pages the attempt is opening itself (its own page, `newTab`); every other page of its context is one the app opened. */
+  /** The attempt's own pages. Every other page of its context was opened by the app. */
   private readonly creating = new Set<Promise<Page>>();
   private readonly ownPages = new WeakSet<Page>();
   /** Pages the app opened that are already joining the tabs, from their opener's `popup` or as an orphan. */
   private readonly claimed = new WeakSet<Page>();
+  /** Which screen each page's console messages and errors name. */
+  private readonly pageLogs = new PageLogTracker((page) => this.options.persistent !== undefined && !this.ownPages.has(page) && !this.claimed.has(page));
 
   constructor(private readonly options: SessionOptions) {
     this.media = options.media;
@@ -229,11 +232,32 @@ export class AttemptSession {
       budget.signal.addEventListener('abort', close, { once: true });
       try {
         if (budget.signal.aborted) throw callAborted(budget.signal, 'connection');
+        // What a page logs before it joins the tabs waits for its screen. A page that opens while the attempt reads
+        // which tabs are already open and configures the context, as another client's tab may, waits until then to
+        // be sorted.
+        let opening: Page[] | undefined = [];
+        candidate.context.on('page', (page) => {
+          this.pageLogs.hold(page);
+          if (opening === undefined) {
+            this.watchPage(page);
+            return;
+          }
+          opening.push(page);
+        });
         if (storageState !== undefined) await restoreStorage(candidate.context, storageState);
+        if (!recover && this.options.persistent !== undefined) await this.leaveOutEarlierTabs(candidate.context);
+        // So does what the pages a reconnect finds log, until `remapTabs` maps them.
+        if (recover) {
+          for (const page of candidate.context.pages()) this.pageLogs.hold(page);
+        }
         await this.options.configure(candidate.context);
         // Offline belongs to the context and to the CDP session that set it, so a replaced context and a new transport take it again.
-        if (this.offline) await candidate.context.setOffline(true);
-        this.watchPages(candidate.context);
+        if (this.offline) await setContextOffline(candidate.context, true);
+        const opened = opening;
+        opening = undefined;
+        for (const page of opened) {
+          if (!this.pageLogs.isLeftOut(page)) this.watchPage(page);
+        }
         if (recover) await this.remapTabs(candidate);
         if (recover && candidate.page !== null) {
           const size = previous?.page?.viewportSize() ?? this.requestedViewport ?? this.options.viewport;
@@ -271,11 +295,13 @@ export class AttemptSession {
   }
 
   /** Opens the active page once; concurrent callers share it. */
-  async ensurePage(): Promise<Page> {
+  async ensurePage(first = false, signal?: AbortSignal): Promise<Page> {
     const binding = this.current();
-    if (binding.page !== null && !binding.page.isClosed()) return binding.page;
-    if (this.pendingPage?.binding === binding) return await this.pendingPage.work;
-    const pending = { binding, work: this.openPage(binding) };
+    if (binding.page !== null && !binding.page.isClosed() && (!first || this.tabs.firstOpen)) return binding.page;
+    if (this.pendingPage?.binding === binding && !this.pendingPage.signal?.aborted) return await this.pendingPage.work;
+    // Showing a replacement must also switch the active recording off the surviving tab.
+    const work = first && this.tabs.anyOpen ? this.openFirstTab(signal).then((tab) => tab.page) : this.openPage(binding, signal);
+    const pending = { binding, signal, work };
     this.pendingPage = pending;
     try {
       return await pending.work;
@@ -285,21 +311,26 @@ export class AttemptSession {
   }
 
   /** Publishes one active page after configuration, generation checks and recording setup. */
-  private async openPage(binding: SessionBinding): Promise<Page> {
+  private async openPage(binding: SessionBinding, signal?: AbortSignal): Promise<Page> {
     this.invalidate();
     const token = this.token();
     const page = await this.nextPage(binding.context);
     try {
+      signal?.throwIfAborted();
       let identity = binding.identity;
       const size = this.requestedViewport ?? (identity === undefined ? null : this.options.viewport);
       if (size !== null) await page.setViewportSize(size);
       await (this.emulated.get(page) ?? this.applyMedia(page));
       if (identity !== undefined) identity = { ...identity, target: await targetIdentity(page) };
       this.check(token);
+      signal?.throwIfAborted();
       await this.video.pageOpened(page);
       this.check(token);
+      signal?.throwIfAborted();
       this.state = { kind: 'ready', binding: { ...binding, page, ...(identity === undefined ? {} : { identity }) } };
-      this.adopt(page, undefined, identity?.target, 'attempt').shownAt = ++this.shown;
+      const tab = this.adopt(page, undefined, identity?.target, 'attempt');
+      tab.needsNavigation = signal !== undefined;
+      tab.shownAt = ++this.shown;
       return page;
     } catch (cause) {
       await page.close().catch(() => undefined);
@@ -308,20 +339,45 @@ export class AttemptSession {
   }
 
   /**
+   * Leaves out what a persistent browser's tabs log or throw before the
+   * attempt, from before `configure` reports the context's console messages
+   * and errors: its own tab's until the attempt's first page moves it off
+   * that document (`nextPage`), and every other tab's for good, since none
+   * of them is ever one of the attempt's.
+   */
+  private async leaveOutEarlierTabs(context: BrowserContext): Promise<void> {
+    const [initial, ...others] = context.pages().filter((page) => !page.isClosed());
+    for (const page of others) {
+      const identity = await openTargetIdentity(page);
+      if (identity !== undefined) this.pageLogs.ignore(page, identity.targetId);
+    }
+
+    if (initial === undefined) {
+      return;
+    }
+
+    const identity = await openTargetIdentity(initial);
+    if (identity !== undefined) this.pageLogs.leaveOutUntilTaken(initial, identity.targetId);
+  }
+
+  /**
    * The page the attempt shows next. A persistent browser is fresh for the
    * attempt, so its own first tab serves as the attempt's first page instead
    * of a second tab beside it, which a hosted browser's live view and
    * recording would show behind the test's. The tab is navigated to
    * `about:blank` first, so its document runs the context's init scripts
-   * as a new tab's does. Every later page is a new tab.
+   * as a new tab's does, and what it logs counts from then on. Every later
+   * page (or a first page when that tab closed before it opened) is a new
+   * tab.
    */
   private async nextPage(context: BrowserContext): Promise<Page> {
     const first = this.firstPage;
     this.firstPage = false;
     if (first && this.options.persistent !== undefined) {
-      const initial = context.pages().find((page) => !page.isClosed());
+      const initial = context.pages().find((page) => !page.isClosed() && this.pageLogs.isLeftOutUntilTaken(page));
       if (initial !== undefined) {
         await initial.goto('about:blank');
+        this.pageLogs.take(initial);
         return initial;
       }
     }
@@ -367,6 +423,16 @@ export class AttemptSession {
     return this.tabs.idOf(tab);
   }
 
+  /** See `PageLogTracker.isLeftOut`. */
+  isLeftOut(page: Page): boolean {
+    return this.pageLogs.isLeftOut(page);
+  }
+
+  /** See `PageLogTracker.withScreen`. */
+  withScreen(...args: Parameters<PageLogTracker['withScreen']>): void {
+    this.pageLogs.withScreen(...args);
+  }
+
   /**
    * The tab a call reads or acts on: the tab shown when it names no screen,
    * else the tab `screen` names, which is not shown for it. A named tab that
@@ -400,11 +466,11 @@ export class AttemptSession {
 
   /**
    * `resolved`, once the tab is set up. With `openPage`, for a navigation,
-   * the attempt's page is opened first when no tab is open and the call
-   * names the first screen or none: it is then both.
+   * a missing first tab is replaced only when the call names it. A call
+   * that names no tab uses the active one or opens it if none remain.
    */
-  async readyTarget(screen: string | undefined, options: OpenPage = {}): Promise<TabTarget> {
-    if (options.openPage === true && (screen === undefined || (screen === FIRST_SCREEN && !this.tabs.anyOpen))) await this.ensurePage();
+  async readyTarget(screen: string | undefined, options: OpenPage = {}, signal?: AbortSignal): Promise<TabTarget> {
+    if (options.openPage === true && (screen === undefined || screen === FIRST_SCREEN)) await this.ensurePage(screen === FIRST_SCREEN, signal);
     const { target, ready } = this.resolved(screen);
     await ready;
     return target;
@@ -435,13 +501,16 @@ export class AttemptSession {
     }, true);
   }
 
-  /** Opens a new tab in the attempt's context, as a test asks, and shows it. */
-  async newTab(): Promise<AttemptTab> {
-    const page = await this.createPage(this.current().context);
-    const tab = this.adopt(page, undefined, undefined, 'attempt');
+  /** Reopen the first tab while other tabs are still in the context. */
+  private async openFirstTab(signal?: AbortSignal): Promise<AttemptTab> {
+    const tab = await this.createTab('first', signal);
+    tab.needsNavigation = true;
+    const { page } = tab;
     try {
-      await this.inTurn(() => this.show(tab), true);
+      await this.inTurn(() => this.show(tab, signal), true);
     } catch (cause) {
+      // An unpublished replacement must disappear even if the browser refuses to close it.
+      if (this.shownTab() !== tab) this.tabs.drop(tab);
       // Closed as a tab, so a screen already moved to it moves back.
       await page.close().catch(() => undefined);
       await this.tabsSettled();
@@ -450,17 +519,29 @@ export class AttemptSession {
     return tab;
   }
 
-  /**
-   * Opens a blank tab in the background (`EngineScreens.open`): it is
-   * neither shown nor the first. With no tab open the attempt's own page
-   * opens before it, so the new tab is never the one `screen` stays on.
-   */
-  async openTab(): Promise<AttemptTab> {
+  /** A page returned after close or timeout never joins the session's tabs. */
+  private async createTab(origin: TabOrigin, signal?: AbortSignal): Promise<AttemptTab> {
+    const token = this.token();
+    const page = await this.createPage(this.current().context);
+    try {
+      this.check(token);
+      signal?.throwIfAborted();
+      return this.adopt(page, undefined, undefined, origin);
+    } catch (cause) {
+      await page.close().catch(() => undefined);
+      throw cause;
+    }
+  }
+
+  /** A background tab needs a page in front. Never create an extra blank page to serve as the first screen. */
+  async openTab(signal: AbortSignal): Promise<AttemptTab> {
     const page = this.current().page;
-    if (page === null || page.isClosed()) await this.ensurePage();
-    const tab = this.adopt(await this.createPage(this.current().context), undefined, undefined, 'attempt');
+    if (page === null || page.isClosed()) throw invalidState(NO_PAGE_OPEN);
+    const tab = await this.createTab('blank', signal);
     try {
       await this.readied(tab);
+      signal.throwIfAborted();
+      if (!this.isOpen(tab)) throw invalidState(NO_PAGE_OPEN);
     } catch (cause) {
       await tab.page.close().catch(() => undefined);
       await this.tabsSettled();
@@ -485,45 +566,6 @@ export class AttemptSession {
     return this.tabWork;
   }
 
-  /**
-   * Waits for the next tab the app opens and shows it: `opened` resolves
-   * with the tab once it is shown, or with it closed when the app closed it
-   * first. `loading` names the page a tab is still loading meanwhile, which
-   * the browser has not reported as a tab yet, for a wait that times out.
-   */
-  nextPopup(signal: AbortSignal): { readonly opened: Promise<AttemptTab>; readonly loading: () => string | undefined } {
-    let waiter!: (tab: AttemptTab, shown: Promise<void>) => void;
-    const opened = new Promise<AttemptTab>((resolve) => {
-      waiter = (tab, shown) => {
-        this.popupWaiters.delete(waiter);
-        resolve(shown.then(() => tab));
-      };
-    });
-    this.popupWaiters.add(waiter);
-    const loading = new Set<Request>();
-    const started = (request: Request): void => { if (opensTab(request)) loading.add(request); };
-    const ended = (request: Request): void => { loading.delete(request); };
-    const answered = (response: { request(): Request }): void => { ended(response.request()); };
-    const { context } = this.current();
-    context.on('request', started);
-    context.on('response', answered);
-    context.on('requestfailed', ended);
-    const forget = () => {
-      this.popupWaiters.delete(waiter);
-      context.off('request', started);
-      context.off('response', answered);
-      context.off('requestfailed', ended);
-    };
-    signal.addEventListener('abort', forget, { once: true });
-    return {
-      opened: raceAbort(opened, signal, 'popup').finally(() => {
-        forget();
-        signal.removeEventListener('abort', forget);
-      }),
-      loading: () => [...loading].at(-1)?.url(),
-    };
-  }
-
   /** Records a page as one of the attempt's tabs and watches it for the tabs it opens and for its own close. */
   private adopt(page: Page, opener: AttemptTab | undefined, target: TargetIdentity | undefined, origin: TabOrigin): AttemptTab {
     const tab: AttemptTab = {
@@ -531,6 +573,7 @@ export class AttemptSession {
       refs: new RefRegistry(this.ids), observed: true, observing: Promise.resolve(),
     };
     this.tabs.add(tab, origin);
+    this.pageLogs.assign(page, { id: this.tabs.idOf(tab), first: this.tabs.isFirst(tab) });
     this.watchTab(tab);
     return tab;
   }
@@ -554,7 +597,8 @@ export class AttemptSession {
    * tab heard open: one whose opener closed before Playwright reported it,
    * such as a window that opens the next one and closes itself. When the
    * browser says a page opened it, it joins the tabs like any tab the app
-   * opens; a page something else opened in the context does not. Read once
+   * opens; a page something else opened in the context does not, and on a
+   * persistent browser what it logs is dropped. Read once
    * the attempt's own pages being opened are known, and a turn after the
    * `popup` event, which Playwright emits right after the context's `page`.
    */
@@ -563,11 +607,29 @@ export class AttemptSession {
     void Promise.allSettled(this.creating).then(() => {
       setImmediate(() => {
         if (!unclaimed()) return;
-        targetIdentity(page).then((target) => {
-          if (target.openerId === undefined || !unclaimed()) return;
+        const decide = (target: TargetIdentity): void => {
+          if (!unclaimed()) return;
+          if (this.state.kind === 'pending') {
+            // A reconnect tells which pages another client opened while the connection was down, and this page's
+            // opener may be one: it is told once the reconnect is done.
+            const after = (): void => { decide(target); };
+            this.state.work.then(after, after);
+            return;
+          }
+
+          if (target.openerId === undefined || this.pageLogs.isForeignTarget(target.openerId)) {
+            // A tab another client of a persistent browser opened, or one such a tab opened, which a reconnect finds again by its target.
+            if (this.options.persistent !== undefined) {
+              this.pageLogs.ignore(page, target.targetId);
+            } else {
+              this.pageLogs.release(page);
+            }
+            return;
+          }
           this.claimed.add(page);
           this.join(page, undefined, target);
-        }, () => {
+        };
+        targetIdentity(page).then(decide, () => {
           // No CDP to ask (Firefox, WebKit): a page the attempt did not open is taken as the app's.
           if (!unclaimed()) return;
           this.claimed.add(page);
@@ -579,8 +641,7 @@ export class AttemptSession {
 
   /**
    * Adds a page the app opened to the tabs once it has a document. It stays
-   * in the background, as the attempt's screen stays on its tab, unless
-   * `browser.waitForPopup` is waiting for it: then it is shown.
+   * in the background until explicitly activated.
    */
   private join(popup: Page, opener: AttemptTab | undefined, target?: TargetIdentity): void {
     if (this.state.kind === 'pending') {
@@ -588,7 +649,11 @@ export class AttemptSession {
       this.state.work.then(() => { this.join(popup, opener, target); }, () => undefined);
       return;
     }
-    if (this.state.kind !== 'ready' || popup.isClosed() || this.tabs.open.some((tab) => tab.page === popup)) return;
+    if (this.state.kind !== 'ready' || popup.isClosed() || this.tabs.open.some((tab) => tab.page === popup)) {
+      // A page that joins no tab hands on what it held, with no screen, rather than holding it until it closes.
+      this.pageLogs.release(popup);
+      return;
+    }
     if (popup.url() === '') {
       // No document committed yet: a link whose response was a download
       // leaves its tab so, where a person's browser closes it. It joins the
@@ -603,13 +668,10 @@ export class AttemptSession {
     }
     if (this.state.binding.identity !== undefined && target === undefined) {
       // A reconnect finds each tab by its target, a tab in the background too, so a tab joins with it.
-      targetIdentity(popup).then((read) => { this.join(popup, opener, read); }, () => undefined);
+      targetIdentity(popup).then((read) => { this.join(popup, opener, read); }, () => { this.pageLogs.release(popup); });
       return;
     }
-    const tab = this.adopt(popup, opener, target, 'app');
-    if (this.popupWaiters.size === 0) return;
-    const shown = this.inTurn(() => this.show(tab));
-    for (const waiter of this.popupWaiters) waiter(tab, shown);
+    this.adopt(popup, opener, target, 'app');
   }
 
   /**
@@ -663,11 +725,13 @@ export class AttemptSession {
   }
 
   /** Shows a tab once its page is set up; then the recording moves to it. */
-  private async show(tab: AttemptTab): Promise<void> {
+  private async show(tab: AttemptTab, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const binding = this.current();
     if (binding.page === tab.page) return;
     const page = tab.page;
     await this.prepare(tab, binding);
+    signal?.throwIfAborted();
     const now = this.state.kind === 'ready' ? this.state.binding : undefined;
     if (now?.context !== binding.context || !this.tabs.has(tab) || page.isClosed()) return;
     this.publish(now, tab);
@@ -696,21 +760,43 @@ export class AttemptSession {
 
   /**
    * After a reconnect, finds each tab's page on the new connection by its
-   * target and listens there; a tab whose target is gone is closed.
+   * target and listens there; a tab whose target is gone is closed. What the
+   * pages logged since the reconnect then names each one's screen, except a
+   * tab the browser had open before the attempt, whose logs are dropped.
    */
   private async remapTabs(candidate: SessionBinding): Promise<void> {
-    const byTarget = new Map<string, Page>();
-    for (const page of candidate.context.pages()) byTarget.set((await targetIdentity(page)).targetId, page);
+    const byTarget = new Map<string, { readonly page: Page; readonly openerId: string | undefined }>();
+    for (const page of candidate.context.pages()) {
+      const { targetId, openerId } = await targetIdentity(page);
+      byTarget.set(targetId, { page, openerId });
+    }
+
+    const tabTargets = new Set<string>();
     // `drop` removes from the live list, so walk a copy.
     const tabs = Array.from(this.tabs.open);
     for (const tab of tabs) {
-      const page = tab.target === undefined ? undefined : byTarget.get(tab.target.targetId);
-      if (page === undefined) {
+      const page = tab.target === undefined ? undefined : byTarget.get(tab.target.targetId)?.page;
+      if (tab.target === undefined || page === undefined) {
         this.tabs.drop(tab);
         continue;
       }
+      tabTargets.add(tab.target.targetId);
+      this.pageLogs.remap(tab.page, page);
       tab.page = page;
       this.watchTab(tab);
+    }
+
+    // A page that is no tab, and that no tab of the attempt opened, is a tab another client of a persistent browser
+    // opened while the connection was down, or one such a tab opened. Chromium may list a popup before its opener,
+    // so each page's openers are followed up to one already known.
+    const isUnowned = (targetId: string): boolean => {
+      if (this.pageLogs.isForeignTarget(targetId)) return true;
+      const found = byTarget.get(targetId);
+      if (tabTargets.has(targetId) || this.pageLogs.isEarlierTarget(targetId) || found === undefined) return false;
+      return found.openerId === undefined || isUnowned(found.openerId);
+    };
+    for (const [targetId, { page }] of byTarget) {
+      this.pageLogs.reconnected(page, targetId, this.options.persistent !== undefined && isUnowned(targetId));
     }
   }
 
@@ -753,7 +839,7 @@ export class AttemptSession {
   async setOffline(offline: boolean): Promise<void> {
     // Set before the await, so a context or transport that replaces this one meanwhile takes the new state.
     this.offline = offline;
-    await this.current().context.setOffline(offline);
+    await setContextOffline(this.current().context, offline);
   }
 
   /**
@@ -785,26 +871,23 @@ export class AttemptSession {
    * the context's configured values until then. A tab the attempt opens
    * awaits the same work in `ensurePage`; a tab the app opens is not awaited.
    */
-  private watchPages(context: BrowserContext): void {
-    context.on('page', (page) => {
-      const applied = this.applyMedia(page);
-      this.emulated.set(page, applied);
-      applied.catch(() => undefined);
-      this.orphaned(page);
-    });
+  private watchPage(page: Page): void {
+    const applied = this.applyMedia(page);
+    this.emulated.set(page, applied);
+    applied.catch(() => undefined);
+    this.orphaned(page);
   }
 
-  /** Restarts the document while retaining this context's storage. */
-  async restart(): Promise<void> {
+  /** Closes every tab while retaining this context's storage; the next page the attempt opens is the first. */
+  async closeTabs(): Promise<void> {
     const binding = this.current();
     this.invalidate();
     const token = this.token();
-    await this.video.pageClosing();
     this.tabs.dropAll();
+    this.state = { kind: 'ready', binding: { ...binding, page: null } };
+    await this.video.pageClosing();
     for (const page of binding.context.pages()) await page.close();
     this.check(token);
-    this.state = { kind: 'ready', binding: { ...binding, page: null } };
-    await this.ensurePage();
   }
 
   /** Replaces an ordinary context; persistent recovery never advertises this capability. */
@@ -821,7 +904,6 @@ export class AttemptSession {
       return { browser: previous.browser, context, page: null };
     }, { storageState });
     if (storageState !== undefined) await previous.context.close();
-    if (this.video.isArmed) await this.ensurePage();
   }
 
   /**
@@ -848,12 +930,9 @@ export class AttemptSession {
     return this.options.persistent === undefined ? binding.context.close() : binding.browser.close();
   }
 
-  /**
-   * Starts video once the page is open, so a provider's recording of the
-   * browser starts on the attempt's own tab.
-   */
-  async startVideo(signal: AbortSignal): Promise<void> {
-    await this.video.arm(await this.ensurePage(), signal);
+  /** Arm without opening a tab. The first page attaches its recorder before navigation. */
+  startVideo(signal: AbortSignal): Promise<void> {
+    return this.video.arm(this.current().page, signal);
   }
 
   /** Collects this attempt's video independently of a failed connection. */
@@ -874,15 +953,18 @@ export class AttemptSession {
 }
 
 /**
- * The first request of a tab being opened: a navigation Playwright has no
- * frame for yet, since the page it loads in is not reported.
+ * The target of `page`, or undefined once it has closed: a tab that closes
+ * while it is looked up logs nothing more, so it needs no identity, and the
+ * attempt does not fail for it. A tab still open that cannot be read fails.
  */
-function opensTab(request: Request): boolean {
-  if (!request.isNavigationRequest() || !/^https?:/.test(request.url())) return false;
+async function openTargetIdentity(page: Page): Promise<TargetIdentity | undefined> {
   try {
-    request.frame();
-    return false;
-  } catch {
-    return true;
+    return await targetIdentity(page);
+  } catch (cause) {
+    if (page.isClosed()) {
+      return undefined;
+    }
+
+    throw cause;
   }
 }

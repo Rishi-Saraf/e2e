@@ -71,7 +71,7 @@ is sent as written. See
 ## Pass a tool to one call
 
 To offer a tool to a single step, pass it in the `tools` of that
-`agent.act` call. It's available from `e2e` 0.27.0:
+`agent.act` call:
 
 ```ts
 await agent.act('seed the cart with SKU {sku}, then check out', {
@@ -102,8 +102,7 @@ Read-only tools passed here replay like configured tools in
 ## Cached runs
 
 A step that calls a read-only tool (`mutates: false`) can replay from the
-[cache](/cache#limits-and-gaps) without calling the model. Available from
-`e2e` 0.27.0. Earlier releases skip read-only tools during replay.
+[cache](/cache#limits-and-gaps) without calling the model.
 
 On replay, e2e runs the tool again with the recorded input and compares the new
 output with the recorded one. If the output matches, replay continues,
@@ -189,7 +188,7 @@ To keep a read-only tool replayable:
 ## Use a service from a tool
 
 To call a [service](/services) from a tool, make the `tools` entry a function.
-It's available from `e2e` 0.27.0. The function receives your config's
+The function receives your config's
 `services` and returns the tool:
 
 ```ts title="e2e.config.ts"

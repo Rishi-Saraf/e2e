@@ -9,8 +9,8 @@ test written against `screen`, `expect`, `app`, and `agent` runs on a desktop
 target unchanged.
 
 > [!NOTE]
-> **Desktop support is experimental.** The `desktop()` options, the members
-> it adds to `context`, and how the engine behaves can change in any release, including a
+> **Desktop support is experimental.** The engine API and behavior
+> can change in any release, including a
 > patch, until it's stable. Pin `@e2e-dev/desktop` to an exact version in
 > `package.json`, with no `^`, and read the
 > [release notes](https://github.com/e2e-inc/e2e/releases) before you upgrade.
@@ -69,11 +69,16 @@ test('signs in', async ({ app, screen }) => {
 
 ## How it works
 
-- `app.open()` launches the app fresh, in the background (in the foreground
-  with `e2e run --headed` or `desktop({ physicalInput: true })`), after quitting the
-  copy the engine launched before. A copy you opened yourself is never read,
+- `screen` stays on the first window. Use `context.screens()` to list
+  windows or `context.waitForScreen()` to wait for one, then send keys with
+  that screen's `keyboard`. The native driver version is in
+  `context.metadata.driverVersion`.
+- `app.open()` starts the app in the background (in the foreground with
+  `e2e run --headed` or `desktop({ physicalInput: true })`). It leaves a
+  running app alone. Use `app.open({ restart: true })` to relaunch it or
+  `app.close()` to quit. A copy you opened yourself is never read,
   driven, or quit; an app that runs one copy at a time hands the launch to
-  it, so `app.open()` fails and names that copy. Every test ends with the app
+  it, so the launch fails and names that copy. Every test ends with the app
   quit.
 - The app gets only a few variables of the run's environment (on macOS
   `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `TMPDIR`, `LANG`, `LC_*`, and
@@ -107,9 +112,10 @@ test('signs in', async ({ app, screen }) => {
   through the accessibility tree, which the engine asks Chromium to build (see
   [Web content](https://e2e.com/docs/reference/desktop#web-content)). Not supported yet: the app's own menus (File, Edit),
   and other web views, such as Safari and WebKit views.
-- One worker per target: its workers would share one screen. Two desktop
-  targets run at the same time. With `physicalInput: true` they would share the
-  pointer and keyboard too, so set the run's `workers: 1`.
+- The engine limits each target to one runtime. The runner schedules one worker per
+  desktop target, and each runtime opens one context at a time. Different
+  targets can run together. If they use `physicalInput: true`, set
+  `workers: 1` so they take turns using the pointer and keyboard.
 
 ## Building the driver
 

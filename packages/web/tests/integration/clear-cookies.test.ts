@@ -11,8 +11,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Page } from 'playwright-core';
-import type { Browser, CookieFilter } from '../../src/browser.ts';
-import { appAt, browserOf, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { CookieFilter } from '../../src/browser.ts';
+import { appAt, driverOf, openHandle, startWorker, type OpenedHandle, type Driver } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 /** Answers every path with an empty page. */
@@ -33,7 +33,7 @@ describe('context.clearCookies', () => {
   let server: Server;
   let origin: string;
   let page: Page;
-  let browser: Browser;
+  let browser: Driver;
 
   beforeAll(async () => {
     const started = await startServer();
@@ -46,7 +46,7 @@ describe('context.clearCookies', () => {
     opened = await openHandle(worker);
     page = await opened.handle.ensurePage();
     await page.goto(`${origin}/`);
-    browser = browserOf(opened.handle);
+    browser = driverOf(opened.handle);
     await browser.setCookies([
       { name: 'session', value: 'root', domain: '127.0.0.1', path: '/', httpOnly: true },
       { name: 'session', value: 'admin', domain: '127.0.0.1', path: '/admin', httpOnly: true },

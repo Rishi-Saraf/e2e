@@ -4,17 +4,16 @@ import {
   LOCATOR_ACTION_KINDS,
   parseKey,
   type Engine,
-  type EngineApp,
   type EngineCall,
   type EngineDisposeOptions,
   type EngineSessionHandle,
   type EngineSnapshot,
-  type EngineWorker,
+  type EngineRuntime,
   type LocatorExpression,
   type ObservationPixels,
   type SemanticNode,
 } from '@e2e-dev/core/lib/engine/index';
-import { isEngineHandle } from '@e2e-dev/core/lib/engine/manifest';
+import { isEngine } from '@e2e-dev/core/lib/engine/results';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { PNG_1X1, snapshot, TINY_PIXELS } from '../helpers/snapshot.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
@@ -41,8 +40,6 @@ type ToyHandle = Omit<EngineSessionHandle, 'dispose'>;
 /** An expression for `locate`; the toy engines ignore it. */
 const ROWS: LocatorExpression = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'row', exact: true } } };
 
-const APP: EngineApp = { declared: {} };
-
 /** An engine that starts a worker whose handles declare nothing. */
 function bareEngine(extra: Partial<ToyEngine> = {}): ToyEngine {
   return { name: 'toy', version: '1.0.0', platform: 'toy', start: idleStart, ...extra };
@@ -59,66 +56,22 @@ function sessionOver(members: ToyHandle, engine: Partial<ToyEngine> = {}) {
 }
 
 describe('defineEngine', () => {
-  it('brands and freezes the static engine', () => {
-    const engine = defineEngine(bareEngine());
-    expect(isEngineHandle(engine)).toBe(true);
-    expect(Object.isFrozen(engine)).toBe(true);
-    expect(engine).not.toHaveProperty('capabilities');
+  it('returns the engine unchanged and isEngine checks its structural shape', () => {
+    const spec = bareEngine();
+    const engine = defineEngine(spec);
+    expect(engine).toBe(spec);
+    expect(isEngine(engine)).toBe(true);
+    expect(isEngine(null)).toBe(false);
+    expect(isEngine('web')).toBe(false);
+    expect(isEngine(() => spec)).toBe(false);
+    expect(isEngine({ name: 'toy', version: '1.0.0' })).toBe(false);
+    expect(isEngine({ ...spec, version: '' })).toBe(false);
+    expect(isEngine({ ...spec, start: 'yes' })).toBe(false);
   });
 
-  it('opens handles that declare nothing but dispose when the engine has no start', async () => {
+  it('opens handles that declare only dispose when the engine has no start hook', async () => {
     const session = await openEngineSession(defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' }));
     await expect(session.observe(OP)).rejects.toThrow(/observation/);
-    expect(() => defineEngine(bareEngine({ start: 'yes' as never }))).toThrow(/start must be a function/);
-  });
-
-  it.each([
-    ['app', { url: 'https://example.test' }],
-    ['tools', []],
-  ])('refuses %s, which a v2 engine does not declare', (key, value) => {
-    expect(() => defineEngine({ ...bareEngine(), [key]: value } as never)).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: `engine "toy": unknown key "${key}" - tools belong on the agent or in extend().agentTools, not the engine` }),
-    );
-  });
-
-  it('refuses observe on the engine: operations are members of the handle', () => {
-    expect(() => defineEngine({ ...bareEngine(), observe: async () => undefined } as never)).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'engine "toy": declares "observe" on the engine; operations are members of the handle worker.open() returns' }),
-    );
-  });
-
-  it('binds validate, doctor, prepare, and start to the spec', async () => {
-    const bound: string[] = [];
-    const spec: ToyEngine = bareEngine({
-      validate(this: unknown) {
-        if (this === spec) bound.push('validate');
-      },
-      async doctor(this: unknown) {
-        if (this === spec) bound.push('doctor');
-        return [];
-      },
-      async prepare(this: unknown) {
-        if (this === spec) bound.push('prepare');
-        return {};
-      },
-      async start(this: unknown) {
-        if (this === spec) bound.push('start');
-        return idleStart();
-      },
-    });
-    const engine = defineEngine(spec);
-    const signal = new AbortController().signal;
-    engine.validate!({}, {});
-    await engine.doctor!({ app: APP, projectRoot: '/project', headed: false, signal, onEvent: () => {} });
-    await engine.prepare!({ runId: 'run', targetName: 'toy', app: APP, projectRoot: '/project', headed: false, maxWorkers: 1, signal, onEvent: () => {} });
-    await engine.start({ app: APP, projectRoot: '/project', headed: false, signal, onEvent: () => {} });
-    expect(bound).toEqual(['validate', 'doctor', 'prepare', 'start']);
-    expect(() => defineEngine(bareEngine({ validate: true } as never))).toThrow('validate must be a function');
-  });
-
-  it('requires a version: provenance and the trace cache key depend on it', () => {
-    expect(() => defineEngine({ ...bareEngine(), version: '' })).toThrow(/version/);
-    expect(() => defineEngine({ name: 'toy' } as never)).toThrow(/version must be a non-empty string/);
   });
 
   it('accepts class instances for the engine and its handles: prototype methods keep their this', async () => {
@@ -144,9 +97,9 @@ describe('defineEngine', () => {
       readonly version = '2.0.0';
       readonly platform = 'toy';
       started = 0;
-      async start(): Promise<EngineWorker> {
+      async start(): Promise<EngineRuntime> {
         this.started += 1;
-        return { open: async () => body, dispose: async () => undefined };
+        return { launch: async () => body, dispose: async () => undefined };
       }
     }
     const toy = new Toy();
@@ -156,7 +109,7 @@ describe('defineEngine', () => {
     expect(session.actions).toEqual(new Set(['tap']));
     await session.observe(OP);
     await session.perform({ id: 'n1', revision: 'b1' }, { kind: 'tap' }, OP);
-    await session.app.open('https://example.test/', OP);
+    await session.app.navigate('https://example.test/', OP);
     expect(body.observed).toBe(111);
   });
 });
@@ -215,7 +168,7 @@ describe('createHandleSession', () => {
     expect(session.actions).toEqual(new Set(LOCATOR_ACTION_KINDS));
     await expect(session.locateNodes({ kind: 'query' } as never, OP)).rejects.toThrow(/locators/);
     expect(session.artifacts.screenshot).toBeUndefined();
-    await expect(session.app.open('https://example.test/', OP)).rejects.toThrow(/navigation/);
+    await expect(session.app.navigate('https://example.test/', OP)).rejects.toThrow(/navigation/);
   });
 
   it('refuses an undeclared action kind before it reaches the engine', async () => {
@@ -288,12 +241,12 @@ describe('createHandleSession', () => {
 
   it('gives the call after a read only what the read left of one budget: the focus or close of a tab', async () => {
     const budgets: [string, number][] = [];
-    const tabs = [{ id: 's1', title: 'One', focused: true, first: true }, { id: 's2', title: 'Two', focused: false, first: false }] as const;
+    const tabs = [{ id: 's1', title: 'One' }, { id: 's2', title: 'Two' }] as const;
     // Each clock read is 100 ms later, so every call after the first starts with less of the step's budget.
     let now = Date.now();
     const session = await sessionOver(observingHandle({
         screens: {
-          list: async (call) => (budgets.push(['list', call.timeoutMs]), tabs),
+          list: async (call) => (budgets.push(['list', call.timeoutMs]), { screens: tabs }),
           focus: async (_target, call) => void budgets.push(['focus', call.timeoutMs]),
           close: async (_target, call) => void budgets.push(['close', call.timeoutMs]),
         },
@@ -316,11 +269,11 @@ describe('createHandleSession', () => {
   });
 
   it('closes tabs one at a time, so two closes at once leave one tab open', async () => {
-    const open = [{ id: 's1', title: 'One', focused: true, first: true }, { id: 's2', title: 'Two', focused: false, first: false }];
+    const open = [{ id: 's1', title: 'One' }, { id: 's2', title: 'Two' }];
     const closed: string[] = [];
     const session = await sessionOver(observingHandle({
         screens: {
-          list: async () => open.filter((screen) => !closed.includes(screen.id)),
+          list: async () => ({ screens: open.filter((screen) => !closed.includes(screen.id)) }),
           focus: async () => undefined,
           close: async ({ id }) => {
             await new Promise((resolve) => setTimeout(resolve, 10));
@@ -341,13 +294,13 @@ describe('createHandleSession', () => {
     }],
     ['its budget runs out', () => ({ operation: { ...OP, timeoutMs: 20 }, cancel: () => undefined, code: 'OPERATION_TIMEOUT' })],
   ])('drops a queued tab close once %s, and the close ahead of it still runs alone', async (_, queued) => {
-    const open = ['s1', 's2', 's3'].map((id, index) => ({ id, title: id, focused: index === 0, first: index === 0 }));
+    const open = ['s1', 's2', 's3'].map((id) => ({ id, title: id }));
     const calls: string[] = [];
     let release = (): void => undefined;
     const held = new Promise<void>((resolve) => (release = resolve));
     const session = await sessionOver(observingHandle({
         screens: {
-          list: async () => (calls.push('list'), open),
+          list: async () => (calls.push('list'), { screens: open }),
           focus: async () => undefined,
           close: async ({ id }) => {
             calls.push(`close ${id}`);
@@ -376,7 +329,7 @@ describe('createHandleSession', () => {
     let screens: EngineSnapshot['screens'] = { count: 3, active: 2 };
     const session = await sessionOver(observingHandle({
       observe: async () => snapshot([node('n1', 'Save')], screens === undefined ? {} : { screens }),
-      screens: { list: async () => (listed += 1, []), focus: async () => undefined, close: async () => undefined },
+      screens: { list: async () => (listed += 1, { screens: [] }), focus: async () => undefined, close: async () => undefined },
     }));
     expect((await session.observe(OP)).tabs).toEqual({ count: 3, active: 2 });
     for (const omitted of [undefined, { count: 1, active: 0 }, { count: 0, active: 0 }]) {
@@ -444,10 +397,10 @@ describe('createHandleSession', () => {
     expect(await verbs({ keyboard })).toEqual(['pressKey', 'typeText']);
     expect(await verbs({ keyboard: { ...keyboard, dismiss: async () => undefined } })).toEqual(['dismissKeyboard', 'pressKey', 'typeText']);
     expect(await verbs({ navigate: async () => undefined })).toEqual(['navigate']);
-    expect(await verbs({ back: async () => undefined, restart: async () => undefined })).toEqual(['back']);
-    expect(await verbs({ restart: async () => undefined, reset: async () => undefined })).toEqual([]);
+    expect(await verbs({ back: async () => undefined, openApp: async () => undefined })).toEqual(['back']);
+    expect(await verbs({ openApp: async () => undefined, reset: async () => undefined })).toEqual([]);
     expect(await verbs({ resize: async () => undefined })).toEqual(['resize']);
-    expect(await verbs({ screens: { list: async () => [], focus: async () => undefined, close: async () => undefined } })).toEqual(['closeTab', 'switchTab']);
+    expect(await verbs({ screens: { list: async () => ({ screens: [] }), focus: async () => undefined, close: async () => undefined } })).toEqual(['closeTab', 'switchTab']);
   });
 
   it('rejects a superseded located ref but lets observation refs through to the engine', async () => {
@@ -496,7 +449,7 @@ describe('createHandleSession', () => {
   it('disposes the handle exactly once on close, under the close call\'s signal', async () => {
     const disposals: EngineDisposeOptions[] = [];
     const handle: EngineSessionHandle = { ...observingHandle(), dispose: async (options) => void disposals.push(options) };
-    const session = await openEngineSession(defineEngine(bareEngine({ start: async () => ({ open: async () => handle, dispose: async () => undefined }) })));
+    const session = await openEngineSession(defineEngine(bareEngine({ start: async () => ({ launch: async () => handle, dispose: async () => undefined }) })));
     await session.close({ ...OP, timeoutMs: 7_000 });
     await session.close({ ...OP, timeoutMs: 7_000 });
     expect(disposals).toHaveLength(1);
@@ -635,12 +588,13 @@ describe('engine targets in config', () => {
   const ROOT = '/tmp/e2e-engine-config';
 
   it('rejects an engine without a platform, or with an empty one, naming the engine', () => {
-    expect(() => defineEngine(bareEngine({ name: 'x', platform: ' ' }))).toThrow(
-      'engine "x": platform must be a non-empty string',
-    );
-    expect(() => defineEngine({ name: 'x', version: '1' } as never)).toThrow(
+    const resolveEngine = (engine: unknown) => () =>
+      resolveConfig({ targets: [{ name: 'x', engine }] } as never, { projectRoot: ROOT, env: {} as NodeJS.ProcessEnv });
+    expect(resolveEngine(bareEngine({ name: 'x', platform: ' ' }))).toThrow('target "x" engine "x": platform must be a non-empty string');
+    expect(resolveEngine({ name: 'x', version: '1' })).toThrow(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('engine "x": platform must be a non-empty string') }),
     );
+    expect(resolveEngine({ name: 'x', version: '1', platform: 'toy', start: 'nope' })).toThrow('engine "x": start must be a function');
   });
 
   it('resolves an engine target on any platform without an app url', () => {

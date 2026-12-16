@@ -4,15 +4,17 @@
  * unit tests of what a test body receives.
  */
 
+import type { AgentCacheContext } from '@e2e-dev/core/lib/cache/context';
 import { engineApp } from '@e2e-dev/core/lib/config/app';
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures, type ArtifactSink, type AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
+import { createFixtures } from '../../src/run/fixtures.ts';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
-import type { TargetApp } from '@e2e-dev/core/lib/types';
+import { ModelAdapters } from '@e2e-dev/core/lib/run/model-adapters';
+import type { TargetApp } from '../../src/types/project.ts';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import type { E2EConfig } from '../../src/run-types.ts';
 import { openEngineSession } from './engine-session.ts';
@@ -35,10 +37,13 @@ export interface AttemptFixturesOptions {
   readonly budgetMs?: number;
   /** Where the attempt keeps its artifacts, the session's videos included; default one that registers nothing under `/tmp`. */
   readonly artifacts?: ArtifactSink;
+  /** The attempt's trace-cache context; omitted when caching is off. */
+  readonly cache?: AgentCacheContext;
+  /** Replaces secret values in what the attempt's steps and reads return. */
+  readonly redact?: (text: string) => string;
 }
 
-export interface AttemptFixturesResult {
-  readonly fixtures: AttemptFixtures['fixtures'];
+export interface AttemptFixturesResult extends ReturnType<typeof createFixtures> {
   readonly steps: StepRecorder;
   readonly config: ReturnType<typeof resolveConfig>;
   /** The open session, for a test that releases what it registered on it. */
@@ -47,16 +52,16 @@ export interface AttemptFixturesResult {
 
 /** The fixtures of one attempt on `engine`, its session's handle open. */
 export async function attemptFixtures(
-  engine: EngineHandle,
+  engine: Engine,
   options: AttemptFixturesOptions = {},
 ): Promise<AttemptFixturesResult> {
   const target = { name: ATTEMPT_TARGET, engine, ...(options.app === undefined ? {} : { app: options.app }) };
   const config = resolveConfig({ targets: [target], cache: 'off', ...options.config }, { projectRoot: process.cwd(), env: {} });
   const signal = options.signal ?? new AbortController().signal;
-  const steps = new StepRecorder('attempt');
+  const steps = new StepRecorder('attempt', options.redact === undefined ? {} : { redact: options.redact });
   const artifacts: ArtifactSink = options.artifacts ?? { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' };
   const session = await openEngineSession(engine, { targetName: ATTEMPT_TARGET, app: engineApp(config.targets[0]!.app), signal, artifactsDir: artifacts.dir });
-  const { fixtures } = createFixtures({
+  const client = createFixtures({
     config,
     target: config.targets[0]!,
     session,
@@ -69,8 +74,8 @@ export async function attemptFixtures(
     priorSteps: () => steps.completed(),
     agentContext: options.agentContext,
     saveSession: undefined,
-    models: new WorkerModels(() => {}),
-    contextOwner: { kind: 'none' },
+    models: new ModelAdapters(() => {}),
+    ...(options.cache === undefined ? {} : { cache: options.cache }),
   });
-  return { fixtures, steps, config, session };
+  return { ...client, steps, config, session };
 }

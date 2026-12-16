@@ -2,9 +2,7 @@
  * The session's `run_code`: JavaScript run against the live app, in the
  * server's own Node process, on the objects a test body gets. `screen`,
  * `app`, `expect`, `credentials`, `secrets`, `services`, and `context` with
- * what the engine adds to it, flat (and a deprecated `browser`, `device`,
- * `electron`, or `desktop` fixture the engine keeps, as a test body still
- * gets it) are the real ones, so a line waits,
+ * its engine members are the real ones, so a line waits,
  * matches, and fails as it does in a test, and a line that passes here is
  * one a test can hold. `code-recorder.ts` stands between the code and those
  * objects only to write down the test line each call spells, for the result
@@ -23,15 +21,11 @@ import type { StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import { asEngineError, classifyError, codedMessage, isE2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { cancelledError, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
-import { createScreen, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import { contextMembers } from './engine-context.ts';
-import { ownScreen, type ScreenMembers } from '@e2e-dev/core/lib/run/context';
-import { engineStepFactory } from '@e2e-dev/core/lib/run/engine-steps';
-import { createScreenContext, pinnedScreenContext } from '@e2e-dev/core/lib/run/fixtures';
-import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
+import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import { credentialIn, secrets } from '@e2e-dev/core/lib/secrets';
-import type { Credentials, Screen } from '@e2e-dev/core/lib/types';
-import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
+import type { Credentials } from '@e2e-dev/core/lib/types';
+import { SoftFailures } from '../expect/soft.ts';
 import { expect } from '../expect/index.ts';
 import { KeptFailure, Recorder, type Outcome } from './code-recorder.ts';
 import { asRunCodeCall, queueRunCodeMicrotask } from './code-strays.ts';
@@ -46,8 +40,8 @@ const PROGRAM_TIMEOUT_MS = 300_000;
 const FILENAME = 'run_code';
 
 /** The parts of the attempt the code's objects are built from. */
-type RunCodeAttempt = Pick<StandaloneAttempt, 'agentRuntime' | 'budget' | 'session' | 'runId' | 'attemptId' | 'engineAliases'> & {
-  readonly fixtures: Pick<StandaloneAttempt['fixtures'], 'app' | 'services'> & {
+type RunCodeAttempt = Pick<AutomationSession, 'agentRuntime' | 'budget' | 'session'> & {
+  readonly client: Pick<AutomationSession['client'], 'app' | 'services' | 'screen'> & {
     /** The session's context, as a test body's: `platform`, `metadata`, `app`, `screen`, and what the engine adds (`EngineSessionHandle.extend`). */
     readonly context?: object;
   };
@@ -92,30 +86,52 @@ interface Ended {
 
 /** What `run_code`'s code may call, as the session's opening and the tool's description both spell it. */
 export function runCodeApi(session: RunCodeSession): readonly string[] {
-  return [...RUN_CODE_API, contextLine(session)];
-}
-
-/** What `context` holds: the core members, the window ones where the engine has screens, and what the engine adds, read off the context itself. */
-function contextLine(session: RunCodeSession): string {
   let context: object | undefined;
   let members: readonly string[] = [];
+  let screen: readonly string[] = [];
   try {
-    context = session.attempt(undefined).fixtures.context;
+    const attempt = session.attempt(undefined);
+    context = attempt.client.context;
     members = contextMembers(context);
+    // Core puts both navigation methods on every screen, even when the handle lacks the verb.
+    screen = Object.entries(Object.getOwnPropertyDescriptors(attempt.client.screen))
+      .filter(([name]) => (name !== 'navigate' && name !== 'back') || attempt.session.verbs.has(name))
+      .map(([name, descriptor]) => SCREEN_HINTS.get(name) ?? (typeof descriptor.value === 'function' ? `${name}()` : name));
   } catch {
     // Members that cannot be built now fail where the code first calls one, with their own error.
   }
   const windows = ['screens', 'waitForScreen', 'newScreen'].filter((name) => context !== undefined && name in context).map((name) => `${name}()`);
-  const core = ['platform', 'metadata', 'app', 'screen', ...windows].join(', ');
-  return `context: a test body's context: ${core}${members.length === 0 ? '' : `; what the engine adds: ${members.join(', ')}`}.`;
+  const core = ['platform', 'metadata', 'app', 'screen', 'storage', ...windows].join(', ');
+  return [
+    'These are the objects an e2e test body gets; there is no page.',
+    ...(screen.length === 0 ? [] : [`screen: ${screen.join(', ')}. The getBy* queries return locators.`]),
+    ...RUN_CODE_API,
+    `context: a test body's context: ${core}${members.length === 0 ? '' : `; what the engine adds: ${members.join(', ')}`}.`,
+  ];
 }
 
+const SCREEN_HINTS = new Map([
+  ['getByRole', 'getByRole(role, name?)'],
+  ['getByLabel', 'getByLabel(text)'],
+  ['getByText', 'getByText(text)'],
+  ['getByPlaceholder', 'getByPlaceholder(text)'],
+  ['getByTestId', 'getByTestId(id)'],
+  ['getByDisplayValue', 'getByDisplayValue(value)'],
+  ['scrollUntilVisible', 'scrollUntilVisible(locator)'],
+  ['scrollTo', "scrollTo('bottom')"],
+  ['swipe', "swipe({ direction: 'down' })"],
+  ['tapAt', 'tapAt({ x, y })'],
+  ['keyboard', 'keyboard.type(text), keyboard.press(key)'],
+  ['screenshot', 'screenshot(label?)'],
+  ['startRecording', 'startRecording(options?)'],
+  ['navigate', 'navigate(url)'],
+  ['waitForURL', 'waitForURL(url)'],
+]);
+
 const RUN_CODE_API: readonly string[] = [
-  'These are the objects an e2e test body gets; there is no page.',
-  "screen: getByRole(role, name?), getByLabel(text), getByText(text), getByPlaceholder(text), getByTestId(id), getByDisplayValue(value), each returning a locator; scrollUntilVisible(locator), scrollTo('bottom'), swipe({ direction: 'down' }), tapAt({ x, y }), tree().",
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
-  'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(context): the matchers its engine attaches, such as toHaveURL and toHaveTitle on a browser. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
-  'app: open(path?), restart(), clearState(), back().',
+  'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveClass, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(screen): toHaveTitle on windows and toHaveURL on browsers. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
+  'app: open(), open({ restart: true }), close(); logs and errors, where the engine reports them: await app.logs.snapshot() and await app.errors.snapshot() return what the app wrote to its console and the errors it did not catch so far. context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().',
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
   "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
 ];
@@ -137,7 +153,7 @@ export function runCodeTool(options: RunCodeOptions): ToolSet[string] {
       "const rows = screen.getByRole('listitem'); const prices = (await rows.allTextContents()).map((text) => Number(text.match(/\\$([\\d.]+)/)[1])); return { prices, sorted: prices.every((price, i) => i === 0 || prices[i - 1] <= price) };",
       'return a JSON value to get it back; console.log lines come back too. The result lists each test line the code ran, then what changed on screen.',
       ...runCodeApi(options),
-      `Actions and matchers wait like a test: on screen each waits timeout ms by default, and a timeout in a line's own options replaces it, so a loop rarely needs a sleep. Without timeout each waits ${String(RUN_CODE_TIMEOUT_MS)} ms, or the config's timeout when that is shorter.`,
+      `Actions, matchers, and navigations wait like a test: on screen each waits timeout ms by default, and a timeout in a line's own options replaces it, so a loop rarely needs a sleep. Without timeout each waits ${String(RUN_CODE_TIMEOUT_MS)} ms, or the config's timeout when that is shorter.`,
       'A line that fails throws the error a test gets, whose code is the runner code (LOCATOR_NOT_FOUND, ASSERTION_FAILED, ...); uncaught, it stops the code and the app stays where it is. Await each line: a failure nothing awaited fails the call.',
       "Lines that pass, except reads, join test_lines' draft in the order they ran.",
       'The result shows <secret:name> where a configured secret value is.',
@@ -150,7 +166,7 @@ export function runCodeTool(options: RunCodeOptions): ToolSet[string] {
         .min(1)
         .max(MAX_TIMEOUT_MS)
         .optional()
-        .describe(`How long each action or matcher on screen waits by default, in milliseconds; ${String(RUN_CODE_TIMEOUT_MS)}, or the config's timeout when shorter, without it`),
+        .describe(`How long each action, matcher, or navigation on screen waits by default, in milliseconds; ${String(RUN_CODE_TIMEOUT_MS)}, or the config's timeout when shorter, without it`),
     }).strict(),
     execute: (args: RunCodeArgs, call: ToolExecutionOptions<unknown>) => runCode(options, args, call.abortSignal, nextHandle),
     toModelOutput: ({ output }: { readonly output: RunCodeResult }) => ({ type: output.failed ? ('error-text' as const) : ('text' as const), value: output.text }),
@@ -169,10 +185,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const stray: { readonly cause: unknown }[] = [];
   const soft = new SoftFailures();
   const plain = (value: unknown): unknown => redacted(value, redact, (item) => recorder.textOf(item));
-  const own = { ...objects(options, attempt, args.timeout, recorder, soft), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
-  // In scope, but never named to the code: what it is told it has is `context`.
-  const aliases = memberAliases(own, attempt, recorder);
-  const scope = { ...aliases, ...own };
+  const scope = { ...objects(attempt, recorder, soft), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
   // Aborted when the call ends the code itself, at its timeout or an error nothing caught; with the caller's cancel it is what ends the operation the code is in the middle of.
   const stop = new AbortController();
   const cut = signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]);
@@ -185,8 +198,11 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   let end = (): void => undefined;
   // The limit holds for the lines the code left running too, which the call waits for after the code returned.
   const deadline = setTimeout(() => stop.abort(), PROGRAM_TIMEOUT_MS);
+  const { engine, config } = attempt.agentRuntime;
+  const wait = (configured: number): number => args.timeout ?? Math.min(configured, RUN_CODE_TIMEOUT_MS);
+  const restore = engine.setDefaultTimeouts({ action: wait(config.actionTimeout), assertion: wait(config.assertionTimeout), navigation: wait(config.timeout) });
   try {
-    const body = compile(args.code, Object.keys(own), Object.keys(aliases));
+    const body = compile(args.code, Object.keys(scope));
     const call = asRunCodeCall(
       (cause) => {
         stray.push({ cause });
@@ -209,6 +225,8 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   } catch (cause) {
     thrown = { cause };
     if (stray.length > 0 && stray[0]?.cause === cause) stop.abort();
+  } finally {
+    restore();
   }
   // A promise the code left rejected in its last turn is reported once that turn is over.
   await new Promise((resolve) => setImmediate(resolve));
@@ -216,10 +234,10 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   clearTimeout(deadline);
   end();
   const notes = unawaited === 0 ? [] : [`Note: ${String(unawaited)} call(s) on the app were not awaited when the code ended. Lines without await start together and do not run in order; await each one.`];
-  const softFailure = soft.close();
+  const softFailure = soft.close(redact);
   // What the code threw first; then a failure it never waited on, which reached nothing in it.
   const failure = thrown ?? lost ?? stray[0] ?? (softFailure === undefined ? undefined : { cause: softFailure });
-  const ended: Ended = { value: failure === undefined ? plain(value) : undefined, error: failure === undefined ? undefined : describe(failure.cause, Object.keys(own)), logs, notes };
+  const ended: Ended = { value: failure === undefined ? plain(value) : undefined, error: failure === undefined ? undefined : describe(failure.cause, Object.keys(scope)), logs, notes };
   const { outcomes } = recorder;
   if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR');
   options.record?.(outcomes.flatMap((outcome) => ('error' in outcome || outcome.read ? [] : [outcome.source])));
@@ -234,30 +252,10 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
 
 /**
  * The objects the code has in scope, each wrapped so its calls are recorded:
- * the attempt's `app`, `services`, and `context`, a `screen` wired
- * like the attempt's, with lines that wait `timeout` by default, and
- * `expect`, `credentials`, and `secrets` as a test imports them.
+ * the same app, screen, services and context as the session's fixtures.
  */
-function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: number | undefined, recorder: Recorder, soft: SoftFailures): Record<string, unknown> {
-  // The call's own timeout is the default it asked for; without one a line waits as the config says, or the tool's default when that is shorter.
-  const wait = (configured: number): number => timeout ?? Math.min(configured, RUN_CODE_TIMEOUT_MS);
-  const runtime = attempt.agentRuntime;
-  const { config } = runtime;
-  const screenContext = createScreenContext({
-    session: attempt.session,
-    budget: attempt.budget,
-    runId: attempt.runId,
-    attemptId: attempt.attemptId,
-    config: { ...config, actionTimeout: wait(config.actionTimeout), assertionTimeout: wait(config.assertionTimeout) },
-    steps: runtime.steps,
-    secrets: runtime.secrets,
-    artifacts: runtime.artifacts,
-    redaction: { redact: runtime.redact, redactCut: runtime.redactCut },
-    appOrigin: runtime.app.base?.origin,
-  });
-  // On the first screen, as a test's `screen` is, so a line the agent ran and the same line in the test it writes reach one window.
-  const pinned = pinnedScreenContext(screenContext);
-  const screen = codeScreen(pinned, attempt);
+function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures): Record<string, unknown> {
+  const { config } = attempt.agentRuntime;
   // Credentials come from the session's own config, not the registry the process holds: with several sessions open that is the newest one's.
   // `secrets.get()` returns pure references that resolve against this session's config at fill time.
   const credentials: Credentials = { user: (name) => credentialIn(config, name) };
@@ -265,15 +263,15 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
   const softly = (actual: unknown, message?: string): unknown => softened(Reflect.apply(expect, undefined, [actual, message]) as object, soft);
 
   const real: Record<string, unknown> = {
-    screen,
-    app: attempt.fixtures.app,
+    screen: attempt.client.screen,
+    app: attempt.client.app,
     expect: Object.assign((actual: unknown, message?: string): unknown => Reflect.apply(expect, undefined, [actual, message]), expect, { soft: softly }),
     credentials,
     secrets,
-    services: attempt.fixtures.services,
+    services: attempt.client.services,
   };
 
-  if (attempt.fixtures.context !== undefined) real['context'] = attempt.fixtures.context;
+  if (attempt.client.context !== undefined) real['context'] = attempt.client.context;
 
   return Object.fromEntries(
     Object.entries(real).map(([name, value]) => {
@@ -286,41 +284,6 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
       return [name, value];
     }),
   );
-}
-
-/**
- * Each deprecated fixture the engine keeps (`EngineExtension.aliases`, such
- * as `browser`) under its own name, as a test body still gets it, for code
- * written that way. A member the context has too is spelled
- * `context.<method>()`, the way a test should write it now; one only the
- * alias has (`browser.newTab()`) keeps the alias, the one name it runs under.
- */
-function memberAliases(scope: Readonly<Record<string, unknown>>, attempt: RunCodeAttempt, recorder: Recorder): Record<string, unknown> {
-  const aliases: Record<string, unknown> = {};
-  const scoped = scope['context'];
-  // An engine that keeps only aliases adds nothing to `context`, which the code then does not get: each alias is spelled as itself.
-  const context = typeof scoped === 'object' && scoped !== null ? scoped : undefined;
-  for (const [name, alias] of Object.entries(attempt.engineAliases())) {
-    if (alias === undefined || Object.hasOwn(scope, name)) continue;
-    aliases[name] = recorder.wrap(alias, context === undefined ? name : 'context', false, (key) => (context !== undefined && key in context ? 'context' : name));
-  }
-  return aliases;
-}
-
-/**
- * The code's `screen`, built as a test's is (`ownScreen`): where the engine
- * addresses screens, a window screen on the first one, its `title()` and the
- * rest with it, and what the engine adds to a screen (`EngineExtension.screen`),
- * such as the web engine's `locator` and `frameLocator`. The engine's members
- * run their steps in this call's budget.
- */
-function codeScreen(pinned: ScreenContext, attempt: Pick<RunCodeAttempt, 'session' | 'budget' | 'agentRuntime'>): Screen {
-  const { session } = attempt;
-  const members: ScreenMembers = (screen, own, info) => {
-    const step = engineStepFactory({ steps: attempt.agentRuntime.steps, budget: attempt.budget }, own.engine);
-    return session.extend(step, createScreen(own))?.screen?.(screen, info, step) ?? {};
-  };
-  return ownScreen(pinned, members).screen;
 }
 
 /**
@@ -363,12 +326,9 @@ const HEAD_LINES = 3;
 /**
  * The code as an async function of its scope. Strict, so an assignment to a
  * name it never declared throws and leaves nothing on the server's globals.
- * `names` are declared where the code runs; `outer` (the deprecated
- * fixtures the engine keeps) a block outside it, so the code may declare
- * one, as `const browser = context`, without a clash.
  */
-function compile(code: string, names: readonly string[], outer: readonly string[] = []): (scope: Record<string, unknown>) => Promise<unknown> {
-  const head = `'use strict';${outer.length === 0 ? '' : ` const { ${outer.join(', ')} } = __scope;`} { const { ${names.join(', ')} } = __scope;`;
+function compile(code: string, names: readonly string[]): (scope: Record<string, unknown>) => Promise<unknown> {
+  const head = `'use strict'; { const { ${names.join(', ')} } = __scope;`;
   const body = `${head}\n${code}\n}`;
   try {
     return new AsyncFunction('__scope', body);
@@ -449,7 +409,10 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
   } else {
     lines.push(result.value === undefined ? 'Ran; the code returned nothing.' : `Returned: ${show(result.value)}`);
   }
-  if (result.logs.length > 0) lines.push('console:', ...result.logs.map((log) => indent(log)));
+  // Indented text no longer holds a value that spans lines as written, so the text is redacted before it is indented:
+  // the console as a whole, since a value logged a line at a time spans several logs.
+  const quoted = (text: string): string => indent(redact(text));
+  if (result.logs.length > 0) lines.push('console:', quoted(result.logs.join('\n')));
   lines.push(...result.notes);
   const spoke = result.value !== undefined || result.logs.length > 0;
   const listed = spoke ? outcomes.filter((outcome) => 'error' in outcome || !outcome.read) : outcomes;
@@ -466,10 +429,11 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
       previous = index;
       const number = `${String(index + 1)}.`;
       if ('error' in outcome) {
-        lines.push(`${number} failed: ${outcome.source}`, indent(`${outcome.error.code}: ${outcome.error.message}`));
+        lines.push(`${number} failed: ${outcome.source}`, quoted(`${outcome.error.code}: ${outcome.error.message}`));
       } else {
         const value = redacted(outcome.value, redact);
-        lines.push(`${number} ${outcome.source}${value === undefined ? '' : ` -> ${shortened(show(value))}`}`);
+        // Redacted again as written before it is cut: an object `redacted` leaves whole, such as a URL, writes its own JSON.
+        lines.push(`${number} ${outcome.source}${value === undefined ? '' : ` -> ${shortened(redact(show(value)))}`}`);
       }
     }
   }

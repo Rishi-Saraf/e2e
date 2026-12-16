@@ -11,21 +11,23 @@ import { TestError } from './engine-runtime.ts';
 /** `FIRST_SCREEN` of the contract, spelled out: the fake is the engine side, which the tests check against the constant. */
 const FIRST = 'first';
 
+type FakeScreen = EngineScreen & { readonly focused: boolean; readonly first: boolean };
+
 export interface FakeScreens {
   /** The `screens` member a handle declares, its calls recorded against `handle`: every handle shares the screens. */
   hooksFor(handle: ScreensHandle): EngineScreens;
   /** Opens a screen as the app would, a popup or a second window, and returns its id. */
   add(title: string): string;
   /** The open screens, in the order they opened. */
-  list(): readonly EngineScreen[];
+  list(): readonly FakeScreen[];
   /**
    * The open screen a call goes to: the one `screen` names (`FIRST_SCREEN`,
    * or an id), else the focused one. `ACTION_FAILED` for one that has closed,
    * as the contract says, never another in its place.
    */
-  resolve(screen: string | undefined): EngineScreen;
+  resolve(screen: string | undefined): FakeScreen;
   /** Changes what the engine answers `screens.list` with from now on: another order, a screen left out, an id the contract refuses. */
-  relist(answer: (open: readonly EngineScreen[]) => readonly EngineScreen[]): void;
+  relist(answer: (open: readonly FakeScreen[]) => readonly FakeScreen[]): void;
 }
 
 /** The handle a call is recorded against: its index among the handles the engine opened. */
@@ -43,7 +45,7 @@ export function createFakeScreens(options: {
   const open: { readonly id: string; readonly title: string }[] = [{ id: first, title: 'Main' }];
   let active = first;
   let minted = 1;
-  let answer = (listed: readonly EngineScreen[]): readonly EngineScreen[] => listed;
+  let answer = (listed: readonly FakeScreen[]): readonly FakeScreen[] => listed;
 
   const add = (title: string): string => {
     minted += 1;
@@ -56,7 +58,7 @@ export function createFakeScreens(options: {
     open.push({ id, title });
     return id;
   };
-  const list = (): readonly EngineScreen[] => open.map((each) => ({ id: each.id, title: each.title, focused: each.id === active, first: each.id === first }));
+  const list = (): readonly FakeScreen[] => open.map((each) => ({ id: each.id, title: each.title, focused: each.id === active, first: each.id === first }));
   const held = (id: string): { readonly id: string; readonly title: string } => {
     const found = open.find((each) => each.id === (id === FIRST ? first : id));
     if (found === undefined) throw new TestError('ACTION_FAILED', `no open screen has the id ${id}`);
@@ -76,7 +78,12 @@ export function createFakeScreens(options: {
     hooksFor: (handle) => ({
       async list(call) {
         options.record('screens.list', handle, call);
-        return answer(list());
+        const listed = answer(list());
+        return {
+          screens: listed.map(({ first: _first, focused: _focused, ...screen }) => screen),
+          primaryId: listed.find((screen) => screen.first)?.id,
+          activeId: listed.find((screen) => screen.focused)?.id,
+        };
       },
       async focus({ id }, call) {
         options.record(`screens.focus(${id})`, handle, call);

@@ -1,10 +1,10 @@
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('verifying a phone number checks the code Twilio sent', async ({ app, screen, services }) => {
+test('verifying a phone number checks the code Twilio sent', async ({ screen, services }) => {
   const phone = '+15550002222';
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Phone number' }).fill(phone);
   await screen.getByRole('button', { name: 'Send code' }).click();
   await expect(screen.getByRole('textbox', { name: 'Code' })).toBeVisible();

@@ -58,7 +58,7 @@ await expect(screen.getByText('Order confirmed')).toBeVisible();
 
 ## 1 回の呼び出しだけにツールを渡す
 
-単一のステップだけにツールを提供するには、その `agent.act` 呼び出しの `tools` に渡します。`e2e` 0.27.0 から利用できます。
+単一のステップだけにツールを提供するには、その `agent.act` 呼び出しの `tools` に渡します。
 
 ```ts
 await agent.act('seed the cart with SKU {sku}, then check out', {
@@ -83,7 +83,7 @@ await agent.act('seed the cart with SKU {sku}, then check out', {
 
 ## ツールからサービスを使う
 
-ツールから[サービス](/services)を呼び出すには、`tools` エントリーを関数にします。`e2e` 0.27.0 から利用できます。関数は設定の `services` を受け取り、ツールを返します。
+ツールから[サービス](/services)を呼び出すには、`tools` エントリーを関数にします。関数は設定の `services` を受け取り、ツールを返します。
 
 ```ts title="e2e.config.ts"
 import { defineConfig } from 'e2e';

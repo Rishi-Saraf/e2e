@@ -269,7 +269,7 @@ więc zamiast tego obsługuje je agent na żywo:
   wygenerowanego kodu jednorazowego albo tokenu), wyliczył z bieżącej daty
   albo odczytał ze zrzutu ekranu,
 - wpisanie wartości, którą [narzędzie](/tools) zwróciło w tym kroku albo
-  podało w komunikacie błędu (od `e2e` 0.27.0).
+  podało w komunikacie błędu.
   Gdy narzędzia kroku zwrócą więcej niż 1024 różne wartości, pojedynczy ciąg
   dłuższy niż 16 384 znaki albo wynik, którego nie da się zserializować do
   JSON-a, każda wpisana wartość, której nie podają wprost polecenie ani
@@ -385,9 +385,7 @@ Oba błędy kończą się kodem wyjścia 2 bez ponownej próby, a tryb strict
 nigdy nie zapisuje ani nie usuwa plików cache'u. Tylko wbudowany plikowy
 store może rozpoznać zmieniony klucz cache'u: przy własnym
 `cache.store` taki krok kończy się błędem jako brakujący. `--strict-cache` z
-wyłączonym cache'em to błąd konfiguracji. `REPLAY_MISSING` jest dostępne od
-`e2e` 0.27.0: wcześniejsze wersje wykonują na żywo krok, który nie ma
-nagrania nadającego się do odtworzenia.
+wyłączonym cache'em to błąd konfiguracji.
 
 Aby nagrać brakujący krok albo odświeżyć nieaktualny:
 

@@ -193,9 +193,8 @@ test('Settings opens', async ({ app, screen }) => {
 
   <ModelProvider show="env" />
 
-  마법사는 Vercel AI Gateway, OpenRouter, OpenAI 호환 엔드포인트용 설정을
-  쓰고, `e2e` 0.27.0부터는
-  [Claude Code와 Codex](/subscriptions#use-your-coding-agent)용 설정도
+  마법사는 Vercel AI Gateway, OpenRouter, OpenAI 호환 엔드포인트 및
+  [Claude Code와 Codex](/subscriptions#use-your-coding-agent)용 설정을
   씁니다. 다른 프로바이더면 `e2e.config.ts`에서 모델 import와 `model` 값을
   바꾸고, `agents.default`에 `agent`를 쓰세요:
 

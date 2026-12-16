@@ -24,7 +24,7 @@ import {
   withHint,
   type ErrorDetails,
 } from '../internal/errors.ts';
-import { requireKey } from '../internal/keys.ts';
+import { keyLabel, requireKey } from '../internal/keys.ts';
 import { isPixelPoint, resolveScreenPoint } from '../internal/geometry.ts';
 import { describeExpression, expressionHints, filterSpine } from './expression.ts';
 import { pinnedScreenHint } from './pinned-hint.ts';
@@ -55,11 +55,17 @@ export function isNodeVisible(node: SemanticNode | null): node is SemanticNode {
  * name. Only own entries count: the map arrives as a plain object, so a
  * lookup by name alone would answer `Object.prototype` members like
  * `constructor` or `toString` for an attribute the element never had.
+ *
+ * The name is tried as written, then with its ASCII letters in lower case:
+ * a platform that reads attribute names in any case reports them in lower
+ * case, so `tabIndex` finds `tabindex`, while a name it reports in mixed
+ * case answers to that spelling only.
  */
 export function attributeOf(node: SemanticNode, name: string): string | null {
   const attributes = node.attributes;
-  if (attributes === undefined || !Object.hasOwn(attributes, name)) return null;
-  return attributes[name] ?? null;
+  if (attributes === undefined) return null;
+  const key = Object.hasOwn(attributes, name) ? name : name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  return Object.hasOwn(attributes, key) ? (attributes[key] ?? null) : null;
 }
 
 /**
@@ -101,6 +107,8 @@ interface LocatorEngineOptions {
    * them.
    */
   readonly lifecycleTimeout?: number;
+  /** A session tool can bound screen navigation separately from app launches. */
+  readonly navigationTimeout?: number;
   /** Records what an action did under the running step; omitted where no step records (`e2e mcp`). */
   readonly recordEvent?: (event: StepEvent) => void;
   /** Replaces secret values in text an event quotes from the screen, before it is clipped; identity when omitted. */
@@ -158,16 +166,29 @@ export class LocatorEngine {
 
   /**
    * Replaces the default timeouts of the operations that start from now on,
-   * for an `@e2e-dev/core` session's `setDefaultTimeout`. A running operation keeps
-   * the deadline it started with.
+   * for `launch({ timeout })` of `@e2e-dev/core`. A running operation keeps
+   * the deadline it started with. Returns a function restoring the previous defaults.
    */
-  setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle: number }): void {
-    this.options = { ...this.options, actionTimeout: timeouts.action, assertionTimeout: timeouts.assertion, lifecycleTimeout: timeouts.lifecycle };
+  setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle?: number; readonly navigation?: number }): () => void {
+    const previous = this.options;
+    this.options = {
+      ...previous,
+      actionTimeout: timeouts.action,
+      assertionTimeout: timeouts.assertion,
+      ...(timeouts.lifecycle === undefined ? {} : { lifecycleTimeout: timeouts.lifecycle }),
+      ...(timeouts.navigation === undefined ? {} : { navigationTimeout: timeouts.navigation }),
+    };
+    return () => { this.options = previous; };
   }
 
   /** The default timeout of an app open, restart, or link open, when a program set one. */
   get lifecycleTimeout(): number | undefined {
     return this.options.lifecycleTimeout;
+  }
+
+  /** The default for screen.navigate() when it differs from the app's lifecycle budget. */
+  get navigationTimeout(): number | undefined {
+    return this.options.navigationTimeout;
   }
 
   get session(): TargetSession {
@@ -313,13 +334,14 @@ export class LocatorEngine {
     reads: ReadWindow,
     missingFrame: MissingFrame = 'wait',
     diagnostic = false,
+    signal: AbortSignal = this.signal,
   ): Promise<readonly SemanticNode[]> {
     let retried: unknown;
     const startedMs = Date.now();
     for (;;) {
       try {
         return await reads.read((timeoutMs) => {
-          const operation = this.readOperation(timeoutMs);
+          const operation = { ...this.readOperation(timeoutMs), signal };
           return this.session.locateNodes(expression, diagnostic ? diagnosticCall(operation) : operation);
         });
       } catch (cause) {
@@ -331,7 +353,7 @@ export class LocatorEngine {
           if (!reads.deadline.expired()) {
             retried = cause;
             const now = Date.now();
-            await sleep(Math.min(pollDelay(now - startedMs), reads.deadline.remaining(now)), this.signal);
+            await sleep(Math.min(pollDelay(now - startedMs), reads.deadline.remaining(now)), signal);
             continue;
           }
         }
@@ -373,14 +395,14 @@ export class LocatorEngine {
         nodes = await this.resolveOnce(expression, reads);
       } catch (cause) {
         // A resolve the deadline cut off, after one that matched nothing, is the wait running out.
-if (sampled && reads.cutOff(cause)) throw await notFound(cause);
+        if (sampled && reads.cutOff(cause)) throw await notFound(cause);
         throw cause;
       }
       sampled = true;
       const node = await this.singleOf(nodes, expression);
       if (node !== null) return { node, waitedMs: rounds > 1 ? Date.now() - startedMs : 0 };
       if (deadline.expired()) throw await notFound();
-      await sleep(pollDelay(Date.now() - startedMs), this.signal);
+      await sleep(Math.min(pollDelay(Date.now() - startedMs), deadline.remaining()), this.signal);
     }
   }
 
@@ -439,8 +461,9 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
   async readAllNow(
     expression: LocatorExpression,
     reads: ReadWindow = new ReadWindow(this.deadline(this.options.actionTimeout)),
+    signal?: AbortSignal,
   ): Promise<readonly SemanticNode[]> {
-    return this.resolveOnce(expression, reads, 'empty');
+    return this.resolveOnce(expression, reads, 'empty', false, signal);
   }
 
   /**
@@ -453,8 +476,9 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
     expression: LocatorExpression,
     reads: ReadWindow,
     missingFrame: MissingFrame = 'wait',
+    signal?: AbortSignal,
   ): Promise<{ node: SemanticNode | null; count: number }> {
-    return this.readOne(expression, reads, missingFrame);
+    return this.readOne(expression, reads, missingFrame, signal);
   }
 
   /**
@@ -469,6 +493,7 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
   async readViewport(
     expression: LocatorExpression,
     reads: ReadWindow,
+    signal: AbortSignal = this.signal,
   ): Promise<{ node: SemanticNode | null; count: number; stale: boolean; intersection?: ViewportIntersection }> {
     if (!this.session.measuresViewport) {
       throw new ConfigurationError(
@@ -476,11 +501,11 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
         'toBeInViewport is not available on this target: its engine does not implement measureViewportIntersection',
       );
     }
-    const { node, count } = await this.readOne(expression, reads, 'empty');
+    const { node, count } = await this.readOne(expression, reads, 'empty', signal);
     if (node === null) return { node, count, stale: false };
     try {
       const intersection = await reads.read((timeoutMs) =>
-        this.session.viewportIntersection(node.ref, this.readOperation(timeoutMs)),
+        this.session.viewportIntersection(node.ref, { ...this.readOperation(timeoutMs), signal }),
       );
       return { node, count, stale: false, intersection };
     } catch (cause) {
@@ -505,8 +530,9 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
     expression: LocatorExpression,
     reads: ReadWindow,
     missingFrame: MissingFrame,
+    signal?: AbortSignal,
   ): Promise<{ node: SemanticNode | null; count: number }> {
-    const node = await this.singleOf(await this.resolveOnce(expression, reads, missingFrame), expression);
+    const node = await this.singleOf(await this.resolveOnce(expression, reads, missingFrame, false, signal), expression);
     return { node, count: node === null ? 0 : 1 };
   }
 
@@ -732,7 +758,7 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
   /** Sends one key to whatever holds focus on this engine's screen, for `screen.keyboard.press`. */
   async pressKey(key: string, timeoutMs?: number): Promise<void> {
     this.requireKeyboard('keyboard.press');
-    requireKey(key);
+    requireKey(key, keyLabel(key));
     await this.session.keyboard.press(key, this.operationWithin(this.deadline(timeoutMs)));
   }
 

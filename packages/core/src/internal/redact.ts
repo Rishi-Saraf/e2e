@@ -110,10 +110,13 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
     const key = valueKeys[index] ?? '';
     return secretLength(value.trim()) >= MIN_SECRET_LENGTH && key.trimStart() !== key ? [key, key.trimStart()] : [key];
   });
+  const continuesStrings = entries.some(([, value]) => value.includes('\n'));
   const redactCut = (text: string): string => {
     // Only what follows the last marker can end in a value cut short.
     const tail = text.includes(MARKER_OPEN) ? (text.split(known).at(-1) ?? '') : text;
-    const tailKey = readingKey(tail);
+    // A value util.inspect continued across lines reads as the line feeds the breaks stand for, a break the text stops inside too.
+    const read = continuesStrings ? continuationsJoined(tail) : { text: tail, at: (index: number) => index };
+    const tailKey = readingKey(read.text);
     let cut = 0;
     let marker = '';
     leadingForms.forEach((forms, index) => {
@@ -127,7 +130,7 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
     });
     if (cut === 0) return redact(text);
     // An occurrence the whole-value pass would rewrite across the fragment's start joins the fragment.
-    let start = tailKey.at(tailKey.key.length - cut);
+    let start = read.at(tailKey.at(tailKey.key.length - cut));
     pattern.lastIndex = 0;
     for (let match = pattern.exec(tail); match !== null && match.index < start; match = pattern.exec(tail)) {
       if (match.index + match[0].length > start) {
@@ -138,13 +141,15 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
     return `${redact(text.slice(0, text.length - tail.length + start))}${marker}`;
   };
   // A provider key shares its prefix with every key of its kind (`sk-proj-`), so only the whole of one is a match.
-  const fragments = fragmentOwners(valueKeys, (index) => wholeOnly.has(entries[index]!));
+  const fragments = new Fragments(valueKeys, (index) => wholeOnly.has(entries[index]!));
   const redactPlainFragments = (text: string): string =>
     redact(text)
       .split(known)
       .map((piece, index) => (index % 2 === 1 ? piece : rewriteFragments(piece, fragments, markers)))
       .join('');
-  const redactFragments = (text: string): string => rewriteEncoded(redactPlainFragments(text), redactPlainFragments, known);
+  // Every character of a value but whitespace matches at least one unit, so text shorter than this holds no occurrence and no fragment.
+  const shortest = Math.min(FRAGMENT_LENGTH, ...entries.map(([, value]) => [...value.replace(/\s/g, '')].length));
+  const redactFragments = (text: string): string => rewriteEncoded(redactPlainFragments(text), redactPlainFragments, known, shortest);
   return {
     redact,
     redactCut,
@@ -155,7 +160,7 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
     maxFormLength: Math.max(...patterns.map(({ maxLength }) => maxLength)),
     maxMarkerLength: Math.max(...markers.map((marker) => marker.length)),
     spansLines: entries.some(([, value]) => value.includes('\n') || /\s/.test(value.trim())),
-    continuesStrings: entries.some(([, value]) => value.includes('\n')),
+    continuesStrings,
     namesSpanLines: entries.some(([name]) => name.includes('\n')),
   };
 }
@@ -241,6 +246,36 @@ function inspectLineBreak(inJson: boolean): Pattern {
 }
 
 /**
+ * `text` with each continued-string break util.inspect writes, or the start
+ * of one it ends inside, read as the line feed it stands for, and where an
+ * index of that text falls in `text`.
+ */
+function continuationsJoined(text: string): { readonly text: string; readonly at: (index: number) => number } {
+  const pieces: string[] = [];
+  // Pairs of where a stretch after a break starts, in the joined text and in `text`.
+  const breaks: number[] = [];
+  let from = 0;
+  let length = 0;
+  for (const match of text.matchAll(CONTINUATION)) {
+    pieces.push(text.slice(from, match.index), '\n');
+    length += match.index - from + 1;
+    from = match.index + match[0].length;
+    breaks.push(length, from);
+  }
+  if (breaks.length === 0) return { text, at: (index) => index };
+  pieces.push(text.slice(from));
+  return {
+    text: pieces.join(''),
+    at: (index) => {
+      for (let pair = breaks.length - 2; pair >= 0; pair -= 2) {
+        if (breaks[pair]! <= index) return breaks[pair + 1]! + index - breaks[pair]!;
+      }
+      return index;
+    },
+  };
+}
+
+/**
  * A line feed as `util.inspect` writes it in a long string inside a value
  * (`console.log` of an object that holds a PEM key): the string is cut after
  * each one and continued on the next line, `'first\n' +` then `'second'`
@@ -250,6 +285,13 @@ function inspectLineBreak(inJson: boolean): Pattern {
  * a stream the same way.
  */
 const INSPECT_LINE_BREAK: Pattern = alternation([inspectLineBreak(false), inspectLineBreak(true)]);
+
+/**
+ * A continued-string break (`INSPECT_LINE_BREAK`), or the start of one a
+ * text stops inside: the escaped line feed, or its backslash alone, and what
+ * of the quote, ` +`, the line break, and the indentation follows.
+ */
+const CONTINUATION = new RegExp(`${INSPECT_LINE_BREAK.source}|${String.raw`\\(?:n(?:['"` + '`' + String.raw`](?: \+?(?:\n *)?)?)?)?$`}`, 'g');
 
 /** The end of a string `util.inspect` continues on the next line: its escaped line feed, the closing quote, ` +`, and the line break, as written or inside a JSON string. */
 const CONTINUED_STRING = /(?:\\n['"`] \+\n|\\\\n(?:'|\\"|`) \+\\n)$/;
@@ -283,7 +325,7 @@ function heldFrom(text: string, budget: number): number {
   return index;
 }
 
-/** The most characters `characterPatterns` keeps; one past that is built on every use. */
+/** The most characters `characterPatterns` and `caseKeys` each keep; one past that is built on every use. */
 const CHARACTER_CACHE_LIMIT = 4096;
 /**
  * Each character's pattern, kept for the process. A pattern depends on its
@@ -372,11 +414,21 @@ function folded(text: string): string {
  * an index into the result is one into `text`.
  */
 function caseKey(text: string): string {
-  if (!/[^\p{ASCII}]/u.test(text)) return text.toLowerCase();
-  let out = '';
-  for (const ch of text) out += ch.charCodeAt(0) < 128 ? ch.toLowerCase() : caseKeyOf(ch);
-  return out;
+  if (!/[\x80-\uffff]/.test(text)) return text.toLowerCase();
+  // `split` on a capturing pattern returns the non-ASCII runs at the odd indexes: only those are mapped a character at a time.
+  return text
+    .split(NON_ASCII_RUN)
+    .map((piece, index) => {
+      if (index % 2 === 0) return piece.toLowerCase();
+      let out = '';
+      for (const ch of piece) out += caseKeyOf(ch);
+      return out;
+    })
+    .join('');
 }
+
+/** A run of non-ASCII UTF-16 units, captured so `split` keeps it; both units of a surrogate pair are non-ASCII, so a run never splits a character. */
+const NON_ASCII_RUN = /([\x80-\uffff]+)/;
 
 /** A text as a cut or a fragment of a value is compared, and where each of its units starts in the text. */
 interface ReadingKey {
@@ -385,10 +437,12 @@ interface ReadingKey {
   readonly at: (index: number) => number;
 }
 
-/** Whitespace a reader rewrites: a run of two or more, or one character other than a plain space. */
-const COLLAPSIBLE = /\s\s|[^\S ]/u;
-/** UTF-16 units joined into one string at a time when the key is rebuilt. */
-const KEY_CHUNK = 8192;
+/**
+ * A whitespace run a reader rewrites: two or more characters, or one other
+ * than a plain space. A run of two starts with `\s\s` and a single one other
+ * than a space is `[^\S ]`, so each match is a whole run.
+ */
+const COLLAPSIBLE_RUN = /(?:\s\s|[^\S ])\s*/g;
 
 /**
  * `text` as a cut or a fragment of a value is compared: `caseKey`, with each
@@ -397,45 +451,24 @@ const KEY_CHUNK = 8192;
  * tab, a CRLF, a no-break space, or a run of spaces then agrees with what a
  * collapsed text keeps of it, and a stretch of the key maps back to the text
  * through `at`. `caseKey` keeps every index, so text with nothing to collapse
- * is its own key. Otherwise the key is rebuilt unit by unit into a typed
- * array, and `at` keeps one pair of offsets per collapsed run: a trace text
- * of many megabytes costs a few times its size, never an object per unit.
+ * is its own key. Otherwise `at` keeps one pair of offsets per collapsed run:
+ * a trace text of many megabytes costs a few times its size, never an object
+ * per unit.
  */
 function readingKey(text: string): ReadingKey {
   const cased = caseKey(text);
-  if (!COLLAPSIBLE.test(cased)) return { key: cased, at: (index) => index };
-  const units = new Uint16Array(cased.length);
   // Pairs of where a stretch after a collapsed run starts, in the key and in the text.
-  let breaks = new Int32Array(64);
-  let pairs = 0;
-  let length = 0;
-  for (let index = 0; index < cased.length; index += 1) {
-    const unit = cased.charCodeAt(index);
-    if (!isWhitespace(unit)) {
-      units[length++] = unit;
-      continue;
-    }
-    let end = index + 1;
-    while (end < cased.length && isWhitespace(cased.charCodeAt(end))) end += 1;
-    units[length++] = 0x20;
-    if (end - index > 1 || unit !== 0x20) {
-      if (2 * pairs + 2 > breaks.length) {
-        const grown = new Int32Array(breaks.length * 2);
-        grown.set(breaks);
-        breaks = grown;
-      }
-      breaks[2 * pairs] = length;
-      breaks[2 * pairs + 1] = end;
-      pairs += 1;
-    }
-    index = end - 1;
-  }
-  const chunks: string[] = [];
-  for (let start = 0; start < length; start += KEY_CHUNK) {
-    chunks.push(String.fromCharCode(...units.subarray(start, Math.min(length, start + KEY_CHUNK))));
-  }
+  const breaks: number[] = [];
+  let removed = 0;
+  const key = cased.replace(COLLAPSIBLE_RUN, (run: string, offset: number) => {
+    removed += run.length - 1;
+    breaks.push(offset + run.length - removed, offset + run.length);
+    return ' ';
+  });
+  if (breaks.length === 0) return { key, at: (index) => index };
+  const pairs = breaks.length / 2;
   return {
-    key: chunks.join(''),
+    key,
     at: (index) => {
       // The last stretch starting at or before `index`; before the first run the key and the text agree.
       let low = -1;
@@ -450,29 +483,22 @@ function readingKey(text: string): ReadingKey {
   };
 }
 
-/** Whether a UTF-16 unit is one `\s` matches: what `normalizeText` collapses. */
-function isWhitespace(unit: number): boolean {
-  return (
-    unit === 0x20 ||
-    (unit >= 0x09 && unit <= 0x0d) ||
-    unit === 0xa0 ||
-    unit === 0x1680 ||
-    (unit >= 0x2000 && unit <= 0x200a) ||
-    unit === 0x2028 ||
-    unit === 0x2029 ||
-    unit === 0x202f ||
-    unit === 0x205f ||
-    unit === 0x3000 ||
-    unit === 0xfeff
-  );
-}
+/**
+ * Each non-ASCII character's `caseKey`, kept for the process like
+ * `characterPatterns`: decoded base64 that is not text is mostly U+FFFD, and
+ * each mapping takes up to three case conversions.
+ */
+const caseKeys = new Map<string, string>();
 
 /** One non-ASCII character's `caseKey`, the same length as `ch`. */
 function caseKeyOf(ch: string): string {
+  const kept = caseKeys.get(ch);
+  if (kept !== undefined) return kept;
   const upper = sameLength(ch.toUpperCase(), ch);
   const lower = upper.toLowerCase();
-  if (lower.length === ch.length) return lower;
-  return sameLength(upper.toLocaleLowerCase('tr'), upper);
+  const key = lower.length === ch.length ? lower : sameLength(upper.toLocaleLowerCase('tr'), upper);
+  if (caseKeys.size < CHARACTER_CACHE_LIMIT) caseKeys.set(ch, key);
+  return key;
 }
 
 /** `mapped` when it is as long as `original`, else `original`. */
@@ -577,6 +603,20 @@ function leadingPartAtEnd(text: string, value: string, minimum: number): number 
   return 0;
 }
 
+/** The multiplier of the polynomial hash `Fragments` keeps of each window. */
+const WINDOW_HASH_BASE = 31;
+/** `WINDOW_HASH_BASE` to the power `FRAGMENT_LENGTH - 1`, mod 2^32: what the unit leaving a rolled window weighs. */
+const WINDOW_HASH_LEAD = Array.from({ length: FRAGMENT_LENGTH - 1 }).reduce<number>((power) => Math.imul(power, WINDOW_HASH_BASE), 1);
+/** Bits of a window hash the filter keeps: 2^16 bits, 8 KB per ledger, so a few thousand owned windows leave most text windows unmatched. */
+const WINDOW_FILTER_BITS = 16;
+
+/** The hash of the window of `key` at `start`, as `Fragments` rolls it. */
+function windowHash(key: string, start: number): number {
+  let hash = 0;
+  for (let index = start; index < start + FRAGMENT_LENGTH; index += 1) hash = (Math.imul(hash, WINDOW_HASH_BASE) + key.charCodeAt(index)) | 0;
+  return hash;
+}
+
 /**
  * Every run of `FRAGMENT_LENGTH` characters of every value, mapped to the
  * index of the first value holding it; values come longest first, so a run
@@ -584,23 +624,68 @@ function leadingPartAtEnd(text: string, value: string, minimum: number): number 
  * reads them, so a run in any case or with its whitespace collapsed finds
  * its owner. A value `wholeOnly` names owns no run: only the whole of it is
  * a match.
+ *
+ * A text has a window at nearly every unit, and slicing each one out to look
+ * it up costs more than the rest of redaction. So each owned run also sets a
+ * bit in a filter keyed by its hash, which rolls from one window to the next
+ * in constant time; only a window whose bit is set is sliced and looked up.
+ * A hash collision costs one lookup and never decides a match.
  */
-function fragmentOwners(values: readonly string[], wholeOnly: (index: number) => boolean): Map<string, number> {
-  const owners = new Map<string, number>();
-  values.forEach((value, index) => {
-    if (wholeOnly(index)) return;
-    for (let start = 0; start + FRAGMENT_LENGTH <= value.length; start += 1) {
-      const run = value.slice(start, start + FRAGMENT_LENGTH);
-      if (!owners.has(run)) owners.set(run, index);
+class Fragments {
+  private readonly owners = new Map<string, number>();
+  private readonly filter = new Uint32Array(2 ** (WINDOW_FILTER_BITS - 5));
+
+  constructor(values: readonly string[], wholeOnly: (index: number) => boolean) {
+    values.forEach((value, index) => {
+      if (wholeOnly(index)) return;
+      for (let start = 0; start + FRAGMENT_LENGTH <= value.length; start += 1) {
+        const run = value.slice(start, start + FRAGMENT_LENGTH);
+        if (this.owners.has(run)) continue;
+        this.owners.set(run, index);
+        const slot = filterSlot(windowHash(value, start));
+        this.filter[slot >>> 5]! |= 1 << (slot & 31);
+      }
+    });
+  }
+
+  /** Whether no value owns a run. */
+  get empty(): boolean {
+    return this.owners.size === 0;
+  }
+
+  /** The index of the value owning the window of `key` at `start`, if one does. */
+  ownerAt(key: string, start: number): number | undefined {
+    return this.passes(windowHash(key, start)) ? this.owners.get(key.slice(start, start + FRAGMENT_LENGTH)) : undefined;
+  }
+
+  /** The first index from `from` on whose window of `key` a value owns, or -1 when none does. */
+  next(key: string, from: number): number {
+    const last = key.length - FRAGMENT_LENGTH;
+    if (from > last) return -1;
+    let hash = windowHash(key, from);
+    for (let start = from; ; start += 1) {
+      if (this.passes(hash) && this.owners.has(key.slice(start, start + FRAGMENT_LENGTH))) return start;
+      if (start === last) return -1;
+      hash = (Math.imul(hash - Math.imul(key.charCodeAt(start), WINDOW_HASH_LEAD), WINDOW_HASH_BASE) + key.charCodeAt(start + FRAGMENT_LENGTH)) | 0;
     }
-  });
-  return owners;
+  }
+
+  /** Whether a window of this hash may be owned. */
+  private passes(hash: number): boolean {
+    const slot = filterSlot(hash);
+    return (this.filter[slot >>> 5]! & (1 << (slot & 31))) !== 0;
+  }
+}
+
+/** A window hash's bit in the `Fragments` filter. Mixed first: the last units of a window move only the low bits of its hash, and the slot takes the high ones. */
+function filterSlot(hash: number): number {
+  return Math.imul(hash, 0x9e3779b1) >>> (32 - WINDOW_FILTER_BITS);
 }
 
 /**
  * `text` with every stretch whose windows of `FRAGMENT_LENGTH` characters
  * each occur in a value replaced by the marker of the value owning its first
- * window. Windows are looked up by `readingKey`, as `owners` is keyed, so a
+ * window. Windows are looked up by `readingKey`, as `Fragments` keys them, so a
  * fragment in another case or with another whitespace run is one too, and
  * the stretch is cut back out of `text` whole, its inner whitespace runs
  * included. A whitespace run at either end stays outside the marker, so
@@ -611,25 +696,21 @@ function fragmentOwners(values: readonly string[], wholeOnly: (index: number) =>
  * a time, so the scan is linear in the text and a run spanning two values
  * becomes one marker.
  */
-function rewriteFragments(text: string, owners: ReadonlyMap<string, number>, markers: readonly string[]): string {
-  if (owners.size === 0) return text;
+function rewriteFragments(text: string, fragments: Fragments, markers: readonly string[]): string {
+  // The key is never longer than the text, so a text shorter than a window holds none.
+  if (fragments.empty || text.length < FRAGMENT_LENGTH) return text;
   const { key, at } = readingKey(text);
   let out = '';
   let kept = 0;
-  let start = 0;
-  while (start + FRAGMENT_LENGTH <= key.length) {
-    const owner = owners.get(key.slice(start, start + FRAGMENT_LENGTH));
-    if (owner === undefined) {
-      start += 1;
-      continue;
-    }
+  for (let start = fragments.next(key, 0); start !== -1; ) {
+    const owner = fragments.ownerAt(key, start)!;
     let end = start + FRAGMENT_LENGTH;
-    while (end < key.length && owners.has(key.slice(end + 1 - FRAGMENT_LENGTH, end + 1))) end += 1;
+    while (end < key.length && fragments.ownerAt(key, end + 1 - FRAGMENT_LENGTH) !== undefined) end += 1;
     const from = key.charCodeAt(start) === 0x20 ? start + 1 : start;
     const to = key.charCodeAt(end - 1) === 0x20 ? end - 1 : end;
     out += `${text.slice(kept, at(from))}${markers[owner] ?? ''}`;
     kept = at(to);
-    start = to;
+    start = fragments.next(key, to);
   }
   return out + text.slice(kept);
 }
@@ -647,14 +728,20 @@ const ENCODED_RUN = /[A-Za-z0-9+/_-]{8,}={0,2}/g;
  * matches the run: the run is decoded and read the way `redactDecoded` reads
  * text, and it is rewritten whole, so no character of the value survives.
  */
-function rewriteEncoded(text: string, redactDecoded: (text: string) => string, known: RegExp): string {
+function rewriteEncoded(text: string, redactDecoded: (text: string) => string, known: RegExp, shortest: number): string {
+  // Words and ids repeat across a text, and a run's marker depends on the run alone, so each distinct run is decoded once.
+  const decoded = new Map<string, string>();
+  const rewrite = (run: string): string => {
+    let out = decoded.get(run);
+    if (out === undefined) {
+      out = encodedMarker(run, redactDecoded, known, shortest) ?? run;
+      decoded.set(run, out);
+    }
+    return out;
+  };
   return text
     .split(known)
-    .map((piece, index) =>
-      index % 2 === 1
-        ? piece
-        : piece.replace(ENCODED_RUN, (run) => encodedMarker(run, redactDecoded, known) ?? run),
-    )
+    .map((piece, index) => (index % 2 === 1 ? piece : piece.replace(ENCODED_RUN, rewrite)))
     .join('');
 }
 
@@ -663,11 +750,15 @@ function rewriteEncoded(text: string, redactDecoded: (text: string) => string, k
  * start with text the encoding does not (a URL path, a cookie prefix), so it
  * is decoded from each of the four offsets a base64 group can start at. A
  * marker the decoded text already holds is page text, not a value, so only
- * the text between such markers is read.
+ * the text between such markers is read. An offset that leaves too little
+ * of the run to decode to `shortest` units, the fewest any occurrence or
+ * fragment spans, is not decoded.
  */
-function encodedMarker(run: string, redactDecoded: (text: string) => string, known: RegExp): string | undefined {
+function encodedMarker(run: string, redactDecoded: (text: string) => string, known: RegExp, shortest: number): string | undefined {
   const base64 = run.replaceAll('-', '+').replaceAll('_', '/');
   for (const offset of [0, 1, 2, 3]) {
+    // Four base64 characters decode to at most three bytes, and UTF-8 decodes a byte to at most one UTF-16 unit.
+    if (((base64.length - offset) * 3) / 4 < shortest) break;
     const pieces = Buffer.from(base64.slice(offset), 'base64').toString('utf8').split(known);
     for (const piece of pieces.filter((_, index) => index % 2 === 0)) {
       const marker = known.exec(redactDecoded(piece))?.[1];
@@ -841,6 +932,43 @@ export class SecretLedger {
     return this.compile().maxFormLength;
   }
 
+  /** Whether an occurrence of a value can run across a line break; when none can, no value is split by cutting text at one. */
+  get spansLines(): boolean {
+    return this.compile().spansLines;
+  }
+
+  /**
+   * Where text read from partway into a stream stops being in reach of an
+   * occurrence that began before it: `budget` characters in, read forward
+   * the way `holdFrom` reads back. With a value that holds a line feed, the
+   * indentation of a string `util.inspect` continued costs at most
+   * `INSPECT_INDENT_HELD` as `maxFormLength` counts it, so a deeper run moves
+   * the point on, and spaces the text opens with cost nothing, since how
+   * deep their run began is unseen. Past the end of `text`, what budget is
+   * left still counts.
+   */
+  reachFrom(text: string, budget: number): number {
+    if (!this.compile().continuesStrings) return budget;
+    let index = 0;
+    let left = budget;
+    while (index < text.length && left > 0) {
+      if (text[index] !== ' ') {
+        index += 1;
+        left -= 1;
+        continue;
+      }
+      let end = index + 1;
+      while (end < text.length && text[end] === ' ') end += 1;
+      // A run that starts within an opener's length of the read's start may follow an opener the read cut off.
+      const continues = index < CONTINUED_STRING_LENGTH || CONTINUED_STRING.test(text.slice(Math.max(0, index - CONTINUED_STRING_LENGTH), index));
+      const cost = index === 0 ? 0 : continues ? Math.min(end - index, INSPECT_INDENT_HELD) : end - index;
+      if (cost > left) return index + left;
+      index = end;
+      left -= cost;
+    }
+    return index + left;
+  }
+
   /**
    * Where `text` must be held back while more may follow: the index from
    * which a later piece could complete an occurrence or a marker, chosen so
@@ -963,5 +1091,16 @@ export class StreamRedactor {
     const text = this.held + this.decoder.end();
     this.held = '';
     return this.ledger.redact(text);
+  }
+
+  /**
+   * `flush` for a stream cut short where it stops, when what would have
+   * followed is never read: what is held passes through `redactCut`, so a
+   * value the stop fell inside is masked by the part of it the text shows.
+   */
+  flushCut(): string {
+    const text = this.held + this.decoder.end();
+    this.held = '';
+    return this.ledger.redactCut(text);
   }
 }

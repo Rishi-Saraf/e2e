@@ -358,6 +358,15 @@ describe('value matchers', () => {
     e2eExpect({ status: 'paid' }).toMatchObject({ status: e2eExpect.stringMatching(/^paid$/) });
   });
 
+  it('toMatchObject compares a URL by its href', () => {
+    const link = { href: new URL('https://shop.test/cart'), label: 'Cart' };
+    e2eExpect(link).toMatchObject({ href: new URL('https://shop.test/cart') });
+    e2eExpect(link).not.toMatchObject({ href: new URL('https://shop.test/checkout') });
+    e2eExpect({ links: [{ href: null }] }).not.toMatchObject({ links: [{ href: new URL('https://shop.test/cart') }] });
+    e2eExpect({ href: 'https://shop.test/cart' }).not.toMatchObject({ href: new URL('https://shop.test/cart') });
+    failsWith(() => e2eExpect(link).toMatchObject({ href: new URL('https://shop.test/checkout') }), /to match object/);
+  });
+
   it('toHaveLength reads a length', () => {
     e2eExpect('abc').toHaveLength(3);
     e2eExpect([1, 2]).toHaveLength(2);

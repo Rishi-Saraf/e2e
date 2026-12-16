@@ -24,10 +24,9 @@
     "apps/electron-testbed/e2e.*.config.ts",
     "apps/electron-testbed/tests*/**/*.ts",
     "apps/electron-testbed/app/*.{cjs,js}",
-    "apps/bidi-testbed/e2e.config.ts",
-    "apps/bidi-testbed/e2e.*.config.ts",
-    "apps/bidi-testbed/tests*/**/*.ts",
-    "apps/bidi-testbed/app/server.mjs",
+    "apps/argent-testbed/e2e.config.ts",
+    "apps/argent-testbed/tests*/**/*.ts",
+    "packages/argent-cloud/shims/*.cjs",
     "packages/e2e/tests/types/sdk-types.ts",
     "packages/e2e/tests/types/core-events.ts",
     "packages/core/tests/types/define-engine.ts",
@@ -58,6 +57,8 @@
     "packages/acp/tests/live/*.ts",
     "packages/e2e/tests/live/*.ts",
     "packages/e2e/src/config/register.ts",
+    "plugins/e2e/scripts/claude-mcp.mjs",
+    "scripts/docs-sync/cli.ts",
     "scripts/microbench/child.mjs"
   ],
   "ignorePatterns": [

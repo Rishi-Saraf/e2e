@@ -11,8 +11,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { Browser, Cookie } from '../../src/browser.ts';
-import { appAt, browserOf, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { Cookie } from '../../src/browser.ts';
+import { appAt, driverOf, openHandle, startWorker, type OpenedHandle, type Driver } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 /** Answers every path with an empty page. */
@@ -32,7 +32,7 @@ describe('context.setCookies', () => {
   let opened: OpenedHandle;
   let server: Server;
   let origin: string;
-  let browser: Browser;
+  let browser: Driver;
 
   beforeAll(async () => {
     const started = await startServer();
@@ -45,7 +45,7 @@ describe('context.setCookies', () => {
     opened = await openHandle(worker);
     const page = await opened.handle.ensurePage();
     await page.goto(`${origin}/`);
-    browser = browserOf(opened.handle);
+    browser = driverOf(opened.handle);
   });
 
   afterEach(async () => {

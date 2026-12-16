@@ -241,7 +241,7 @@ const PHASE_HINT: Record<NonNullable<Step['phase']>, string> = {
   afterEach: 'Ran in an afterEach hook, after the test body.',
 };
 
-const ACTOR_HINT = "Ran on a context the test created beside its own with context.create(), not on the test's own.";
+const ACTOR_HINT = 'Ran on a client opened by the launch fixture.';
 
 function StepRow({
   step,

@@ -17,31 +17,31 @@ import { assertValidReport } from '../helpers/report-schema.ts';
 import { freePort } from '../helpers/free-port.ts';
 import { contentsUnder, resultByTitle, runProject } from '../helpers/run-project.ts';
 import type { E2EConfig } from '../../src/index.ts';
-import { TestError, type EngineOpenOptions } from '@e2e-dev/core/lib/engine/index';
+import { TestError, type EngineLaunchOptions } from '@e2e-dev/core/lib/engine/index';
 import { secrets } from '@e2e-dev/core/lib/secrets';
 
 const APP_URL = FAKE_APP_URL;
 
 const PASSING_TEST = `import { test } from 'e2e';
 
-test('taps a node', async ({ app, screen }) => {
-  await app.open('/');
+test('taps a node', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit' }).tap();
 });
 `;
 
 const OBSERVE_TEST = `import { test } from 'e2e';
 
-test('asserts a node', async ({ app, agent }) => {
-  await app.open('/');
+test('asserts a node', async ({ screen, agent }) => {
+  await screen.navigate('/');
   await agent.assert('the Submit button is visible');
 });
 `;
 
 const WAIT_TEST = `import { test } from 'e2e';
 
-test('waits for a condition', async ({ app, agent }) => {
-  await app.open('/');
+test('waits for a condition', async ({ screen, agent }) => {
+  await screen.navigate('/');
   await agent.waitFor('the Submit button is enabled', { interval: 100, timeout: 1500 });
 });
 `;
@@ -64,7 +64,7 @@ describe('runner <-> engine contract', () => {
       expect((info as { testIdAttribute?: unknown }).testIdAttribute).toBeUndefined();
       expect(info.headed).toBe(false);
       // An engine without prepare hands its workers nothing.
-      expect(info.worker).toBeUndefined();
+      expect(info.resource).toBeUndefined();
 
       expect(fake.opens).toHaveLength(1);
       expect(fake.opens[0]!.basicAuth).toBeUndefined();
@@ -85,12 +85,12 @@ describe('runner <-> engine contract', () => {
         'tests/one.e2e.ts': PASSING_TEST,
         'tests/two.e2e.ts': `import { test } from 'e2e';
 
-test('second test', async ({ app }) => {
-  await app.open('/');
+test('second test', async ({ screen }) => {
+  await screen.navigate('/');
 });
 
-test('third test', async ({ app }) => {
-  await app.open('/');
+test('third test', async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       };
@@ -166,8 +166,8 @@ test('third test', async ({ app }) => {
       const file = `import { existsSync, writeFileSync } from 'node:fs';
 import { test } from 'e2e';
 
-test('flaky against engine', { retries: 1 }, async ({ app }) => {
-  await app.open('/');
+test('flaky against engine', { retries: 1 }, async ({ screen }) => {
+  await screen.navigate('/');
   const marker = process.env.ENGINE_CONTRACT_MARKER!;
   if (!existsSync(marker)) {
     writeFileSync(marker, 'attempted');
@@ -188,8 +188,8 @@ test('flaky against engine', { retries: 1 }, async ({ app }) => {
       expect(fake.events.filter((event) => /^(open|close):/.test(event))).toEqual(['open:0', 'close:0', 'open:1', 'close:1']);
       expect(fake.stats().maxConcurrentHandles).toBe(1);
       // Each open names the attempt the report records, so a provider's lease and recording are found by it.
-      expect(fake.opens.map((open) => open.attemptId)).toEqual(result.attempts.map((attempt) => attempt.id));
-      expect(new Set(fake.opens.map((open) => open.attemptId)).size).toBe(2);
+      expect(fake.opens.map((open) => open.id)).toEqual(result.attempts.map((attempt) => attempt.id));
+      expect(new Set(fake.opens.map((open) => open.id)).size).toBe(2);
       project.cleanup();
     },
     60_000,
@@ -266,8 +266,8 @@ test('flaky against engine', { retries: 1 }, async ({ app }) => {
         {
           'tests/auth.setup.e2e.ts': `import { test } from 'e2e';
 
-test.setup('capture session', { sessions: ['acct'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('capture session', { sessions: ['acct'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('acct');
 });
 `,
@@ -321,7 +321,7 @@ test.describe('wizard', { serial: true, retries: 2 }, () => {
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('failed');
       expect(group.attempts).toHaveLength(3);
-      expect(fake.opens.map((open) => open.attemptId)).toEqual(group.attempts.map((attempt) => attempt.id));
+      expect(fake.opens.map((open) => open.id)).toEqual(group.attempts.map((attempt) => attempt.id));
       const attempt = group.attempts[0]!;
       expect(attempt.error?.phase).toBe('launch');
       expect(attempt.error?.category).toBe('infrastructure');
@@ -351,8 +351,8 @@ test.describe('wizard', { serial: true, retries: 2 }, () => {
       const file = `import { test } from 'e2e';
 
 test.describe('wizard', { serial: true }, () => {
-  test('step 1', async ({ app }) => {
-    await app.open('/');
+  test('step 1', async ({ screen }) => {
+    await screen.navigate('/');
   });
   test('step 2', async () => {});
 });
@@ -497,8 +497,8 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
     'names APP_UNREACHABLE, with the URL, when the network refused the navigation',
     async () => {
       const refused = createFakeEngine({
-        onNavigate(url) {
-          throw engineFailure('ENGINE_FAILURE', `navigation failed: page.goto: net::ERR_CONNECTION_REFUSED at ${url}`);
+        onNavigate() {
+          throw engineFailure('APP_UNREACHABLE', 'ERR_CONNECTION_REFUSED');
         },
       });
       const { outcome, project } = await runProject(
@@ -536,7 +536,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
     const url = `http://127.0.0.1:${port}`;
     const refused = createFakeEngine({
       onNavigate() {
-        throw engineFailure('ENGINE_FAILURE', 'navigation failed: net::ERR_CONNECTION_REFUSED');
+        throw engineFailure('APP_UNREACHABLE', 'NS_ERROR_CONNECTION_REFUSED');
       },
     });
     const { outcome, project } = await runProject({ 'tests/refused.e2e.ts': PASSING_TEST }, {
@@ -635,7 +635,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
   it(
     'fails the attempt with an error event the handle reported while the body ran, on an engine without flush',
     async () => {
-      const opens: EngineOpenOptions[] = [];
+      const opens: EngineLaunchOptions[] = [];
       const fake = createFakeEngine({
         onOpen(options) {
           opens.push(options);
@@ -750,23 +750,20 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
   );
 
   it(
-    'reads a deprecated alias the engine does not keep as undefined, as a config\'s types have it on other targets',
+    'rejects an undeclared browser fixture at collection',
     async () => {
       const fake = createFakeEngine();
       const file = `import { test } from 'e2e';
 
-test('reads browser', async ({ app, browser }) => {
-  if (browser !== undefined) throw new Error('expected no browser on the fake target');
-  await app.open('/');
-});
+test('reads browser', async ({ browser }) => { void browser; });
 `;
       const { outcome, project } = await runProject(
         { 'tests/no-browser.e2e.ts': file },
         { appUrl: APP_URL, config: engineConfig(fake.engine) },
       );
-      // A deprecated alias is a built-in name, so it passes collection on every target.
-      expect(outcome.report.run.errors).toEqual([]);
-      expect(resultByTitle(outcome, 'reads browser').status).toBe('passed');
+      expect(outcome.report.run.errors).toMatchObject([
+        { code: 'COLLECTION_ERROR', message: expect.stringContaining('has no "browser" fixture') },
+      ]);
       project.cleanup();
     },
     60_000,
@@ -779,8 +776,8 @@ test('reads browser', async ({ app, browser }) => {
       const gadgets = createFakeEngine({ gadget: true, platform: 'gadgets' });
       const file = `import { test } from 'e2e';
 
-test('pokes the gadget where there is one', async ({ app, platform, context }) => {
-  await app.open('/');
+test('pokes the gadget where there is one', async ({ screen, platform, context }) => {
+  await screen.navigate('/');
   const { gadget } = context as { gadget?: { poke(what: string): Promise<string> } };
   if (platform === 'plain') {
     if (gadget !== undefined) throw new Error('expected no gadget on the plain target');
@@ -856,15 +853,15 @@ test('names the member as a fixture', async ({ gadget }: { gadget: unknown }) =>
       const files = {
         'tests/no-state.setup.e2e.ts': `import { test } from 'e2e';
 
-test.setup('capture session', { sessions: ['acct'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('capture session', { sessions: ['acct'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('acct');
 });
 `,
         'tests/wants-session.e2e.ts': `import { test } from 'e2e';
 
-test('wants session', { session: 'acct' }, async ({ app }) => {
-  await app.open('/');
+test('wants session', { session: 'acct' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       };
@@ -892,15 +889,15 @@ test('wants session', { session: 'acct' }, async ({ app }) => {
       const files = {
         'tests/auth.setup.e2e.ts': `import { test } from 'e2e';
 
-test.setup('capture session', { sessions: ['acct'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('capture session', { sessions: ['acct'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('acct');
 });
 `,
         'tests/uses-session.e2e.ts': `import { test } from 'e2e';
 
-test('consumes session', { session: 'acct' }, async ({ app }) => {
-  await app.open('/');
+test('consumes session', { session: 'acct' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       };
@@ -1000,8 +997,8 @@ test('consumes session', { session: 'acct' }, async ({ app }) => {
         {
           'tests/observe-degraded.e2e.ts': `import { test } from 'e2e';
 
-test('asserts after a degraded pixel request', async ({ app, agent }) => {
-  await app.open('/');
+test('asserts after a degraded pixel request', async ({ screen, agent }) => {
+  await screen.navigate('/');
   await agent.assert('the Submit button is visible', { vision: true });
   await agent.assert('the Submit button is enabled');
 });
@@ -1082,15 +1079,15 @@ test('asserts after a degraded pixel request', async ({ app, agent }) => {
       const files = {
         'tests/auth.setup.e2e.ts': `import { test } from 'e2e';
 
-test.setup('capture session', { sessions: ['acct'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('capture session', { sessions: ['acct'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('acct');
 });
 `,
         'tests/uses-session.e2e.ts': `import { test } from 'e2e';
 
-test('consumes session', { session: 'acct' }, async ({ app }) => {
-  await app.open('/');
+test('consumes session', { session: 'acct' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       };
@@ -1129,7 +1126,7 @@ test('drives the gadget', async ({ context }) => {
     throw new Error('a synchronous throw must stay a synchronous throw');
   }
   await gadget.slow({ timeout: 20 });
-  await expect(gadget).toBePoked(1);
+  await gadget.checkPoked(1);
 });
 
 test('bounds a hanging member call', async ({ context }) => {
@@ -1153,14 +1150,14 @@ test('refuses a negative timeout', async ({ context }) => {
       const steps = drives.attempts[0]!.steps;
       const apis = steps.map((step) => step.api);
       expect(apis).toEqual(
-        expect.arrayContaining(['gadget.poke', 'gadget.knobs.turn', 'gadget.slow', 'expect.toBePoked']),
+        expect.arrayContaining(['gadget.poke', 'gadget.knobs.turn', 'gadget.slow', 'gadget.checkPoked']),
       );
       // Undeclared synchronous accessors keep their identity and are never steps.
       expect(apis).not.toContain('gadget.describe');
       expect(apis).not.toContain('gadget.broken');
       expect(steps.find((step) => step.api === 'gadget.poke')?.label).toBe('once');
       expect(steps.find((step) => step.api === 'gadget.poke')?.kind).toBe('resource');
-      expect(steps.find((step) => step.api === 'expect.toBePoked')?.kind).toBe('assertion');
+      expect(steps.find((step) => step.api === 'gadget.checkPoked')?.kind).toBe('assertion');
       expect(fake.extensionCalls).toEqual(['poke:once', 'turn:volume', 'slow']);
 
       const hangs = resultByTitle(outcome, 'bounds a hanging member call');
@@ -1183,9 +1180,9 @@ test('refuses a negative timeout', async ({ context }) => {
       const fake = createFakeEngine({ artifacts: true });
       const file = `import { test } from 'e2e';
 
-test('takes evidence', async ({ app }) => {
-  await app.open('/');
-  await app.screenshot('after-open');
+test('takes evidence', async ({ screen }) => {
+  await screen.navigate('/');
+  await screen.screenshot('after-open');
 });
 `;
       const { outcome, project } = await runProject(
@@ -1210,8 +1207,8 @@ test('takes evidence', async ({ app }) => {
     async () => {
       const file = `import { test } from 'e2e';
 
-test('shift-clicks', async ({ app, screen }) => {
-  await app.open('/');
+test('shift-clicks', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit' }).click({ modifiers: ['Shift'] });
 });
 `;
@@ -1246,8 +1243,8 @@ test('shift-clicks', async ({ app, screen }) => {
 describe('video artifacts', () => {
   const FAILING_TEST = `import { test } from 'e2e';
 
-test('fails on purpose', async ({ app }) => {
-  await app.open('/');
+test('fails on purpose', async ({ screen }) => {
+  await screen.navigate('/');
   throw new Error('nope');
 });
 `;
@@ -1411,12 +1408,12 @@ test('fails on purpose', async ({ app }) => {
       const fake = createFakeEngine({ video: true });
       const tests = `import { test } from 'e2e';
 
-test('keeps quiet', { video: 'off' }, async ({ app }) => {
-  await app.open('/');
+test('keeps quiet', { video: 'off' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 
-test('follows the run', async ({ app }) => {
-  await app.open('/');
+test('follows the run', async ({ screen }) => {
+  await screen.navigate('/');
 });
 `;
       const flagged = await runProject({ 'tests/video.e2e.ts': tests }, { appUrl: APP_URL, config: engineConfig(fake.engine), runOptions: { video: 'on' } });
@@ -1441,8 +1438,8 @@ test('follows the run', async ({ app }) => {
       const file = `import { test } from 'e2e';
 
 test.describe('checkout', () => {
-  test('records', { video: 'on' }, async ({ app }) => {
-    await app.open('/');
+  test('records', { video: 'on' }, async ({ screen }) => {
+    await screen.navigate('/');
   });
 });
 `;
@@ -1518,13 +1515,13 @@ describe('artifact directories', () => {
   const SHARED_PREFIX_FILE = `import { test } from 'e2e';
 
 test.describe(${JSON.stringify(LONG_DESCRIBE)}, () => {
-  test('keeps the coupon after a reload', async ({ app }) => {
-    await app.open('/');
+  test('keeps the coupon after a reload', async ({ screen }) => {
+    await screen.navigate('/');
     throw new Error('first');
   });
 
-  test('drops the coupon after sign-out', async ({ app }) => {
-    await app.open('/');
+  test('drops the coupon after sign-out', async ({ screen }) => {
+    await screen.navigate('/');
     throw new Error('second');
   });
 });

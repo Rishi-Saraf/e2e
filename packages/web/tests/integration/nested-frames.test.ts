@@ -69,7 +69,7 @@ describe('nested frame locators', () => {
     opened = await openHandle(worker);
     handle = opened.handle;
     await handle.navigate({ url: 'about:blank' }, operation);
-    page = surfaceOf(engine)!.page();
+    page = surfaceOf(handle)!.page();
     await page.setContent(HOST_DOCUMENT);
     await page
       .frameLocator('#outer')

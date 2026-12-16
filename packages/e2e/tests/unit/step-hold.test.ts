@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
+import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
+import { AttemptTimeout } from '../../src/run/attempt-timeout.ts';
 import { AttemptHolds } from '../../src/run/step-hold.ts';
 
 const never = (): Promise<never> => new Promise<never>(() => {});

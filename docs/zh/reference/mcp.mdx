@@ -327,7 +327,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | `tap_at` | `x`、`y` | 通过引擎的 `performAt` 点按裸坐标。没有 `performAt` 时，该点必须落在已列出的控件上，并按 ID 点按该控件。 | `tap` 或 `performAt` |
 | `hover_at` | `x`、`y` | 以相同方式悬停：通过 `performAt` 的 `hover` 类型操作裸坐标，否则按 ID 操作该点下已列出的控件。 | `hover` 操作或指针类型 |
 | `drag_at` | `x`、`y`、`to_x`、`to_y` | 通过 `performAt` 的 `dragTo` 类型从第一个点拖到第二个点。没有该类型时，两点必须落在两个不同的已列出控件上，并按 ID 拖动，否则调用以 `UNSUPPORTED_CAPABILITY` 失败。 | `dragTo` 操作或指针类型 |
-| `swipe_at` | `x`、`y`、`to_x`、`to_y` | 通过 `performAt` 的 `swipeTo` 类型从第一个点滑到第二个点。自 `e2e` 0.27.0 起提供。 | `swipeTo` 指针类型且没有 `dragTo` 类型 |
+| `swipe_at` | `x`、`y`、`to_x`、`to_y` | 通过 `performAt` 的 `swipeTo` 类型从第一个点滑到第二个点。 | `swipeTo` 指针类型且没有 `dragTo` 类型 |
 | `type_at` | `x`、`y`、`value`；支持键盘的引擎还可使用 `replace` | 按 ID 填入该点下已列出的输入框。支持键盘时，对于其他位置，会先点按以聚焦，再输入；除非设置了 `replace`，否则在光标处输入。不支持键盘时，点下没有已列出控件就会失败。 | `type` 或键盘 |
 | `press_at` | `x`、`y`、`key` | 按 ID 将按键发送到该点下已列出的控件。支持键盘时，对于其他位置，会先点按以聚焦，再通过键盘发送按键。 | `press` 或键盘 |
 | `select_at` | `x`、`y`、`value`（选项的可见标签） | 在该点下已列出的类选择控件中选择选项。该处没有已列出控件时会失败。 | `select` |
@@ -441,7 +441,7 @@ open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, 
 open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
 
-自 `e2e` 0.27.0 起，服务器的说明会告知智能体可以通过这种方式打开桌面应用，因此即使没有安装 [`desktop-computer-use` 技能](/coding-agents#use-a-desktop-app)，“打开计算器”这样的请求也会由 `e2e mcp` 处理。
+服务器的说明会告知智能体可以通过这种方式打开桌面应用，因此即使没有安装 [`desktop-computer-use` 技能](/coding-agents#use-a-desktop-app)，“打开计算器”这样的请求也会由 `e2e mcp` 处理。
 
 对于无需选项的引擎，包名就足够了。要传入选项或指定导出，将 `engine` 写成对象：
 

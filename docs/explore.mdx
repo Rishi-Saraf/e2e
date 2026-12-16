@@ -276,13 +276,14 @@ reports it as a bug only when the test fails.
   and duration when it finishes.
 - Don't mutate data on a shared or production site.
 
-The agent does the rest of the setup, such as seeded accounts and sign-in,
-from the skill.
+The agent handles the rest of the setup (such as seeded accounts and sign-in)
+using the `e2e` skill and bundled `node_modules/e2e/docs/explore.mdx`.
 
 ### Install the skill
 
-The coding agent runs the bug bash from the [`e2e` skill](/coding-agents),
-which `e2e init` installs. To install it without `init`:
+Install the [`e2e` skill](/coding-agents) so the coding agent follows the
+bug-bash flow (`e2e init` installs it automatically). To install it without
+`init`:
 
 <CodeGroup>
 ```bash npm
@@ -337,8 +338,6 @@ explorer's screenshot and video when the engine records them.
 The video is not masked. If the explorer typed a password, check the video
 before you share it.
 </Warning>
-
-To read the full procedure, run `npx e2e guide bug-bash`.
 
 ### Repro tests
 

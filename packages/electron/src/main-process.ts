@@ -1,16 +1,17 @@
 /**
  * The app's main process, reached over the Node inspector it opens with
- * `--inspect`: where `context.evaluate` runs, and where the main process's
+ * `--inspect`: where `app.evaluate` runs, and where the main process's
  * console is read. An app that opens no inspector has none of this.
  */
 
+import type { LogLocation } from '@e2e-dev/core/engine';
 import { Connection, webSocketTransport } from './cdp/connection.ts';
-import { consoleText } from './console-text.ts';
+import { consoleText, locationOf } from './console-text.ts';
 import { callForPlainData, checkJsonArgument, describeException, functionSource } from './evaluate.ts';
 import type { ElectronMainModule } from './fixtures.ts';
 
-/** One line the main process wrote to its console. */
-export type MainConsole = (type: string, text: string) => void;
+/** One line the main process wrote to its console, and where in its code. */
+export type MainConsole = (type: string, text: string, location: LogLocation | undefined) => void;
 
 export class MainProcess {
   private module: Promise<string> | undefined;
@@ -23,7 +24,7 @@ export class MainProcess {
     const { root } = connection;
     root.on('Runtime.consoleAPICalled', (event) => {
       // Context 0 is the inspector's own; the app's console calls come from its default context.
-      if (event.executionContextId !== 0) onConsole(event.type, consoleText(event.args));
+      if (event.executionContextId !== 0) onConsole(event.type, consoleText(event.args), locationOf(event.stackTrace));
     });
     await root.send('Runtime.enable');
     return new MainProcess(connection);
@@ -52,8 +53,8 @@ export class MainProcess {
    * source text, and `arg` as JSON.
    */
   async evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A): Promise<R> {
-    checkJsonArgument(arg, 'context.evaluate');
-    const source = functionSource(fn, 'context.evaluate');
+    checkJsonArgument(arg, 'app.evaluate');
+    const source = functionSource(fn, 'app.evaluate');
     const objectId = await this.electronModule();
     return (await callForPlainData(this.connection.root, { objectId, source, leading: [{ objectId }], arg })) as R;
   }

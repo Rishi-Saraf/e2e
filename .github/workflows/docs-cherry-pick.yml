@@ -1,0 +1,342 @@
+name: docs cherry-pick
+
+# Evaluates new commits on `main` that touch docs/ or the examples registry and
+# cherry-picks changes unrelated to unreleased package changes onto `docs-live`,
+# then validates and redeploys e2e.com. Commits tied to unreleased package
+# changes stay on `main` and ship when `release.yml` force-pushes `docs-live`
+# to `main` on the next release.
+#
+# Security boundary:
+# - `evaluate` runs `anthropics/claude-code-action` read-only with
+#   `contents: read` only, never executes `pnpm` or edits files, and emits only
+#   a validated list of candidate commit SHAs from `origin/main`.
+# - `apply` runs with `contents: write` in a separate job with no agent and
+#   deterministically cherry-picks only those reviewed `origin/main` SHAs,
+#   routing merge conflicts to draft PRs targeting `docs-live`.
+#
+# Triggered via `workflow_run` after `main-docs-pushed.yml` (claude-code-action
+# does not support `push` events directly), or via `workflow_dispatch` (manual
+# or dispatched by `release.yml` / backlog continuation).
+on:
+  workflow_run:
+    workflows: [main-docs-pushed]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Single commit SHA on main to evaluate (leave empty to evaluate commits since the last run)'
+        required: false
+        type: string
+      dry-run:
+        description: 'Evaluate and apply locally without pushing to docs-live, opening conflict PRs, or redeploying'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}${{ inputs.dry-run && '-dry-run' || '' }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch'
+          || (
+            github.event.workflow_run.conclusion == 'success'
+              && github.event.workflow_run.head_branch == 'main'
+              && github.event.workflow_run.head_repository.full_name == github.repository
+          )
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      docs-head: ${{ steps.plan.outputs.docs-head }}
+      selected-shas: ${{ steps.select.outputs.selected-shas || '[]' }}
+      has-selected: ${{ steps.select.outputs.has-selected || 'false' }}
+      evaluated-sha: ${{ steps.plan.outputs.evaluated-sha }}
+      has-more: ${{ steps.plan.outputs.has-more || 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Use actions/setup-node directly instead of the local ./.github/actions/node
+      # composite action: checking out an older `docs-live` commit can remove
+      # `.github/actions/node` before the job's Post Run step reads action.yml.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          token: ''
+
+      # Keep the sync helper outside the workspace so it comes from `main` even
+      # when `docs-live` predates it and never dirties `git status`.
+      - name: Stage sync scripts
+        run: |
+          rm -rf "$RUNNER_TEMP/docs-sync"
+          cp -R scripts/docs-sync "$RUNNER_TEMP/docs-sync"
+          printf '{"type":"module"}\n' > "$RUNNER_TEMP/docs-sync/package.json"
+
+      - name: Check out docs-live branch
+        run: |
+          if ! git fetch origin refs/heads/docs-live:refs/remotes/origin/docs-live; then
+            echo "::error::The docs-live branch does not exist on origin. Create it from the latest release commit first."
+            exit 1
+          fi
+          git checkout -B docs-live origin/docs-live
+
+      - name: Load last evaluation checkpoint
+        if: ${{ inputs.commit == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf "$RUNNER_TEMP/docs-sync-checkpoint"
+          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow docs-cherry-pick.yml --branch main --status success \
+            --limit 15 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name docs-sync-checkpoint --dir "$RUNNER_TEMP/docs-sync-checkpoint" 2>/dev/null; then
+              break
+            fi
+          done
+
+      - name: Plan bounded cherry-pick batch
+        id: plan
+        env:
+          TARGET_SHA: ${{ github.sha }}
+          CHECKPOINT_FILE: ${{ runner.temp }}/docs-sync-checkpoint/checkpoint.json
+          CANDIDATES_FILE: ${{ runner.temp }}/docs-sync-candidates.json
+          COMMIT_SHA: ${{ inputs.commit }}
+        run: node "$RUNNER_TEMP/docs-sync/cli.ts" plan
+
+      - name: Require Claude credential
+        if: ${{ steps.plan.outputs.has-candidates == 'true' }}
+        env:
+          HAS_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          if [ "$HAS_API_KEY" != true ] && [ "$HAS_OAUTH_TOKEN" != true ]; then
+            echo "::error::Set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN to run docs cherry-pick."
+            exit 1
+          fi
+
+      - name: Classify candidate commits (read-only)
+        id: claude
+        if: ${{ steps.plan.outputs.has-candidates == 'true' }}
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          allowed_bots: 'github-merge-queue[bot],github-actions[bot]'
+          prompt: ${{ steps.plan.outputs.prompt }}
+          claude_args: >-
+            --permission-mode default
+            --max-turns 30
+            --json-schema '{"type":"object","properties":{"decisions":{"type":"array","items":{"type":"object","properties":{"sha":{"type":"string"},"action":{"type":"string","enum":["pick","skip"]},"reason":{"type":"string"}},"required":["sha","action","reason"]}}},"required":["decisions"]}'
+            --allowedTools "Read,Glob,Grep,Bash(git status:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git ls-tree:*),Bash(git rev-parse:*),Bash(git rev-list:*)"
+            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch"
+
+      - name: Validate selected commit SHAs
+        id: select
+        if: ${{ steps.plan.outputs.has-candidates == 'true' }}
+        env:
+          CANDIDATES_FILE: ${{ runner.temp }}/docs-sync-candidates.json
+          DECISIONS_JSON: ${{ steps.claude.outputs.structured_output }}
+        run: node "$RUNNER_TEMP/docs-sync/cli.ts" select
+
+  apply:
+    needs: evaluate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
+
+      # Use actions/setup-node directly so Post Run still works after checking
+      # out a `docs-live` commit that predates `.github/actions/node`.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+          token: ''
+
+      - name: Stage sync scripts
+        run: |
+          rm -rf "$RUNNER_TEMP/docs-sync"
+          cp -R scripts/docs-sync "$RUNNER_TEMP/docs-sync"
+          printf '{"type":"module"}\n' > "$RUNNER_TEMP/docs-sync/package.json"
+
+      - name: Check out docs-live branch
+        id: baseline
+        env:
+          EVALUATED_DOCS_HEAD: ${{ needs.evaluate.outputs.docs-head }}
+          DRY_RUN: ${{ inputs.dry-run && 'true' || 'false' }}
+          COMMIT_SHA: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch origin refs/heads/docs-live:refs/remotes/origin/docs-live
+          current_head="$(git rev-parse origin/docs-live)"
+          if [ -n "$EVALUATED_DOCS_HEAD" ] && [ "$current_head" != "$EVALUATED_DOCS_HEAD" ]; then
+            echo "::notice::docs-live moved from $EVALUATED_DOCS_HEAD to $current_head after evaluation; replanning without applying or checkpointing."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            if [ "$DRY_RUN" != true ]; then
+              if [ -n "$COMMIT_SHA" ]; then
+                gh workflow run docs-cherry-pick.yml --repo "$GITHUB_REPOSITORY" --ref main -f commit="$COMMIT_SHA"
+              else
+                gh workflow run docs-cherry-pick.yml --repo "$GITHUB_REPOSITORY" --ref main
+              fi
+              exit 0
+            fi
+            echo "::error::docs-live moved during dry-run; re-run against the updated docs-live head."
+            exit 1
+          fi
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          git checkout -B docs-live origin/docs-live
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Install dependencies on docs-live
+        if: ${{ steps.baseline.outputs.changed != 'true' && needs.evaluate.outputs.has-selected == 'true' }}
+        run: pnpm install --frozen-lockfile
+
+      - name: Deterministically apply selected commits
+        id: apply
+        if: ${{ steps.baseline.outputs.changed != 'true' && needs.evaluate.outputs.has-selected == 'true' }}
+        env:
+          SELECTED_SHAS: ${{ needs.evaluate.outputs.selected-shas }}
+        run: node "$RUNNER_TEMP/docs-sync/cli.ts" apply
+
+      - name: Verify commit provenance and paths
+        id: verify
+        if: ${{ steps.baseline.outputs.changed != 'true' && needs.evaluate.outputs.has-selected == 'true' }}
+        env:
+          EXPECTED_SHAS: ${{ needs.evaluate.outputs.selected-shas }}
+        run: node "$RUNNER_TEMP/docs-sync/cli.ts" verify
+
+      - name: Push docs-live branch
+        id: push
+        if: ${{ steps.baseline.outputs.changed != 'true' && steps.verify.outputs.has-commits == 'true' && inputs.dry-run != true }}
+        run: |
+          git push origin HEAD:refs/heads/docs-live
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open draft PRs for conflicted cherry-picks
+        if: ${{ steps.baseline.outputs.changed != 'true' && steps.apply.outputs.conflicted-shas != '' && steps.apply.outputs.conflicted-shas != '[]' && inputs.dry-run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFLICTED_SHAS: ${{ steps.apply.outputs.conflicted-shas }}
+        run: |
+          for sha in $(jq -r '.[]' <<< "$CONFLICTED_SHAS"); do
+            short="${sha:0:12}"
+            branch="docs-sync/conflict-$short"
+            existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base docs-live --state open --json number --jq 'length')"
+            if [ "$existing" != 0 ]; then
+              echo "Conflict PR already open for $branch; preserving its branch head."
+              continue
+            fi
+            if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+              git push origin "refs/heads/$branch:refs/heads/$branch"
+            else
+              echo "Remote branch $branch already exists; preserving its head without force-pushing."
+            fi
+            body_file="$RUNNER_TEMP/conflict-pr-$short.md"
+            {
+              printf 'Automatic cherry-pick of %s onto docs-live hit a merge conflict.\n\n' "$sha"
+              printf 'Resolve the conflict markers without pulling in unreleased changes, run `pnpm run docs:check`, and mark this PR ready to merge into `docs-live`.\n\n'
+              printf '(cherry picked from commit %s)\n' "$sha"
+            } > "$body_file"
+            gh pr create --draft --repo "$GITHUB_REPOSITORY" --base docs-live --head "$branch" \
+              --title "docs(sync): resolve cherry-pick conflict for $short" \
+              --body-file "$body_file"
+          done
+
+      - name: Surface and open draft PRs for failed-check cherry-picks
+        if: ${{ steps.baseline.outputs.changed != 'true' && steps.apply.outputs.failed-check-shas != '' && steps.apply.outputs.failed-check-shas != '[]' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry-run && 'true' || 'false' }}
+          FAILED_CHECK_SHAS: ${{ steps.apply.outputs.failed-check-shas }}
+        run: |
+          printf '### Commits rolled back after failing docs checks on `docs-live`\n\n' >> "$GITHUB_STEP_SUMMARY"
+          for sha in $(jq -r '.[]' <<< "$FAILED_CHECK_SHAS"); do
+            short="${sha:0:12}"
+            branch="docs-sync/check-failed-$short"
+            echo "::warning::Cherry-pick of $sha failed docs checks on docs-live and was rolled back."
+            printf -- '- `%s` (branch `%s`)\n' "$sha" "$branch" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$DRY_RUN" = true ]; then
+              continue
+            fi
+            existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base docs-live --state open --json number --jq 'length')"
+            if [ "$existing" != 0 ]; then
+              echo "Failed-check review PR already open for $branch; preserving its branch head."
+              continue
+            fi
+            if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+              git push origin "refs/heads/$branch:refs/heads/$branch"
+            else
+              echo "Remote branch $branch already exists; preserving its head without force-pushing."
+            fi
+            body_file="$RUNNER_TEMP/failed-check-pr-$short.md"
+            {
+              printf 'Automatic cherry-pick of %s onto docs-live failed `pnpm run docs:check` or `pnpm run check:examples` and was rolled back.\n\n' "$sha"
+              printf 'Adjust the commit for `docs-live` and mark this PR ready to merge, or close it if the change depends on unreleased packages and should wait for the next release.\n\n'
+              printf '(cherry picked from commit %s)\n' "$sha"
+            } > "$body_file"
+            gh pr create --draft --repo "$GITHUB_REPOSITORY" --base docs-live --head "$branch" \
+              --title "docs(sync): fix docs check failure for $short" \
+              --body-file "$body_file"
+          done
+
+      # Record the docs-live baseline together with the last evaluated main
+      # commit so a later run resumes cleanly on capped backlogs or rescans
+      # from the new merge-base if a release moved docs-live.
+      - name: Write evaluation checkpoint
+        if: ${{ steps.baseline.outputs.changed != 'true' && inputs.commit == '' && inputs.dry-run != true }}
+        env:
+          EVALUATED_SHA: ${{ needs.evaluate.outputs.evaluated-sha }}
+          TARGET_SHA: ${{ github.sha }}
+          CHECKPOINT_OUT_FILE: ${{ runner.temp }}/docs-sync-checkpoint-out/checkpoint.json
+        run: node "$RUNNER_TEMP/docs-sync/cli.ts" checkpoint
+
+      - name: Upload evaluation checkpoint
+        if: ${{ steps.baseline.outputs.changed != 'true' && inputs.commit == '' && inputs.dry-run != true }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-sync-checkpoint
+          path: ${{ runner.temp }}/docs-sync-checkpoint-out/checkpoint.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Dispatch next batch when backlog remains
+        if: ${{ steps.baseline.outputs.changed != 'true' && needs.evaluate.outputs.has-more == 'true' && inputs.commit == '' && inputs.dry-run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docs-cherry-pick.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+  site:
+    needs: apply
+    # Deploy whenever the push succeeded even if later bookkeeping (e.g.
+    # checkpoint upload) failed, since a GITHUB_TOKEN push does not trigger
+    # site.yml's `on: push`.
+    if: ${{ !cancelled() && needs.apply.outputs.pushed == 'true' }}
+    permissions: {}
+    uses: ./.github/workflows/site.yml
+    secrets:
+      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}

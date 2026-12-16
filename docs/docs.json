@@ -146,6 +146,7 @@
               "integrations/smol",
               "integrations/eas",
               "integrations/limrun",
+              "integrations/argent",
               "integrations/browserstack",
               "integrations/testmu",
               "integrations/e2b",
@@ -257,7 +258,6 @@
             "icon": "gears",
             "pages": [
               "engines",
-              "bidi",
               "writing-an-engine",
               "reference/engine"
             ]

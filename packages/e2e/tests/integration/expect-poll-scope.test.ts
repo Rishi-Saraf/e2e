@@ -236,11 +236,11 @@ test('a later try passes after a failed try cancels its pending assertion', asyn
   }).toPass({ timeout: 2000, intervals: [10] });
 });
 
-test('a cut try can leave unawaited steps without failing the body', async ({ screen, app }) => {
+test('a cut try can leave unawaited steps without failing the body', async ({ screen }) => {
   const result = await expect(async () => {
     expect(screen.getByRole('button', 'Submit')).toHaveCount(2, { timeout: 0 });
     await new Promise((resolve) => setTimeout(resolve, 125));
-    app.open('/late-unawaited');
+    screen.navigate('/late-unawaited');
   }).toPass({ timeout: 50 }).catch((error: unknown) => error);
   expect(result).toHaveProperty('code', 'ASSERTION_FAILED');
 });
@@ -256,12 +256,12 @@ test('a passing try still needs to await its steps', async ({ screen }) => {
 });
 
 for (const kind of ['poll', 'toPass']) {
-  test(kind + ' refuses navigation started after its cutoff', async ({ app }) => {
+  test(kind + ' refuses navigation started after its cutoff', async ({ screen }) => {
     const resume = Promise.withResolvers<void>();
     const late = Promise.withResolvers<unknown>();
     const block = async () => {
       await resume.promise;
-      late.resolve(await app.open('/late-' + kind).catch((error: unknown) => error));
+      late.resolve(await screen.navigate('/late-' + kind).catch((error: unknown) => error));
       return true;
     };
 
@@ -271,7 +271,7 @@ for (const kind of ['poll', 'toPass']) {
     expect(await assertion.catch((error: unknown) => error)).toHaveProperty('code', 'ASSERTION_FAILED');
     resume.resolve();
     expect(await late.promise).toHaveProperty('code', 'CANCELLED');
-    await app.open('/live-' + kind);
+    await screen.navigate('/live-' + kind);
   });
 }
 `;
@@ -484,7 +484,7 @@ describe('expect.poll not awaited, in a run', () => {
   it.each(['poll', 'toPass'])('refuses a %s step started after its cutoff before it can navigate', (kind) => {
     const result = resultByTitle(outcome, `${kind} refuses navigation started after its cutoff`);
     expect(result.status).toBe('passed');
-    expect(result.attempts[0]?.steps).toMatchObject([{ api: 'app.open', status: 'passed' }]);
+    expect(result.attempts[0]?.steps).toMatchObject([{ api: 'screen.navigate', status: 'passed' }]);
     const navigations = readFileSync(path.join(project.dir, 'navigations.txt'), 'utf8');
     expect(navigations).toContain(`/live-${kind}\n`);
     expect(navigations).not.toContain(`/late-${kind}`);

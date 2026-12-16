@@ -1,9 +1,10 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { openInteractiveExample } from './support.ts';
 
 test.describe('new tab flow', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/new-tab-flow');
+  test.beforeEach(async ({ screen }) => {
+    await openInteractiveExample(screen, '/e/new-tab-flow');
   });
 
   test('reads the code in the tab the app opens and enters it back in the original tab', async ({ screen, context }) => {
@@ -25,6 +26,6 @@ test.describe('new tab flow', () => {
     const [original, verification] = await context.screens();
     expect(await original!.isActive()).toBe(true);
     await verification!.activate();
-    await expect(context).toHaveTitle('Verification');
+    await expect(verification!).toHaveTitle('Verification');
   });
 });

@@ -28,7 +28,7 @@ import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { createScreen } from '@e2e-dev/core/lib/locator/screen';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import type { Screen } from '@e2e-dev/core/lib/types';
+import type { ScreenScope } from '@e2e-dev/core/lib/types';
 import { openEngineSession } from './engine-session.ts';
 import { startWith } from './fake-engine.ts';
 
@@ -60,7 +60,7 @@ export interface ScreenOverOptions {
 }
 
 /** A screen, the locator engine under it, and the recorder of its steps, over the engine `options` describe. */
-export async function screenOver(options: ScreenOverOptions): Promise<{ screen: Screen; steps: StepRecorder; engine: LocatorEngine }> {
+export async function screenOver(options: ScreenOverOptions): Promise<{ screen: ScreenScope; steps: StepRecorder; engine: LocatorEngine }> {
   const { perform, performAt, screenshot, viewportIntersection } = options;
   const engine = defineEngine({
     name: 'fake',

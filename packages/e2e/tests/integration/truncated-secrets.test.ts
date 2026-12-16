@@ -25,8 +25,8 @@ const CONTROL_KEPT = 'plain-control-'.repeat(5).slice(0, 59);
 
 const SUITE = `import { test, credentials } from 'e2e';
 
-test('echoes a secret across the observation limits', async ({ app, agent, screen }) => {
-  await app.open('/echo-cut');
+test('echoes a secret across the observation limits', async ({ agent, screen }) => {
+  await screen.navigate('/echo-cut');
   await screen.getByLabel('Source').fill(credentials.user('member').password);
   await agent.assert('the echo is on screen');
   await screen.getByRole('button', { name: 'Not on this page' }).tap({ timeout: 500 });

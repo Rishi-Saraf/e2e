@@ -9,11 +9,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { assignPorts } from '@e2e-dev/core/lib/config/resolve';
+import { assignPorts } from '../../src/config/project.ts';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { targetIdentity } from '@e2e-dev/core/lib/run/sessions';
-import type { Target } from '@e2e-dev/core/lib/types';
+import type { Target } from '../../src/types/project.ts';
 
 const ROOT = '/tmp/e2e-target-identity';
 
@@ -25,7 +25,7 @@ const ROOT = '/tmp/e2e-target-identity';
 function engine(name: string, platform: string) {
   return defineEngine({
     name, version: '1.2.3', platform,
-    start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+    start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
     validate: (app) => {
       const pinned = app.bundleId ?? app.appPath;
       return typeof pinned === 'string' ? { appIdentity: pinned } : {};

@@ -4,11 +4,12 @@
  * each consumer renders at its own indent and width when it prints.
  */
 
-import type { ResultStatus } from '@e2e-dev/core/lib/run/records';
+import type { ResultStatus } from '../run/records.ts';
 import type { RecordedModel } from '@e2e-dev/core/lib/cache/trace';
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import type { RunEventOf } from '../run/events.ts';
-import type { StepActivity, StepEvent, StepKind, StepProgress } from '@e2e-dev/core/lib/run/steps';
+import type { StepActivity, StepEvent, StepKind } from '@e2e-dev/core/lib/run/steps';
+import type { StepProgress } from '../run/records.ts';
 import type { AiUsage } from './format.ts';
 
 /** Step events worth a glance in the live window; polls and policy decisions stay quiet. */

@@ -32,8 +32,7 @@ test('checkout looks right', async ({ app, screen }) => {
 `expect(screen)` porównuje cały ekran. `expect(locator)` przewija swój
 jedyny pasujący element do widoku i porównuje jego obszar. `clip` porównuje
 jeden prostokąt ekranu, a w przeglądarce i w Electronie `{ fullPage: true }`
-porównuje całą przewijaną stronę. Obie opcje są dostępne od `e2e` 0.27.0,
-a `fullPage` wymaga też `@e2e-dev/web` 0.18.0 albo `@e2e-dev/electron` 0.2.0:
+porównuje całą przewijaną stronę:
 
 ```ts
 await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
@@ -59,8 +58,7 @@ się różnią. Bez nazwy plik dostaje nazwę testu:
 
 Żeby trzymać je w innym miejscu albo współdzielić jeden plik między
 systemami operacyjnymi, ustaw
-[`snapshotPathTemplate`](/reference/config#snapshotpathtemplate), dostępne
-od `e2e` 0.27.0:
+[`snapshotPathTemplate`](/reference/config#snapshotpathtemplate):
 
 ```ts title="e2e.config.ts"
 snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
@@ -118,7 +116,7 @@ Pobierz artefakt do projektu, sprawdź obrazy i zacommituj je.
 Maszyna bez własnych zrzutów referencyjnych, na przykład Mac, gdy CI
 przechowuje zrzuty z Linuksa, może pominąć porównania. Każde `toHaveScreenshot` wtedy
 przechodzi. Dodaj flagę `--ignore-snapshots` dla jednego przebiegu albo ustaw
-tę opcję w konfiguracji. Obie możliwości są dostępne od `e2e` 0.27.0:
+tę opcję w konfiguracji:
 
 ```ts title="e2e.config.ts"
 ignoreSnapshots: process.platform !== 'linux',
@@ -163,8 +161,8 @@ await expect(screen).toHaveScreenshot('dashboard.png', {
 | `maskColor` | `#ff00ff` | Kolor prostokątów maski |
 | `timeout` | `assertionTimeout` | Limit czasu asercji w milisekundach |
 
-Żeby ustawić tolerancję dla każdego wywołania, dodaj ją do konfiguracji
-(dostępne od `e2e` 0.27.0). Opcja ustawiona w wywołaniu ma pierwszeństwo:
+Żeby ustawić tolerancję dla każdego wywołania, dodaj ją do konfiguracji.
+Opcja ustawiona w wywołaniu ma pierwszeństwo:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';

@@ -57,15 +57,6 @@ const STEP_KEYS: readonly (PausedKey & { readonly needs: 'viewer' | 'steps' | un
   { key: 'q', does: 'quit', needs: undefined },
 ];
 
-/** What `e2e run --step <action>` asks a stepped run without a terminal to do (`step-control.ts`). */
-export const STEP_ACTIONS = ['next', 'rest', 'stop'] as const;
-export type StepAction = (typeof STEP_ACTIONS)[number];
-
-/** Whether `e2e run --step <value>` drives a stepped run rather than naming a file. */
-export function isStepAction(value: string | undefined): value is StepAction {
-  return (STEP_ACTIONS as readonly (string | undefined)[]).includes(value);
-}
-
 /** How long a prompt ignores keys after it appears: a key pressed for the step before must not run this one. */
 const KEY_GUARD_MS = 150;
 

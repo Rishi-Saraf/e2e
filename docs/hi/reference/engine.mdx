@@ -178,7 +178,7 @@ export interface EngineHandle<
 | [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | मेथड |
-| [`secrets`](#open) | `Secret[]` |
+| [`secrets`](#launch) | `Secret[]` |
 | [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | हुक्स |
 
@@ -628,11 +628,11 @@ export interface EngineKeyboard {
 
 | हुक | कब चलता है |
 | --- | --- |
-| [`prepare(info)`](#prepare) | हर टारगेट के लिए एक बार, किसी भी वर्कर से पहले |
+| [`prepare(info)`](#provision) | हर टारगेट के लिए एक बार, किसी भी वर्कर से पहले |
 | [`finish(info)`](#dispose) | टारगेट के आखिरी वर्कर के जाने के बाद |
 | [`doctor(info)`](#doctor) | `e2e doctor` में हर टारगेट के लिए एक बार, रन में कभी नहीं |
 | [`init(info)`](#start) | हर वर्कर के लिए एक बार, उसके पहले स्टेप से पहले |
-| [`startAttempt(context)`](#open) | हर अटेम्प्ट से पहले |
+| [`startAttempt(context)`](#launch) | हर अटेम्प्ट से पहले |
 | [`settleAttempt(context)`](#flush) | बॉडी के बाद और टियरडाउन के बाद |
 | [`endAttempt(context)`](#dispose) | हर अटेम्प्ट के बाद |
 | [`dispose(context)`](#dispose) | वर्कर बंद होते समय |

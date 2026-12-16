@@ -2,7 +2,7 @@
  * Reading a window and finding nodes in it: one in-page read of the window's
  * document by the reader the web engines use (`@e2e-dev/dom`), built into the
  * contract's tree by the same projection. `observe` reads the observation
- * projection; `locate` reads every element with the single-node projection,
+ * projection; `locate` reads candidates with the single-node projection,
  * queries the expression's selectors in the same pass, and resolves the
  * expression over that tree with core's resolver.
  */
@@ -18,7 +18,7 @@ import {
   type LocatorExpression,
   type SemanticNode,
 } from '@e2e-dev/core/engine';
-import { assembleTree, SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
+import { assembleTree, SECURE_FIELD_SELECTOR, type AllCandidateFilter } from '@e2e-dev/dom';
 import type { DevTools, PageNodes, PageRead, PageReadOptions } from './devtools.ts';
 import { stale } from './errors.ts';
 import type { PageTarget } from './page.ts';
@@ -57,7 +57,7 @@ export interface ReadContext {
   readonly testIdAttribute: string;
 }
 
-/** The `custom` locator node of a CSS selector, what `electron.locator()` and `screen.locator()` make. */
+/** The `custom` locator node of a CSS selector, what `screen.locator()` makes. */
 const SELECTOR_TYPE = 'selector';
 
 /** A CSS selector as a locator expression node. */
@@ -94,27 +94,51 @@ export type ReadMode = 'tree' | 'all';
 
 /** Reads the window's document once. */
 export async function readWindow(devtools: DevTools, window: AppWindow, mode: ReadMode, context: ReadContext): Promise<WindowRead> {
-  if (mode === 'all') return await readAll(devtools, window, context, [], false);
+  if (mode === 'all') return await readAll(devtools, window, context, undefined, false);
   const { page } = window;
   const { generation } = page;
   const answer = await inDocument(window, generation, () => devtools.read(page, { ...readOptions(context), mode: treeMode(page) }, []));
   return built(window, generation, answer, answer, true);
 }
 
+/** Only simple queries and their indices can discard unrelated elements before resolution. */
+function filterFor(expression: LocatorExpression | undefined): AllCandidateFilter | undefined {
+  if (expression === undefined) return undefined;
+  if (expression.kind === 'index') return filterFor(expression.source);
+  if (expression.kind === 'custom' && expression.type === SELECTOR_TYPE && expression.source === undefined && expression.scope === undefined) return { kind: 'keep' };
+  if (expression.kind !== 'query' || expression.scope !== undefined) return undefined;
+  const { query } = expression;
+  switch (query.kind) {
+    case 'testId':
+    case 'label':
+    case 'placeholder':
+      return { kind: query.kind };
+    case 'role':
+      return query.value.kind === 'string' && query.value.value !== '' ? { kind: 'role', role: query.value.value } : undefined;
+    default:
+      return undefined;
+  }
+}
+
 /**
- * Reads every element of the window's document, and queries `selectors` in
+ * Reads the window's document, and queries the expression's selectors in
  * the same pass. `withScreen` reads the observation too, in the same call:
  * a trace shows the screen a locator resolved on as a model would be shown
  * it, not every element with the attributes an observation leaves out.
  */
-async function readAll(devtools: DevTools, window: AppWindow, context: ReadContext, selectors: readonly string[], withScreen: boolean): Promise<LocateRead> {
+async function readAll(devtools: DevTools, window: AppWindow, context: ReadContext, expression: LocatorExpression | undefined, withScreen: boolean): Promise<LocateRead> {
+  const filter = filterFor(expression);
   const { page } = window;
   const { generation } = page;
   const answer = await inDocument(window, generation, () =>
     devtools.read(
       page,
-      { ...readOptions(context), mode: { kind: 'all', maxNodes: MAX_LOCATE_NODES, idSeed: page.reserveIds(MAX_LOCATE_NODES) }, ...(withScreen ? { screen: treeMode(page) } : {}) },
-      selectors,
+      {
+        ...readOptions(context),
+        mode: { kind: 'all', maxNodes: MAX_LOCATE_NODES, idSeed: page.reserveIds(MAX_LOCATE_NODES), ...(filter === undefined ? {} : { filter, countSkipped: true }) },
+        ...(withScreen ? { screen: treeMode(page) } : {}),
+      },
+      expression === undefined ? [] : expressionSelectors(expression),
     ),
   );
   const invalid = Object.entries(answer.invalid)[0];
@@ -200,7 +224,7 @@ export function snapshotOf(read: WindowRead, open: readonly AppWindow[]): Engine
 }
 
 /**
- * Resolves a locator expression in a window: every element read once, every
+ * Resolves a locator expression in a window: candidates read once, every
  * CSS selector of the expression (a `custom` node of type `selector`) queried in the same pass, and core's resolver
  * answering over that tree. `screen` is the observation it resolved on, for
  * the trace, when `withScreen` asked for it.
@@ -212,7 +236,7 @@ export async function locateIn(
   context: ReadContext,
   withScreen = false,
 ): Promise<{ readonly nodes: readonly SemanticNode[]; readonly screen: WindowRead | undefined }> {
-  const read = await readAll(devtools, window, context, expressionSelectors(expression), withScreen);
+  const read = await readAll(devtools, window, context, expression, withScreen);
   const nodes = resolveExpression(expression, [read.root], {
     // The tree carries every element's text, so a text query reads it alone, as web() does.
     textQuery: 'text',

@@ -77,7 +77,7 @@ export function pipeTransport(write: Writable, read: Readable): Transport {
     let end = chunk.indexOf(0);
     while (end !== -1) {
       buffered.push(chunk.subarray(start, end));
-      const message = Buffer.concat(buffered).toString('utf8');
+      const message = (buffered.length === 1 ? buffered[0]! : Buffer.concat(buffered)).toString('utf8');
       buffered = [];
       for (const handler of messageHandlers) handler(message);
       start = end + 1;

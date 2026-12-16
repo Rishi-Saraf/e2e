@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
+import { LOCATOR_ACTION_KINDS } from '../helpers/engine-runtime.ts';
 import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { resultByTitle, runProject } from '../helpers/run-project.ts';
+import { counterTarget, resultByTitle, runProject } from '../helpers/run-project.ts';
 
 let app: FixtureApp;
 beforeAll(async () => {
@@ -13,11 +14,17 @@ afterAll(async () => {
   await app?.close();
 });
 
-/** One assertion against the real browser, with caller-supplied options. */
-function suite(options: string): string {
+/**
+ * The counter scene, scrollable: for the cases whose point is how the
+ * assertion's options, budgets, and verdicts map, not what a browser shows.
+ */
+const counter = () => [counterTarget('counter', { actions: LOCATOR_ACTION_KINDS })];
+
+/** One assertion against the real browser or the counter scene, with caller-supplied options. */
+function suite(options: string, path?: string): string {
   return `import { test } from 'e2e';
-  test('explores', async ({ app, agent }) => {
-    await app.open();
+  test('explores', async ({ app, agent, screen }) => {
+    await ${path === undefined ? 'app.open()' : `screen.navigate(${JSON.stringify(path)})`};
     await agent.assert('the counter shows zero', ${options});
   });`;
 }
@@ -64,8 +71,8 @@ it.each([
   const { outcome, project } = await runProject(
     { 'tests/explore.e2e.ts': suite(options) },
     {
-      appUrl: app.url,
       config: {
+        targets: counter(),
         agents: {
           default: {
             executor: {
@@ -102,8 +109,7 @@ it('maps exhausted exploration to ASSERTION_INCONCLUSIVE', async () => {
   const { outcome, project } = await runProject(
     { 'tests/explore.e2e.ts': suite('{ explore: true, maxSteps: 1 }') },
     {
-      appUrl: app.url,
-      config: { agents: { default: { executor } } },
+      config: { targets: counter(), agents: { default: { executor } } },
     },
   );
   try {
@@ -151,8 +157,7 @@ it('treats a built-in loop without a verdict at its model-call ceiling as inconc
   const { outcome, project } = await runProject(
     { 'tests/explore.e2e.ts': suite('{ explore: true, maxModelCalls: 1 }') },
     {
-      appUrl: app.url,
-      config: { agents: { default: { model } } },
+      config: { targets: counter(), agents: { default: { model } } },
     },
   );
   try {
@@ -174,8 +179,7 @@ it('caps the default exploration budgets at configured limits', async () => {
   const { outcome, project } = await runProject(
     { 'tests/explore.e2e.ts': suite('{ explore: true }') },
     {
-      appUrl: app.url,
-      config: { agents: { default: { executor, maxSteps: 2, maxModelCalls: 3 } } },
+      config: { targets: counter(), agents: { default: { executor, maxSteps: 2, maxModelCalls: 3 } } },
     },
   );
   try {
@@ -257,10 +261,7 @@ it.each(['', ', vision: false'])('keeps a noninteractive assertion tree-only by 
     { toolName: 'complete_step', input: { status: 'passed', summary: 'read semantic evidence' } },
   ]);
   const files = {
-    'tests/explore.e2e.ts': suite(`{ explore: true${vision} }`).replace(
-      'await app.open();',
-      "await app.open('/canvas-bare');",
-    ),
+    'tests/explore.e2e.ts': suite(`{ explore: true${vision} }`, '/canvas-bare'),
   };
   const { outcome, project } = await runProject(files, { appUrl: app.url, config: { agents: { default: { model } } } });
   try {
@@ -317,7 +318,7 @@ it.each(['budget', 'timeout'] as const)('maps a thrown assertion %s hard stop to
   };
   const { outcome, project } = await runProject(
     { 'tests/explore.e2e.ts': suite(`{ explore: true, maxSteps: 1${stop === 'timeout' ? ', timeout: 100' : ''} }`) },
-    { appUrl: app.url, config: { agents: { default: { executor } } } },
+    { config: { targets: counter(), agents: { default: { executor } } } },
   );
   try {
     expect(resultByTitle(outcome, 'explores').attempts.at(-1)?.error?.code).toBe('ASSERTION_INCONCLUSIVE');
@@ -336,7 +337,7 @@ it('maps vouched exhaustion without a recorded hard stop to inconclusive', async
   };
   const { outcome, project } = await runProject(
     { 'tests/explore.e2e.ts': suite('{ explore: true, maxModelCalls: 1 }') },
-    { appUrl: app.url, config: { agents: { default: { executor } } } },
+    { config: { targets: counter(), agents: { default: { executor } } } },
   );
   try {
     expect(resultByTitle(outcome, 'explores').attempts.at(-1)?.error?.code).toBe('ASSERTION_INCONCLUSIVE');

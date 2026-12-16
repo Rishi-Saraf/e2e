@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { nextRerunDir, pruneArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { nextRerunDir, pruneArtifacts } from '../../src/run/result-paths.ts';
 
 let root: string;
 

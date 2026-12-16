@@ -329,7 +329,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | `tap_at` | `x`, `y` | エンジンの `performAt` で座標を直接タップします。`performAt` がなければ、座標が一覧にあるコントロール上にある必要があり、その ID でタップします。 | `tap` または `performAt` |
 | `hover_at` | `x`, `y` | 同様にホバーします。`performAt` の `hover` 種類で座標を直接操作し、なければ座標下の一覧にあるコントロールを ID で操作します。 | `hover` 操作またはポインター種類 |
 | `drag_at` | `x`, `y`, `to_x`, `to_y` | `performAt` の `dragTo` 種類で、最初の座標から次の座標へドラッグします。その種類がなければ、2 つの座標が一覧にある別々のコントロール上にある必要があり、ID でドラッグします。条件を満たさなければ `UNSUPPORTED_CAPABILITY` で失敗します。 | `dragTo` 操作またはポインター種類 |
-| `swipe_at` | `x`, `y`, `to_x`, `to_y` | `performAt` の `swipeTo` 種類で、最初の座標から次の座標へスワイプします。`e2e` 0.27.0 から利用できます。 | `swipeTo` ポインター種類があり、`dragTo` がないこと |
+| `swipe_at` | `x`, `y`, `to_x`, `to_y` | `performAt` の `swipeTo` 種類で、最初の座標から次の座標へスワイプします。 | `swipeTo` ポインター種類があり、`dragTo` がないこと |
 | `type_at` | `x`、`y`、`value`。キーボードがあるエンジンでは `replace` | 座標下の一覧にある入力欄に、ID で入力します。キーボードがある場合、それ以外の場所はタップしてフォーカスし、`replace` がなければカーソル位置に入力します。キーボードがなく、座標下に一覧の要素もなければ失敗します。 | `type` またはキーボード |
 | `press_at` | `x`, `y`, `key` | 座標下の一覧にあるコントロールに、ID でキーを送ります。キーボードがある場合、それ以外の場所はタップしてフォーカスし、キーボード経由でキーを送ります。 | `press` またはキーボード |
 | `select_at` | `x`、`y`、`value`（選択肢の表示ラベル） | 座標下の一覧にある選択コントロールで、選択肢を選びます。一覧にある要素がなければ失敗します。 | `select` |
@@ -443,7 +443,7 @@ open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, 
 open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
 
-`e2e` 0.27.0 から、サーバーのインストラクションによりエージェントはこの方法でデスクトップアプリを開けることを認識するため、[`desktop-computer-use` スキル](/coding-agents#use-a-desktop-app)がなくても「計算機を開いて」のような依頼が `e2e mcp` に届きます。
+サーバーのインストラクションによりエージェントはこの方法でデスクトップアプリを開けることを認識するため、[`desktop-computer-use` スキル](/coding-agents#use-a-desktop-app)がなくても「計算機を開いて」のような依頼が `e2e mcp` に届きます。
 
 オプションが不要なエンジンなら、パッケージ名だけで指定できます。オプションを渡す場合やエクスポート名を指定する場合は、`engine` をオブジェクトで書きます。
 

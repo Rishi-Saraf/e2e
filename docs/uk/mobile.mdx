@@ -119,7 +119,7 @@ await context.openApp('com.example.app', { relaunch: true, permissions: { camera
 Метод `context.setLocale` задає мову й регіон на симуляторі iOS або пристрої
 Android, а після завершення тесту e2e повертає попередні налаштування.
 Викликайте його до `app.open()`, адже застосунок iOS зчитує локаль під час
-запуску. Доступно з `@e2e-dev/mobile` 0.14.0.
+запуску.
 
 ```ts
 test('opens Settings in French', async ({ app, screen, context }) => {
@@ -739,15 +739,13 @@ export interface DeviceLease {
 agent-device, якщо `stateDir` не задано). Воркер ніколи не запускає демон
 провайдера сам: додайте `agent-device` тієї самої версії, що й у рушія, в
 залежності й викличте `ensureDaemon(stateDir ? { stateDir } : undefined)` до
-повернення з `acquire`, як це робить `agentDeviceLeases()`. Доступно з
-`@e2e-dev/mobile` 0.14.0.
+повернення з `acquire`, як це робить `agentDeviceLeases()`.
 
 **`daemon.baseUrl`** має використовувати `https`, або `http` на
 loopback-адресі. Воркер відхиляє звичайний `http` для іншого хоста, щоб токен
 демона ніколи не передавався мережею без шифрування. Підключайтеся до
 віддаленого демона через `https`, SSH-тунель чи Tailscale Serve, або задайте
 `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1`, щоб дозволити звичайний `http`.
-Доступно з `@e2e-dev/mobile` 0.14.0.
 
 **`record`** є необов'язковим. Коли спроба записує відео, воркер викликає його
 замість запису екрана через agent-device. Воркер може працювати в іншому
@@ -758,8 +756,7 @@ loopback-адресі. Воркер відхиляє звичайний `http` �
 сервіс і на який посилається звіт. Якщо `record` завершується помилкою, падає
 запуск спроби. Якщо помилка виникає в `stop`, ранер повторює виклик ще раз
 наприкінці спроби. Імпортуйте `ProviderRecording` і `ProviderRecordContext` із
-`@e2e-dev/mobile`. Доступно з `@e2e-dev/mobile` 0.14.0 (у попередніх релізах
-вони експортувалися з `e2e/engine`).
+`@e2e-dev/mobile`.
 </Accordion>
 
 <Accordion title="Приклад: провайдер для API сесій">

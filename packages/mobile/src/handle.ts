@@ -5,12 +5,14 @@
  * and carries the next one, so a stale handle must never reach it again.
  */
 
-import type { EngineCall, EngineSessionHandle, RevocableHandle } from '@e2e-dev/core/engine';
+import { customLocator, type EngineCall, type EngineSessionHandle, type RevocableHandle } from '@e2e-dev/core/engine';
 import { DEVICE_ACTIONS, DEVICE_POINTER_ACTIONS } from './actions.ts';
-import { createDevice, deviceMetadata } from './device.ts';
+import { contextMembers, deviceMetadata } from './device.ts';
 import type { MobileExtension } from './engine.ts';
-import { navigationLink } from './links.ts';
-import type { AgentDeviceSurface } from './surface.ts';
+import { appLabel, navigationLink, screenLink } from './links.ts';
+import type { MobileNavigateOptions } from './fixtures.ts';
+import { navigateOptions, openOptions } from './launch-options.ts';
+import type { AgentDeviceSurface, InstallAppOptions } from './surface.ts';
 import type { InputBudget } from './support.ts';
 
 /** One open handle on a mobile target: an app on one device, as `worker.open()` returns it. */
@@ -19,7 +21,7 @@ export type MobileHandle = EngineSessionHandle<MobileExtension>;
 /** The surface behind each handle this package opened, for the unit tests that inspect it. */
 const surfaces = new WeakMap<MobileHandle, RevocableHandle<AgentDeviceSurface>>();
 
-/** The surface `handle` drives while it is open, else undefined. */
+/** The current surface, if the handle is still open. */
 export function surfaceOf(handle: MobileHandle): AgentDeviceSurface | undefined {
   return surfaces.get(handle)?.current;
 }
@@ -58,12 +60,19 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
     performAt: (point, action, call) => operate(held, action.kind, call, (surface, budget) => surface.performAt(point, action, call, budget)),
     pointerActions: { kinds: DEVICE_POINTER_ACTIONS },
     info: async () => held.value.info(),
-    // A device app has no URL: `navigate` opens a link (a path joined on
-    // `app.linkBase`, or a link) in the pinned app, as `context.openLink` would.
-    navigate: ({ url }, call) => operate(held, 'open link', call, (surface, budget) => surface.openLink(navigationLink(url, surface.linkBase), undefined, call.signal, budget)),
+    // Agent navigation stays locked to http(s) and app.linkBase's scheme; test screen.navigate accepts custom deep links and { app }.
+    navigate: async ({ url, options }, call) => {
+      const checked = navigateOptions(options as MobileNavigateOptions | undefined);
+      if (call.origin === 'agent') {
+        await operate(held, 'open link', call, (surface, budget) => surface.navigate(navigationLink(url, surface.linkBase), checked.app, call.signal, budget));
+        return;
+      }
+      await operate(held, 'screen.navigate', call, (surface, budget) => surface.navigate(screenLink(url, surface.linkBase), checked.app, call.signal, budget));
+    },
     back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
-    restart: (call) => operate(held, 'restart', call, (surface) => surface.restart(call), true),
+    openApp: (options, call) => operate(held, 'app.open', call, (surface) => surface.openRequestedApp(openOptions(options), call.signal), true),
     reset: (call) => operate(held, 'reset', call, (surface) => surface.reset(call), true),
+    closeApp: (call) => operate(held, 'close', call, (surface) => surface.closeApp(call.signal), true),
     keyboard: {
       type: ({ text, replace }, call) => operate(held, 'type', call, (surface, budget) => surface.typeText(text, { replace: replace === true }, call, budget)),
       press: ({ key, modifiers }, call) =>
@@ -75,9 +84,32 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
       startVideo: (call) => operate(held, 'start video', call, (surface) => surface.startVideo(call)),
       stopVideo: (call) => operate(held, 'stop video', call, (surface) => surface.stopVideo(call)),
     },
-    extend: (step, screen) => {
-      const device = createDevice(held, step, screen);
-      return { context: device, metadata: deviceMetadata(held), aliases: { device } };
+    extend: (step) => {
+      const appId = (app?: string): string => appLabel(app ?? held.current?.pinnedApp ?? 'app');
+      return {
+        context: contextMembers(held, step),
+        metadata: deviceMetadata(held),
+        app: {
+          install: step(
+            { name: 'app.install', label: (appPath?: string) => appPath ?? held.current?.appPath ?? 'appPath' },
+            (call, appPath?: string, options?: InstallAppOptions) => held.value.installApp(appPath, options ?? {}, call.signal),
+          ),
+          uninstall: step({ name: 'app.uninstall', label: appId }, (call, app?: string) => held.value.uninstallApp(app, call.signal)),
+          isInstalled: step({ name: 'app.isInstalled', label: appId }, (call, app?: string) => held.value.isAppInstalled(app, call.signal)),
+        },
+        screen: (own, screenStep) => ({
+          viewport: screenStep({ name: 'screen.viewport' }, (call) => held.value.viewport(call, held.value.inputBudget('screen.viewport', call))),
+          locator: (selector: string) => customLocator(own, { kind: 'custom', type: 'selector', value: selector }),
+        }),
+        keyboard: (core, screenStep) => {
+          if (core.dismiss === undefined) throw new Error('Mobile handles require keyboard.dismiss');
+          return {
+            ...core,
+            dismiss: core.dismiss,
+            isShown: screenStep({ name: 'screen.keyboard.isShown' }, (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('screen.keyboard.isShown', call))),
+          };
+        },
+      };
     },
     dispose: (options) => held.dispose(options),
   };

@@ -3,7 +3,7 @@ import { AppError } from 'agent-device';
 import { EngineError, TestError } from '@e2e-dev/core/engine';
 import { isAppNotInstalled, isRunnerFailure, isSnapshotPresentationFailure, staleOr, translateError } from '../../src/errors.ts';
 import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { harness, operation, type Harness, IOS_TARGET, OWNER } from '../helpers/harness.ts';
+import { harness, operation, openHandle, IOS_TARGET, OWNER } from '../helpers/harness.ts';
 import { walk } from '../helpers/engine.ts';
 
 describe('error translation', () => {
@@ -291,13 +291,7 @@ describe('automation runner failures', () => {
 
 describe('automation runner failures through the engine', () => {
   function prepareInfo(lines: string[]) {
-    return { maxWorkers: 1, onEvent: ({ message }: { message: string }) => lines.push(message) };
-  }
-
-  /** Starts a worker and opens a handle, launching nothing. */
-  async function startAndOpen(h: Harness): Promise<void> {
-    await h.start();
-    await h.open();
+    return { demand: 1, onEvent: ({ message }: { message: string }) => lines.push(message) };
   }
 
   it('fails prepare when the runner is busy at warm-up, with the session and device in the message; any other runner failure is still logged', async () => {
@@ -350,7 +344,7 @@ describe('automation runner failures through the engine', () => {
       throw new Error('daemon gone');
     });
     const closes = () => h.fake.methods().filter((method) => method === 'sessions.close').length;
-    await expect(h.prepare({ ...prepareInfo([]), maxWorkers: 2 })).rejects.toMatchObject({
+    await expect(h.prepare({ ...prepareInfo([]), demand: 2 })).rejects.toMatchObject({
       message: expect.stringContaining(`(session e2e-${OWNER}-run_1-${IOS_TARGET}-1 on sim-1)`),
     });
     expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`, `e2e-${OWNER}-run_1-${IOS_TARGET}-1`]);
@@ -365,7 +359,7 @@ describe('automation runner failures through the engine', () => {
       if ((args as { device?: string }).device === 'iPhone 17 Pro') throw new AppError('DEVICE_NOT_FOUND', 'no such device');
       return {};
     });
-    await expect(h.prepare({ ...prepareInfo([]), maxWorkers: 2 })).rejects.toMatchObject({ message: expect.stringContaining('boot failed: no such device') });
+    await expect(h.prepare({ ...prepareInfo([]), demand: 2 })).rejects.toMatchObject({ message: expect.stringContaining('boot failed: no such device') });
     // Each name is booted once to learn its id, then under its session; the failed boot is the second device's first.
     expect(h.sessions.filter((session) => session !== 'e2e-inventory' && !session.startsWith(`e2e-${OWNER}-boot-`))).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`]);
     expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(3);
@@ -381,7 +375,7 @@ describe('automation runner failures through the engine', () => {
       }
       return SETTINGS_SNAPSHOT;
     });
-    await startAndOpen(h);
+    await openHandle(h);
     const snapshot = await h.handle.observe!({}, operation());
     expect(snapshot.root.children?.length).toBeGreaterThan(0);
     expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(2);
@@ -398,7 +392,7 @@ describe('automation runner failures through the engine', () => {
 
   it('names the session and device when a node action or the screen scroll meets a busy runner', async () => {
     const h = harness({ device: 'iPhone 17 Pro' });
-    await startAndOpen(h);
+    await openHandle(h);
     const screen = await h.handle.observe!({}, operation());
     const about = [...walk(screen.root)].find((node) => node.name === 'About');
     if (about === undefined) throw new Error('no About node');
@@ -428,7 +422,7 @@ describe('automation runner failures through the engine', () => {
     h.fake.respond('capture.snapshot', () => {
       throw runnerBusy();
     });
-    await startAndOpen(h);
+    await openHandle(h);
     await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining(`the iOS automation runner is still finishing a command that overran its watchdog (session e2e-${OWNER}-run_1-${IOS_TARGET}-0)`),

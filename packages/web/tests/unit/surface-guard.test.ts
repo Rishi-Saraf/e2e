@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { EngineCall, EngineOpenOptions } from '@e2e-dev/core/engine';
+import type { EngineCall, EngineLaunchOptions } from '@e2e-dev/core/engine';
 import { PlaywrightSurface } from '../../src/surface.ts';
 import { webSettings, type WebWorker } from '../../src/worker.ts';
 import { appAt, call } from '../helpers/harness.ts';
@@ -16,7 +16,7 @@ function operation(signal = new AbortController().signal): EngineCall {
 /** A handle with no session behind it: what `guard` runs before a browser context exists. */
 function unopened(): PlaywrightSurface {
   const worker = { settings: webSettings({}, undefined), app: appAt(undefined), configuredInitScripts: () => [] };
-  const construct = PlaywrightSurface as unknown as new (worker: WebWorker, options: EngineOpenOptions, dir: string) => PlaywrightSurface;
+  const construct = PlaywrightSurface as unknown as new (worker: WebWorker, options: EngineLaunchOptions, dir: string) => PlaywrightSurface;
   return new construct(worker as unknown as WebWorker, { signal: new AbortController().signal }, '/nonexistent');
 }
 

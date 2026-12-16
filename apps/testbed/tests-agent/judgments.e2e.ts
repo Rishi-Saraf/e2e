@@ -8,12 +8,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import { z } from 'zod';
 
-test('assert judges seeded state, mixed with deterministic steps', async ({
-  context,
-  agent,
-  screen,
-}) => {
-  await context.goto('/todos');
+test('assert judges seeded state, mixed with deterministic steps', async ({ agent, screen }) => {
+  await screen.navigate('/todos');
   await screen.getByLabel('New todo').fill('Review the release notes');
   await screen.getByRole('button', 'Add').click();
   await screen.getByLabel('New todo').fill('File the expense report');
@@ -22,12 +18,8 @@ test('assert judges seeded state, mixed with deterministic steps', async ({
   await agent.assert('two todos are listed and neither is marked done');
 });
 
-test('assert fails when one of two displayed totals contradicts it', async ({
-  context,
-  agent,
-  screen,
-}) => {
-  await context.goto('/checkout');
+test('assert fails when one of two displayed totals contradicts it', async ({ agent, screen }) => {
+  await screen.navigate('/checkout');
   await screen.getByLabel('Notebook quantity').fill('3');
   await expect(screen.getByText('$42.00')).toBeVisible();
   await expect(screen.getByRole('button', 'Pay $18.00')).toBeVisible();
@@ -38,12 +30,8 @@ test('assert fails when one of two displayed totals contradicts it', async ({
   expect(code).toBe('ASSERTION_FAILED');
 });
 
-test('assert holds for a claim about some item when another item differs', async ({
-  context,
-  agent,
-  screen,
-}) => {
-  await context.goto('/todos');
+test('assert holds for a claim about some item when another item differs', async ({ agent, screen }) => {
+  await screen.navigate('/todos');
   await screen.getByLabel('New todo').fill('Pay the invoice');
   await screen.getByRole('button', 'Add').click();
   await screen.getByLabel('New todo').fill('Book the venue');
@@ -53,35 +41,23 @@ test('assert holds for a claim about some item when another item differs', async
   await agent.assert('a todo is marked done');
 });
 
-test('assert holds for one value when a different value is stale', async ({
-  context,
-  agent,
-  screen,
-}) => {
-  await context.goto('/checkout');
+test('assert holds for one value when a different value is stale', async ({ agent, screen }) => {
+  await screen.navigate('/checkout');
   await screen.getByLabel('Notebook quantity').fill('3');
   await expect(screen.getByRole('button', 'Pay $18.00')).toBeVisible();
   await agent.assert('the Notebook line total is $36.00');
 });
 
-test('assert holds for the named instance when another instance is stale', async ({
-  context,
-  agent,
-  screen,
-}) => {
-  await context.goto('/checkout');
+test('assert holds for the named instance when another instance is stale', async ({ agent, screen }) => {
+  await screen.navigate('/checkout');
   await screen.getByLabel('Notebook quantity').fill('3');
   await expect(screen.getByText('$42.00')).toBeVisible();
   await expect(screen.getByRole('button', 'Pay $18.00')).toBeVisible();
   await agent.assert('the order summary total is $42.00');
 });
 
-test('assert reads a sentence whole across its inline link and emphasis', async ({
-  context,
-  agent,
-  screen,
-}) => {
-  await context.goto('/plans');
+test('assert reads a sentence whole across its inline link and emphasis', async ({ agent, screen }) => {
+  await screen.navigate('/plans');
   await expect(screen.getByText('Read the release notes for what changed this week.', { exact: false })).toBeVisible();
   await expect(screen.getByRole('link', 'release notes')).toBeVisible();
   await expect(screen.getByText('Plans start at $12 per seat, billed annually, and include the e2e CLI.')).toBeVisible();
@@ -90,8 +66,8 @@ test('assert reads a sentence whole across its inline link and emphasis', async 
   );
 });
 
-test('waitFor polls until the loaded users appear', async ({ context, agent, screen }) => {
-  await context.goto('/network');
+test('waitFor polls until the loaded users appear', async ({ agent, screen }) => {
+  await screen.navigate('/network');
   await screen.getByRole('button', 'Load users').click();
   await agent.waitFor('the list shows the three users Ada, Grace, and Margaret', {
     interval: 250,
@@ -99,12 +75,8 @@ test('waitFor polls until the loaded users appear', async ({ context, agent, scr
   await expect(screen.getByRole('status')).toHaveText('loaded 3');
 });
 
-test('extract returns schema-validated data from the screen', async ({
-  context,
-  agent,
-  screen,
-}) => {
-  await context.goto('/todos');
+test('extract returns schema-validated data from the screen', async ({ agent, screen }) => {
+  await screen.navigate('/todos');
   await screen.getByLabel('New todo').fill('Water the plants');
   await screen.getByRole('button', 'Add').click();
   const data = await agent.extract('the todo titles and the remaining count', {
@@ -117,15 +89,15 @@ test('extract returns schema-validated data from the screen', async ({
   expect(data.todos).toContain('Water the plants');
 });
 
-test('act and a judgment cooperate in one flow', async ({ context, agent, screen }) => {
-  await context.goto('/forms');
+test('act and a judgment cooperate in one flow', async ({ agent, screen }) => {
+  await screen.navigate('/forms');
   await agent.act('fill the profile with the name "Ada Lovelace" and the team "Platform", then save');
   await agent.assert('the profile form reports it was saved');
   await expect(screen.getByLabel('Full name')).toHaveValue('Ada Lovelace');
 });
 
-test('a vision judgment reads drawn pixels the tree cannot show', async ({ context, agent }) => {
-  await context.goto('/canvas');
+test('a vision judgment reads drawn pixels the tree cannot show', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   // The chart exists only as canvas pixels, so the tree alone cannot answer.
   await agent.assert('the bar chart trends upward from left to right', { vision: true });
 });

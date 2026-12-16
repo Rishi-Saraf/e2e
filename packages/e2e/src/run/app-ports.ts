@@ -6,7 +6,7 @@
  */
 
 import net from 'node:net';
-import { assignPorts, type ResolvedConfig, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import { assignPorts, type ResolvedConfig, type ResolvedTarget } from '../config/project.ts';
 import { ConfigurationError, errorMessage } from '@e2e-dev/core/lib/internal/errors';
 
 /**

@@ -123,8 +123,6 @@ test('signs in', async ({ app, screen }) => {
 
 ## 处理多个窗口
 
-自 `e2e` 0.27.0 配合 `@e2e-dev/desktop` 0.2.0 起可用：早期版本通过 `screen` 读取活动窗口。
-
 每个窗口都是测试 [`context`](/reference/context) 中的一个屏幕。在整个测试期间，`screen` 始终是应用的第一个窗口，包含其工作表（sheet）和已打开的菜单。`context.waitForScreen()` 运行打开另一个窗口的步骤，并将其作为独立的屏幕返回：
 
 ```ts

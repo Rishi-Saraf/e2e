@@ -4,8 +4,8 @@ import { expect } from 'e2e';
 // The whole flow sits under one aria-hidden container of bare divs, so no
 // role, label, or test id query can reach it; visible text is the only handle.
 test.describe('aria hidden flow', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/aria-hidden-flow');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/aria-hidden-flow');
   });
 
   test('picks the Pro plan by its visible text and confirms it', async ({ screen }) => {

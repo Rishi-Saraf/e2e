@@ -1,9 +1,8 @@
 /**
  * The run and worker halves of the web engine: `prepareWeb` installs the
  * browser or leases a provider's browsers once per run, `doctorWeb` checks
- * this machine, and a `WebWorker` is one worker scope, one browser process
- * (launched, attached over CDP, or leased) that every handle it opens shares
- * as a browser context of its own. A persistent remote context (a
+ * this machine, and a `WebWorker` shares a browser across handles unless
+ * they request a dedicated local process. A persistent remote context (a
  * `connect.reconnectEndpoint`, a provider with `scope: 'attempt'`) is
  * provisioned per handle instead.
  */
@@ -16,11 +15,11 @@ import {
   type EngineDisposeOptions,
   type EngineDoctorCheck,
   type EngineDoctorOptions,
-  type EngineOpenOptions,
-  type EnginePrepareOptions,
-  type EnginePrepareResult,
+  type EngineLaunchOptions,
+  type EngineProvisionOptions,
+  type EngineProvisionResult,
   type EngineStartOptions,
-  type EngineWorker,
+  type EngineRuntime,
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
@@ -30,21 +29,13 @@ import { missingLibrariesMessage } from './host-libraries.ts';
 import { ConfiguredInitScripts } from './init-scripts.ts';
 import { browserCheck, ensureBrowsersInstalled, missingBrowserLibraries } from './install.ts';
 import type { WebMedia } from './media.ts';
-import { isPersistent, type WebConnectOptions, type WebOptions, type WebScreencastOptions } from './options.ts';
+import { contextSettings, isPersistent, type WebConnectOptions, type WebLaunchOptions, type WebOptions, type WebScreencastOptions } from './options.ts';
 import { credentialOrigins, lowercaseNames } from './protected-app.ts';
-import { prepareLeases, WorkerLeases, type BrowserLease, type BrowserProvider, type WebWorkerData } from './provider.ts';
+import { prepareLeases, WorkerLeases, type BrowserLease, type BrowserProvider, type WebResource } from './provider.ts';
 import { PlaywrightSurface } from './surface.ts';
 import { cancelled, DEFAULT_VIEWPORT, message, translatePwError } from './support.ts';
 import type { WebExtension } from './fixtures.ts';
 import { webmcpLaunch } from './webmcp.ts';
-
-/** The handles open in this process, per `web()` call's settings, oldest first: what `surfaceOf(engine)` reads. */
-const liveHandles = new WeakMap<WebSettings, Set<PlaywrightSurface>>();
-
-/** The handles of `settings` open in this process, oldest first. */
-export function openHandles(settings: WebSettings): readonly PlaywrightSurface[] {
-  return [...(liveHandles.get(settings) ?? [])];
-}
 
 /** Browser launch budget when the harness's own is not otherwise expressed. */
 const BROWSER_LAUNCH_TIMEOUT_MS = 60_000;
@@ -55,6 +46,7 @@ const DEFAULT_TEST_ID_ATTRIBUTE = 'data-testid';
 /** `web()`'s options as every worker and handle reads them, resolved once at config load. */
 export interface WebSettings {
   readonly browserName: BrowserName;
+  readonly dedicatedProcess: boolean;
   readonly provider: BrowserProvider | undefined;
   readonly connect: WebConnectOptions | undefined;
   readonly chromiumSandbox: boolean;
@@ -78,13 +70,15 @@ export interface WebSettings {
 /** Resolves checked options into settings. */
 export function webSettings(options: WebOptions, provider: BrowserProvider | undefined): WebSettings {
   const browserName = typeof options.browser === 'string' ? options.browser : 'chromium';
+  const { dedicatedProcess = false, viewport = DEFAULT_VIEWPORT } = options;
   return {
     browserName,
+    dedicatedProcess,
     provider,
     connect: options.connect,
     chromiumSandbox: options.chromiumSandbox ?? defaultChromiumSandbox(),
-    launch: options.webmcp === true ? webmcpLaunch(browserName) : {},
-    viewport: options.viewport === undefined ? DEFAULT_VIEWPORT : options.viewport,
+    launch: options.webMcp === true ? webmcpLaunch(browserName) : {},
+    viewport,
     deviceScaleFactor: options.deviceScaleFactor,
     screencast: options.screencast ?? {},
     headers: options.headers === undefined ? undefined : lowercaseNames(options.headers),
@@ -106,7 +100,9 @@ export function webSettings(options: WebOptions, provider: BrowserProvider | und
  * never by a launch budget. Init scripts are read first so a missing file
  * fails the run before any worker starts.
  */
-export async function prepareWeb(settings: WebSettings, options: EnginePrepareOptions): Promise<EnginePrepareResult<WebWorkerData>> {
+export async function prepareWeb(settings: WebSettings, options: EngineProvisionOptions): Promise<EngineProvisionResult<WebResource>> {
+  // Reject invalid overrides before acquiring a paid lease or installing a browser.
+  contextSettings(settings, options.overrides);
   await new ConfiguredInitScripts(settings.initScripts).load(options.projectRoot);
   if (settings.provider !== undefined) return prepareLeases(settings.provider, options);
   if (settings.connect === undefined) {
@@ -116,7 +112,7 @@ export async function prepareWeb(settings: WebSettings, options: EnginePrepareOp
 }
 
 /**
- * The checks of `e2e doctor`: the init scripts `prepare` reads, and the
+ * The checks of `e2e doctor`: the init scripts `provision` reads, and the
  * browser, which only a local launch needs on this machine.
  */
 export async function doctorWeb(settings: WebSettings, options: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]> {
@@ -143,7 +139,7 @@ export interface PersistentBinding {
  * One worker scope: the shared browser, the provider's leases this worker
  * holds, and the handles it opened. A handle is a `PlaywrightSurface`.
  */
-export class WebWorker implements EngineWorker<WebExtension> {
+export class WebWorker implements EngineRuntime<WebExtension, WebLaunchOptions> {
   readonly app: EngineApp;
   readonly projectRoot: string;
   readonly headed: boolean;
@@ -165,13 +161,13 @@ export class WebWorker implements EngineWorker<WebExtension> {
     this.headed = options.headed;
     this.credentialScope = credentialOrigins(options.app.origin, settings.credentialOrigins);
     this.initScripts = new ConfiguredInitScripts(settings.initScripts);
-    this.leases = settings.provider === undefined ? undefined : new WorkerLeases(settings.provider, options.worker, (line) => options.onEvent({ type: 'notice', message: line }));
+    this.leases = settings.provider === undefined ? undefined : new WorkerLeases(settings.provider, options.resource, (line) => options.onEvent({ type: 'notice', message: line }));
   }
 
   /**
    * Starts a worker: reads the init scripts and provisions the shared
-   * browser (a local launch, or a CDP attach), within the start's signal. A
-   * persistent context provisions per handle instead. A failed init-script
+   * browser (a local launch, or a CDP attach), within the start's signal.
+   * Dedicated processes and persistent contexts start per handle. A failed init-script
    * read throws only after the launch settles, and the worker closes what
    * it launched before the failure is thrown, unless the start was cancelled.
    */
@@ -179,7 +175,7 @@ export class WebWorker implements EngineWorker<WebExtension> {
     const worker = new WebWorker(settings, options);
     const settled = await Promise.allSettled([
       worker.initScripts.load(options.projectRoot),
-      isPersistent(settings) ? undefined : worker.acquireBrowser(options.signal),
+      isPersistent(settings) || contextSettings(settings, options.overrides).dedicatedProcess ? undefined : worker.acquireBrowser(options.signal),
     ]);
     const failed = settled.find((outcome) => outcome.status === 'rejected');
     if (failed !== undefined) {
@@ -195,8 +191,8 @@ export class WebWorker implements EngineWorker<WebExtension> {
     return this.initScripts.forAttempt();
   }
 
-  /** Opens one isolated handle: a browser context of its own on the shared browser, or a persistent context of its own. */
-  async open(options: EngineOpenOptions): Promise<PlaywrightSurface> {
+  /** Opens one isolated handle with its own browser context. */
+  async launch(options: EngineLaunchOptions<WebLaunchOptions>): Promise<PlaywrightSurface> {
     if (this.disposed) throw new EngineError('INVALID_STATE', 'the worker was disposed', { retryable: false });
     const handle = await PlaywrightSurface.open(this, options);
     // A dispose that ran while this opened did not see the handle: close it here, with its context and browser.
@@ -205,9 +201,6 @@ export class WebWorker implements EngineWorker<WebExtension> {
       throw new EngineError('INVALID_STATE', 'the worker was disposed while a handle opened', { retryable: false });
     }
     this.handles.add(handle);
-    let live = liveHandles.get(this.settings);
-    if (live === undefined) liveHandles.set(this.settings, (live = new Set()));
-    live.add(handle);
     return handle;
   }
 
@@ -228,7 +221,6 @@ export class WebWorker implements EngineWorker<WebExtension> {
   forget(handle: PlaywrightSurface): void {
     this.members.delete(handle);
     this.handles.delete(handle);
-    liveHandles.get(this.settings)?.delete(handle);
   }
 
   /** Whether a handle of this worker that began before `handle`, opening or open, is still there beside it. */
@@ -263,18 +255,18 @@ export class WebWorker implements EngineWorker<WebExtension> {
   }
 
   /**
-   * Provisions the shared browser through the shared connection (a launch,
+   * Provisions the browser through the supplied connection (a launch,
    * or a CDP attach via the connector), bounded by `signal`. Checked before
    * the endpoint is resolved: a cancelled caller must never provision a
    * remote session it will not use.
    */
-  async acquireBrowser(signal: AbortSignal): Promise<Browser> {
+  async acquireBrowser(signal: AbortSignal, connection = this.connection): Promise<Browser> {
     const { settings } = this;
     const verb = settings.connect === undefined && this.leases === undefined ? 'launch' : 'connect';
     if (signal.aborted) throw cancelled(`browser ${verb} cancelled`);
     try {
       return await raceAbort(
-        this.connection.acquire({
+        connection.acquire({
           name: settings.browserName,
           headed: this.headed,
           timeoutMs: BROWSER_LAUNCH_TIMEOUT_MS,
@@ -336,17 +328,17 @@ export class WebWorker implements EngineWorker<WebExtension> {
    * provider's contract, so no earlier handle's context is checked against
    * it. Undefined for isolated contexts on the shared browser.
    */
-  async persistentBinding(attemptId: string, signal: AbortSignal): Promise<PersistentBinding | undefined> {
+  async persistentBinding(attemptId: string, signal: AbortSignal, log?: (line: string) => void): Promise<PersistentBinding | undefined> {
     const { connect } = this.settings;
     if (connect?.reconnectEndpoint !== undefined) {
       return { provision: connect.cdpEndpoint, reconnect: connect.reconnectEndpoint, usedContexts: this.usedContexts };
     }
     const leases = this.leases;
     if (leases?.scope !== 'attempt') return undefined;
-    const lease = await leases.leaseFor(attemptId, signal);
+    const lease = await leases.leaseFor(attemptId, signal, log);
     return {
-      provision: (provisionSignal) => leases.cdpTarget(lease, provisionSignal),
-      reconnect: (reconnectSignal) => leases.cdpTarget(lease, reconnectSignal, lease.reconnectEndpoint ?? lease.cdpEndpoint),
+      provision: (provisionSignal) => leases.cdpTarget(lease, provisionSignal, lease.cdpEndpoint, log),
+      reconnect: (reconnectSignal) => leases.cdpTarget(lease, reconnectSignal, lease.reconnectEndpoint ?? lease.cdpEndpoint, log),
       lease,
     };
   }

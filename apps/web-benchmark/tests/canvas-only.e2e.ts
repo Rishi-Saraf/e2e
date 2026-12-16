@@ -15,8 +15,8 @@ const RED = [204, 0, 0];
 const GREY = [204, 204, 204];
 
 test.describe('canvas only', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/canvas-only');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/canvas-only');
   });
 
   test('taps square, circle, then diamond at their pixel coordinates', async ({ screen }) => {

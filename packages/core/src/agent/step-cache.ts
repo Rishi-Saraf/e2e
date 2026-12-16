@@ -30,6 +30,7 @@ import { ActionHookError, AgentError, isAgentError, isModelUnreachable } from '.
 import { isRuntimeHardStop, type ReplayedPrefix, type StepVerdict } from './executor.ts';
 import {
   replayTrace,
+  RETRY_DELAYS_MS,
   verifyEndState,
   type ObservedNodes,
   type ObservedScreen,
@@ -157,9 +158,9 @@ const END_WAIT_MARGIN_MS = 10_000;
  * one. The replayed tap that starts a navigation returns before the new
  * document commits. Reading the path once, right after the
  * tap, hands every navigation off as an end-mismatch; polling with the
- * settling backoff lets the destination arrive. Bounded like anchor polling.
+ * settling backoff (`RETRY_DELAYS_MS`) lets the destination arrive. Bounded
+ * like anchor polling.
  */
-const END_PATH_DELAYS_MS = [100, 300, 600, 1_000, 3_000] as const;
 const END_PATH_TIMEOUT_MS = 15_000;
 
 export class StepTraceSession {
@@ -207,6 +208,8 @@ export class StepTraceSession {
   private consumedReplay = false;
   /** True once the store returned an entry for this step, whether or not it replayed. */
   private readEntryHit = false;
+  /** True while `replayTrace` is running recorded actions, before any hand-off to the live executor. */
+  private replayingTrace = false;
   /**
    * Actions and gaps the executor recorded after an end-mismatch hand-off;
    * undefined without one. Counted here, not read off the recording: a
@@ -273,6 +276,11 @@ export class StepTraceSession {
   /** Whether the step records its trace, so its tool calls need the checks a recording takes. */
   get recording(): boolean {
     return this.recorder !== undefined;
+  }
+
+  /** Whether the step is currently replaying recorded actions from the cache. */
+  get replaying(): boolean {
+    return this.replayingTrace;
   }
 
   /** Records a fill whose value was this run's data as a replay-ending gap, with the rule that said so. */
@@ -559,11 +567,17 @@ export class StepTraceSession {
       signal: host.signal,
       remainingMs: () => host.remainingMs(),
     };
-    const outcome = await replayTrace(watched, trace, {
-      ...(start?.kind === 'semantic' ? { initial: start } : {}),
-      looksBeforeFree: () => !onEndRoute(screens.at(-1)),
-      templates: this.options.templates,
-    });
+    this.replayingTrace = true;
+    let outcome: ReplayOutcome;
+    try {
+      outcome = await replayTrace(watched, trace, {
+        ...(start?.kind === 'semantic' ? { initial: start } : {}),
+        looksBeforeFree: () => !onEndRoute(screens.at(-1)),
+        templates: this.options.templates,
+      });
+    } finally {
+      this.replayingTrace = false;
+    }
     this.consumedReplay = true;
     this.toolStop = outcome.toolStop;
     // A replayed tool that returned what no recording keeps ends the new
@@ -650,7 +664,7 @@ export class StepTraceSession {
       if (observation?.kind !== 'semantic' || !this.host.traceEligible) return undefined;
       if (recorded === undefined || observation.path === undefined || sameRoute(recorded, observation.path)) return observation;
       // The last delay repeats until the timeout, as in `pollSettled`.
-      const delay = END_PATH_DELAYS_MS[attempt] ?? END_PATH_DELAYS_MS[END_PATH_DELAYS_MS.length - 1]!;
+      const delay = RETRY_DELAYS_MS[attempt] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1]!;
       if (
         Date.now() - startedMs + delay > END_PATH_TIMEOUT_MS ||
         this.host.remainingMs() <= delay ||

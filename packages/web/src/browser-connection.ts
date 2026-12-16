@@ -42,7 +42,7 @@ export function isBrowserName(name: string): name is BrowserName {
  * reaches the worker's whole process group, so they would end the test
  * mid-step before the runner's interrupt reports it. The runner owns those
  * interrupts; the browser runs in its own process group, so the signal never
- * reaches it, and the engine's `dispose` closes it. SIGHUP stays Playwright's:
+ * reaches it, and the engine's `close` closes it. SIGHUP stays Playwright's:
  * the runner does not handle a hangup, and its handler is what closes the
  * browser when the terminal goes away.
  */
@@ -77,7 +77,7 @@ export interface BrowserAcquireOptions {
  * Launching a browser process costs hundreds of milliseconds; per-attempt
  * isolation lives in browser contexts, so every attempt a worker runs can
  * share the process. The connection relaunches a browser that crashed or
- * disconnected and is emptied by `dispose` (wired to the engine `dispose`
+ * disconnected and is emptied by `dispose` (wired to the engine `close`
  * hook).
  */
 export class BrowserConnection {
@@ -151,16 +151,14 @@ export class BrowserConnection {
     }
   }
 
-  /** Closes the connection, including a launch still in flight; idempotent and best-effort. */
+  /** Closes the connection, including a launch still in flight; idempotent. */
   async dispose(): Promise<void> {
     this.disposed = true;
     const pending = this.pending;
     this.pending = undefined;
-    try {
-      await (await pending)?.close();
-    } catch {
-      // Disposal still owns a failed or abandoned launch.
-    }
+    // Acquisition reports a failed launch. A browser we did acquire must report its own cleanup failure.
+    const browser = await pending?.catch(() => undefined);
+    await browser?.close();
   }
 }
 

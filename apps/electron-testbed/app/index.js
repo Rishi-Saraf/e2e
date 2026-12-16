@@ -8,7 +8,7 @@ void window.testbed.greeting().then((text) => {
   document.getElementById('greeting').textContent = text;
 });
 
-// A remembered user survives a relaunch: it lives in the app's data, which `app.clearState()` empties.
+// A remembered user survives a relaunch: it lives in the app's data, which `context.storage.clear()` empties.
 const remembered = localStorage.getItem('remembered-user');
 if (remembered !== null) {
   form.elements.namedItem('username').value = remembered;

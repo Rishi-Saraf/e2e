@@ -9,12 +9,12 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { CollectedTest } from '../../src/collect/collect.ts';
 import type { ResolvedTestOptions, TestTargetPair } from '../../src/collect/select.ts';
-import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedTarget } from '../../src/config/project.ts';
 import { classifyError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import { buildReport } from '../../src/report/build.ts';
 import { outcome } from '../../src/report/outcome.ts';
 import { RealmManager } from '../../src/run/realm.ts';
-import type { AttemptRecord, ResultRecord, SerialAttemptRecord, SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
+import type { AttemptRecord, ResultRecord, SerialAttemptRecord, SerialGroupRecord } from '../../src/run/records.ts';
 import { runSerialUnit, type SerialHost } from '../../src/run/serial.ts';
 import { plainSuiteHooks } from '../helpers/suite-hooks.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
@@ -136,13 +136,12 @@ describe('serial attempt record provenance', () => {
       runId: '018f0f5c-7b2a-7abc-8abc-0123456789ab',
       artifactStore: undefined,
       interruptSignal: controller.signal,
-      canRetry: true,
+      engine: { startupFailed: false, closeSession: async () => {} },
       realms,
       launchSession: async (_plan, artifactsDir) => {
         if (created === 2 && mode === 'launch') throw new Error('retry launch failed');
         return openEngineSession(stubEngine('web'), { targetName: target.name, artifactsDir });
       },
-      closeSession: async () => {},
       runAttempt: async (_pair, _registered, _realm, index) => {
         if (index === 1 && mode === 'interrupted') controller.abort();
         return { ...structuredClone(FAILED_ATTEMPT), index, durationMs: index === 0 ? 1250 : 0 };

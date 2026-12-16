@@ -1,6 +1,20 @@
 /** Compile-time assertions for endpoint provisioning, transport recovery, and the browser provider seam. */
+import { launch, prepare } from '@e2e-dev/core';
 import { secrets } from 'e2e';
-import type { BrowserLease, BrowserProvider, CdpTarget, WebConnectOptions, WebInitScript, WebOptions } from '../../src/index.ts';
+import { web } from '../../src/engine.ts';
+import type { WebFixtures, BrowserLease, BrowserProvider, CdpTarget, WebConnectOptions, WebInitScript, WebOptions } from '../../src/index.ts';
+
+declare const launchClient: WebFixtures['launch'];
+void launchClient({ name: 'bob', overrides: { locale: 'pl-PL', dedicatedProcess: true } });
+// @ts-expect-error a sibling cannot change the browser type
+void launchClient({ name: 'bob', overrides: { browser: 'firefox' } });
+
+void launch(web(), { overrides: { viewport: null, locale: 'de-DE', timezoneId: 'Europe/Berlin' } });
+void launch(prepare(web()), { name: 'bob', overrides: { viewport: { width: 390, height: 844 } } });
+// @ts-expect-error the shared browser is fixed by web()
+void launch(prepare(web()), { overrides: { browser: 'webkit' } });
+// @ts-expect-error per-context viewport must include both dimensions
+void launch(web(), { overrides: { viewport: { width: 390 } } });
 
 ({ cdpEndpoint: () => 'ws://localhost:9222', reconnectEndpoint: async (signal) => {
   signal.throwIfAborted();

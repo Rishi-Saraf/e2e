@@ -254,7 +254,7 @@ export function flowsSuite(flows: readonly FlowSource[], variant: Variant): stri
   const tests = flows.map((flow) => {
     const open = flow.open(variant);
     return `test(${JSON.stringify(flow.title)}, async ({ app, agent, screen }) => {
-  await app.open(${open === undefined ? '' : JSON.stringify(open)});
+  await ${open === undefined ? 'app.open()' : `screen.navigate(${JSON.stringify(open)})`};
 ${flow.body}
 });`;
   });

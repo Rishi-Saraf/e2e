@@ -167,8 +167,6 @@ actionTimeout: 10_000, // default: 30000
 
 #### `expect`
 
-`e2e` 0.27.0 から利用できます。それ以前のリリースではトップレベルで [`assertionTimeout`](#assertiontimeout) と [`toPass`](#topass) を指定します。
-
 マッチャーのデフォルト値です。
 
 ```ts
@@ -189,16 +187,12 @@ expect: {
 
 #### `expect.timeout`
 
-`e2e` 0.27.0 から利用できます（それ以前は `assertionTimeout`）。
-
 `expect` のデフォルトの期限をミリ秒で指定します。
 
 - マッチャー自身の `timeout` オプションが優先されます。`timeout: 0` はそのマッチャー固有の期限をなくしますが、テストのタイムアウト、または `afterEach` 内の `cleanupTimeout` は引き続き適用します。
 - `--assertion-timeout <ms>` で 1 回の実行について上書きできます。
 
 #### `expect.toPass`
-
-`e2e` 0.27.0 から利用できます（それ以前はトップレベルの `toPass`）。
 
 [ブロックのリトライ](/reference/expect#retrying-a-block)のデフォルトのタイムアウトと待機間隔です。各呼び出しのオプションが、対応する設定フィールドより優先されます。
 
@@ -213,8 +207,6 @@ expect: {
 `beforeAll`、`afterAll`、およびワーカーフィクスチャの後処理では、設定したデフォルト値が `expect.poll` と `toPass` に適用されます。リトライはフックの期限で上限が決まります。
 
 #### `expect.toHaveScreenshot`
-
-`e2e` 0.27.0 から利用できます。
 
 すべての [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 呼び出しのデフォルト許容誤差です。
 
@@ -254,7 +246,7 @@ retries: 2, // default: 1 in CI, else 0
 ```
 
 - 0〜10 です。
-- 失敗またはタイムアウトした試行は、テスト、エンジン、デバイス、アプリ、モデルプロバイダーのいずれが失敗したかにかかわらずリトライされます。その後にパスしたテストは `flaky` になります。エンジン、デバイス、アプリ、モデルプロバイダーの失敗に対するリトライは `e2e` 0.27.0 から利用できます（それ以前のリリースではテストの失敗とタイムアウトのみリトライします）。
+- 失敗またはタイムアウトした試行は、テスト、エンジン、デバイス、アプリ、モデルプロバイダーのいずれが失敗したかにかかわらずリトライされます。その後にパスしたテストは `flaky` になります。
 - リトライされないもの: 同じように再失敗する設定エラー（終了コード 2）、ワーカー上で起動できなかったエンジン、[`HOOK_FAILED`](/reference/test#hooks) のスイートフック失敗、[想定内の失敗](/reference/test#test-fail)、ワーカープロセスがクラッシュまたはハングした試行。
 
 #### `failOnSkippedFailure`
@@ -336,8 +328,6 @@ ID は、そのファクトリーをオプションなしで呼び出したも�
 
 #### `snapshotPathTemplate`
 
-`e2e` 0.27.0 から利用できます。
-
 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) が保存済みスクリーンショットを置く場所を、プロジェクトルートからのパスで指定します。
 
 ```ts
@@ -364,8 +354,6 @@ snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
 
 #### `telemetry`
 
-`e2e` 0.27.0 から利用できます。
-
 プロジェクト全体の匿名利用状況[テレメトリ](/telemetry)を、すべてのマシンおよび CI で無効にします。
 
 ```ts
@@ -379,8 +367,6 @@ telemetry: false, // default: true
 - リプレイキャッシュには影響しません。
 
 #### `ignoreSnapshots`
-
-`e2e` 0.27.0 から利用できます。
 
 保存済みスクリーンショットを持たないマシン向けに、すべての [`toHaveScreenshot`](/reference/expect#screenshot-matchers) を比較せずにパスさせます。
 
@@ -790,7 +776,7 @@ artifacts: {
 - 記録するものは [`trace` と `video`](#recording) で選びます。失敗時のスクリーンショットと画面テキストは、エンジンが対応していればランナーが取得します。
 - 各ワーカーは設定モジュールから自身のストアを作成します。
 - `put` や `putLink` が失敗しても、実行を失敗にはしません。
-- 試行は各呼び出しを最大 5 分待ちます。その後は呼び出しの `signal` を中止し、`ref` を記録せず次へ進むため、ハングしたストアがテストを遅延させるのは最大 5 分です。リトライはその時間内で行います。この上限と `signal` は `e2e` 0.27.0 から利用できます。
+- 試行は各呼び出しを最大 5 分待ちます。その後は呼び出しの `signal` を中止し、`ref` を記録せず次へ進むため、ハングしたストアがテストを遅延させるのは最大 5 分です。リトライはその時間内で行います。
 
 削除済みの形式（種類のリスト、`artifacts.kinds`、`artifacts.trace`、`artifacts.video`）は、置き換え先の `trace` モードや `video` オプションを示して `INVALID_CONFIG` で失敗します。
 
@@ -807,7 +793,7 @@ async put(artifact, { signal }) {
 ```
 
 - すべてのストアで必須です。
-- `artifact.file` はファイルの絶対パスです。長い動画がメモリに載らないよう、ここからストリームで読み取ります。`e2e` 0.27.0 から利用できます（それ以前のリリースでは内容を `artifact.bytes` として渡します）。
+- `artifact.file` はファイルの絶対パスです。長い動画がメモリに載らないよう、ここからストリームで読み取ります。
 - `artifact.bytes` は非推奨です。初回アクセス時にファイル全体を同期的に読み込みます。削除は 2027 年 4 月 1 日以降です。
 - `artifact.redaction` はレポートのラベルです。ランナーが秘匿を保証できるものだけを外部に出すストアでは、`incomplete` の成果物（動画や、ランナーが書き換えていないダウンロード）を渡さないようにします。
 
@@ -1071,7 +1057,7 @@ system: 'You are a first-time buyer.',
 
 #### `tools`
 
-組み込みアクションと並んでエージェントが呼び出せるカスタムツールです。各エントリーには `defineTool` の値（`e2e/agent`）、または設定済みの[サービス](#services)を読み取るための同期関数 `({ services }) => defineTool(...)` を指定します。関数エントリーは `e2e` 0.27.0 から利用できます。
+組み込みアクションと並んでエージェントが呼び出せるカスタムツールです。各エントリーには `defineTool` の値（`e2e/agent`）、または設定済みの[サービス](#services)を読み取るための同期関数 `({ services }) => defineTool(...)` を指定します。
 
 ```ts
 tools: {
@@ -1160,7 +1146,7 @@ maxInputTokens: 128_000, // default: 64000
 
 - 1〜1000000 です。
 - 情報の多い画面は、この上限に収まるように切り詰めます。
-- ステップの指示と `params` もこの上限に計上されるため、画面に使える枠がその分少なくなります。`agent.act` ステップ、および探索を行うかカスタムエグゼキューターで実行される `agent.assert` は、`e2e` 0.27.0 から `params` を計上します（それ以前のリリースでは指示のみ計上します）。
+- ステップの指示と `params` もこの上限に計上されるため、画面に使える枠がその分少なくなります。`agent.act` ステップ、および探索を行うかカスタムエグゼキューターで実行される `agent.assert` では `params` も計上されます。
 
 #### `maxContextBytes`
 
@@ -1442,7 +1428,6 @@ cache: { strict: true }, // default: false
 
 - `--strict-cache` で 1 回の実行について有効にできます。
 - 有効な場合、その実行はキャッシュに書き込みません。
-- `REPLAY_MISSING` は `e2e` 0.27.0 から利用できます（それ以前のリリースでは、リプレイ可能な記録がないステップをライブ実行します）。
 - `mode: 'off'` との併用は `INVALID_CONFIG` です。`--no-cache` は引き続き、このオプションを設定した設定ファイルより優先されます。
 - `agent.assert`、`agent.waitFor`、`agent.extract` は引き続きモデルを呼び出します。
 - キャッシュが使われる場面にのみ適用されます。`e2e explore`、`e2e mcp` セッション（[`open_session {test}`](/reference/mcp#running-a-test) を除く）、`openHost` セッションはキャッシュを使わないため、引き続き `agent.act` をライブ実行します。
@@ -1733,8 +1718,6 @@ export interface StoredArtifactLink {
 
 ### `AgentConfig`
 
-`AgentToolFactory` と `AgentToolEntry` は `e2e` 0.27.0 から利用できます。
-
 ```ts
 export interface AgentTool {
   readonly tool: object;
@@ -1834,7 +1817,7 @@ interface TestFilterResult {
 | `TestFilterCandidate.titlePath` | describe のタイトル群、続いてテストのタイトル。 |
 | `TestFilterCandidate.tags` | describe チェーンのタグ、続いてテスト自身のタグ。 |
 | `TestFilterCandidate.setupFile` | テストのセッションを保存するセットアップテストファイルの、プロジェクトルートからの相対パス。ない場合は省略されます。 |
-| `TestFilterCandidate.setupFiles` | テストの `session` および各 [`sessions`](/reference/test#sessions) を保存するセットアップテストファイルの、プロジェクトルートからの相対パス。ない場合は省略されます。`e2e` 0.27.0 から利用できます。 |
+| `TestFilterCandidate.setupFiles` | テストの `session` および各 [`sessions`](/reference/test#sessions) を保存するセットアップテストファイルの、プロジェクトルートからの相対パス。ない場合は省略されます。 |
 | `TestFilterContext.projectRoot` | プロジェクトルートの絶対パス（`changes.root` と同じくディスク上の表記）。 |
 | `TestFilterContext.configFile` | 実行が読み込んだ設定ファイル（`changes.files` と同じく `changes.root` からの相対パス）。設定オブジェクトやリポジトリ外のファイルでは `undefined`。 |
 | `TestFilterContext.signal` | 実行が中断されたとき、または 5 分後に `TimeoutError` で中断します。 |

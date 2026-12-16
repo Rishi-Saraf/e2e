@@ -4,8 +4,8 @@
   "groupings": [
     {
       "title": "e2e",
-      "description": "Write, run, and debug e2e tests, verify your app, migrate from other runners, and use desktop apps.",
-      "skills": ["e2e", "create-verification-skill", "migrate-to-e2e", "desktop-computer-use"]
+      "description": "Write, migrate, run, and debug end-to-end tests with e2e, and generate project-local verification skills.",
+      "skills": ["e2e", "create-verification-skill"]
     }
   ]
 }

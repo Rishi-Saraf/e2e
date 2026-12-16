@@ -4,9 +4,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Page } from 'playwright-core';
 import { withTimeout, type EngineStepFactory } from '@e2e-dev/core/engine';
 import type { PlaywrightSurface } from '../../src/surface.ts';
-import { createBrowser, type Browser, type PageResponse, type WebRequest } from '../../src/browser.ts';
+import type { PageResponse, WebRequest } from '../../src/browser.ts';
 import { urlResolver } from '../../src/page-members.ts';
-import { appAt, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import { drive, appAt, openHandle, startWorker, type OpenedHandle, type Driver } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 /**
@@ -128,7 +128,7 @@ describe('context.waitForResponse and waitForRequest', () => {
   let server: Server;
   let origin: string;
   let page: Page;
-  let browser: Browser;
+  let browser: Driver;
   let operationBudgetMs: number;
   /** The signal each `browser` call's operation carries: the step's, which a test can abort. */
   let stepSignal: AbortSignal;
@@ -149,7 +149,7 @@ describe('context.waitForResponse and waitForRequest', () => {
       const timeoutMs = typeof declared === 'number' ? declared : operationBudgetMs;
       return Promise.resolve().then(() => run({ signal: stepSignal, timeoutMs, origin: 'test' }, ...args));
     };
-    browser = createBrowser(surface, step, urlResolver(surface.worker.app)).browser;
+    browser = drive(surface, step, urlResolver(surface.worker.app));
   });
 
   afterEach(async () => {
@@ -184,7 +184,7 @@ describe('context.waitForResponse and waitForRequest', () => {
   it('observes the first navigation before any page is open', async () => {
     const [response] = await Promise.all([
       browser.waitForResponse(`${origin}/`),
-      browser.goto('/'),
+      browser.shown.navigate('/'),
     ]);
     expect(response.url).toBe(`${origin}/`);
     expect(response.status).toBe(200);
@@ -389,7 +389,7 @@ describe('context.waitForResponse and waitForRequest', () => {
         // Truthy is enough, as in Playwright.
         return candidate.url as unknown as boolean;
       }),
-      browser.goto('/'),
+      browser.shown.navigate('/'),
     ]);
     expect(request).toBe(seen);
     expect(request).toMatchObject({ url: `${origin}/`, method: 'GET' });

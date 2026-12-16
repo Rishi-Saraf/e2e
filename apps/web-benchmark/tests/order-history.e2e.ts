@@ -3,8 +3,8 @@ import { expect } from 'e2e';
 import { failure } from './support.ts';
 
 test.describe('order history', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/order-history');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/order-history');
   });
 
   test('overview and settings render their panels', async ({ screen }) => {

@@ -193,7 +193,7 @@ ID は、ベンダーのアプリに表示される名前と同じとは限り�
 - OpenCode Console はデバイスコードを表示します。承認してワークスペースを選んでください。ページでは e2e が不明なクライアントとして表示されます。ワークスペースを変えるには、`npx e2e logout opencode-console` を実行してから再ログインします。
 - SuperGrok は、デバイスコードと入力先の URL を表示します。
 
-プロバイダーを指定せずに `npx e2e login` を実行すると接続済みのアカウントが確認でき、`npx e2e logout` でアカウントを削除できます。期限切れのトークンは自動的に更新されます（並列ワーカー間でも同様です）。保存済みログインが使えなくなった場合、e2e は再実行すべき `npx e2e login <provider>` コマンドを表示します。`e2e` 0.27.0 以降では、更新されたログインを認証情報ファイルに保存できない場合（ディスク容量不足など）、その理由とともに呼び出しが失敗し、そのプロセスは引き続きそのログインを使い続けます。全フラグは [CLI リファレンス](/reference/cli#e2e-login)を参照してください。
+プロバイダーを指定せずに `npx e2e login` を実行すると接続済みのアカウントが確認でき、`npx e2e logout` でアカウントを削除できます。期限切れのトークンは自動的に更新されます（並列ワーカー間でも同様です）。保存済みログインが使えなくなった場合、e2e は再実行すべき `npx e2e login <provider>` コマンドを表示します。更新されたログインを認証情報ファイルに保存できない場合（ディスク容量不足など）、その理由とともに呼び出しが失敗し、そのプロセスは引き続きそのログインを使い続けます。全フラグは [CLI リファレンス](/reference/cli#e2e-login)を参照してください。
 
 ## CI
 
@@ -281,8 +281,6 @@ Codex に保存済みのログインがない場合、`codex()` は API キー�
 </Accordion>
   </Tab>
   <Tab title="Devin">
-`@e2e-dev/acp` 0.1.6 から利用できます。
-
 最新の Devin CLI をインストールし、`devin` を `PATH` に通します。macOS または Linux では `curl -fsSL https://cli.devin.ai/install.sh | bash` を実行します。Homebrew では `brew install --cask devin-cli` を実行します。`devin auth login` を実行するか、`WINDSURF_API_KEY` を設定します。[Devin CLI インストールガイド](https://docs.devin.ai/cli/)
 
 ```ts title="e2e.config.ts"
@@ -298,8 +296,6 @@ Devin が e2e ツールに接続できない場合は、`devin update` で更新
 テスト専用の設定を使うには、`devin({ args: ['--config', '/absolute/path/to/devin-e2e.json'], model: 'swe' })` を指定します。設定ファイルでは権限、サブエージェント、設定のインポートを制御できます。[Devin CLI 設定](https://docs.devin.ai/cli/reference/configuration/config-file.md)
   </Tab>
   <Tab title="Antigravity">
-`@e2e-dev/acp` 0.1.6 から利用できます。
-
 Antigravity CLI をインストールし、`agy` を `PATH` に通します。[Antigravity CLI インストール](https://antigravity.google/docs/install/?tab=cli)
 
 `agy acp --login` を実行して、エグゼキューター用のサインインを保存します。[Antigravity ACP セットアップ](https://antigravity.google/docs/cli/acp/#quick-start)
@@ -323,7 +319,7 @@ const executor = acp({ command: 'my-agent', args: ['--acp'] });
 
 `command` には `PATH` 上の実行ファイル名または絶対パスを指定します。各引数は `args` の別々の要素として渡します。エージェントに環境変数の上書きが必要な場合は、`env` で渡してください。e2e はそれらをエージェントに渡す環境に追加します。
 
-エージェントは、セッションを開くときに e2e が提供する MCP サーバーを受け入れる必要があります。エージェントが HTTP 経由の MCP に対応していることを通知した場合、e2e はループバック HTTP を使います。`@e2e-dev/acp` 0.1.6 以降では、それ以外の場合に stdio を使います。エージェントは、e2e が認識できる構造化されたサーバー識別子とツール識別子でツール呼び出しを報告する必要があります。e2e はセッションごとに MCP サーバーへ一意の名前を付けます。[ACP セッションセットアップ](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
+エージェントは、セッションを開くときに e2e が提供する MCP サーバーを受け入れる必要があります。エージェントが HTTP 経由の MCP に対応していることを通知した場合、e2e はループバック HTTP を使い、それ以外の場合は stdio を使います。エージェントは、e2e が認識できる構造化されたサーバー識別子とツール識別子でツール呼び出しを報告する必要があります。e2e はセッションごとに MCP サーバーへ一意の名前を付けます。[ACP セッションセットアップ](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
   </Tab>
 </Tabs>
 

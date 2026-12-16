@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { ConfigurationError, errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { resultId } from '@e2e-dev/core/lib/internal/ids';
-import { isOffTarget } from '@e2e-dev/core/lib/run/records';
+import { isOffTarget } from './records.ts';
 import type { Report1Document } from '../report/build.ts';
 import { summarizeResults } from '../report/summary.ts';
 

@@ -1,5 +1,5 @@
 /** One deadline for connection recovery and the operation it precedes. */
-import { callAborted, EngineError, raceAbort } from '@e2e-dev/core/engine';
+import { callAborted, EngineError, isTimeoutReason, raceAbort, type EngineCall } from '@e2e-dev/core/engine';
 
 export interface ConnectionBudget {
   readonly timeoutMs: number;
@@ -21,9 +21,10 @@ const PLAYWRIGHT_TIMEOUT_LEAD_MS = 250;
  * Whether the operation's deadline may end it. `test-code` is for an
  * operation that runs the test's own code (a download trigger): that code
  * keeps its own steps and their budgets, so the operation is not cut under
- * it, and only cancellation ends the wait.
+ * it, and only cancellation ends the wait. A lifecycle mutation has an
+ * outer deadline and retains its queue turn until the driver answers.
  */
-export type OperationBound = 'deadline' | 'test-code';
+export type OperationBound = 'deadline' | 'test-code' | 'mutation';
 
 /**
  * Bounds one operation by its budget: a call still pending at the deadline
@@ -37,6 +38,10 @@ export function withOperationDeadline<T>(
   work: (remaining: () => ConnectionBudget) => Promise<T>,
   bound: OperationBound = 'deadline',
 ): Promise<T> {
+  if (bound === 'mutation') {
+    if (budget.signal.aborted) return Promise.reject(callAborted(budget.signal, label));
+    return work(() => budget);
+  }
   if (bound === 'test-code') {
     const endsAt = Date.now() + budget.timeoutMs;
     return raceAbort(
@@ -86,4 +91,14 @@ export async function withConnectionBudget<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Whether `call` ended because its own budget ran out, not because the test
+ * was cancelled. Under load the call's timer can fire before the earlier
+ * `waitDeadline` of a wait inside it, which then reports what it waited for
+ * rather than a bare cancellation.
+ */
+export function callTimedOut(call: EngineCall): boolean {
+  return call.signal.aborted && isTimeoutReason(call.signal.reason);
 }

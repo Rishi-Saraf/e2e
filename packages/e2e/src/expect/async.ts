@@ -20,6 +20,7 @@ import { attributeOf, denySecureRead, isNodeVisible } from '@e2e-dev/core/lib/lo
 import { canonicalRole, describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { LocatorInternals } from '@e2e-dev/core/lib/locator/screen';
 import type { Role, RoleAlias, ScreenshotOptions, TextMatch } from '@e2e-dev/core/lib/types';
+import { createClassMatcher } from '@e2e-dev/dom/testing';
 import type { AsyncExpectation, TextMatcherOptions } from '../types/expect.ts';
 import { labelAmbiguous, withMessage } from './heading.ts';
 import { expectScreenshot } from './screenshot.ts';
@@ -185,49 +186,54 @@ class AsyncExpectationImpl implements AsyncExpectation {
     const { engine } = this.internals.context;
     const api = this.api(spec.name);
     await this.internals.context.steps.run('assertion', api, this.label, async () => {
+      if (spec.name === 'toHaveClass' && !engine.session.domClasses) {
+        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api} requires a target that exposes DOM classes`);
+      }
       const deadline = engine.deadline(timeout ?? engine.assertionTimeout);
       let lastSample: Sample = { count: 0, node: null, nodes: [] };
       const samples = new SampleHistory('expect', (text) => engine.redact(text));
       await samples.record(engine, () =>
-        pollReads({
-          deadline,
-          reads: engine.reads(deadline),
-          signal: engine.signal,
-          negated: this.negated,
-          evaluate: async (reads) => {
-            const sample = await this.sample(spec, reads).catch((error: unknown) => {
-              throw labelAmbiguous(error, this.message);
-            });
-            lastSample = sample;
-            if (spec.readsWithheld === true) {
-              denySecureRead(sample.node === null ? sample.nodes : [sample.node], this.label);
-            }
-            samples.add(`${observedOf(spec, sample)} (${sample.count} ${sample.count === 1 ? 'match' : 'matches'})`);
-            if (!this.conditionEvaluable(spec, sample)) return undefined;
-            return spec.predicate(sample);
-          },
-          onTimeout: async (cause) => {
-            const expected = `${this.negated ? 'not ' : ''}${spec.describeExpected}`;
-            const observed = observedOf(spec, lastSample);
-            // With nothing matched, the element may be on a screen the app opened since: `screen` stays on the first.
-            const hint = lastSample.count === 0 ? await engine.missHint() : '';
-            return new TestError(
-              'ASSERTION_FAILED',
-              [
-                withMessage(this.message, `${api} failed`),
-                `locator: ${this.label}`,
-                `expected: ${expected}`,
-                `observed: ${observed} (match count ${lastSample.count})`,
-                ...(hint === '' ? [] : [hint]),
-              ].join('\n'),
-              {
-                // The same facts, one per field, for a reporter that lays them out.
-                details: { locator: this.label, expected, observed, matches: lastSample.count },
-                ...(cause === undefined ? {} : { cause }),
-              },
-            );
-          },
-        }),
+        engine.session.verify(engine.operationWithin(deadline), ({ signal }) =>
+          pollReads({
+            deadline,
+            reads: engine.reads(deadline),
+            signal,
+            negated: this.negated,
+            evaluate: async (reads) => {
+              const sample = await this.sample(spec, reads, signal).catch((error: unknown) => {
+                throw labelAmbiguous(error, this.message);
+              });
+              lastSample = sample;
+              if (spec.readsWithheld === true) {
+                denySecureRead(sample.node === null ? sample.nodes : [sample.node], this.label);
+              }
+              samples.add(`${observedOf(spec, sample)} (${sample.count} ${sample.count === 1 ? 'match' : 'matches'})`);
+              if (!this.conditionEvaluable(spec, sample)) return undefined;
+              return spec.predicate(sample);
+            },
+            onTimeout: async (cause) => {
+              const expected = `${this.negated ? 'not ' : ''}${spec.describeExpected}`;
+              const observed = observedOf(spec, lastSample);
+              // With nothing matched, the element may be on a screen the app opened since: `screen` stays on the first.
+              const hint = lastSample.count === 0 ? await engine.missHint() : '';
+              return new TestError(
+                'ASSERTION_FAILED',
+                [
+                  withMessage(this.message, `${api} failed`),
+                  `locator: ${this.label}`,
+                  `expected: ${expected}`,
+                  `observed: ${observed} (match count ${lastSample.count})`,
+                  ...(hint === '' ? [] : [hint]),
+                ].join('\n'),
+                {
+                  // The same facts, one per field, for a reporter that lays them out.
+                  details: { locator: this.label, expected, observed, matches: lastSample.count },
+                  ...(cause === undefined ? {} : { cause }),
+                },
+              );
+            },
+          }),
+        ),
       );
     }, { verifies: true });
   }
@@ -244,18 +250,18 @@ class AsyncExpectationImpl implements AsyncExpectation {
     return spec.evaluableNode?.(sample.node) ?? true;
   }
 
-  private async sample(spec: MatcherSpec, reads: ReadWindow): Promise<Sample> {
+  private async sample(spec: MatcherSpec, reads: ReadWindow, signal: AbortSignal): Promise<Sample> {
     const { engine } = this.internals.context;
     if (spec.measuresViewport === true) {
-      const { node, count, stale, intersection } = await engine.readViewport(this.internals.expression, reads);
+      const { node, count, stale, intersection } = await engine.readViewport(this.internals.expression, reads, signal);
       return { count, node, nodes: [], stale, ...(intersection === undefined ? {} : { intersection }) };
     }
     if (spec.wholeSet === 'read' || spec.wholeSet === true) {
-      const nodes = await engine.readAllNow(this.internals.expression, reads);
+      const nodes = await engine.readAllNow(this.internals.expression, reads, signal);
       return { count: nodes.length, node: null, nodes: spec.wholeSet === 'read' ? nodes : [] };
     }
     const missingFrame = spec.evaluableWithoutNode === true ? 'empty' : 'wait';
-    const { node, count } = await engine.tryRead(this.internals.expression, reads, missingFrame);
+    const { node, count } = await engine.tryRead(this.internals.expression, reads, missingFrame, signal);
     return { count, node, nodes: [] };
   }
 
@@ -536,6 +542,22 @@ class AsyncExpectationImpl implements AsyncExpectation {
         },
       },
       bag?.timeout,
+    );
+  }
+
+  toHaveClass(expected: TextMatch, options?: { readonly timeout?: number }): Promise<void> {
+    this.readOptions('toHaveClass', options);
+    const matcher = createClassMatcher(expected);
+    return this.poll(
+      {
+        name: 'toHaveClass',
+        readsWithheld: true,
+        predicate: (sample) => sample.node !== null && matcher.evaluate(attributeOf(sample.node, 'class')).matches,
+        describeExpected: matcher.expected,
+        observed: (sample) =>
+          sample.node === null ? 'no node' : matcher.evaluate(attributeOf(sample.node, 'class')).observed,
+      },
+      options?.timeout,
     );
   }
 

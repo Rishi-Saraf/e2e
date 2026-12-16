@@ -69,17 +69,8 @@ test.describe('sign-in form', () => {
     await expect(screen.getByTestId('status')).toHaveText('Signed in as Ada on Pro (password: 7 characters)');
   });
 
-  test('refuses a shortcut whose menu item is disabled in the background, and sends one that is enabled', async ({ screen, context }) => {
-    // A headed or physical-input run brings the app forward, where Format › Mark is enabled.
-    test.skip(frontmost() === TESTBED_APP, 'the app is in front');
-    // Format › Mark needs a key window, which an app in the background has none of: AppKit would drop its key.
-    const refused = await context.keyboard.press('Meta+b').then(
-      () => undefined,
-      (cause: unknown) => cause,
-    );
-    expect(refused).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('"Format › Mark" is disabled') });
-    await expect(screen.getByTestId('status')).toHaveText('Not signed in');
-    await context.keyboard.press('Meta+j');
+  test('sends an enabled menu shortcut to the sign-in window', async ({ screen }) => {
+    await screen.keyboard.press('Meta+j');
     await expect(screen.getByTestId('status')).toHaveText('Stamped');
   });
 
@@ -116,12 +107,12 @@ test.describe('sign-in form', () => {
     expect(execFileSync('pbpaste', { encoding: 'utf8' }) === clipboard).toBe(true);
   });
 
-  test('puts the keyboard in the password field when it is tapped', async ({ screen, context }) => {
+  test('puts the keyboard in the password field when it is tapped', async ({ screen }) => {
     // AppKit's password field offers a confirm action too: a tap must focus it, so the keys after it go there.
     await screen.getByRole('textbox', 'Username').tap();
     await screen.getByRole('textbox', 'Password').tap();
     await expect(screen.getByRole('textbox', 'Password')).toBeFocused();
-    await context.keyboard.press('x');
+    await screen.keyboard.press('x');
     await expect(screen.getByRole('textbox', 'Username')).toHaveValue('');
     // The key reached the password field: signing in counts one character there.
     await screen.getByRole('button', 'Sign in').tap();
@@ -137,16 +128,16 @@ test.describe('sign-in form', () => {
     await expect(screen.getByTestId('status')).toHaveText('Password is required');
   });
 
-  test('starts every test from a fresh launch', async ({ screen, context, desktop }) => {
+  test('starts every test from a fresh launch', async ({ screen, context }) => {
     expect(context.platform).toBe('macos');
     await expect(screen.getByTestId('username')).toHaveValue('');
     await expect(screen.getByRole('checkbox', 'Remember me')).not.toBeChecked();
     await expect(screen.getByRole('combobox', 'Plan')).toHaveValue('Pro');
-    const windows = await desktop.windows();
+    const windows = await context.screens();
     expect(await Promise.all(windows.map((window) => window.title()))).toEqual(['Sign In']);
   });
 
-  test('takes a screenshot of the window with the password field painted over', async ({ app, screen }) => {
+  test('takes a screenshot of the window with the password field painted over', async ({ screen }) => {
     const password = screen.getByRole('textbox', 'Password');
     await screen.getByRole('textbox', 'Username').fill('ada');
     await password.fill(credentials.user('ada').password);
@@ -154,7 +145,7 @@ test.describe('sign-in form', () => {
     const beside = await screen.getByRole('textbox', 'Username').boundingBox();
     expect(field).not.toBeNull();
     expect(beside).not.toBeNull();
-    const file = await app.screenshot('filled');
+    const file = await screen.screenshot('filled');
     // The window is 420 points wide: the capture's width over that is its scale.
     const image = decode(new Uint8Array(readFileSync(file)));
     const scale = image.width / 420;

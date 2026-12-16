@@ -203,8 +203,6 @@ export const test = base.extend<{ device: Device }>();
 
 ## 标签页、窗口和第二个用户
 
-自 `e2e` 0.27.0 起提供。
-
 具有标签页或窗口的引擎会声明 `screens`，提供 `list`、`activate`、`close`，以及可选的 `open`。测试随后可以通过 [`context.screens()`](/reference/context) 访问每个屏幕，而其 `screen` 始终停留在第一个屏幕上。每次调用都在 `OperationContext.screen` 中指定其屏幕：可以是你的 `list` 返回的 ID，或 `FIRST_SCREEN`。绝不要给屏幕赋予 ID `first`，因为这就是 `FIRST_SCREEN` 的值。读取或操作该屏幕时不要将其设为活动状态。未指定 `screen` 时，调用发往活动屏幕，与智能体的调用相同。
 
 还有两个可选成员构建在此之上：

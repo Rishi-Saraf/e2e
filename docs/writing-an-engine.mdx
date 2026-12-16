@@ -30,11 +30,11 @@ retry queries or reject multiple matches.
 
 ## The shape of an engine
 
-Return an engine from `defineEngine`. It validates the engine when the config
-loads. The engine itself holds only static facts and the lifecycle; every
-operation is a member of the handle `worker.open()` returns, and what that
-handle declares is what the target can do while it is open. Contract v2 is
-available from `e2e` 0.27.0.
+Return an engine from `defineEngine` to preserve its inferred types. The runner
+checks that resources from `provision()` are JSON-safe before sending them to workers.
+The engine holds only static facts and the lifecycle. Every operation is a
+member of the handle `runtime.launch()` returns, and what that handle declares is
+what the target can do while it is open.
 
 <Note>
 Import types and helpers from `@e2e-dev/core/engine` only; there is no internal
@@ -64,9 +64,8 @@ export function hyperdrive(options: { device: string }) {
       const device = await connectDevice(options.device, { signal });
       const bundleId = String(app.declared['bundleId']);
       return {
-        // One isolated app instance per test, and one more per context.create().
-        async open({ signal, onEvent }) {
-          const session = await device.launch(bundleId, { signal });
+        async launch({ signal, onEvent }) {
+          const session = await device.createSession({ signal });
           session.onLog((text) => onEvent?.({ type: 'console', level: 'info', text }));
           return {
             async observe() {
@@ -91,7 +90,8 @@ export function hyperdrive(options: { device: string }) {
               }
             },
             async back() { await session.back(); },
-            async restart() { await session.relaunch(); },
+            async openApp(options, call) { await session.open(bundleId, options, { signal: call.signal }); },
+            async closeApp(call) { await session.quit({ signal: call.signal }); },
             async dispose() { await session.close(); },
           };
         },
@@ -108,7 +108,7 @@ targets: [{ name: 'phone', engine: hyperdrive({ device: 'iPhone 16' }), app: { b
 
 - `version` is required. Reports name it, and a saved session restores only
   under the version that saved it. The replay cache doesn't key on it.
-- Every operation is a member of the handle `open` returned and takes its
+- Every operation is a member of the handle `launch` returned and takes its
   `EngineCall` last: `signal`, `timeoutMs`, `origin`, and `screenId`. State
   the operations share, such as the app session, lives in the handle's
   closure or on a class instance.
@@ -121,7 +121,7 @@ targets: [{ name: 'phone', engine: hyperdrive({ device: 'iPhone 16' }), app: { b
   applies the standard query rules to a semantic tree.
 - The app under test is the target's `app`, not an engine option.
   `validate` checks it at config load, and the runner prefixes its errors
-  with the target's name. `prepare` and `start` receive it as `app`, with
+  with the target's name. `provision` and `start` receive it as `app`, with
   the fields you checked under `app.declared`.
 
 ## Capabilities
@@ -136,7 +136,7 @@ these:
 | `observe(options, call)` | Agent observations and the replay cache |
 | `perform(ref, action, call)` + `actions` | Node actions of the declared kinds, including viewport scrolling through `swipe` |
 | `locate(expression, call)` | `screen`, `Locator`, and `expect(locator)` |
-| `navigate`, `back`, `resize`, `restart`, `reset` | `app.open()`, `app.back()`, `app.restart()`, `app.clearState()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs |
+| `navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset` | `screen.navigate()`, `screen.back()`, `app.open()`, `app.close()`, `context.storage.clear()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs |
 | `info(call)` | Facts about the device or browser on the trace page, such as `{ device: 'iPhone 16' }` |
 
 `validate(app, options)` sits on the engine, not the handle: a config-load
@@ -155,30 +155,35 @@ one node can't do a declared action, throw `UNSUPPORTED_CAPABILITY`.
 
 `navigate` receives `{ url }` as written by the test or agent; the engine
 resolves relative paths against `app.base` (or its own link base) and
-enforces its platform's URL scheme rules. After `restart` or `reset`, the runner
-opens the configured address again through `navigate`. If your engine has
-no `navigate`, relaunch the app in those hooks.
+enforces its platform's URL scheme rules.
+
+Implement `openApp(options, call)` and `closeApp(call)`
+on the handle for `app.open()` and `app.close()`. Leave the app closed
+until the test opens it or navigates. Bring a running app to the front
+unless `options.restart` is true, then relaunch it. Keep storage on close
+and restart. Check the app on every screen read and action. If it is
+closed, throw a non-retryable `EngineError` with code `INVALID_STATE`.
+Core reports `APP_NOT_OPEN`.
 
 ## Lifecycle
 
-An engine has three stages: `prepare` once per run, `start` once per worker,
-and `open` once per isolated handle. `start` and `open` return something
-with a `dispose`. `prepare` is optional, and its result may hold `workers`
-and a `dispose`, each optional.
+The optional `provision` hook reserves resources. `start` returns an
+`EngineRuntime` that can launch isolated handles. Close each handle when its
+context closes, then close the runtime when its owner ends.
 
 | Hook | When | Use it to |
 | --- | --- | --- |
-| `prepare(options)` | Once per target, in the runner process, on a run with tests to run | Install runtimes, build a device pool, lease cloud resources. Return one `WorkerData` entry per worker, at most `maxWorkers` |
-| `start(options)` | Once per worker process, `launch()` host, and MCP session | Boot the device or the browser process. Return `{ open, dispose }` |
-| `worker.open(options)` | Once per attempt, and again for each `context.create()` | Create an isolated handle with its own storage, a browser context or an app instance, and the operations on it |
+| `provision(options)` | Once per scheduled target and for each launch on another target | Install runtimes, build a device pool, lease cloud resources. For reservations, return up to `demand` entries in `resources`. Return `limit` to cap how many runtimes run at once |
+| `start(options)` | Once per runtime | Boot the device or the browser process. Return `{ launch, dispose }` |
+| `runtime.launch(options)` | Once per client, including the test's own context | Create an isolated handle with its own storage, a browser context or an app instance, and the operations on it |
 | `handle.flush(call)` | Before the runner captures failure evidence and fixes the verdict | Wait for in-flight background handlers, such as a dialog callback |
-| `handle.dispose(options)` | When its context ends | Close what `open` made. Make it idempotent |
-| `worker.dispose(options)` | When the worker or host ends | Close what `start` launched. While `reuseSignal` is not aborted, keep the lease for the replacement worker |
-| `dispose(options)` on the `prepare` result | After the last worker ends, on every exit path | Release what `prepare` acquired |
+| `handle.dispose(options)` | When its context ends | Close what `launch` made. Make it idempotent |
+| `runtime.dispose(options)` | When the runtime owner closes | Close what `start` started. While `reuseSignal` is not aborted, keep the lease for the replacement worker |
+| `dispose(options)` on the `provision` result | After the last runtime using those resources closes | Release what `provision` acquired |
 
-Each worker's `start` receives only its own `WorkerData` entry as `worker`,
+Each runtime receives its reservation as `start({ resource })`,
 and a replacement worker gets the same one. The entries cross to worker
-processes, so keep them JSON. A `prepare` that fails part-way releases what
+processes, so keep them JSON. A `provision` that fails part-way releases what
 it leased before it throws. A `beforeAll` hook opens no handle.
 
 The engine reports back through one callback, `onEvent(event)`, never by
@@ -186,9 +191,9 @@ throwing outside a call:
 
 | Event | Given to | Carries |
 | --- | --- | --- |
-| `{ type: 'notice', message }` | `doctor`, `prepare`, `start`, `open` | One line of progress for the reporter. Keep secrets out of it |
-| `console`, `pageError`, `network`, `system`, `navigation`, `download`, and `snapshot` when `open` set `traced` | `open` | What the app did on its own |
-| `{ type: 'error', error }` | `open` | A failure no step awaited, such as a throwing route handler or an unhandled native dialog. The attempt fails with the first one |
+| `{ type: 'notice', message }` | `doctor`, `provision`, `start`, `launch` | One line of progress for the reporter. Keep secrets out of it |
+| `console`, `pageError`, `network`, `system`, `navigation`, `download`, and `snapshot` when `launch` set `traced` | `launch` | What the app did on its own |
+| `{ type: 'error', error }` | `launch` | A failure no step awaited, such as a throwing route handler or an unhandled native dialog. The attempt fails with the first one |
 
 [Lifecycle in `e2e/engine`](/reference/engine#lifecycle) has each hook's
 options and budgets.
@@ -258,7 +263,7 @@ securely, or throw
 `UNSUPPORTED_CAPABILITY`. Screenshots after it still go to the model, with
 [secure fields masked](/reference/security#screenshots-after-a-secret-fill).
 
-When the target's `app` declares `basicAuth`, `open` receives it as
+When the target's `app` declares `basicAuth`, `launch` receives it as
 `basicAuth: { username, password }`, already resolved. The runner has
 registered the password and the base64 forms of `username:password` for
 redaction, so send them to the app as they are. The contract gives an
@@ -272,7 +277,8 @@ as a `Blob`: cookies, tokens, an app container. The runner encrypts it per run,
 binds it to the engine, its version, the platform, and the app, and deletes
 it after the run. Don't persist, cache, or log it, or put it in errors.
 `storage.set` must replace the app's whole persisted state, not merge into
-it.
+it. The same bytes back [`context.storage.get()`](/reference/context) and
+`set()`, and `launch(engine, { storage })` in [@e2e-dev/core](/core).
 
 ## Errors
 
@@ -308,7 +314,9 @@ extend(step) {
 ```
 
 `context` members sit on the test's `context` beside the core ones, so a
-test calls `context.home()`. `metadata` is a plain value tests read as
+test calls `context.home()`. `screen` in `extend(step, screen)` is a
+`ScreenScope`: the focused screen's queries and input, without `navigate`,
+`back`, and `screenshot`. `metadata` is a plain value tests read as
 `context.metadata`, such as the device name. Tests narrow on
 `context.platform` to reach the members of one engine when a project has
 several.
@@ -327,13 +335,23 @@ export const test = base.extend<{}, {}, typeof config>();
 
 | Helper | Use it to |
 | --- | --- |
-| `expectable(target, matchers)` | Make `expect(member)` return matchers you build with `step({ kind: 'assertion' })` |
 | `customLocator(screen, expression)` | Return a `Locator` for your own query, a `{ kind: 'custom', type, value }` expression that reaches `locate` untouched |
-| `scopeScreen(screen, wrap)` | Return a `Screen` whose every query runs inside something, such as a WebView, by wrapping it in a custom expression |
+| `scopeScreen(screen, wrap)` | Return the `getBy*` queries (`ScreenQueries`) with each running inside something, such as a WebView, by wrapping it in a custom expression |
 
-A member may not shadow a core one, and `agentTools` is a record of
-`defineTool` values by the name the model calls. See
-[`extend` in `e2e/engine`](/reference/engine#extensions).
+Implement `navigate` and `back` on the session handle. Screen extensions
+cannot replace core members. `agentTools`
+is a record of `defineTool` values by the name the model calls. An engine
+with keys of its own returns a `keyboard(core, step)` hook that
+builds each screen's `screen.keyboard`, such as core's with `isShown`
+beside it, or a browser's that takes every key name. Add app members such
+as a device's `install` through `app`. Validate the options for
+`app.open()` in `openApp`.
+
+To share a type between `launch()` and the runner, extend `ContextBase`
+with the app, screen, metadata and methods your engine exposes. Pass
+`EngineExtensionOf<YourContext>` to `defineEngine` as its third type
+argument. The runner derives its fixtures from that context.
+See [`extend` in `e2e/engine`](/reference/engine#extensions).
 
 ## Tabs, windows, and a second user
 
@@ -347,10 +365,17 @@ or `FIRST_SCREEN`. Never give a screen the id `first`, which is what
 `FIRST_SCREEN` is. Read or act on that screen without focusing it. With no
 `screenId`, the call goes to the focused one, as the agent's calls do.
 
-`context.create()` calls `worker.open()` again on the same worker, so each
-handle must be isolated from the others the worker has open. Throw
-`UNSUPPORTED_CAPABILITY` from `open` when there is no room for another. See
-[Screens in `e2e/engine`](/reference/engine#screens).
+Return `{ screens, primaryId, activeId }` from `list`. Omit `primaryId`
+if the main window closed and a popup remains. A step from `screen` or
+`keyboard` already receives the right `call.screenId`. Resolve `FIRST_SCREEN`
+on each call because restarting the app can replace it.
+
+The [`launch` fixture](/reference/context#launch) calls `runtime.launch()`
+again on the same target. A different target gets its own runtime. Apply
+`overrides` only to the new handle. Throw `UNSUPPORTED_CAPABILITY` if the
+runtime has no room for another client. For device pools, return
+`reservedResources` from [`provision`](/reference/engine#provision) so other
+targets can skip devices assigned to workers.
 
 ## Ship a tool pack
 

@@ -577,8 +577,6 @@ Next: e2e run --step next to resume the test, or e2e run --step stop to end the 
 | [`screen.keyboard.press`](#screen-keyboard-press) | `Promise<void>` |
 | [`screen.keyboard.dismiss`](#screen-keyboard-dismiss) | `Promise<void>` |
 
-`e2e` 0.27.0 から利用できます。
-
 `screen.keyboard` は、この screen 上でフォーカスを持っている要素にキーを送信します。`type` と `press` はキーボードを持つすべてのエンジンで動作し、各呼び出しはステップとして記録されます。名前で指定できる要素がある場合は、[`locator.fill`](#fill) や [`locator.press`](#press) を優先してください。ロケーターには `keyboard` がありません。
 
 バックグラウンドのタブや Electron ウィンドウでは、その画面をアクティブにすることなくキーが届きます。デスクトップでは OS が最前面のウィンドウにキーを送るため、まずそのウィンドウが前面に出ます。

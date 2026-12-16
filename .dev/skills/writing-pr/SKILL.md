@@ -31,7 +31,7 @@ Too detailed:
 - Pointer actions (`tap`, `hover`, `check`, `uncheck`, `dragTo`, `swipe`, and file-chooser `setInputFiles`) now wait until the target stays still for two frames, or fail with `ACTION_FAILED`.
 
 Right level:
-- Pointer actions in `@e2e-dev/bidi` now wait for moving elements to settle before firing
+- Pointer actions now wait for moving elements to settle before firing
 ```
 
 - **Stay under 120 visible words** (outside code blocks, media, and bot summaries). Run [unslop](../../../.claude/skills/unslop/SKILL.md); use straight quotes and no em or en dashes.

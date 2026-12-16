@@ -1,6 +1,6 @@
 import { APICallError, createGateway } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
-import { type CliOverrides } from '@e2e-dev/core/lib/config/resolve';
+import { type CliOverrides } from '../../src/config/project.ts';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { z } from 'zod';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';

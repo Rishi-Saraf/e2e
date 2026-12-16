@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
-import type { AttemptRecord, ResultRecord, SerialAttemptRecord, SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
+import type { AttemptRecord, ResultRecord, SerialAttemptRecord, SerialGroupRecord } from './records.ts';
 import type { ReportSystemLoad } from '../report/build.ts';
 
 /** The p99 event-loop delay since the last reset. */

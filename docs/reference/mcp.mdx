@@ -97,8 +97,7 @@ no build, so a local device target needs `app.bundleId`. Returns the session
 id, the catalog, and one line that names the first screen: its revision, path,
 and node count. [`observe`](#observe) lists the nodes, and action results
 report changes against that screen. The catalog in the reply gives the single
-actions by name and arguments only; [`tools`](#tools-2) describes each. The summary
-tells the agent to read the `writing-tests` guide (`e2e://guide/writing-tests`) before it
+actions by name and arguments only; [`tools`](#tools-2) describes each. The summary tells the agent to read the e2e skill (`e2e://guide` or `.agents/skills/e2e/SKILL.md`) before it
 writes or edits a test.
 
 The summary names the app's URL, with the port a free-port `url` was
@@ -282,8 +281,8 @@ call {tool: "run_code", args: {code: "const rows = screen.getByRole('listitem');
 
 | Input | Does |
 | --- | --- |
-| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. From `e2e` 0.27.0: earlier releases have `browser`, `device`, `desktop`, or `electron` in scope instead. Those names still work, deprecated, with the same members, and the test lines the code records spell `context.<method>()`. |
-| `timeout` | Optional. How long each action or matcher on `screen` waits by default, in ms, 1 through 120000. |
+| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. |
+| `timeout` | Optional. How long each action, matcher, `screen.navigate()`, and `screen.back()` waits by default, in ms, 1 through 120000. |
 
 ```txt
 Returned: [12.5,18,24]
@@ -301,8 +300,10 @@ Test lines: 2, 1 failed.
    LOCATOR_NOT_FOUND: locator matched no nodes within getByRole("button", name: "Save")
 ```
 
-- The code runs in the server's Node process with the objects a test body
-  gets. A call waits, matches, and fails as it does in a test, and a
+- The code runs in the server's Node process. The [`launch` fixture](/reference/context#launch)
+  is available to [a test run by MCP](#running-a-test) only. Interactive
+  `run_code` has no `launch` binding.
+- A call waits, matches, and fails as it does in a test, and a
   function you pass, such as a `context.route` handler, is called like a
   test's.
 - `return` a JSON value to get it back. `console.log` lines come back too.
@@ -323,17 +324,25 @@ Test lines: 2, 1 failed.
   code returns nothing and logs nothing. Otherwise `return` the value.
 - The lines that pass, except reads, join the [`test_lines`](#test_lines)
   draft in the order they ran. A read is a call on `screen` or a locator
-  that resolves with a value. A call on `app` or an engine member of `context` is
-  drafted whatever it returns. An object a call
+  that resolves with a value, or `snapshot()` on `app.logs`, `app.errors`,
+  a screen's `logs` or `errors`, or a stream from `watch()`. Every other call on `app` or an engine member
+  of `context` joins the draft regardless of what it returns. A call that
+  returns without a promise, such as `app.logs.subscribe()`, leaves no line, so
+  add it to the test yourself. A subscription the code makes ends when the
+  call returns. An object a call
   resolves with, such as a new tab, gets a `const` line that names it. A
   line that passes a function the server calls, such as a route handler, is
   drafted with the function's text and a comment: declare the variables it
   uses in the test. A passing `expect(value)` leaves no line.
-- Each action or matcher on `screen` waits `timeout` by default. A `timeout`
-  in a line's own options replaces it. Without `timeout`, each waits 5000 ms,
-  or the config's [`actionTimeout`](/reference/config#actiontimeout) or
-  [`expect.timeout`](/reference/config#expect-timeout) when that is
-  shorter. `app` and the engine's members wait as they do in a test.
+- Each action or matcher on `screen`, `screen.navigate()`, and
+  `screen.back()` waits `timeout` by default. A `timeout` in a line's own
+  options replaces it. Without `timeout`, each waits 5000 ms,
+  or the config's [`actionTimeout`](/reference/config#actiontimeout),
+  [`expect.timeout`](/reference/config#expect-timeout), or (for a
+  navigation) [`timeout`](/reference/config#timeout) when that is
+  shorter. Engine members with an `action`, `assertion`, or `navigation` budget
+  follow the same rule. Members with a `lifecycle` or `test` budget keep
+  their test timeouts, as do `app.open()`, `app.close()`, and `context.storage`.
 - `await import()` takes a Node built-in or a file's absolute path. A
   relative path resolves from e2e's own install, not the project.
 - The whole call may run 5 minutes, the lines it left running included. Code that never yields, such as
@@ -359,6 +368,10 @@ name with the line it was thrown on.
 
 Returns, in order, the test lines from session actions and passing
 [`run_code`](#run_code) statements. Takes no arguments.
+
+For a new test, the suggested signature lists `screen` first, followed by
+the other fixtures the draft uses. Names in comments don't count. A
+callback's local variables don't hide fixtures used outside it.
 
 After `open_session {test}`, the lines continue that test from where it
 stopped. After `open_session {attach}`, they belong at the held test's
@@ -389,7 +402,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 
 | Action | Line |
 | --- | --- |
-| Opening the session, without [`test`](#running-a-test) | `app.open()` |
+| Opening the session, without [`test`](#running-a-test) | `screen.navigate(path)` for an explicit path or the configured web URL. A `file:` app uses a path relative to its configured file. A pinned app starts with `app.open()`. |
 | `tap`, `double_tap`, `long_press`, `right_click`, `hover` | `tap()`, `doubleTap()`, `longPress()`, `secondaryTap()`, `hover()`, with any `modifiers` |
 | `type` into a node | `fill(value)`; a credential's username as `credentials.user(name).username` |
 | `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))`, never the value |
@@ -397,7 +410,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | `select`, `check` | `selectOption(label)`, `check()` or `uncheck()` |
 | `drag`, `upload` | `dragTo(locator)`, `setInputFiles(files)` |
 | `scroll_to` a node | `scrollIntoView()` |
-| `navigate`, `back` | `app.open(url)`, with a URL on the app's origin as its path; `app.back()` |
+| `navigate`, `back` | `screen.navigate(url)`, with a URL on the app's origin as its path. The draft includes `screen.back()` when the engine supports it in tests. |
 | `tap_at` where the engine takes a bare point | `screen.tapAt({ x, y })` in the viewport's CSS pixels, with a comment that a point holds only while the layout does |
 | `tap_at`, `hover_at`, `type_at`, `press_at`, `select_at` on the listed control under the point | The control's line, as for `tap`, `hover`, `type`, `press`, and `select` by id |
 | `drag_at` between two listed controls | `dragTo(locator)` |
@@ -427,7 +440,7 @@ The masked viewport as an image.
 
 - From then on every action result carries a fresh screenshot.
 - It masks secure fields only, after a secret fill too.
-- The file is a second, full-resolution capture, masked as `app.screenshot`
+- The file is a second, full-resolution capture, masked as `screen.screenshot`
   masks it. The attached image may be scaled down.
 
 #### Point tools
@@ -440,7 +453,7 @@ their end point as `to_x` and `to_y`.
 | `tap_at` | `x`, `y` | Taps the bare point through the engine's `performAt`. Without `performAt` the point must land on a listed control, which is tapped by id. | `tap` or `performAt` |
 | `hover_at` | `x`, `y` | Hovers the same way: the bare point through `performAt`'s `hover` kind, otherwise a listed control under it by id. | the `hover` action or pointer kind |
 | `drag_at` | `x`, `y`, `to_x`, `to_y` | Drags from the first point to the second through `performAt`'s `dragTo` kind. Without that kind the points must land on two different listed controls, which are dragged by id, or the call fails with `UNSUPPORTED_CAPABILITY`. | the `dragTo` action or pointer kind |
-| `swipe_at` | `x`, `y`, `to_x`, `to_y` | Swipes from the first point to the second through `performAt`'s `swipeTo` kind. Available from `e2e` 0.27.0. | the `swipeTo` pointer kind and no `dragTo` one |
+| `swipe_at` | `x`, `y`, `to_x`, `to_y` | Swipes from the first point to the second through `performAt`'s `swipeTo` kind. | the `swipeTo` pointer kind and no `dragTo` one |
 | `type_at` | `x`, `y`, `value`; `replace` on an engine with a keyboard | Fills a listed input under the point by id. With a keyboard, anything else is tapped to focus it and typed into, at the caret unless `replace` is set. Without one, a point on nothing listed fails. | `type` or a keyboard |
 | `press_at` | `x`, `y`, `key` | Sends the key to a listed control under the point by id. With a keyboard, anything else is tapped to focus it and the key goes through the keyboard. | `press` or a keyboard |
 | `select_at` | `x`, `y`, `value` (the option's visible label) | Picks the option in the listed select-like control under the point. Nothing listed there fails. | `select` |
@@ -566,8 +579,9 @@ writes your package manager's command: `npx e2e mcp`, `pnpm exec e2e mcp`,
 </Tabs>
 
 - **The plugin.** The [e2e plugin](/coding-agents#install-the-skill)
-  includes the server as `npx -y e2e@<version> mcp`, which runs the
-  plugin's e2e release even when the project has another version installed.
+  pins the CLI version that runs the server independently of the plugin
+  version and your project's dependencies. Claude Code runs the cached CLI.
+  Codex and Cursor run `npx -y e2e@<version> mcp`.
   Without the plugin, register the server in the project. With both, the
   agent sees every tool twice, so remove one.
 - **`Connection closed`.** When the client reports it and the command fails
@@ -602,9 +616,9 @@ open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, 
 open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
 
-From `e2e` 0.27.0, the server's instructions tell the agent it can open a
-desktop app this way, so a request such as "open the calculator" reaches `e2e mcp` even
-without the [`desktop-computer-use` skill](/coding-agents#use-a-desktop-app).
+The server's instructions tell the agent it can open a
+desktop app this way, so a request such as "open the calculator" reaches `e2e mcp` directly
+(see [Use a desktop app](/coding-agents#use-a-desktop-app)).
 
 To pass options, or to name an export, write `engine` as an object:
 
@@ -637,12 +651,10 @@ To pass options, or to name an export, write `engine` as an object:
   provider reads its API key from the server's environment.
 - **Lookup.** The server looks for each package in the project, then beside
   the running `e2e`, then in `~/.e2e/engines`. If the package is missing,
-  the error gives you the command to install it for every project.
-  From `e2e` 0.27.0, the command pins `e2e` and `@e2e-dev/core` to the
-  server's version, as in
+  the error gives you the command to install it for every project, pinning
+  `e2e` and `@e2e-dev/core` to the server's version, as in
   `npm install --prefix ~/.e2e/engines @e2e-dev/web e2e@<version> @e2e-dev/core@<version>`.
-  Earlier versions let npm choose those dependencies. From the same release,
-  a failed import from `~/.e2e/engines` gives you the same command to refresh
+  A failed import from `~/.e2e/engines` gives you the same command to refresh
   the installation. Restart the server after running it.
 - **`app`** takes every key a target's
   [`app`](/reference/config#the-app-under-test) does, such as
@@ -751,7 +763,10 @@ result if it's still connected.
 
 [`run_code`](#run_code) gets the engine's members over the held test's app,
 as a normal session's code does, so a desktop window's `activate()` there
-changes the window the test reads after it resumes.
+changes the window the test reads after it resumes. It shares the held
+test's `app.logs` and `app.errors`, so your code sees entries logged before
+the hold, and the test sees entries logged during your call after it
+resumes.
 
 The report and trace record the test's own steps. App logs and screen
 updates from an attached call can appear in the trace if they arrive after
@@ -786,6 +801,10 @@ On screen, closest to what the locator asked for:
   `expect`, `timeout`, `actionTimeout`, and `expect.timeout` as in a run.
   The session does not open the app URL or launch the pinned app first; the
   test opens the app itself.
+- **Multiple users.** The test can
+  [launch additional users](/reference/context#launch). MCP stays on the
+  default user's screen. `close_session` closes all remaining clients.
+  Run tests that need saved sessions with `e2e run`.
 - **Where it stops.** At the first failure, or at the end of the body. Nothing
   is torn down. The opening text leads with the outcome, as above, with the
   last 15 steps of a failed test. The session summary, the catalog, and the
@@ -818,7 +837,7 @@ On screen, closest to what the locator asked for:
 | --- | --- |
 | `NO_TESTS` | `test` selects no runnable test. The message names the cause, as for `e2e run`. |
 | `TEST_AMBIGUOUS` | `test` selects several tests. The message lists them as `file:line`. |
-| `SESSION_TEST_UNSUPPORTED` | The test is in a serial group, starts from a setup test's `session`, or runs as several agents. |
+| `SESSION_TEST_UNSUPPORTED` | The test is in a serial group, needs a setup test through `session` or `sessions`, or runs as several agents. |
 | `COLLECTION_ERROR` | A test file fails to collect, as for `e2e run`. |
 
 ## Running tests beside a session
@@ -882,8 +901,7 @@ and passes its id to every `tools`, `call`, and `close_session`.
 
 | URI | Content |
 | --- | --- |
-| `e2e://guide` | The agent skill's overview, the text `e2e guide` prints. |
-| `e2e://guide/{topic}` | One topic: `setup`, `writing-tests`, `agent`, `running`, `explore`, `debugging`, `mcp`, `bug-bash`. |
+| `e2e://guide` | The bundled `e2e` agent skill (`SKILL.md`). |
 
 ## Exit codes
 

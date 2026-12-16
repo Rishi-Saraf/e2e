@@ -58,7 +58,7 @@ await expect(screen.getByText('Order confirmed')).toBeVisible();
 
 ## 向单次调用传入工具
 
-要仅为单个步骤提供工具，请在对应 `agent.act` 调用的 `tools` 中传入它。该功能自 `e2e` 0.27.0 起可用：
+要仅为单个步骤提供工具，请在对应 `agent.act` 调用的 `tools` 中传入它：
 
 ```ts
 await agent.act('seed the cart with SKU {sku}, then check out', {
@@ -83,7 +83,7 @@ await agent.act('seed the cart with SKU {sku}, then check out', {
 
 ## 在工具中使用服务
 
-要在工具中调用[服务](/services)，可将 `tools` 中的条目写成函数。该功能自 `e2e` 0.27.0 起可用。该函数接收配置中的 `services` 并返回工具：
+要在工具中调用[服务](/services)，可将 `tools` 中的条目写成函数。该函数接收配置中的 `services` 并返回工具：
 
 ```ts title="e2e.config.ts"
 import { defineConfig } from 'e2e';

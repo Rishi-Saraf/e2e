@@ -7,7 +7,7 @@ const resend = new Resend(process.env.RESEND_API_KEY);
 test('signing up sends a welcome email', async ({ app, screen }) => {
   const address = `delivered+${randomUUID()}@resend.dev`;
 
-  await app.open('/');
+  await app.open();
   await screen.getByRole('textbox', { name: 'Email' }).fill(address);
   await screen.getByRole('button', { name: 'Sign up' }).click();
 

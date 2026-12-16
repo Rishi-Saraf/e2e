@@ -139,8 +139,8 @@ state before you continue. Each call has its own
 ```ts title="Complete one checkout across two screens"
 import { expect, test } from 'e2e';
 
-test('places an order with a saved card', async ({ app, agent, screen }) => {
-  await app.open('/checkout');
+test('places an order with a saved card', async ({ agent, screen }) => {
+  await screen.navigate('/checkout');
 
   // The saved card can load after the Payment heading appears.
   await agent.act('Fill the Shipping address with {address}, then choose Continue to payment.', {

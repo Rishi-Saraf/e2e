@@ -3,12 +3,13 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { isAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
-import { StepRecorder, type StepProgress } from '@e2e-dev/core/lib/run/steps';
+import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import { reportProgress, type StepProgress } from '../../src/run/records.ts';
 
 function recorder(): { steps: StepRecorder; heard: StepProgress[] } {
   const heard: StepProgress[] = [];
   return {
-    steps: new StepRecorder('attempt', { projectRoot: path.join(process.cwd(), 'tests'), onProgress: (progress) => heard.push(progress) }),
+    steps: new StepRecorder('attempt', { projectRoot: path.join(process.cwd(), 'tests'), onProgress: reportProgress('attempt', 0, (progress) => heard.push(progress)) }),
     heard,
   };
 }
@@ -101,7 +102,7 @@ describe('StepRecorder.abandonRunning', () => {
     steps.owner = 'the fixture "account" setup';
     const inFixture = steps.run('app', 'app.reload', '', () => left.promise);
     steps.owner = 'the test body';
-    await steps.run('app', 'app.back', '', async () => {});
+    await steps.run('app', 'screen.back', '', async () => {});
 
     expect(steps.abandonRunning()?.message).toBe(notAwaited('the beforeEach hook', 'app.open "/" and 1 more'));
     expect(steps.all().map((step) => step.error?.message)).toEqual([

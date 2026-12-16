@@ -17,6 +17,11 @@ interface Held {
  */
 class FakePage {
   recording = false;
+
+  setRecording(active: boolean): void {
+    this.recording = active;
+  }
+
   readonly generation = 0;
   readonly sent: string[] = [];
   listeners = 0;

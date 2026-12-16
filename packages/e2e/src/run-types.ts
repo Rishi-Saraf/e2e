@@ -5,7 +5,7 @@
 
 import type { RunEvent, RunExitCode, RunStatus } from './run/events.ts';
 import type { Report1Document } from './report/build.ts';
-import type { ProjectConfig } from '@e2e-dev/core/lib/types';
+import type { ProjectConfig } from './types/project.ts';
 import type { ServiceMap } from './types/services.ts';
 
 /** The reporters the runner ships, named by id; each is a `Reporter` on the same contract. */

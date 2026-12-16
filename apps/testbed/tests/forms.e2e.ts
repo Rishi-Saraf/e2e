@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('forms', { tags: ['forms'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/forms');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/forms');
   });
 
   test('fills, clears, and submits a profile', async ({ screen }) => {

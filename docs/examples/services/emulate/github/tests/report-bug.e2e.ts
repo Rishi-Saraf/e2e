@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('reporting a bug opens a GitHub issue', async ({ app, screen, services }) => {
+test('reporting a bug opens a GitHub issue', async ({ screen, services }) => {
   const title = `Checkout fails ${randomUUID()}`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Title' }).fill(title);
   await screen.getByRole('button', { name: 'Report bug' }).click();
   await expect(screen.getByRole('heading', { name: 'Thanks for the report' })).toBeVisible();

@@ -78,7 +78,11 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
 
   beforeAll(async () => {
     app = await startFixtureApp();
-    project = createProject({ 'e2e.config.ts': CONFIG });
+    project = createProject({
+      'e2e.config.ts': CONFIG,
+      'file.config.ts': "import { web } from '@e2e-dev/web';\n\nexport default { targets: [{ name: 'web', engine: web(), app: { url: new URL('./site/index.html', import.meta.url).href } }] };\n",
+      'site/index.html': '<!doctype html><title>Report</title><h1>Report</h1>',
+    });
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [CLI, 'mcp'],
@@ -102,7 +106,7 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     expect(opened.isError).not.toBe(true);
 
     const navigated = await call('navigate', { url: `${app.url}/test-lines` });
-    expect(navigated.text.split('\n').slice(0, 2)).toEqual([`Navigated to ${app.url}/test-lines.`, 'Test line: await app.open("/test-lines");']);
+    expect(navigated.text.split('\n').slice(0, 2)).toEqual([`Navigated to ${app.url}/test-lines.`, 'Test line: await screen.navigate("/test-lines");']);
     const screen = (await call('observe')).text;
 
     const steps: [string, Record<string, unknown>, string][] = [
@@ -131,7 +135,7 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
       ['tap', { target: nodeId(screen, /button testid="star"/) }, 'await screen.getByTestId("star").tap();'],
       ['tap', { target: nodeId(screen, /button "Sign in"/) }, 'await screen.getByRole("button", "Sign in").tap();'],
     ];
-    const lines = ['await app.open();', 'await app.open("/test-lines");'];
+    const lines = ['await screen.navigate("/");', 'await screen.navigate("/test-lines");'];
     for (const [tool, args, line] of steps) {
       if (tool === 'tap_at') {
         lines.push(...(await tapAtPoint(String(args['name']))));
@@ -159,7 +163,7 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
         'tests/draft.e2e.ts': [
           "import { test, expect, credentials } from 'e2e';",
           '',
-          "test('replays the drafted lines', async ({ app, screen }) => {",
+          "test('replays the drafted lines', async ({ screen }) => {",
           ...body.map((line) => `  ${line}`),
           "  await expect(screen.getByRole('status', 'Summary')).toHaveText('user=ada@example.test password=set plan=Pro terms=true offer=B kept=shadow picked=2 starred=true');",
           '});',
@@ -171,5 +175,20 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     replay = run.project;
     const result = resultByTitle(run.outcome, 'replays the drafted lines');
     expect(result.status, JSON.stringify(result.attempts.at(-1)?.error)).toBe('passed');
+  });
+
+  it('opens a file app at a path relative to its file, so the draft names no directory of this machine', async () => {
+    const opened = (await client.callTool({ name: 'open_session', arguments: { config: 'file.config.ts' } })) as { content: { text?: string }[]; isError?: boolean };
+    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+    const session = /^Session (\S+) open/.exec(opened.content[0]?.text ?? '')?.[1];
+    expect(session).toBeDefined();
+    try {
+      const drafted = (await client.callTool({ name: 'call', arguments: { tool: 'test_lines', args: {}, session } })) as { content: { text?: string }[] };
+      const text = drafted.content.map((part) => part.text ?? '').join('\n');
+      expect(text).toContain('\nawait screen.navigate("./index.html");');
+      expect(text).not.toContain(project.dir);
+    } finally {
+      await client.callTool({ name: 'close_session', arguments: { session } });
+    }
   });
 });

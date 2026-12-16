@@ -4,7 +4,7 @@ import { copyFile, mkdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { isStrictlyInside } from '@e2e-dev/core/lib/internal/paths';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
+import { outputLayout } from '../run/output.ts';
 import type { Report1Document, ReportAttempt, ReportSerialAttempt } from './build.ts';
 import type { ShardInput } from './merge-input.ts';
 

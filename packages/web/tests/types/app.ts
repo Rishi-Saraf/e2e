@@ -14,7 +14,7 @@ test.extend<{ api: (path: string) => Promise<Response> }>({
   },
 });
 
-core('a target-agnostic test still handles a target without a URL', async ({ app }) => {
-  // @ts-expect-error e2e's own test runs on any target, and one without app.url has no base URL.
+core('the generic app has no base URL', async ({ app }) => {
+  // @ts-expect-error only the web app type declares baseUrl.
   void new URL(app.baseUrl);
 });

@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('date picker', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/date-picker');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/date-picker');
   });
 
   test('navigates three months ahead and books the required date', async ({ screen }) => {
