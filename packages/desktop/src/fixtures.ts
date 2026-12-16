@@ -10,9 +10,12 @@ export type DesktopMouseButton = 'left' | 'right' | 'middle';
 /** Options for `screen.mouse.move`. */
 export interface DesktopMouseMoveOptions {
   /**
-   * Number of pointer events along the path from the last pointer position to
-   * `(x, y)`. Must be a positive integer. Default: `1` when no button is held;
-   * while dragging, interpolated steps along the path.
+   * Number of pointer events along the path from the previous `move()`
+   * position to `(x, y)` (whole number from `1` to `1000`). The first `move()`
+   * in a session, or one after another physical pointer action, jumps directly
+   * to `(x, y)` in a single event so the cursor never sweeps across other apps.
+   * Default: `1` when no button is held; while dragging, interpolated steps
+   * along the path.
    */
   readonly steps?: number | undefined;
   /** Deadline in milliseconds; defaults to `actionTimeout`. */

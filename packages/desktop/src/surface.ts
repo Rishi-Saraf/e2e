@@ -201,6 +201,10 @@ export class DesktopSurface {
   private clipboardHolder: number | undefined;
   /** Names this engine to the driver's physical pointer tracker: held buttons stay tied to it and `releasePointer` releases them on cleanup. */
   private pointerHolder: number | undefined;
+  /** Whether the current `pointerHolder` has sent a native mouse move or press whose tracker entry needs cleanup. */
+  private pointerUsed = false;
+  /** Earlier `pointerHolder` ids whose native state still needs `releasePointer` (after a failed cleanup or pointer invalidation). */
+  private readonly pendingReleaseHolders = new Set<number>();
   /** Where `screen.mouse.move` last positioned the pointer, in window coordinates and screen points. */
   private pointerPosition: { readonly windowId: string; readonly x: number; readonly y: number; readonly screenX: number; readonly screenY: number } | undefined;
   /** Physical mouse buttons this session knows it currently holds down. */
@@ -315,33 +319,44 @@ export class DesktopSurface {
       this.driver = undefined;
       this.handle = undefined;
       this.copied = undefined;
+      this.pendingReleaseHolders.clear();
       this.forget();
     }
   }
 
   /**
-   * Releases any physical mouse buttons still held by this session so a test
-   * that fails, times out, or quits mid-drag never leaves the host's mouse
-   * button stuck down. Runs best-effort before cleanup quits the app.
+   * Releases any physical mouse buttons still held by this session and clears
+   * native pointer tracker entries so a test that fails, times out, or quits
+   * mid-drag never leaves the host's mouse button stuck down or leaks a prior
+   * pointer position into the next run. A holder whose release fails stays
+   * queued and is retried on the next cleanup.
    */
   private async releasePointer(signal: AbortSignal, timeoutMs: number): Promise<void> {
     const driver = this.driver;
     const holder = this.pointerHolder;
-    const hadHeld = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
+    const needsRelease = this.heldButtons.size > 0 || this.uncertainButtons.size > 0 || this.pointerUsed;
     this.pointerPosition = undefined;
-    if (driver === undefined || holder === undefined || !hadHeld) {
-      this.heldButtons.clear();
-      this.uncertainButtons.clear();
+    this.heldButtons.clear();
+    this.uncertainButtons.clear();
+    this.pointerUsed = false;
+    if (driver === undefined) {
+      this.pendingReleaseHolders.clear();
       return;
     }
-    try {
-      await call(() => driver.releasePointer(holder), { label: 'release held mouse buttons', input: false, signal, timeoutMs: Math.min(timeoutMs / 2, 5_000) });
-    } catch (cause) {
-      this.notice(`held mouse buttons could not be released: ${(cause as Error).message}`);
-    } finally {
-      this.heldButtons.clear();
-      this.uncertainButtons.clear();
+    if (holder !== undefined && needsRelease) {
+      this.pendingReleaseHolders.add(holder);
+      // Rotate before releasing so later input never collides with a holder whose release failed or timed out.
       this.pointerHolder = driver.inputId();
+    }
+    if (this.pendingReleaseHolders.size === 0) return;
+    const budget = Math.min(timeoutMs / 2, 5_000);
+    for (const id of Array.from(this.pendingReleaseHolders)) {
+      try {
+        await call(() => driver.releasePointer(id), { label: 'release held mouse buttons', input: false, signal, timeoutMs: budget });
+        this.pendingReleaseHolders.delete(id);
+      } catch (cause) {
+        this.notice(`held mouse buttons could not be released: ${(cause as Error).message}`);
+      }
     }
   }
 
@@ -1057,6 +1072,7 @@ export class DesktopSurface {
         this.ensureNoHeldButtons('doubleTap');
         // A double click needs the real pointer; declared with `physicalInput` alone. A node with no ref (a plain view, text) takes it at its center.
         if (binding.ref === undefined) return await this.pointAtNode(binding, 'doubleTap', where, operation);
+        this.invalidatePointerPosition();
         await this.refCommand('doubleClick', binding, operation);
         break;
       case 'focus':
@@ -1081,6 +1097,7 @@ export class DesktopSurface {
       case 'hover':
         this.ensureNoHeldButtons('hover');
         if (binding.ref === undefined) return await this.pointAtNode(binding, 'hover', where, operation);
+        this.invalidatePointerPosition();
         await this.refCommand('hover', binding, operation);
         break;
       case 'fill':
@@ -1310,6 +1327,7 @@ export class DesktopSurface {
       ...((sheetNow === undefined || sheetNow === UNKNOWN_SHEET ? {} : { sheetId: sheetNow }) satisfies Partial<PointerTarget>),
       ...((content ? { content } : {}) satisfies Partial<PointerTarget>),
     };
+    this.invalidatePointerPosition();
     await this.input((driver, timeoutMs) => driver.pointer(focused.x + point.x, focused.y + point.y, kind, inputId, timeoutMs, takes), {
       label: kind,
       input: true,
@@ -1318,6 +1336,20 @@ export class DesktopSurface {
       onCutOff: () => this.driver?.cancelInput(inputId),
     }).catch((cause: unknown) => Promise.reject(translate(cause, kind, true)));
     await this.settle(operation);
+  }
+
+  /**
+   * Invalidates cached `screen.mouse` pointer coordinates after another
+   * physical pointer action moves the host cursor, and rotates `pointerHolder`
+   * so a subsequent `mouse.move()` does not interpolate from before that move.
+   */
+  private invalidatePointerPosition(): void {
+    this.pointerPosition = undefined;
+    if (this.pointerUsed && this.pointerHolder !== undefined && this.driver !== undefined) {
+      this.pendingReleaseHolders.add(this.pointerHolder);
+      this.pointerHolder = this.driver.inputId();
+      this.pointerUsed = false;
+    }
   }
 
   private requirePhysicalMouse(method: 'move' | 'down' | 'up'): void {
@@ -1398,25 +1430,38 @@ export class DesktopSurface {
     const { windowId, screenX, screenY, takes } = await this.prepareMouseTarget({ x, y }, dragging, operation, 'moving the pointer');
     const holder = this.requirePointerHolder();
     const inputId = this.requireDriver().inputId();
-    await this.input(
-      (driver, timeoutMs) =>
-        driver.mouseMove({
-          x: screenX,
-          y: screenY,
-          ...((steps === undefined ? {} : { steps }) satisfies Partial<MouseMoveOptions>),
-          pointerHolder: holder,
-          inputId,
-          timeoutMs,
-          target: takes,
-        }),
-      {
-        label: 'mouse.move',
-        input: true,
-        signal: operation.signal,
-        timeoutMs: operation.timeoutMs,
-        onCutOff: () => this.driver?.cancelInput(inputId),
-      },
-    ).catch((cause: unknown) => Promise.reject(translate(cause, 'mouse.move', true)));
+    let sent = false;
+    try {
+      await this.input(
+        (driver, timeoutMs) => {
+          sent = true;
+          return driver.mouseMove({
+            x: screenX,
+            y: screenY,
+            ...((steps === undefined ? {} : { steps }) satisfies Partial<MouseMoveOptions>),
+            pointerHolder: holder,
+            inputId,
+            timeoutMs,
+            target: takes,
+          });
+        },
+        {
+          label: 'mouse.move',
+          input: true,
+          signal: operation.signal,
+          timeoutMs: operation.timeoutMs,
+          onCutOff: () => this.driver?.cancelInput(inputId),
+        },
+      );
+    } catch (cause) {
+      if (sent && !(cause instanceof DriverFailure && cause.notDelivered)) {
+        // Earlier waypoints may have posted, so clear cached coordinates and let `mouse.up()` release at the native tracker's last waypoint.
+        this.pointerUsed = true;
+        this.pointerPosition = undefined;
+      }
+      throw translate(cause, 'mouse.move', true);
+    }
+    this.pointerUsed = true;
     this.pointerPosition = { windowId, x, y, screenX, screenY };
   }
 
@@ -1467,9 +1512,13 @@ export class DesktopSurface {
         },
       );
     } catch (cause) {
-      if (sent && !(cause instanceof DriverFailure && cause.notDelivered)) this.uncertainButtons.add(button);
+      if (sent && !(cause instanceof DriverFailure && cause.notDelivered)) {
+        this.pointerUsed = true;
+        this.uncertainButtons.add(button);
+      }
       throw translate(cause, 'mouse.down', true);
     }
+    this.pointerUsed = true;
     this.heldButtons.add(button);
     this.uncertainButtons.delete(button);
     this.pointerPosition = { windowId, x: pos.x, y: pos.y, screenX, screenY };

@@ -237,8 +237,12 @@ describe('desktop(): runtime and handles', () => {
     await expect(mouse.move(Number.NaN, 10)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(mouse.move(10, 10, { steps: 0 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(mouse.move(10, 10, { steps: 1.5 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(mouse.move(10, 10, { steps: 1001 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(mouse.move(10, 10, { steps: 4_294_967_297 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(mouse.move(10, 10, { unknown: true } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(mouse.down({ button: 'side' as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(mouse.down({ button: null as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(mouse.up({ button: null as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(mouse.up({ unknown: true } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(handle.openApp!([], call())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(handle.openApp!({ unknown: true }, call())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });

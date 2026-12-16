@@ -408,8 +408,8 @@ await expect(screen.getByTestId('committed')).toHaveText('50%');
 | `up(options?)` | `Promise<void>` |
 
 - Requires [`desktop({ physicalInput: true })`](#physicalinput). Coordinates are in window points from the screen's top-left corner, the same coordinate space as `locator.boundingBox()`.
-- `move(x, y, { steps?, timeout? })` moves the real pointer inside the screen's window. While a button is held down, it sends drag events and interpolates intermediate points along the path by default so AppKit and SwiftUI drag handlers update while the button stays down. Pass `steps` to choose the exact number of pointer events.
-- `down({ button?, timeout? })` presses `'left'` (default), `'right'`, or `'middle'` at the pointer's current position in that window without releasing it. Call `move(x, y)` on that screen first.
+- `move(x, y, { steps?, timeout? })` moves the real pointer inside the screen's window. While a button is held down, it sends drag events and interpolates intermediate points along the path by default so AppKit and SwiftUI drag handlers update while the button stays down. Pass `steps` (a whole number from `1` to `1000`) to choose the event count when moving from a previous `move()` position; the first `move()` in a session, or one after another physical pointer action, jumps directly to `(x, y)` in one event.
+- `down({ button?, timeout? })` presses `'left'` (default), `'right'`, or `'middle'` at the pointer's current position in that window without releasing it. Call `move(x, y)` on that screen first (and again after `tapAt`, `doubleTap`, or `hover`).
 - `up({ button?, timeout? })` releases a held button. Calling `up()` for a button that is not held does nothing.
 - Any button still held when a test ends, fails, closes the app, or restarts the app is released automatically so the host mouse button does not stay stuck down.
 - While a button is held down, other physical pointer actions (`tapAt`, `doubleTap`, `hover`) fail with `ACTION_FAILED` until you call `up()`.
@@ -417,7 +417,7 @@ await expect(screen.getByTestId('committed')).toHaveText('50%');
 | Throws | When |
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | `physicalInput` is `false`. |
-| `INVALID_ARGUMENT` | `x` or `y` is not a finite number, `steps` is not a positive integer, `button` is not `'left'`, `'right'`, or `'middle'`, or an unknown option is passed. |
+| `INVALID_ARGUMENT` | `x` or `y` is not a finite number, `steps` is not a whole number from `1` to `1000`, `button` is not `'left'`, `'right'`, or `'middle'`, or an unknown option is passed. |
 | `APP_NOT_OPEN` | The app is not running. |
 | `ACTION_FAILED` | `(x, y)` is outside the window, `down()` is called before `move()` on that window or for a button that is already held down, the screen closed, or another app covers the point. |
 

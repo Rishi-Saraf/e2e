@@ -945,11 +945,18 @@ describe('DesktopSurface: mouse', () => {
     expect(fake.of('pointer')).toHaveLength(1);
   });
 
-  it('releases held buttons on close, closeApp, and restart, and skips releasePointer when no button was pressed', async () => {
-    const idle = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
-    await idle.surface.mouseMove(40, 40, undefined, operation());
-    await idle.surface.close(signal, 2_000);
-    expect(idle.fake.of('releasePointer')).toHaveLength(0);
+  it('releases native pointer state on close, closeApp, and restart, retries failed releases, and skips cleanup when mouse was unused', async () => {
+    // When `screen.mouse` was never called, cleanup sends no `releasePointer`.
+    const unused = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
+    await unused.surface.close(signal, 2_000);
+    expect(unused.fake.of('releasePointer')).toHaveLength(0);
+
+    // Even a plain `mouseMove` clears its native holder entry on close so stale `last_point` never leaks.
+    const moved = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
+    await moved.surface.mouseMove(40, 40, undefined, operation());
+    const moveHolder = (last<{ pointerHolder: number }>(moved.fake, 'mouseMove')!).pointerHolder;
+    await moved.surface.close(signal, 2_000);
+    expect(moved.fake.of('releasePointer').map((call) => call.args)).toEqual([[moveHolder]]);
 
     const onClose = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
     await onClose.surface.mouseMove(40, 40, undefined, operation());
@@ -958,11 +965,18 @@ describe('DesktopSurface: mouse', () => {
     await onClose.surface.close(signal, 2_000);
     expect(onClose.fake.of('releasePointer').map((call) => call.args)).toEqual([[holder]]);
 
-    const onCloseApp = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
-    await onCloseApp.surface.mouseMove(40, 40, undefined, operation());
-    await onCloseApp.surface.mouseDown('right', operation());
-    await onCloseApp.surface.closeApp(signal, 2_000);
-    expect(onCloseApp.fake.of('releasePointer')).toHaveLength(1);
+    // A failed release on `closeApp` keeps the unresolved holder and retries it on `close`.
+    const retry = await launched(
+      { listWindows: [win()], releasePointer: [failure('ACTION_FAILED', 'not_delivered', 'secure desktop'), ok({ released: 1 })] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await retry.surface.mouseMove(40, 40, undefined, operation());
+    await retry.surface.mouseDown('left', operation());
+    const stuckHolder = (last<{ pointerHolder: number }>(retry.fake, 'mouseDown')!).pointerHolder;
+    await retry.surface.closeApp(signal, 2_000);
+    expect(retry.fake.of('releasePointer').map((call) => call.args)).toEqual([[stuckHolder]]);
+    await retry.surface.close(signal, 2_000);
+    expect(retry.fake.of('releasePointer').map((call) => call.args)).toEqual([[stuckHolder], [stuckHolder]]);
 
     const onRestart = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
     await onRestart.surface.mouseMove(40, 40, undefined, operation());
@@ -975,8 +989,9 @@ describe('DesktopSurface: mouse', () => {
     const refused = await launched({ listWindows: [win()], mouseDown: [failure('ACTION_FAILED', 'not_delivered', 'covered')] }, { observe: false, options: { physicalInput: true } });
     await refused.surface.mouseMove(40, 40, undefined, operation());
     await expect(refused.surface.mouseDown('left', operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
-    await refused.surface.close(signal, 2_000);
-    expect(refused.fake.of('releasePointer')).toHaveLength(0);
+    // Only the initial move populated native state; mouseUp sends nothing for the refused down.
+    await refused.surface.mouseUp('left', operation());
+    expect(refused.fake.of('mouseUp')).toHaveLength(0);
 
     const uncertain = await launched({ listWindows: [win()], mouseDown: [failure('ACTION_FAILED', 'delivered_unverified', 'lost')] }, { observe: false, options: { physicalInput: true } });
     await uncertain.surface.mouseMove(40, 40, undefined, operation());
@@ -984,8 +999,32 @@ describe('DesktopSurface: mouse', () => {
     // Calling mouse.up still reaches the driver to release an uncertain press.
     await uncertain.surface.mouseUp('left', operation());
     expect(uncertain.fake.of('mouseUp')).toHaveLength(1);
-    await uncertain.surface.close(signal, 2_000);
-    expect(uncertain.fake.of('releasePointer')).toHaveLength(0);
+  });
+
+  it('omits stale coordinates on mouseUp after a partially delivered mouseMove so the driver releases at its last waypoint', async () => {
+    const { surface, fake } = await launched(
+      { listWindows: [win()], mouseMove: [ok({}), failure('TIMEOUT', 'delivered_unverified', 'timed out mid-drag')] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await surface.mouseMove(50, 60, undefined, operation());
+    await surface.mouseDown('left', operation());
+    await expect(surface.mouseMove(300, 60, 20, operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await surface.mouseUp('left', operation());
+    const up = last<Record<string, unknown>>(fake, 'mouseUp')!;
+    expect(up.x).toBeUndefined();
+    expect(up.y).toBeUndefined();
+    expect(up.button).toBe('left');
+  });
+
+  it('invalidates cached pointer position after another physical pointer action so mouse.down requires a fresh move', async () => {
+    const { surface, fake } = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
+    await surface.mouseMove(50, 60, undefined, operation());
+    const firstHolder = (last<{ pointerHolder: number }>(fake, 'mouseMove')!).pointerHolder;
+    await surface.performAt({ x: 200, y: 60 }, { kind: 'tap' }, operation());
+    await expect(surface.mouseDown('left', operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/screen\.mouse\.move/) });
+    await surface.mouseMove(220, 60, 4, operation());
+    const secondHolder = (last<{ pointerHolder: number }>(fake, 'mouseMove')!).pointerHolder;
+    expect(secondHolder).not.toBe(firstHolder);
   });
 
   it('still releases a held button when the window closed mid-drag', async () => {

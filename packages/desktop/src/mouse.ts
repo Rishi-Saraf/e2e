@@ -7,9 +7,11 @@ import { rejectUnknownOptions, TestError, timeoutOption, type EngineStepFactory 
 import type { DesktopMouse, DesktopMouseButton, DesktopMouseButtonOptions, DesktopMouseMoveOptions } from './fixtures.ts';
 import type { DesktopSurface } from './surface.ts';
 
+const MAX_MOUSE_STEPS = 1_000;
+
 function parseButton(options: DesktopMouseButtonOptions | undefined, method: 'down' | 'up'): DesktopMouseButton {
   rejectUnknownOptions(`screen.mouse.${method}`, options, ['button', 'timeout']);
-  const chosen = options?.button ?? 'left';
+  const chosen = options?.button === undefined ? 'left' : options.button;
   if (chosen !== 'left' && chosen !== 'right' && chosen !== 'middle') {
     throw new TestError('INVALID_ARGUMENT', `screen.mouse.${method} takes { button: 'left' | 'right' | 'middle' }`);
   }
@@ -35,8 +37,8 @@ export function createDesktopMouse(surface: () => DesktopSurface, step: EngineSt
           throw new TestError('INVALID_ARGUMENT', 'screen.mouse.move(x, y) takes two finite numbers');
         }
         rejectUnknownOptions('screen.mouse.move', options, ['steps', 'timeout']);
-        if (options?.steps !== undefined && (typeof options.steps !== 'number' || !Number.isInteger(options.steps) || options.steps < 1)) {
-          throw new TestError('INVALID_ARGUMENT', 'screen.mouse.move({ steps }) takes a positive integer');
+        if (options?.steps !== undefined && (typeof options.steps !== 'number' || !Number.isInteger(options.steps) || options.steps < 1 || options.steps > MAX_MOUSE_STEPS)) {
+          throw new TestError('INVALID_ARGUMENT', `screen.mouse.move({ steps }) takes a whole number from 1 to ${MAX_MOUSE_STEPS}`);
         }
         await surface().mouseMove(x, y, options?.steps, call);
       },
