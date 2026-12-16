@@ -47,7 +47,7 @@ import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type Proje
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
 import { describeCapture, windowPng } from './png.ts';
 import { AppProcess, NOT_SENT, type LaunchTarget } from './app-process.ts';
-import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, inlinedWindows, lockedScreen, pointIn, sameSheet, sheetKey, stillInlined, type CallWindow, type InlinedWindow, type WindowListing } from './windows.ts';
+import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, lockedScreen, pointIn, sameSheet, sheetKey, type CallWindow, type WindowListing } from './windows.ts';
 
 /** How far a swipe scrolls, in screens of the scrolled area, by its momentum: the web engine's strides, so a momentum means the same on every engine. */
 const SWIPE_PAGES = { slow: 0.75, none: 0.5, fast: 1.5 } as const;
@@ -188,8 +188,6 @@ export class DesktopSurface {
   private readonly points = new PointWindows();
   /** Which window is the first one, and the order the others opened in. */
   private readonly openWindows = new OpenWindows({ locked: () => this.requireDriver().screenLocked() === true, appName: () => this.appProcess.appName });
-  /** Other windows already inlined as dialogs inside each observed window's tree, so `observe` and `screens` stay aligned. */
-  private readonly inlinedIn = new Map<string, readonly InlinedWindow[]>();
   /** The newest binding of every node id an observation or a locate handed out, newest last. */
   private readonly bindings = new Map<string, NodeBinding>();
   /** The id handed out for each node identity since the app launched; see `projectSnapshot`. */
@@ -535,11 +533,11 @@ export class DesktopSurface {
   async screens(operation: Pick<EngineCall, 'signal' | 'timeoutMs' | 'screenId'>): Promise<EngineScreenList> {
     if (operation.screenId !== undefined) this.requireApp();
     const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'whileRunning' : 'appMustRun');
-    const excluded = this.excludedWindows(windows);
-    const listed = this.openWindows.inOrder(windows, excluded);
+    const chosen = this.activeChoice(windows);
+    const listed = this.openWindows.inOrder(windows, chosen);
     const { pid } = this.appProcess;
     if (listed.length === 0 && pid !== undefined && (await this.appProcess.running(pid))) this.unlessLocked();
-    const active = this.activeWindow(windows, excluded)?.id;
+    const active = this.activeWindow(windows)?.id;
     // URL filters read the listed location. The app and window label belongs only on observations.
     const screens = listed.map((window) => ({ id: window.id, title: window.title ?? '' }));
     return { screens, primaryId: this.openWindows.firstId, activeId: active };
@@ -584,9 +582,9 @@ export class DesktopSurface {
   }
 
   /** The window a command reads or acts in: the one the test made active, else the first by `byPreference`. */
-  private activeWindow(windows: readonly RawWindow[], exclude?: ReadonlySet<string>): RawWindow | undefined {
+  private activeWindow(windows: readonly RawWindow[]): RawWindow | undefined {
     const chosen = this.activeChoice(windows);
-    return chosen === undefined ? byPreference(windows, exclude ?? this.excludedWindows(windows))[0] : windows.find((window) => window.id === chosen);
+    return chosen === undefined ? byPreference(windows, this.openWindows.attachedIds(windows))[0] : windows.find((window) => window.id === chosen);
   }
 
   /** `app.close()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
@@ -604,7 +602,6 @@ export class DesktopSurface {
     this.points.clear();
     this.chosenWindow = undefined;
     this.openWindows.reset();
-    this.inlinedIn.clear();
     this.bindings.clear();
     this.ids.clear();
   }
@@ -710,8 +707,7 @@ export class DesktopSurface {
       if (scope !== STATUS_ITEMS && !open.has(scope)) this.ids.delete(identity);
     }
     this.points.keep(open);
-    for (const parent of this.inlinedIn.keys()) if (!open.has(parent)) this.inlinedIn.delete(parent);
-    const candidates = target === undefined ? byPreference(windows, this.excludedWindows(windows)) : windows.filter((window) => window.id === target);
+    const candidates = target === undefined ? byPreference(windows, this.openWindows.attachedIds(windows)) : windows.filter((window) => window.id === target);
     const read = { windows, candidates: candidates.length, where };
     const failures: DriverFailure[] = [];
     const { pid } = this.appProcess;
@@ -801,7 +797,7 @@ export class DesktopSurface {
     try {
       const windows = await this.read((driver) => driver.listWindows(pid), { label: 'list windows', input: false, signal: operation.signal, timeoutMs: operation.timeoutMs });
       const own = windows.filter((window) => window.pid === undefined || window.pid === pid);
-      this.openWindows.see(own);
+      this.openWindows.see(own, this.chosenWindow);
       return own;
     } catch (cause) {
       if (!(cause instanceof DriverFailure && NO_WINDOW_CODES.has(cause.code))) throw translate(cause, 'list windows', false);
@@ -834,10 +830,9 @@ export class DesktopSurface {
       return { root: { ref: { id: ROOT_ID, revision: '' }, role: 'window' }, viewport: { width: 0, height: 0 } };
     }
     this.remember(screen.bindings.values());
-    this.recordInlined(screen, read.windows);
     // The listing that found the window also places it among the ones `screens` lists: no second listing, and placed before
     // the capture, whose own listings can drop a window that closed since and reorder the rest.
-    const listed = this.openWindows.inOrder(read.windows, this.excludedWindows(read.windows));
+    const listed = this.openWindows.inOrder(read.windows, this.activeChoice(read.windows));
     const active = listed.findIndex((window) => window.id === screen.windowId);
     let withheld = false;
     const pixels = options?.pixels === true ? await this.pixelsFor(screen, operation).catch((cause: unknown) => {
@@ -864,48 +859,6 @@ export class DesktopSurface {
       ...(screen.truncated ? { truncated: true } : {}),
       ...(location === undefined ? {} : { location }),
     };
-  }
-
-  /** Records other windows already inlined as dialogs inside `screen.root`, so `observe` and `screens` stay aligned. */
-  private recordInlined(screen: ProjectedScreen, windows: readonly RawWindow[]): void {
-    const parent = screen.windowId;
-    if (parent === undefined) return;
-    const found = inlinedWindows(screen, windows);
-    if (found.length === 0) this.inlinedIn.delete(parent);
-    else this.inlinedIn.set(parent, found);
-  }
-
-  /**
-   * Window ids currently excluded from top-level window selection and screen
-   * listings: attached sheets remembered by `openWindows` plus inlined dialogs
-   * whose recorded relationship still holds in `windows`.
-   */
-  private excludedWindows(windows: readonly RawWindow[]): ReadonlySet<string> | undefined {
-    const excluded = new Set<string>();
-    for (const id of this.openWindows.attachedIds(windows)) {
-      if (id !== this.chosenWindow) excluded.add(id);
-    }
-    if (this.inlinedIn.size > 0) {
-      const byId = new Map<string, RawWindow>();
-      for (const window of windows) byId.set(window.id, window);
-      for (const [parentId, entries] of this.inlinedIn) {
-        const parent = byId.get(parentId);
-        if (parent === undefined || parent.system === true || parent.accessible === false) {
-          if (parent === undefined) this.inlinedIn.delete(parentId);
-          continue;
-        }
-        const valid: InlinedWindow[] = [];
-        for (const entry of entries) {
-          const child = byId.get(entry.id);
-          if (child === undefined || !stillInlined(entry, parent, child)) continue;
-          valid.push(entry);
-          if (entry.id !== this.chosenWindow) excluded.add(entry.id);
-        }
-        if (valid.length === 0) this.inlinedIn.delete(parentId);
-        else if (valid.length !== entries.length) this.inlinedIn.set(parentId, valid);
-      }
-    }
-    return excluded.size === 0 ? undefined : excluded;
   }
 
   /** Where a window is, as `EngineSnapshot.location` says it: the app and the window's title. */

@@ -19,6 +19,37 @@ use serde::Serialize;
 /// The window level menus open at (`kCGPopUpMenuWindowLevel`).
 const MENU_LAYER: i64 = 101;
 
+/// How many `AXParent` hops to walk from an accessibility window element to
+/// see whether it is attached to or inlined inside another listed window (1 hop
+/// for an attached modal `AXSheet`; a few hops for an `AXPopover` anchored to a
+/// control inside its parent window). Stops immediately at `AXApplication`, so
+/// normal top-level windows make zero extra accessibility calls.
+const MAX_PARENT_HOPS: usize = 16;
+
+/// Finds the window server id of another window in `listed` that contains this
+/// element as an accessibility descendant, walking `parent_of` upward from
+/// `first_parent` and stopping at `app` or after `MAX_PARENT_HOPS`.
+fn ancestor_window_id<E: PartialEq>(
+    self_id: u32,
+    first_parent: Option<E>,
+    app: &E,
+    listed: &[(E, Option<u32>)],
+    mut parent_of: impl FnMut(&E) -> Option<E>,
+) -> Option<u32> {
+    let mut current = first_parent;
+    for _ in 0..MAX_PARENT_HOPS {
+        let parent = current?;
+        if &parent == app {
+            return None;
+        }
+        if let Some(other_id) = listed.iter().find_map(|(other, other_id)| (*other_id != Some(self_id) && other == &parent).then_some(*other_id).flatten()) {
+            return Some(other_id);
+        }
+        current = parent_of(&parent);
+    }
+    None
+}
+
 /// A rectangle in screen points, top-left origin.
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
 pub struct Rect {
@@ -227,11 +258,9 @@ pub fn list(pid: i32) -> Outcome<Vec<WindowInfo>> {
             (Some(ax::Value::Point(x, y)), Some(ax::Value::Size(width, height))) => Some(Rect { x: *x, y: *y, width: *width, height: *height }),
             _ => None,
         };
-        let parent_id = values[6]
-            .as_ref()
-            .and_then(|value| value.element())
-            .and_then(|parent| accessible.iter().find(|(other, other_id)| *other_id != Some(id) && other == parent).and_then(|(_, other_id)| *other_id))
-            .map(|parent_id| parent_id.to_string());
+        let parent_id =
+            ancestor_window_id(id, values[6].as_ref().and_then(|value| value.element().cloned()), &app, &accessible, |parent| parent.element("AXParent"))
+                .map(|parent_id| parent_id.to_string());
         let holds = match &focused {
             Some(focused) => crate::actions::holds(focused, element, "list windows")?,
             None => false,
@@ -401,7 +430,8 @@ pub fn open_menus(pid: i32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{
-        MENU_LAYER, Rect, ServerWindow, WindowInfo, complete, drawn_in_title_bar, drawn_over, in_title_bar, known_windows, may_be_window, system_dialog,
+        MENU_LAYER, Rect, ServerWindow, WindowInfo, ancestor_window_id, complete, drawn_in_title_bar, drawn_over, in_title_bar, known_windows, may_be_window,
+        system_dialog,
     };
     use crate::ax;
 
@@ -481,6 +511,40 @@ mod tests {
         let stall = complete(0, 1).expect_err("the only window has no id yet");
         assert_eq!(stall.code, crate::failure::codes::APP_UNRESPONSIVE);
         assert_eq!(stall.details.and_then(|details| details.get("retryable").cloned()), Some(serde_json::json!(true)));
+    }
+
+    #[test]
+    fn finds_an_enclosing_listed_window_via_ax_parent_without_probing_top_level_windows() {
+        let app = "app";
+        let listed = [("main", Some(101)), ("sheet", Some(205)), ("popover", Some(206)), ("panel", Some(102))];
+        let mut hops = 0usize;
+        // A normal top-level window whose AXParent is the application makes zero extra parent lookups.
+        assert_eq!(
+            ancestor_window_id(102, Some("app"), &app, &listed, |_| {
+                hops += 1;
+                None
+            }),
+            None
+        );
+        assert_eq!(hops, 0);
+        // A modal sheet directly parented to its main window resolves on the first hop with zero extra lookups.
+        assert_eq!(
+            ancestor_window_id(205, Some("main"), &app, &listed, |_| {
+                hops += 1;
+                None
+            }),
+            Some(101)
+        );
+        assert_eq!(hops, 0);
+        // A popover anchored to a button inside a toolbar inside main walks upward to main.
+        let parents = |node: &&str| match *node {
+            "button" => Some("toolbar"),
+            "toolbar" => Some("main"),
+            _ => Some("app"),
+        };
+        assert_eq!(ancestor_window_id(206, Some("button"), &app, &listed, parents), Some(101));
+        // A cyclic hierarchy stops at the hop cap rather than looping.
+        assert_eq!(ancestor_window_id(206, Some("loop-a"), &app, &listed, |n| Some(if *n == "loop-a" { "loop-b" } else { "loop-a" })), None);
     }
 
     #[test]
