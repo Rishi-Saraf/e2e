@@ -679,6 +679,11 @@ await screen.getByRole('menuitem', '50 minutes').tap();
 
 - A status item is named by its title, else by its image's accessibility
   description, else by its tooltip.
+- System agents with no Dock icon, such as Control Center
+  (`app.bundleId: 'com.apple.controlcenter'` with [`attach: true`](#attach)),
+  also expose their menu bar status items (for example Control Center, Wi-Fi,
+  Battery, and Clock, depending on the Mac's menu bar settings). Regular
+  application menus (File, Edit) are not read as status items.
 - `tap` opens the item's menu, and on an open one closes it. An item with no
   menu gets a press, which runs its action, such as showing a popover.
 - An open menu's items are read under the status item, and a popover's
