@@ -8,19 +8,44 @@
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { EngineScreenList, EngineScreenshotOptions, EngineStepFactory } from '../engine/index.ts';
 import { withScreenSteps } from '../engine/results.ts';
-import { diagnosticCall, type EngineCall, type EngineStorageData, type SessionCall, type TargetSession } from '../engine/surface.ts';
-import { classifyError } from '../internal/errors.ts';
+import { diagnosticCall, EngineError, type EngineCall, type SessionCall, type TargetSession } from '../engine/surface.ts';
 
 /** Options for adapting a session's `FIRST_SCREEN` fallback. */
 interface FirstScreenFallbackOptions {
-  /** Called when an operation targeting `FIRST_SCREEN` falls back to the active screen. */
+  /** Called when an operation or read targeting `FIRST_SCREEN` falls back to the active screen. */
   readonly onFallback?: (() => void) | undefined;
 }
 
+/** Internal hook exposed by a `followClosedFirstScreen` wrapper for screen status fallback notification. */
+interface FirstScreenFallbackHook {
+  /** Notifies the caller that a `FIRST_SCREEN` call fell back to the active screen. */
+  readonly notify: () => void;
+}
+
+const fallbackHooks = new WeakMap<TargetSession, FirstScreenFallbackHook>();
+
+/** Returns the fallback hook for an adapted session, or `undefined` for an unadapted session. */
+export function firstScreenFallbackHook(session: TargetSession): FirstScreenFallbackHook | undefined {
+  return fallbackHooks.get(session);
+}
+
 /** Strips `screenId` from an operation so the engine targets the active screen. */
-function withoutScreen<O extends SessionCall>(operation: O, remainingMs?: number): O {
+function withoutScreen<O extends SessionCall>(operation: O): O {
   const { screenId: _screen, ...rest } = operation;
-  return (remainingMs === undefined ? rest : { ...rest, timeoutMs: remainingMs }) as O;
+  return rest as O;
+}
+
+/**
+ * Returns `operation` with the budget remaining since `startedAt`, throwing
+ * `OPERATION_TIMEOUT` when the preceding listing spent the whole budget so
+ * nothing is dispatched after the deadline.
+ */
+function leftSince<O extends SessionCall>(operation: O, startedAt: number): O {
+  const timeoutMs = operation.timeoutMs - (Date.now() - startedAt);
+  if (timeoutMs <= 0) {
+    throw new EngineError('OPERATION_TIMEOUT', 'the first engine call spent the whole budget; nothing was sent', { retryable: false });
+  }
+  return { ...operation, timeoutMs };
 }
 
 /** Returns the active open screen's id from a listing, falling back to the first open screen. */
@@ -32,26 +57,45 @@ function activeScreenId(listed: EngineScreenList): string | undefined {
 }
 
 /**
- * Returns the active open screen's id when the first screen has closed while
- * another screen remains open; `undefined` otherwise (first screen still open,
- * no screens open, or listing failed).
+ * Returns the active open screen's id when `listed` shows the first screen has
+ * closed while another screen remains open; `undefined` otherwise.
  */
-async function fallbackScreenId(session: TargetSession, operation: SessionCall): Promise<string | undefined> {
-  if (!session.windows.addressable || operation.signal.aborted) return undefined;
-  try {
-    const listed = await session.windows.list(diagnosticCall(withoutScreen(operation)));
-    if (listed.screens.length === 0) return undefined;
-    if (listed.primaryId !== undefined && listed.screens.some((each) => each.id === listed.primaryId)) return undefined;
-    return activeScreenId(listed);
-  } catch {
-    return undefined;
-  }
+function closedFirstFallbackId(listed: EngineScreenList): string | undefined {
+  if (listed.screens.length === 0) return undefined;
+  if (listed.primaryId !== undefined && listed.screens.some((each) => each.id === listed.primaryId)) return undefined;
+  return activeScreenId(listed);
 }
 
 /**
- * Runs `run(operation)` and, when it targets `FIRST_SCREEN` and fails with
- * `ACTION_FAILED` because the first screen closed while another screen is open,
- * retries on the active screen (`screenId: undefined`).
+ * Inspects open windows before dispatching a `FIRST_SCREEN` operation.
+ * Throws any pending engine error first (for non-diagnostic calls), checks
+ * whether the first screen has closed while another window remains open, and
+ * subtracts listing time from the operation budget so nothing dispatches after
+ * the deadline.
+ */
+async function resolveFirstFallback<O extends SessionCall>(
+  session: TargetSession,
+  operation: O,
+): Promise<{ readonly fallbackId: string | undefined; readonly remaining: O }> {
+  if (operation.diagnostic !== true) session.throwPending();
+  if (!session.windows.addressable) return { fallbackId: undefined, remaining: operation };
+  const startedAt = Date.now();
+  let listed: EngineScreenList;
+  try {
+    listed = await session.windows.list(diagnosticCall(withoutScreen(operation)));
+  } catch (cause) {
+    if (operation.signal.aborted) throw cause;
+    return { fallbackId: undefined, remaining: leftSince(operation, startedAt) };
+  }
+  const remaining = leftSince(operation, startedAt);
+  return { fallbackId: closedFirstFallbackId(listed), remaining };
+}
+
+/**
+ * Pre-resolves `FIRST_SCREEN` before invoking `run` once: keeps `FIRST_SCREEN`
+ * while the first screen is open (or no screens are open) and redirects to the
+ * active open screen (`screenId: undefined`) once the first screen has closed
+ * while another screen remains open. Never retries an already-dispatched call.
  */
 async function withFirstFallback<T, O extends SessionCall>(
   session: TargetSession,
@@ -60,23 +104,16 @@ async function withFirstFallback<T, O extends SessionCall>(
   run: (next: O) => Promise<T>,
 ): Promise<T> {
   if (operation.screenId !== FIRST_SCREEN) return run(operation);
-  const startedAt = Date.now();
-  try {
-    return await run(operation);
-  } catch (cause) {
-    if (classifyError(cause).code !== 'ACTION_FAILED') throw cause;
-    const fallback = await fallbackScreenId(session, operation);
-    if (fallback === undefined) throw cause;
-    onFallback?.();
-    const remaining = Math.max(1, operation.timeoutMs - (Date.now() - startedAt));
-    return run(withoutScreen(operation, remaining));
-  }
+  const { fallbackId, remaining } = await resolveFirstFallback(session, operation);
+  if (fallbackId === undefined) return run(remaining);
+  onFallback?.();
+  return run(withoutScreen(remaining));
 }
 
 /**
- * Runs a screen-id window command (`focus` or `close`) and, when `id` is
- * `FIRST_SCREEN` and fails because the first screen closed while another screen
- * is open, retries with the active screen's id.
+ * Pre-resolves a screen-id window command (`focus` or `close`) when `id` is
+ * `FIRST_SCREEN`, redirecting to the active open screen's id once the first
+ * screen has closed while another screen remains open.
  */
 async function withFirstWindowId(
   session: TargetSession,
@@ -86,17 +123,10 @@ async function withFirstWindowId(
   run: (nextId: string, nextOp: EngineCall) => Promise<void>,
 ): Promise<void> {
   if (id !== FIRST_SCREEN) return run(id, operation);
-  const startedAt = Date.now();
-  try {
-    return await run(id, operation);
-  } catch (cause) {
-    if (classifyError(cause).code !== 'ACTION_FAILED') throw cause;
-    const fallback = await fallbackScreenId(session, operation);
-    if (fallback === undefined) throw cause;
-    onFallback?.();
-    const remaining = Math.max(1, operation.timeoutMs - (Date.now() - startedAt));
-    return run(fallback, withoutScreen(operation, remaining));
-  }
+  const { fallbackId, remaining } = await resolveFirstFallback(session, operation);
+  if (fallbackId === undefined) return run(id, remaining);
+  onFallback?.();
+  return run(fallbackId, withoutScreen(remaining));
 }
 
 /**
@@ -105,16 +135,15 @@ async function withFirstWindowId(
  */
 export function followClosedFirstScreen(session: TargetSession, options?: FirstScreenFallbackOptions): TargetSession {
   const onFallback = options?.onFallback;
-  const fallbackStep =
+  const notify = (): void => onFallback?.();
+  const wrapStep =
     (innerStep: EngineStepFactory): EngineStepFactory =>
     (stepOptions, run) =>
       innerStep(stepOptions, (call, ...args) =>
         withFirstFallback(session, call, onFallback, (next) => run(next, ...args)),
       );
-  const captureState = session.captureState;
-  const restoreState = session.restoreState;
 
-  return {
+  const adapted: TargetSession = {
     get verbs() {
       return session.verbs;
     },
@@ -162,8 +191,8 @@ export function followClosedFirstScreen(session: TargetSession, options?: FirstS
         withFirstFallback(session, operation, onFallback, (next) => session.keyboard.dismiss(next)),
     },
     app: {
-      navigate: (url, operation, navOptions) =>
-        withFirstFallback(session, operation, onFallback, (next) => session.app.navigate(url, next, navOptions)),
+      // `navigate` keeps `FIRST_SCREEN` so web's documented revival of a closed first tab stays intact.
+      navigate: (url, operation, navOptions) => session.app.navigate(url, operation, navOptions),
       back: (operation) =>
         withFirstFallback(session, operation, onFallback, (next) => session.app.back(next)),
       resize: (size, operation) =>
@@ -184,13 +213,7 @@ export function followClosedFirstScreen(session: TargetSession, options?: FirstS
       get opens() {
         return session.windows.opens;
       },
-      async list(operation) {
-        const listed = await session.windows.list(operation);
-        if (listed.screens.length > 0 && (listed.primaryId === undefined || !listed.screens.some((each) => each.id === listed.primaryId))) {
-          return { ...listed, primaryId: activeScreenId(listed) };
-        }
-        return listed;
-      },
+      list: (operation) => session.windows.list(operation),
       focus: (id, operation) =>
         withFirstWindowId(session, id, operation, onFallback, (nextId, nextOp) => session.windows.focus(nextId, nextOp)),
       close: (id, operation) =>
@@ -213,18 +236,10 @@ export function followClosedFirstScreen(session: TargetSession, options?: FirstS
               withFirstFallback(session, operation, onFallback, (next) => fn(label, next, screenshotOptions));
       },
       get startVideo() {
-        const fn = session.artifacts.startVideo;
-        return fn === undefined
-          ? undefined
-          : (operation: SessionCall) =>
-              withFirstFallback(session, operation, onFallback, (next) => fn(next));
+        return session.artifacts.startVideo;
       },
       get stopVideo() {
-        const fn = session.artifacts.stopVideo;
-        return fn === undefined
-          ? undefined
-          : (operation: EngineCall, stopOptions?: { readonly discard?: boolean }) =>
-              withFirstFallback(session, operation, onFallback, (next) => fn(next, stopOptions));
+        return session.artifacts.stopVideo;
       },
     },
     get appLog() {
@@ -239,18 +254,12 @@ export function followClosedFirstScreen(session: TargetSession, options?: FirstS
     get downloads() {
       return session.downloads;
     },
-    ...(captureState === undefined
-      ? {}
-      : {
-          captureState: (operation: EngineCall) =>
-            withFirstFallback(session, operation, onFallback, (next) => captureState(next)),
-        }),
-    ...(restoreState === undefined
-      ? {}
-      : {
-          restoreState: (state: EngineStorageData, operation: SessionCall) =>
-            withFirstFallback(session, operation, onFallback, (next) => restoreState(state, next)),
-        }),
+    get captureState() {
+      return session.captureState;
+    },
+    get restoreState() {
+      return session.restoreState;
+    },
     throwPending: () => session.throwPending(),
     verify: (operation, run) => session.verify(operation, run),
     settle: (operation) => session.settle(operation),
@@ -258,7 +267,11 @@ export function followClosedFirstScreen(session: TargetSession, options?: FirstS
     extend(step, screen) {
       const extension = session.extend(step, screen);
       if (extension === undefined) return undefined;
-      return withScreenSteps(extension, fallbackStep);
+      return withScreenSteps(extension, wrapStep);
     },
   };
+
+  fallbackHooks.set(adapted, { notify });
+
+  return adapted;
 }

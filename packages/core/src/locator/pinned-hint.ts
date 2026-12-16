@@ -23,7 +23,7 @@ export async function pinnedScreenHint(windows: TargetSession['windows'], screen
   let title: string;
   try {
     const { screens, activeId, primaryId } = await windows.list(diagnosticCall(operation()));
-    if (activeId === primaryId) return '';
+    if (activeId === primaryId || primaryId === undefined || !screens.some((each) => each.id === primaryId)) return '';
     const active = screens.find((each) => each.id === activeId);
     if (active === undefined) return '';
     ({ title } = active);
