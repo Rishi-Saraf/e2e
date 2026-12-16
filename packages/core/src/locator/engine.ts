@@ -140,6 +140,8 @@ export class LocatorEngine {
     private readonly shared: SharedOptions,
     /** The screen every operation of this engine names; undefined for the active one. */
     readonly screen: string | undefined,
+    /** Optional session adapter sharing this engine's mutable timeout defaults and budget. */
+    private readonly sessionOverride?: TargetSession | undefined,
   ) {}
 
   /** The engine of one attempt, whose operations name no screen. */
@@ -161,7 +163,15 @@ export class LocatorEngine {
    * session whose engine addresses screens.
    */
   onScreen(screen: string): LocatorEngine {
-    return new LocatorEngine(this.shared, screen);
+    return new LocatorEngine(this.shared, screen, this.sessionOverride);
+  }
+
+  /**
+   * This engine routing its operations through `session` while sharing the
+   * same mutable timeout defaults and attempt budget.
+   */
+  withSession(session: TargetSession): LocatorEngine {
+    return new LocatorEngine(this.shared, this.screen, session);
   }
 
   /**
@@ -192,7 +202,7 @@ export class LocatorEngine {
   }
 
   get session(): TargetSession {
-    return this.options.session;
+    return this.sessionOverride ?? this.options.session;
   }
 
   /** The running phase's signal: the attempt's through the body, a hook's own in teardown. */

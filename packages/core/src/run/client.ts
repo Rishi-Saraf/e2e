@@ -15,7 +15,7 @@ import { ConfigurationError, TestError } from '../internal/errors.ts';
 import { resolveSecretValue, sessionLedger } from './secrecy.ts';
 import { appLifecycle, createApp, type AppLifecycle } from './app.ts';
 import { engineStepFactory } from './engine-steps.ts';
-import { followClosedFirstScreen } from './first-screen-fallback.ts';
+import { firstScreenFallbackHook, followClosedFirstScreen } from './first-screen-fallback.ts';
 import { lazily, pinnedEngine } from './screen-lifecycle.ts';
 import { createSessionContext, ownScreen, type OwnerlessContext, type ScreenExtender } from './context.ts';
 import type { AttemptBudget } from './budget.ts';
@@ -117,6 +117,8 @@ export interface Client {
 interface ScreenWiring {
   /** The engine session the screen drives. */
   readonly session: TargetSession;
+  /** Optional pre-built locator engine sharing mutable timeout defaults with another client on the same session. */
+  readonly engine?: LocatorEngine | undefined;
   readonly budget: AttemptBudget;
   readonly runId: string;
   readonly attemptId: string;
@@ -137,16 +139,18 @@ interface ScreenWiring {
  */
 export function createScreenContext(wiring: ScreenWiring): ScreenContext {
   const { config, steps } = wiring;
-  const engine = LocatorEngine.create({
-    session: wiring.session,
-    budget: wiring.budget,
-    runId: wiring.runId,
-    attemptId: wiring.attemptId,
-    actionTimeout: config.actionTimeout,
-    assertionTimeout: config.assertionTimeout,
-    recordEvent: (event) => steps.recordEvent(event),
-    redact: (text) => steps.redactText(text),
-  });
+  const engine =
+    wiring.engine ??
+    LocatorEngine.create({
+      session: wiring.session,
+      budget: wiring.budget,
+      runId: wiring.runId,
+      attemptId: wiring.attemptId,
+      actionTimeout: config.actionTimeout,
+      assertionTimeout: config.assertionTimeout,
+      recordEvent: (event) => steps.recordEvent(event),
+      redact: (text) => steps.redactText(text),
+    });
   return {
     engine,
     steps,
@@ -175,15 +179,26 @@ export function pinnedScreenContext(context: ScreenContext): ScreenContext {
 }
 
 
+/** Reusable surface internals recorded for each `Client` built by `createClient`. */
+const clientSurfaces = new WeakMap<Client, { readonly engine: LocatorEngine; readonly extension: () => EngineExtension | undefined }>();
+
 /** Build the same lazy context for a client and for code attached to an existing session. */
-function clientSurface(environment: EngineMemberEnvironment) {
+function clientSurface(environment: EngineMemberEnvironment, options?: EngineMemberOptions) {
+  // Always key secret-ledger and recording ownership to the real session, never the fallback adapter.
   const ledger = sessionLedger(environment.session, environment.config.allSecrets);
   const secrets: SecretResolver = {
     resolve: (secret) => resolveSecretValue(secret, environment.config, ledger),
   };
 
+  const adaptedSession =
+    options?.followClosedFirstScreen === true
+      ? followClosedFirstScreen(environment.session, { onFallback: options.onFirstScreenFallback })
+      : environment.session;
+  const reused = options?.reuseFrom === undefined ? undefined : clientSurfaces.get(options.reuseFrom);
+
   const screenContext = createScreenContext({
-    session: environment.session,
+    session: adaptedSession,
+    ...(reused === undefined ? {} : { engine: reused.engine.withSession(adaptedSession) }),
     budget: environment.budget,
     runId: environment.runId,
     attemptId: environment.attemptId,
@@ -196,11 +211,16 @@ function clientSurface(environment: EngineMemberEnvironment) {
   });
   const { engine } = screenContext;
   /** What the engine adds over the session (`Engine.extend`), built on first read, with its steps in this attempt. */
-  const extension = lazily(() => environment.session.extend(engineStepFactory(environment, engine), createScreen(screenContext)));
+  const extension = reused?.extension ?? lazily(() => environment.session.extend(engineStepFactory(environment, engine), createScreen(screenContext)));
 
   // A test's `screen` and `app` stay on the first screen; the agent and the engine's context members go to the focused one.
   const pinned = pinnedScreenContext(screenContext);
-  const screenExtension = engineScreenExtender(extension, (over) => engineStepFactory(environment, over), environment.target);
+  const fallbackHook = firstScreenFallbackHook(adaptedSession);
+  const stepFor = (over: LocatorEngine): EngineStepFactory => {
+    const base = engineStepFactory(environment, over);
+    return fallbackHook === undefined ? base : fallbackHook.wrapStep(base);
+  };
+  const screenExtension = engineScreenExtender(extension, stepFor, environment.target);
   const lifecycleOf = (over: LocatorEngine): AppLifecycle => appLifecycle(environment, over);
   const screen = lazily(() => ownScreen(pinned, screenExtension, lifecycleOf));
   const app = lazily(() => createApp(lifecycleOf(pinned.engine), extension()?.app));
@@ -309,7 +329,7 @@ export function createClient(environment: ClientEnvironment): Client {
     // A step must open before the method returns, even if the caller forgets to await it.
     return loadAgentFixture()(agentRuntime);
   });
-  return {
+  const client: Client = {
     agentRuntime,
     get agent() { return agent(); },
     get app() { return app(); },
@@ -318,6 +338,8 @@ export function createClient(environment: ClientEnvironment): Client {
     services: environment.services ?? {},
     actionTimeout: () => engine.actionTimeout,
   };
+  clientSurfaces.set(client, { engine, extension });
+  return client;
 }
 
 /**
@@ -393,6 +415,11 @@ interface EngineMemberOptions {
   readonly followClosedFirstScreen?: boolean | undefined;
   /** Called when a `FIRST_SCREEN` operation falls back to the active screen. */
   readonly onFirstScreenFallback?: (() => void) | undefined;
+  /**
+   * When given, reuses the client's lazy engine extension and shared timeout
+   * defaults so `handle.extend()` runs at most once per session.
+   */
+  readonly reuseFrom?: Client | undefined;
 }
 
 /**
@@ -402,11 +429,7 @@ interface EngineMemberOptions {
  * member changes lives in the session, so the held test sees it.
  */
 export function createEngineMembers(environment: EngineMemberEnvironment, options?: EngineMemberOptions): EngineMembers {
-  const session =
-    options?.followClosedFirstScreen === true
-      ? followClosedFirstScreen(environment.session, { onFallback: options.onFirstScreenFallback })
-      : environment.session;
-  const { engine, context, app } = clientSurface({ ...environment, session });
+  const { engine, context, app } = clientSurface(environment, options);
   return { engine, context: context(), app: app() };
 }
 

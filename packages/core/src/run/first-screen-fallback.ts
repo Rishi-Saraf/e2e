@@ -16,10 +16,18 @@ interface FirstScreenFallbackOptions {
   readonly onFallback?: (() => void) | undefined;
 }
 
-/** Internal hook exposed by a `followClosedFirstScreen` wrapper for screen status fallback notification. */
+/** Internal hooks exposed by a `followClosedFirstScreen` wrapper for screen status, logs, and extensions. */
 interface FirstScreenFallbackHook {
+  /**
+   * Resolves the active open screen's id when the first screen has closed while
+   * another screen remains open; `undefined` otherwise. Calls `notify()` when
+   * falling back.
+   */
+  readonly resolve: (operation: SessionCall) => Promise<string | undefined>;
   /** Notifies the caller that a `FIRST_SCREEN` call fell back to the active screen. */
   readonly notify: () => void;
+  /** Wraps an engine step factory so `FIRST_SCREEN` screen/keyboard extension steps fall back cleanly. */
+  readonly wrapStep: (inner: EngineStepFactory) => EngineStepFactory;
 }
 
 const fallbackHooks = new WeakMap<TargetSession, FirstScreenFallbackHook>();
@@ -271,7 +279,21 @@ export function followClosedFirstScreen(session: TargetSession, options?: FirstS
     },
   };
 
-  fallbackHooks.set(adapted, { notify });
+  fallbackHooks.set(adapted, {
+    async resolve(operation) {
+      if (!session.windows.addressable || operation.signal.aborted) return undefined;
+      try {
+        const listed = await session.windows.list(diagnosticCall(withoutScreen(operation)));
+        const fallbackId = closedFirstFallbackId(listed);
+        if (fallbackId !== undefined) notify();
+        return fallbackId;
+      } catch {
+        return undefined;
+      }
+    },
+    notify,
+    wrapStep,
+  });
 
   return adapted;
 }

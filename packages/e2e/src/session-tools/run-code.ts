@@ -70,10 +70,12 @@ export function runCodeSession(attempt: AutomationSession): RunCodeSession {
   let cached: RunCodeAttempt | undefined;
   return {
     attempt: () => {
+      if (!attempt.session.windows.addressable) return attempt;
       if (cached === undefined) {
         const members = createEngineMembers(attempt.environment, {
           followClosedFirstScreen: true,
           onFirstScreenFallback: markFirstScreenFallback,
+          reuseFrom: attempt.client,
         });
         cached = {
           agentRuntime: { ...attempt.agentRuntime, engine: members.engine },

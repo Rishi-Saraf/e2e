@@ -2,7 +2,7 @@
 
 import { isRegExp } from 'node:util/types';
 import { FIRST_SCREEN } from '../engine/contract.ts';
-import type { EngineScreen } from '../engine/surface.ts';
+import { diagnosticCall, type EngineScreen } from '../engine/surface.ts';
 import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
@@ -106,7 +106,13 @@ function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, k
       throw translateEngineError(cause);
     }
   };
-  const { logs, errors } = steps.appLogs.streams({ owner: 'screen', screen: id, steps, session: engine.session });
+  const { logs, errors } = steps.appLogs.streams({
+    owner: 'screen',
+    screen: id,
+    steps,
+    session: engine.session,
+    ...(fallback === undefined ? {} : { resolveFallbackScreen: () => fallback.resolve(diagnosticCall(engine.operation())) }),
+  });
   return {
     logs,
     errors,
