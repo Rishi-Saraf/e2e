@@ -798,18 +798,25 @@ function createPointTools(
   /**
    * Runs a point verb in the queue, resolving the point only when its turn
    * comes: the screenshot it reads is the one the model held when the verb
-   * ran, not when it was queued.
+   * ran, not when it was queued. Point verbs attach a fresh screenshot only
+   * when they actually acted on unlisted content, so hitting a listed node or
+   * failing before touching unlisted content avoids redundant PNG payloads.
    */
   const atPoint = (
     verb: string,
     px: number,
     py: number,
-    action: (point: ViewportPoint) => Promise<string | ActionOutcome | void>,
+    action: (point: ViewportPoint, markUnlisted: () => void) => Promise<string | ActionOutcome | void>,
   ): Promise<ScreenOutput | string> =>
     inOrder(() => {
       const point = pointOf(px, py, verb);
       if (typeof point === 'string') return Promise.resolve(point);
-      return perform(pointAttempt(verb, at(px, py)), () => action(point));
+      let touchedUnlisted = false;
+      return perform(
+        pointAttempt(verb, at(px, py)),
+        () => action(point, () => { touchedUnlisted = true; }),
+        { pixelsOnFailure: () => touchedUnlisted },
+      );
     });
 
   /**
@@ -850,7 +857,11 @@ function createPointTools(
         (verbs.has(verb) ? '.' : ', which this engine cannot do: the point must land on a listed control.') +
         ` Last resort: when the screen lists the target, ${byId}.`,
       inputSchema: z.object({ x, y }),
-      execute: ({ x: px, y: py }) => atPoint(tool, px, py, async (point) => (await context.actions[verb](point)).summary),
+      execute: ({ x: px, y: py }) =>
+        atPoint(tool, px, py, async (point) => {
+          const result = await context.actions[verb](point);
+          return { lead: result.summary, pixels: result.target === undefined };
+        }),
     });
   }
   /** Runs a verb between two points of the latest screenshot, in the queue like `atPoint`. */
@@ -858,13 +869,21 @@ function createPointTools(
     verb: string,
     { x: px, y: py, to_x: qx, to_y: qy }: { x: number; y: number; to_x: number; to_y: number },
     action: (from: ViewportPoint, to: ViewportPoint) => Promise<PointDragResult>,
+    attachPixels: (result: PointDragResult) => boolean,
   ): Promise<ScreenOutput | string> =>
     inOrder(() => {
       const from = pointOf(px, py, verb);
       if (typeof from === 'string') return Promise.resolve(from);
       const to = pointOf(qx, qy, verb);
       if (typeof to === 'string') return Promise.resolve(to);
-      return perform(pointAttempt(verb, `${at(px, py)} to ${at(qx, qy)}`), async () => (await action(from, to)).summary);
+      return perform(
+        pointAttempt(verb, `${at(px, py)} to ${at(qx, qy)}`),
+        async () => {
+          const result = await action(from, to);
+          return { lead: result.summary, pixels: attachPixels(result) };
+        },
+        { pixelsOnFailure: false },
+      );
     });
   if (verbs.has('drag') || verbs.has('dragAt')) {
     tools['drag_at'] = screenTool({
@@ -878,7 +897,13 @@ function createPointTools(
         to_x: z.number().describe('x of the drop point in the latest screenshot, pixels from the left edge'),
         to_y: z.number().describe('y of the drop point in the latest screenshot, pixels from the top edge'),
       }),
-      execute: (input) => between('drag_at', input, (from, to) => context.actions.dragAt(from, to)),
+      execute: (input) =>
+        between(
+          'drag_at',
+          input,
+          (from, to) => context.actions.dragAt(from, to),
+          (result) => result.source === undefined || result.destination === undefined,
+        ),
     });
   }
   // On a document platform a swipe along a path is the pointer drag drag_at
@@ -893,7 +918,7 @@ function createPointTools(
         to_x: z.number().describe('x of the point the swipe ends on in the latest screenshot, pixels from the left edge'),
         to_y: z.number().describe('y of the point the swipe ends on in the latest screenshot, pixels from the top edge'),
       }),
-      execute: (input) => between('swipe_at', input, (from, to) => context.actions.swipeAt(from, to)),
+      execute: (input) => between('swipe_at', input, (from, to) => context.actions.swipeAt(from, to), () => true),
     });
   }
   if (verbs.has('type') || keyboard) {
@@ -908,15 +933,16 @@ function createPointTools(
         ...(keyboard ? { replace: z.boolean().optional().describe('Select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.') } : {}),
       }),
       execute: ({ x: px, y: py, value, ...rest }) =>
-        atPoint('type_at', px, py, async (point) => {
+        atPoint('type_at', px, py, async (point, markUnlisted) => {
           const found = await focusAt(point, px, py, 'type_at');
           if (found.kind === 'control') {
             const note = await typeIntoNode(context, found.control, value, found.summary);
-            if (note !== undefined) return note;
-          } else {
-            await context.actions.typeText(value, { replace: (rest as { replace?: boolean }).replace === true });
+            if (note !== undefined) return { ...note, pixels: false };
+            return { lead: `Typed into ${found.summary}.`, pixels: false };
           }
-          return `Typed into ${found.summary}.`;
+          markUnlisted();
+          await context.actions.typeText(value, { replace: (rest as { replace?: boolean }).replace === true });
+          return { lead: `Typed into ${found.summary}.`, pixels: true };
         }),
     });
   }
@@ -928,11 +954,15 @@ function createPointTools(
         ' Last resort: when the screen lists the control, press by id.',
       inputSchema: z.object({ x, y, key: z.string().min(1).max(64) }),
       execute: ({ x: px, y: py, key }) =>
-        atPoint('press_at', px, py, async (point) => {
+        atPoint('press_at', px, py, async (point, markUnlisted) => {
           const found = await focusAt(point, px, py, 'press_at');
-          if (found.kind === 'control') await context.actions.press(found.control, key);
-          else await context.actions.pressKey(key);
-          return `Pressed ${key} on ${found.summary}.`;
+          if (found.kind === 'control') {
+            await context.actions.press(found.control, key);
+            return { lead: `Pressed ${key} on ${found.summary}.`, pixels: false };
+          }
+          markUnlisted();
+          await context.actions.pressKey(key);
+          return { lead: `Pressed ${key} on ${found.summary}.`, pixels: true };
         }),
     });
   }
@@ -945,7 +975,7 @@ function createPointTools(
         atPoint('select_at', px, py, async (point) => {
           const hit = await controlAt(point, 'select_at');
           await context.actions.select(hit.control, value);
-          return `Selected "${value}" in ${hit.summary}.`;
+          return { lead: `Selected "${value}" in ${hit.summary}.`, pixels: false };
         }),
     });
   }
@@ -971,34 +1001,48 @@ function verbKit(context: ActionContext, options: GrammarToolSetup) {
   const screen: ScreenPresenter = options.screen ?? new ScreenPresenter();
   const queue = new OperationQueue();
   const inOrder = <T>(body: () => Promise<T>): Promise<T> => queue.run(body);
-  /** The screen after an action: the changes since the one the model holds and, once the step shows pixels, a fresh screenshot. */
-  const present = async (lead: string, update: ScreenUpdate = {}): Promise<ScreenOutput> =>
-    screen.present(await context.observe({ pixels: screen.showingPixels }), { lead: redactToolResult(context, lead), ...update });
+  /** The screen after an action: the changes since the one the model holds and, when requested in pixel mode, a fresh screenshot. */
+  const present = async (lead: string, { pixels, ...update }: PresentOptions = {}): Promise<ScreenOutput> =>
+    screen.present(
+      await context.observe({ pixels: (pixels ?? true) && screen.showingPixels }),
+      { lead: redactToolResult(context, lead), ...update },
+    );
   /** An action and its look at the result, for a caller already inside the queue. */
   const perform = (
     label: ActionLabel,
     action: () => Promise<string | ActionOutcome | void>,
-    { expectChange = true, ...update }: ScreenUpdate = {},
+    { expectChange = true, pixels, pixelsOnFailure, ...update }: PerformOptions = {},
   ): Promise<ScreenOutput | string> =>
     guard(async () => {
-      let outcome: ActionOutcome = { lead: label.done, expectChange };
+      let outcome: ActionOutcome = { lead: label.done, expectChange, pixels };
       try {
         const returned = await action();
-        if (typeof returned === 'string') outcome = { lead: returned, expectChange };
-        else if (returned !== undefined) outcome = { lead: returned.lead, expectChange: returned.expectChange ?? expectChange };
+        if (typeof returned === 'string') outcome = { lead: returned, expectChange, pixels };
+        else if (returned !== undefined) {
+          outcome = {
+            lead: returned.lead,
+            expectChange: returned.expectChange ?? expectChange,
+            pixels: returned.pixels ?? pixels,
+          };
+        }
       } catch (cause) {
         if (isRuntimeHardStop(cause)) throw cause;
-        const failed = await present(failureLead(label, cause));
+        const failurePixels = typeof pixelsOnFailure === 'function' ? pixelsOnFailure() : pixelsOnFailure;
+        const failed = await present(failureLead(label, cause), failurePixels === undefined ? {} : { pixels: failurePixels });
         // After the look, so a look that throws fails the call once, as itself.
         options.onActionFailed?.(cause);
         return failed;
       }
-      return present(outcome.lead, { expectChange: outcome.expectChange, ...update });
+      return present(outcome.lead, {
+        expectChange: outcome.expectChange,
+        ...(outcome.pixels === undefined ? {} : { pixels: outcome.pixels }),
+        ...update,
+      });
     });
   const acting = (
     label: ActionLabel,
     action: () => Promise<string | ActionOutcome | void>,
-    update: ScreenUpdate = {},
+    update: PerformOptions = {},
   ): Promise<ScreenOutput | string> => inOrder(() => perform(label, action, update));
   return { guard, screen, verbs: context.target.verbs, inOrder, present, perform, acting };
 }
@@ -1037,14 +1081,27 @@ function listed(files: readonly string[]): string {
 /** How the screen after an action reads (a change expected unless said otherwise); the lead is the action's own. */
 type ScreenUpdate = Omit<ScreenUpdateOptions, 'lead'>;
 
+/** Options for `present`: screen diff options plus whether to attach a fresh screenshot in pixel mode. */
+interface PresentOptions extends ScreenUpdate {
+  /** Whether to request pixels when the step is showing pixels; defaults to true. */
+  readonly pixels?: boolean | undefined;
+}
+
+/** Options for `perform`: `PresentOptions` plus failure-path screenshot control. */
+interface PerformOptions extends PresentOptions {
+  /** Whether to attach a fresh screenshot in pixel mode if the action fails; defaults to inheriting pixel mode. */
+  readonly pixelsOnFailure?: boolean | (() => boolean) | undefined;
+}
+
 /**
- * What an action reports about itself: the lead line the screen follows and,
- * when the action knows the tree cannot show its effect, that no change of
- * the listing is expected. Unset, the verb's own default stands.
+ * What an action reports about itself: the lead line the screen follows,
+ * whether the listing is expected to change, and whether to attach a fresh
+ * screenshot in pixel mode. Unset fields keep the verb's own defaults.
  */
 interface ActionOutcome {
   readonly lead: string;
   readonly expectChange?: boolean | undefined;
+  readonly pixels?: boolean | undefined;
 }
 
 /** Step handlers that report every model round trip to the harness budgets. */

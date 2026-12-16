@@ -214,6 +214,14 @@ interface HandleOperations<Extension extends EngineExtension> extends EngineDisp
   /** What `performAt` honors. Required with it. */
   readonly pointerActions?: EnginePointerActions;
   /**
+   * Optional engine-specific guidance appended to `UNSUPPORTED_CAPABILITY`
+   * when a caller invokes a pointer action kind this handle did not declare
+   * (for example, how to reopen the engine with physical pointer input
+   * enabled). Return `undefined` when the kind is never available on this
+   * engine.
+   */
+  pointerActionHint?(kind: PointerActionKind): string | undefined;
+  /**
    * Requires `locate`. How much of a node `locate` returned is inside the
    * viewport, for `toBeInViewport`, without scrolling. Throw `NODE_STALE` if
    * the node no longer binds, and `UNSUPPORTED_CAPABILITY` for a node whose

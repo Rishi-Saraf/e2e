@@ -160,6 +160,7 @@ export function handleShapeProblem(handle: EngineSessionHandle): string | undefi
   if (unknownAction !== undefined) return `declares actions.kinds with an unknown kind ${describeKind(unknownAction.kind)}`;
   const unknownPointer = unknownKind(handle.pointerActions?.kinds, POINTER_ACTION_KINDS);
   if (unknownPointer !== undefined) return `declares pointerActions.kinds with an unknown kind ${describeKind(unknownPointer.kind)}`;
+  if (handle.pointerActionHint !== undefined && !fn(handle.pointerActionHint)) return 'declares pointerActionHint as a non-function';
   const groups: readonly (readonly [string, object | undefined, readonly string[]])[] = [
     ['keyboard', handle.keyboard, ['type', 'press']],
     ['screens', handle.screens, ['list', 'focus', 'close']],

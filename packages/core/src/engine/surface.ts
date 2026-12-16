@@ -328,6 +328,8 @@ export interface TargetSession {
   readonly actions: ReadonlySet<LocatorActionKind>;
   /** Pointer action kinds the engine declared for `performAt`; empty without the pointer capability. */
   readonly pointerActions: ReadonlySet<PointerActionKind>;
+  /** Engine-specific guidance for enabling an undeclared pointer action kind, if any. */
+  pointerActionHint?(kind: PointerActionKind): string | undefined;
   /** Whether the engine declared `actions.modifiers`, so the tap actions may carry `modifiers`. */
   readonly tapModifiers: boolean;
   /** Whether the handle declared `logs`, so `app.logs` and `screen.logs` read what it reports. */

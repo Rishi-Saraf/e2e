@@ -37,6 +37,8 @@ const ACTIONS: readonly LocatorActionKind[] = ['tap', 'secondaryTap', 'fill', 'c
 /** What physical input adds: a double click and the pointer over a control, which need the real pointer, and taps at a point. */
 const PHYSICAL_ACTIONS: readonly LocatorActionKind[] = [...ACTIONS, 'doubleTap', 'hover'];
 const PHYSICAL_POINTER_ACTIONS: readonly PointerActionKind[] = ['tap', 'doubleTap', 'secondaryTap', 'hover'];
+/** Guidance shown when a caller tries coordinate pointer actions without `physicalInput`. */
+const PHYSICAL_INPUT_HINT = 'reopen with physicalInput: true (desktop({ physicalInput: true })) to enable coordinate pointer actions on unlisted content';
 
 /** One desktop context. Its operations fail with `INVALID_STATE` after disposal. */
 export type DesktopHandle = EngineSessionHandle<DesktopExtension>;
@@ -122,7 +124,9 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     locate: async (expression, call) => held.value.locate(expression, call),
     perform: async (ref, action, call) => held.value.perform(ref, action, call),
     actions: { kinds: physical ? PHYSICAL_ACTIONS : ACTIONS },
-    ...(physical ? { performAt: async (point, action, call) => held.value.performAt(point, action, call), pointerActions: { kinds: PHYSICAL_POINTER_ACTIONS } } : {}),
+    ...(physical
+      ? { performAt: async (point, action, call) => held.value.performAt(point, action, call), pointerActions: { kinds: PHYSICAL_POINTER_ACTIONS } }
+      : { pointerActionHint: (kind: PointerActionKind) => (PHYSICAL_POINTER_ACTIONS.includes(kind) ? PHYSICAL_INPUT_HINT : undefined) }),
     info: async () => held.value.info(),
     async openApp(given, call) {
       const options = given as AppOpenOptions | undefined;

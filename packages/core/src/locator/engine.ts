@@ -309,13 +309,14 @@ export class LocatorEngine {
   /** Refuses a pointer action the session would refuse: an undeclared kind is `UNSUPPORTED_CAPABILITY`. */
   private checkPointerAction(action: Pick<PointerAction, 'kind'>): void {
     if (!this.session.pointerActions.has(action.kind)) {
+      const hint = this.session.pointerActionHint?.(action.kind);
       throw new ConfigurationError(
         'UNSUPPORTED_CAPABILITY',
         `the "${action.kind}" action at a point is not available on this target: its engine declares ${
           this.session.pointerActions.size === 0
             ? 'no pointer actions'
             : [...this.session.pointerActions].join(', ')
-        }`,
+        }${hint === undefined ? '' : `; ${hint}`}`,
       );
     }
   }

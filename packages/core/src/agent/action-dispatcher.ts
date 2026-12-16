@@ -346,9 +346,10 @@ export class ActionDispatcher {
         return { point: clamped, target, summary };
       }
       if (!this.verbs.has(verb)) {
+        const hint = this.session.pointerActionHint?.(nodeVerb);
         throw new TestError(
           'UNSUPPORTED_CAPABILITY',
-          `the point (${String(clamped.x)}, ${String(clamped.y)}) is on nothing the screen lists and this engine ${nodeVerb}s listed nodes only; ${nodeVerb} a node by id instead`,
+          `the point (${String(clamped.x)}, ${String(clamped.y)}) is on nothing the screen lists and this engine ${nodeVerb}s listed nodes only; ${nodeVerb} a node by id instead${hint === undefined ? '' : `, or ${hint}`}`,
         );
       }
       const handle = this.traceHandle(observation, hit.under);
@@ -412,11 +413,13 @@ export class ActionDispatcher {
       }
       if (!this.verbs.has(verb)) {
         const path = `from (${String(start.x)}, ${String(start.y)}) to (${String(end.x)}, ${String(end.y)})`;
+        const hint = this.session.pointerActionHint?.(verb === 'dragAt' ? 'dragTo' : 'swipeTo');
+        const suffix = hint === undefined ? '' : `, or ${hint}`;
         throw new TestError(
           'UNSUPPORTED_CAPABILITY',
           verb === 'dragAt'
-            ? `the drag ${path} does not join two different controls the screen lists and this engine drags listed nodes only; drag a node onto another by id instead`
-            : `this engine takes no swipe between two points, so the swipe ${path} was not sent; scroll the viewport or a listed node instead`,
+            ? `the drag ${path} does not join two different controls the screen lists and this engine drags listed nodes only; drag a node onto another by id instead${suffix}`
+            : `this engine takes no swipe between two points, so the swipe ${path} was not sent; scroll the viewport or a listed node instead${suffix}`,
         );
       }
       const fromHandle = this.traceHandle(observation, fromHit.under);

@@ -319,10 +319,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     return screen;
   };
 
-  const unsupported = (what: string): never => {
+  const unsupported = (what: string, hint?: string): never => {
     throw new ConfigurationError(
       'UNSUPPORTED_CAPABILITY',
-      `target "${targetName}" has no engine capability for ${what}: the handle engine ${engine.name} opened does not implement it`,
+      `target "${targetName}" has no engine capability for ${what}: the handle engine ${engine.name} opened does not implement it${hint === undefined ? '' : `; ${hint}`}`,
     );
   };
 
@@ -695,6 +695,16 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     get pointerActions() {
       return declared.pointerActions;
     },
+    pointerActionHint(kind) {
+      const hint = handle?.pointerActionHint;
+      if (hint === undefined) return undefined;
+      try {
+        const text = hint.call(handle, kind);
+        return typeof text === 'string' && text.trim() !== '' ? text.trim() : undefined;
+      } catch {
+        return undefined;
+      }
+    },
     get tapModifiers() {
       return handle?.actions?.modifiers === true;
     },
@@ -848,7 +858,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return memory(operation).root ?? (await session.observe(operation)).root;
     },
     async performAt(point, action, operation) {
-      if (!declared.pointerActions.has(action.kind)) unsupported(`the "${action.kind}" action at a point`);
+      if (!declared.pointerActions.has(action.kind)) unsupported(`the "${action.kind}" action at a point`, session.pointerActionHint?.(action.kind));
       await performAtRaw(operation, point, action);
     },
     windows: {
