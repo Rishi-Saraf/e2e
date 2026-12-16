@@ -957,8 +957,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             mode: this.fixedToUserRotationToRestore?.mode ?? prepared.previousMode,
             ...(prepared.sensorOrientation === undefined ? {} : { sensorOrientation: prepared.sensorOrientation }),
           };
-        } else if (prepared.ineligibleActivity && this.fixedToUserRotationToRestore !== undefined) {
-          // The foreground activity no longer follows the sensor for this orientation: restore strictly before rotating so axis-locked activities never run under our override.
+        } else if ((prepared.ineligibleActivity || prepared.probeFailed === true) && this.fixedToUserRotationToRestore !== undefined) {
+          // The foreground activity no longer follows the sensor (or could not be verified): restore strictly before rotating so locked activities never run under our override.
           await this.restoreFixedToUserRotationUnlocked(signal, true);
           fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
         }

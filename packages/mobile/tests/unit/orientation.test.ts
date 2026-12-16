@@ -525,4 +525,40 @@ describe('Android sensor-driven setOrientation', () => {
       'client:landscape-left:fixed=true',
     ]);
   });
+
+  it('restores wm fixed-to-user-rotation when dumpsys fails while the override is managed', async () => {
+    let failDumpsys = false;
+    let fixed = false;
+    const timeline: string[] = [];
+    const adb = scriptedAdb((_serial, args) => {
+      timeline.push(`adb:${args.join(' ')}`);
+      if (args[0] === 'dumpsys') {
+        if (failDumpsys) throw new Error('dumpsys timed out');
+        return dumpsysDisplays(fixed ? -1 : 10, fixed);
+      }
+      if (args.length === 2 && args[0] === 'wm') return `${fixed ? 'enabled' : 'default'}\n`;
+      if (args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') fixed = args[2] === 'enabled';
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    h.fake.respond('command.orientation', () => {
+      timeline.push(`client:fixed=${fixed}`);
+      return {};
+    });
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    expect(fixed).toBe(true);
+
+    // If dumpsys fails on a subsequent call, restore the prior mode before sending orientation.
+    failDumpsys = true;
+    await contextFor(h).setOrientation('portrait');
+    expect(fixed).toBe(false);
+    expect(timeline.slice(4)).toEqual([
+      'adb:dumpsys window displays',
+      'adb:wm fixed-to-user-rotation default',
+      'client:fixed=false',
+    ]);
+  });
 });

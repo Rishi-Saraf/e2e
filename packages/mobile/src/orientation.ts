@@ -64,6 +64,8 @@ interface PreparedAndroidOrientation {
   readonly fixedToUserRotationActive: boolean;
   /** True when `dumpsys window displays` succeeded and confirmed the foreground activity does not qualify. */
   readonly ineligibleActivity: boolean;
+  /** True when `dumpsys window displays` failed or timed out so eligibility could not be verified. */
+  readonly probeFailed?: boolean;
 }
 
 /**
@@ -158,7 +160,7 @@ export async function prepareAndroidOrientation(
   try {
     state = parseDisplayRotation(await adbShell(serial, ['dumpsys', 'window', 'displays'], signal));
   } catch {
-    return { sensorOrientation: managedSensor, previousMode: undefined, fixedToUserRotationActive: managed, ineligibleActivity: false };
+    return { sensorOrientation: managedSensor, previousMode: undefined, fixedToUserRotationActive: managed, ineligibleActivity: false, probeFailed: true };
   }
   // On Android 12-16, DisplayContent.getOrientation() reports UNSPECIFIED (-1)
   // while fixed-to-user-rotation is active, so do not classify activity
