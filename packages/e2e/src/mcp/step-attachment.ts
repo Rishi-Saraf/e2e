@@ -223,7 +223,8 @@ class AttachmentClient {
       this.phase = 'open';
       this.opening?.resolve(reply.opening);
       this.opening = undefined;
-    } else if (this.phase === 'open' && (reply?.type === 'detail' || reply?.type === 'result')) {
+    } else if ((this.phase === 'open' || this.phase === 'ending') && (reply?.type === 'detail' || reply?.type === 'result')) {
+      // A cancelled tool may finish after the end notice, before the recording is saved.
       this.pending.get(reply.requestId)?.resolve(reply);
     } else if (this.detachReply !== undefined && reply?.type === 'detached') {
       this.detachReply(reply);

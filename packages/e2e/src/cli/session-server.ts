@@ -90,7 +90,11 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
       if (lookup(at, true)?.token === endpoint.token) fs.rmSync(at.file, { force: true });
     } finally {
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-      await Promise.all([closed, host.closeAll('the session host is shutting down')]);
+      try {
+        await commands.shutdown();
+      } finally {
+        await closed;
+      }
     }
   }
 

@@ -14,6 +14,7 @@ export class SessionCommands {
   private readonly queues = new Map<string, OperationQueue>();
   private readonly names = new Map<string, string>();
   private readonly opening = new Set<string>();
+  private drain?: Promise<string | undefined>;
 
   constructor(private readonly host: TerminalHost, private readonly limit: number) {}
 
@@ -107,6 +108,12 @@ export class SessionCommands {
     return { ok: true, text: output.join('\n') };
   }
 
+  /** Join a user's close-all on exit. Its callers already receive any cleanup failure. */
+  async shutdown(): Promise<void> {
+    if (this.drain === undefined) await this.host.closeAll('the session host is shutting down');
+    else await this.drain.catch(() => undefined);
+  }
+
   /** A project-wide close drains this host, including any opens still provisioning an app. */
   async dispatch(request: SessionRequest, signal: AbortSignal): Promise<SessionReply> {
     if (request.action === 'list' && request.lookup !== undefined) {
@@ -132,7 +139,7 @@ export class SessionCommands {
       }
       case 'close': {
         const message = request.all
-          ? await this.host.closeAll('closed by the user')
+          ? await (this.drain ??= this.host.closeAll('closed by the user'))
           : await this.host.close('closed by the user', session);
         return { ok: true, text: redactError(message ?? 'No sessions open.') };
       }

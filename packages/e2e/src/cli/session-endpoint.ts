@@ -33,7 +33,7 @@ function sessionDirectory(): string {
     if (!path.isAbsolute(data)) throw new ConfigurationError('POLICY_DENIED', 'LOCALAPPDATA must be an absolute path');
     const dir = path.join(data, 'e2e', 'sessions');
     if (!privateWindowsPath(dir, 'directory')) {
-      throw new ConfigurationError('POLICY_DENIED', 'Windows PowerShell could not verify that the session directory is private to this user');
+      throw new ConfigurationError('POLICY_DENIED', `Windows PowerShell could not verify ${dir}. Check that only your account owns and can access this session directory.`);
     }
     return dir;
   }
@@ -89,12 +89,14 @@ export function newEndpoint(at: SessionAddress, version: string): Endpoint {
 /** Publish only a complete record, under the same lock as the socket claim. */
 export function publish(at: SessionAddress, { token, nonce, version }: Endpoint): void {
   const temporary = `${at.file}.${nonce}`;
+  const windows = process.platform === 'win32';
+  if (windows && !privateWindowsPath(temporary, 'create-file')) {
+    throw new ConfigurationError('POLICY_DENIED', `Cannot create a private session record in ${path.dirname(at.file)}. Check that only your account can access this directory.`);
+  }
+  // On Windows only open the empty record that PowerShell exclusively created and checked.
+  const fd = fs.openSync(temporary, windows ? 'r+' : 'wx', 0o600);
   try {
-    const fd = fs.openSync(temporary, 'wx', 0o600);
     try {
-      if (process.platform === 'win32' && !privateWindowsPath(temporary, 'file')) {
-        throw new ConfigurationError('POLICY_DENIED', 'Windows PowerShell could not verify that the session record is private to this user');
-      }
       fs.writeFileSync(fd, JSON.stringify({ token, nonce, version }));
     } finally {
       fs.closeSync(fd);
@@ -120,7 +122,7 @@ export function lookup(at: SessionAddress, scanning = false): Endpoint | undefin
     }
   } catch (cause) {
     const code = (cause as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || (scanning && (code === 'EACCES' || code === 'EPERM'))) return undefined;
+    if (code === 'ENOENT' || (scanning && (code === 'EACCES' || code === 'EPERM' || code === 'POLICY_DENIED'))) return undefined;
     if (!(cause instanceof SyntaxError)) throw cause;
   }
   // A bad record must not hide other projects or be used to contact a host.

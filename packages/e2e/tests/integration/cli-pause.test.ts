@@ -368,11 +368,18 @@ export default { targets: [{ name: 'fake', engine, app: FAKE_APP }] };`);
       const opened = start(client.dir, ['session', 'open', '--attach', id]);
       expect(await opened.exited, opened.stderr()).toBe(0);
       expect(await start(client.dir, ['session', 'video-start', 'demo']).exited).toBe(0);
+      // A cancelled tool can still reply between the runner's end notice and the recording result.
+      const active = path.join(dir, 'call-started');
+      const call = start(client.dir, ['session', 'run-code',
+        `(await import('node:fs')).writeFileSync(${JSON.stringify(active)}, ''); await new Promise(() => {});`, '--json']);
+      await expect.poll(() => existsSync(active), { timeout: 15_000 }).toBe(true);
       const close = start(client.dir, ['session', 'close', '--json']);
       expect(await close.exited, close.stdout()).toBe(3);
       expect(JSON.parse(close.stdout())).toMatchObject({
         ok: false, code: 'ENGINE_FAILURE', exitCode: 3, text: expect.stringContaining('resume could not finalize video'),
       });
+      expect(await call.exited, call.stdout()).toBe(2);
+      expect(JSON.parse(call.stdout())).toMatchObject({ ok: false, code: 'NO_SESSION' });
       expect(await run.exited).toBe(3);
     } finally {
       await start(client.dir, ['session', 'close-all']).exited;

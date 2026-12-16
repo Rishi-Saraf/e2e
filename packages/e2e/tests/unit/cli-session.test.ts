@@ -33,8 +33,11 @@ describe('terminal session commands', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'no-shell-'));
     try {
       vi.stubEnv('SystemRoot', dir);
-      expect(privateWindowsPath(dir, 'directory')).toBe(false);
-      expect(privateWindowsPath(path.join(dir, 'file'), 'file')).toBe(false);
+      for (const kind of ['directory', 'create-file', 'file'] as const) {
+        expect(() => privateWindowsPath(path.join(dir, kind), kind)).toThrowError(
+          expect.objectContaining({ code: 'POLICY_DENIED', message: expect.stringContaining('Windows PowerShell could not start') }),
+        );
+      }
     } finally {
       vi.unstubAllEnvs();
       rmSync(dir, { recursive: true, force: true });

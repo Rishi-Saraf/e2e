@@ -358,7 +358,9 @@ ${KIOSK.replace('targets:', 'agents: { default: { tools: { preview } } }, target
 
   it('reports teardown failures during a cancelled open and still releases the session', async () => {
     const project = createProject({
-      'e2e.config.ts': KIOSK.replace("platform: 'kiosk',", "platform: 'kiosk', onDispose: () => { throw Error('open disposal failed'); },"),
+      'e2e.config.ts': `import { writeFileSync } from 'node:fs';
+process.once('exit', (code) => writeFileSync('host-exit', String(code)));
+${KIOSK.replace("platform: 'kiosk',", "platform: 'kiosk', onDispose: () => { throw Error('open disposal failed'); },")}`,
       'tests/cancel.e2e.ts': `import { test } from 'e2e';
 import { existsSync, writeFileSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -384,6 +386,10 @@ test('opening', async ({ screen }) => {
       expect(closed.text).toContain('cancelled hook failed');
       expect((await exited)[0]).toBe(3);
       expect(JSON.parse(output)).toMatchObject({ ok: false, code: 'CANCELLED' });
+      // The user already received the failed cleanup. Host shutdown must not run it again.
+      const exit = path.join(project.dir, 'host-exit');
+      await expect.poll(() => existsSync(exit), { timeout: 15_000 }).toBe(true);
+      expect(readFileSync(exit, 'utf8')).toBe('0');
       expect(JSON.parse(command(project.dir, ['list', '--json'])).sessions).toEqual([]);
     } finally {
       writeFileSync(path.join(project.dir, 'release'), '');
@@ -849,6 +855,13 @@ export default () => createFakeEngine({
     const endpoint = newEndpoint(address, 'old');
     const server = createServer((socket) => { socket.resume(); socket.end(); });
     try {
+      // Publication must exclusively create its own temporary file, even under an elevated account.
+      const occupied = `${address.file}.${endpoint.nonce}`;
+      writeFileSync(occupied, 'occupied');
+      expect(() => publish(address, endpoint)).toThrow();
+      expect(readFileSync(occupied, 'utf8')).toBe('occupied');
+      expect(existsSync(address.file)).toBe(false);
+      rmSync(occupied);
       publish(address, endpoint);
       if (process.platform === 'win32') {
         // Add an extra reader only to this test's synthetic record, never a live host's token.

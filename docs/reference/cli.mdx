@@ -707,9 +707,10 @@ Run `lines` to print the test steps the session could reproduce.
   session is already closing, another `close` by name or id waits for its
   result. When no live sessions remain, a bare `close` waits for the only
   session still closing. Pass `--session` if several sessions are closing.
-  `close-all` waits for cleanup, including cancelled `open` calls, and returns
-  the highest applicable [exit code](/reference/errors). Standalone sessions expire after 30
-  minutes idle or 4 hours total.
+  `close-all` waits for cleanup, including any `open` commands it cancels, and
+  returns the highest applicable [exit code](/reference/errors). It cannot
+  report failures from a host that already exited. Standalone sessions expire
+  after 30 minutes idle or 4 hours total.
 - Run `tools [tool]` to inspect the [catalog](/reference/mcp#the-catalog) or
   view one tool's arguments. Run `call <tool> [json]` to invoke a built-in or
   project tool, such as
@@ -731,7 +732,9 @@ Run `lines` to print the test steps the session could reproduce.
   `call press '{"target":"n3","key":"Enter"}'`. Tabs count from 1.
 - Run `screenshot [path]`, `screenshot --filename <path>`, or
   `call screenshot --out <path>` to save a masked PNG in the project.
-  A bare `screenshot` picks a filename. The PNG matches the image that
+  If the engine cannot confirm sensitive fields are masked, the command
+  reports `POLICY_DENIED` and saves no screenshot. A bare `screenshot`
+  picks a filename. The PNG matches the image that
   `tap_at` and the other point tools use. It may be smaller than the app
   window. Measure pixels from the top left. Take a new screenshot before
   each point action. An action, a failed save, or a `run-code` call
@@ -749,7 +752,9 @@ Run `lines` to print the test steps the session could reproduce.
   the schema as `schema/terminal-session-v1.schema.json`. Open results
   include `sessionId`, list results include `sessions`, and failed requests
   include `code` and `exitCode`. Without `--json`, failures go to stderr.
-  Argument parsing errors exit with code 2.
+  Argument parsing errors exit with code 2. Pressing Ctrl-C during a session
+  command exits with code 130. With `--json`, the output includes
+  `INTERRUPTED` and `exitCode: 130`.
 
 #### `e2e mcp`
 
