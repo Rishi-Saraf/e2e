@@ -1296,7 +1296,8 @@ export class DesktopSurface {
       if (this.appProcess.pid === undefined) throw invalidState('the app is not running; open it with app.open()');
       return await this.noWindowForKey();
     }
-    const focused = [...screen.bindings.values()].find((binding) => binding.ref !== undefined && binding.states?.focused === true);
+    const focusedBindings = [...screen.bindings.values()].filter((binding) => binding.states?.focused === true);
+    const focused = focusedBindings.find((binding) => binding.ref !== undefined) ?? focusedBindings[0];
     // A read that ran out of time may stop short of the focused field: no proof that none has focus.
     if (focused === undefined && screen.cutShort) throw partialRead('which field has keyboard focus');
     if (focused !== undefined) {
@@ -1307,13 +1308,13 @@ export class DesktopSurface {
       if (window === undefined) {
         throw notActionable('the field that has keyboard focus belongs to a status item, in no window, and typing goes through a window; fill() sets its text');
       }
-      // The handle the call began under closed during its reads: its keys must not reach the app the next handle uses.
-      if (this.handle !== owner) throw invalidState('type: the context that asked to type closed before the keys went to the driver; nothing was sent');
       if (options.replace) {
         // Select-all and delete go only into a control that takes text; a list, button, or read-only terminal would take them as commands.
-        if (!focused.actions.includes('TypeText')) {
+        if (focused.ref === undefined || !focused.actions.includes('TypeText')) {
           throw notActionable(`the ${focused.role ?? 'control'}${focused.name === undefined ? '' : ` "${focused.name}"`} that has keyboard focus takes no text; tap or focus a text field first`);
         }
+        // The handle the call began under closed during its reads: its keys must not reach the app the next handle uses.
+        if (this.handle !== owner) throw invalidState('type: the context that asked to type closed before the keys went to the driver; nothing was sent');
         // Keystrokes, so the app's key handlers run; with `physicalInput` they go through the real keyboard.
         const type = (): Promise<unknown> => this.tryRef('type', focused, operation, { value: text, physical: this.options.physicalInput });
         // Cleared as on a keyboard, select all and then delete: the app's key handlers see the delete, and a field that takes keys but refuses an accessibility write is cleared too.
@@ -1322,9 +1323,14 @@ export class DesktopSurface {
         // delete, and then types, only while the field's own element still holds the app's focus, and never focuses it back.
         await afterChange('delete the selection', () => this.sendKey('backspace', window, 'delete the selection', operation, owner, focused.ref));
         await afterChange('type', type);
-      } else {
+      } else if (focused.ref !== undefined) {
+        // The handle the call began under closed during its reads: its keys must not reach the app the next handle uses.
+        if (this.handle !== owner) throw invalidState('type: the context that asked to type closed before the keys went to the driver; nothing was sent');
         // Keystrokes into the focused control, so the app's key handlers run even when AXValue is read-only (such as Terminal.app).
         await this.tryRef('type', focused, operation, { value: text, physical: this.options.physicalInput }).catch((cause: unknown) => Promise.reject(translate(cause, 'type', true)));
+      } else {
+        // An enabled focused container with no ref (such as Calculator's group): send keystrokes directly to its window.
+        await this.sendText(text, window, operation, owner);
       }
     } else if (options.replace) {
       throw notActionable('no field has keyboard focus; tap or focus the field first');

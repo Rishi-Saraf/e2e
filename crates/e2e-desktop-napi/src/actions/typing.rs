@@ -28,6 +28,12 @@ pub fn type_window(pid: i32, window_id: u32, text: &str, physical: bool, input_i
     })
 }
 
+/// Whether an accessibility element explicitly reports itself disabled (`AXEnabled == false`).
+/// A stall fails so a busy app does not look enabled; any other read failure treats the element as enabled.
+fn is_disabled(element: &Element) -> Outcome<bool> {
+    Ok(stalled(element.attribute("AXEnabled")).map_err(|error| unread(error, "type"))?.and_then(|value| value.boolean()) == Some(false))
+}
+
 fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, physical: bool, deadline: Instant) -> Outcome<()> {
     // Text sent to the app goes to its key window, which must be the one the field is in, as for `press`.
     if !physical {
@@ -52,11 +58,18 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
         return Err(Failure::refused(codes::ACTION_FAILED, "another window took the keyboard before typing began, so nothing was typed"));
     }
     // Coming forward can run a handler that opens a sheet or another window, and the app can move focus on: the keys
-    // would then go there. When typing targets a specific control, it must hold the app's focus before the first key.
+    // would then go there. When typing targets a specific control, it must hold the app's focus before the first key;
+    // a disabled focused control receives nothing even when typing through the window (for example below `maxDepth`).
+    let initial_focus = element_attribute(&Element::application(pid), "AXFocusedUIElement", "type")?;
     if let Some(expected) = element
-        && element_attribute(&Element::application(pid), "AXFocusedUIElement", "type")?.as_ref() != Some(expected)
+        && initial_focus.as_ref() != Some(expected)
     {
         return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
+    }
+    if let Some(target) = &initial_focus
+        && is_disabled(target)?
+    {
+        return Err(Failure::refused(codes::ACTION_FAILED, "the control that has keyboard focus is disabled; nothing was typed"));
     }
     // What an element holds, in characters, as the app answers it: a change says the app took the key sent last.
     let length = |element: &Element| match element.attribute("AXNumberOfCharacters") {
@@ -100,16 +113,22 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
         let last = sent_to.borrow().clone();
         taken_last(&last);
         // The element the key will reach, read before the checks below, so nothing reads the app between them and the
-        // key: focus that moves while they run is caught by them, not followed. When typing targets a specific control,
-        // the first key goes only to it; past the first key (or for window-level typing), an unanswered read only
-        // shortens the wait for the next key's effect.
-        let target = if last.is_none() && element.is_some() { focused_checked()? } else { focused_element() };
+        // key: focus that moves while they run is caught by them, not followed. Before the first key, a stall fails
+        // the check so a busy app never looks enabled or focused; past the first key, an unanswered read only shortens
+        // the wait for the next key's effect.
+        let target = if last.is_none() { focused_checked()? } else { focused_element() };
         let count = target.as_ref().and_then(&length);
-        if last.is_none()
-            && let Some(expected) = element
-            && target.as_ref() != Some(expected)
-        {
-            return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
+        if last.is_none() {
+            if let Some(expected) = element
+                && target.as_ref() != Some(expected)
+            {
+                return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
+            }
+            if let Some(target) = &target
+                && is_disabled(target)?
+            {
+                return Err(Failure::refused(codes::ACTION_FAILED, "the control that has keyboard focus is disabled; nothing was typed"));
+            }
         }
         let focused = element_attribute(&Element::application(pid), "AXFocusedWindow", "type")?;
         let held = match &typing_in {

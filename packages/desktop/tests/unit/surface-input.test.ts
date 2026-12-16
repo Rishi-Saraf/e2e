@@ -761,6 +761,28 @@ describe('DesktopSurface: typing', () => {
     }
     expect(inputs(locked.fake)).toEqual([]);
 
+    const disabledNoRef = screen('w-mine', {
+      name: 'Canvas',
+      bounds: { x: 0, y: 0, width: 200, height: 200 },
+      children: [{ role: 'group', name: 'LockedCanvas', states: ['focused', 'disabled'], bounds: { x: 10, y: 10, width: 100, height: 100 } }],
+    });
+    const lockedCanvas = await launched({ snapshot: [disabledNoRef] });
+    for (const replace of [false, true]) {
+      await expect(lockedCanvas.surface.typeText('ada', { replace }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/disabled/) });
+    }
+    expect(inputs(lockedCanvas.fake)).toEqual([]);
+
+    const enabledNoRef = screen('w-mine', {
+      name: 'Calculator',
+      bounds: { x: 0, y: 0, width: 240, height: 320 },
+      children: [{ role: 'group', name: 'Display', states: ['focused'], bounds: { x: 10, y: 10, width: 220, height: 40 } }],
+    });
+    const calculatorGroup = await launched({ snapshot: [enabledNoRef] });
+    await expect(calculatorGroup.surface.typeText('12+34', { replace: true }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/takes no text/) });
+    expect(inputs(calculatorGroup.fake)).toEqual([]);
+    await calculatorGroup.surface.typeText('12+34', { replace: false }, operation());
+    expect(last(calculatorGroup.fake, 'typeText')).toMatchObject({ windowId: 'w-mine', text: '12+34', physical: false });
+
     const statusOnly = ok({
       snapshot_id: 's-status',
       tree: {
