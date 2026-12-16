@@ -1252,14 +1252,26 @@ describe('DesktopSurface: mouse', () => {
       { id: 'w-a', is_focused: true, bounds: { x: 100, y: 100, width: 300, height: 200 } },
       { id: 'w-b', is_focused: true, bounds: { x: 500, y: 100, width: 300, height: 200 } },
     ]);
-    const { surface, fake } = await launched({ listWindows: [pair] }, { observe: false, options: { physicalInput: true } });
+    const { surface, fake } = await launched(
+      { listWindows: [pair], mouseMove: [ok({}), ok({}), failure('TIMEOUT', 'delivered_unverified', 'timed out mid-drag'), ok({})] },
+      { observe: false, options: { physicalInput: true } },
+    );
     await surface.mouseMove(50, 60, undefined, { ...operation(), screenId: 'w-a' });
     const holderA = (last<{ pointerHolder: number }>(fake, 'mouseMove')!).pointerHolder;
     await surface.mouseMove(50, 60, 5, { ...operation(), screenId: 'w-b' });
     const holderB = (last<{ pointerHolder: number }>(fake, 'mouseMove')!).pointerHolder;
     expect(holderB).not.toBe(holderA);
 
+    // An interrupted drag clears `pointerPosition`; after release, moving onto another window still rotates the holder.
+    await surface.mouseDown('left', { ...operation(), screenId: 'w-b' });
+    await expect(surface.mouseMove(200, 60, 10, { ...operation(), screenId: 'w-b' })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await surface.mouseUp('left', { ...operation(), screenId: 'w-b' });
+    await surface.mouseMove(50, 60, 5, { ...operation(), screenId: 'w-a' });
+    const holderAfterRecovery = (last<{ pointerHolder: number }>(fake, 'mouseMove')!).pointerHolder;
+    expect(holderAfterRecovery).not.toBe(holderB);
+
     // Press left on w-b, then a sheet opens on w-b -> pressing right on w-b must be refused.
+    await surface.mouseMove(50, 60, undefined, { ...operation(), screenId: 'w-b' });
     await surface.mouseDown('left', { ...operation(), screenId: 'w-b' });
     fake.rescript({
       listWindows: [windows(() => [{ id: 'w-b', is_focused: true, sheet_focused: true, sheet_id: 's-new', bounds: { x: 500, y: 100, width: 300, height: 200 } }])],

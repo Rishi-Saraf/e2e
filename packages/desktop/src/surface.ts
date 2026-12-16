@@ -203,7 +203,7 @@ export class DesktopSurface {
   private clipboardHolder: number | undefined;
   /** Serializes physical pointer actions and pointer cleanup so overlapping calls never race on held buttons or holder rotation. */
   private readonly pointerQueue = new OperationQueue();
-  /** True while `app.close()` is releasing buttons and quitting the process, blocking new pointer presses from slipping in mid-quit. */
+  /** True while `app.close()` or `app.open({ restart: true })` is releasing buttons and quitting the process, blocking new pointer presses from slipping in mid-transition. */
   private closingApp = false;
   /** Names this engine to the driver's physical pointer tracker: held buttons stay tied to it and `releasePointer` releases them on cleanup. */
   private pointerHolder: number | undefined;
@@ -1574,13 +1574,13 @@ export class DesktopSurface {
     this.requirePhysicalMouse('move');
     const operation = withDeadline(context);
     await this.runPointer(async () => {
-      if (this.closingApp) throw invalidState('the app is closing; open it with app.open()');
+      if (this.closingApp) throw invalidState('the app is closing or restarting; wait for app.open() or app.close() to finish');
       this.requireApp();
       await this.drainPendingHeld(operation.signal, operation.timeoutMs);
       const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
       const { windowId, screenX, screenY, sheet, takes } = await this.prepareMouseTarget({ x, y }, dragging, operation, 'moving the pointer');
-      // Moving with no button held onto a different window rotates the holder so explicit `steps` never interpolates across the gap between windows.
-      if (!dragging && this.pointerPosition !== undefined && this.pointerPosition.windowId !== windowId) {
+      // Moving with no button held onto a different window (or after an interrupted move cleared `pointerPosition`) rotates the holder so explicit `steps` never interpolates from stale coordinates in another window.
+      if (!dragging && this.pointerPosition?.windowId !== windowId) {
         this.invalidatePointerPosition();
       }
       const holder = this.requirePointerHolder();
@@ -1635,7 +1635,7 @@ export class DesktopSurface {
     this.requirePhysicalMouse('down');
     const operation = withDeadline(context);
     await this.runPointer(async () => {
-      if (this.closingApp) throw invalidState('the app is closing; open it with app.open()');
+      if (this.closingApp) throw invalidState('the app is closing or restarting; wait for app.open() or app.close() to finish');
       this.requireApp();
       await this.drainPendingHeld(operation.signal, operation.timeoutMs);
       if (this.heldButtons.has(button)) {
