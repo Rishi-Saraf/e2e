@@ -542,14 +542,23 @@ export class DesktopSurface {
     return { screens, primaryId: this.openWindows.firstId, activeId: active };
   }
 
-  /** `screens.activate`: `activateWindow` on the window a screen id names; with `foreground`, also brings the window and the app to the front. */
+  /** `screens.activate`: `activateWindow` on the window a screen id names; with `foreground`, also brings the window and the app to the front without pinning implicit focus tracking. */
   async activateScreen(screen: string, context: EngineCall, options?: { readonly foreground?: boolean }): Promise<void> {
     const operation = withDeadline(context);
-    const id = await this.openScreen(screen, operation);
+    this.requireApp();
+    const windows = await this.ownWindows(operation, 'appMustRun');
+    const where = this.named({ screenId: screen }, windows);
+    if (where.kind !== 'window') throw closedWindow(screen);
+    const id = where.id;
     if (options?.foreground === true) {
       const pid = this.appProcess.pid;
       if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
       await this.raise(pid, id, operation);
+      // Keep implicit focus tracking intact when foregrounding the already-active window so later focused dialogs still become active.
+      if (this.activeWindow(windows)?.id === id) {
+        this.points.forgetActive();
+        return;
+      }
     }
     await this.activateWindow(id, operation);
   }
