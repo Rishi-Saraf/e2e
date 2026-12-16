@@ -8,11 +8,30 @@ import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, TracerProvider, type ReadableSpan, type Span as SdkSpan } from '@opentelemetry/sdk-trace';
 import { isRecord, jsonData, promptMessages, readableFile, redactedContent, redactedNumber, setTraceField, traceInput, type ToolView } from './ai-trace-content.ts';
-import type { ActiveScope } from '@e2e-dev/core/lib/internal/ai-trace';
 import pkg from '../package.json' with { type: 'json' };
 
-interface RecorderOptions {
-  scopeStorage: AsyncLocalStorage<ActiveScope>;
+/** The runner owns the scope. Consumers of the recorder can typecheck without core installed. */
+interface ActiveScope {
+  readonly scope: {
+    readonly test: string;
+    readonly testId: string;
+    readonly target: string;
+    readonly agent: string;
+    readonly attempt: number;
+    readonly api?: string;
+    readonly label?: string;
+  };
+  readonly parent?: ActiveScope;
+  readonly startMs: number;
+  readonly endMs?: number;
+  readonly verdict?: {
+    readonly status: string;
+    readonly error?: { readonly code: string; readonly message: string };
+  };
+}
+
+export interface RecorderOptions {
+  scopeStorage: { getStore(): ActiveScope | undefined };
   redact: (text: string) => string;
   providerFailureMessage: (cause: unknown) => string;
 }

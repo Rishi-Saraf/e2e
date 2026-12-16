@@ -1,10 +1,9 @@
 /**
- * A first install, the way a new user meets it: packs the built `e2e`,
- * `@e2e-dev/web`, `@e2e-dev/mobile`, and `@e2e-dev/desktop`, installs them with a given pnpm
- * into a fresh project outside this repository, installs again from the
- * lockfile, typechecks a custom mobile tool, emits the declaration of a config
- * that infers its engines, and runs a TypeScript test
- * through the installed CLI. `@e2e-dev/core` is packed too and reaches the
+ * Install the packed runner, recorder, and web, mobile, and desktop engines
+ * in a fresh project outside the repository, then reinstall from the lockfile.
+ * Typecheck the recorder and a custom mobile tool, emit the declaration of a
+ * config that infers its engines, and run a TypeScript test through the
+ * installed CLI. `@e2e-dev/core` is packed too and reaches the
  * project only through `e2e`'s dependency and the engines' peer, as it does
  * for a user, and the install must hold one copy of it: two would split the
  * error classes and the engine registry between the runner and the engines.
@@ -35,8 +34,7 @@ if (pnpmVersion === undefined) {
   process.exit(2);
 }
 
-/** The packages a new user installs: the runner and its engines, the core both build on, and the DOM code the web engine depends on. */
-const PACKAGES = ['core', 'dom', 'e2e', 'web', 'mobile', 'desktop', 'desktop/npm/darwin-arm64', 'desktop/npm/darwin-x64'] as const;
+const PACKAGES = ['core', 'dom', 'e2e', 'otel', 'web', 'mobile', 'desktop', 'desktop/npm/darwin-arm64', 'desktop/npm/darwin-x64'] as const;
 
 const root = mkdtempSync(join(tmpdir(), 'e2e-install-smoke-'));
 const tarballs = join(root, 'tarballs');
@@ -62,7 +60,6 @@ const mobileManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'packages/mobile/
   devDependencies: Record<string, string>;
 };
 const problems: string[] = [];
-let workspaceYaml: string | undefined;
 try {
   for (const name of PACKAGES) {
     const packed = run(join(REPO_ROOT, 'packages', name), 'pnpm', ['pack', '--pack-destination', tarballs]);
@@ -76,7 +73,8 @@ try {
   // match, an install from the registry skips them by `os` and `cpu`; a skipped `file:` override breaks pnpm 11's
   // frozen reinstall instead (ENOTDIR), so there the override drops them.
   const platformPackage = (name: string, arch: string): string => (process.platform === 'darwin' && process.arch === arch ? JSON.stringify(tarball(`e2e-dev-${name}-`)) : '"-"');
-  workspaceYaml = `overrides:\n  '@e2e-dev/core': ${JSON.stringify(tarball('e2e-dev-core-'))}\n  '@e2e-dev/dom': ${JSON.stringify(tarball('e2e-dev-dom-'))}\n  '@e2e-dev/desktop-darwin-arm64': ${platformPackage('desktop-darwin-arm64', 'arm64')}\n  '@e2e-dev/desktop-darwin-x64': ${platformPackage('desktop-darwin-x64', 'x64')}\n${driverVersion ? `  agent-device: ${JSON.stringify(driverVersion)}\n` : ''}`;
+  // Hoisting would hide undeclared imports in the recorder's published types.
+  const workspaceYaml = `hoist: false\noverrides:\n  '@e2e-dev/core': ${JSON.stringify(tarball('e2e-dev-core-'))}\n  '@e2e-dev/dom': ${JSON.stringify(tarball('e2e-dev-dom-'))}\n  '@e2e-dev/desktop-darwin-arm64': ${platformPackage('desktop-darwin-arm64', 'arm64')}\n  '@e2e-dev/desktop-darwin-x64': ${platformPackage('desktop-darwin-x64', 'x64')}\n${driverVersion ? `  agent-device: ${JSON.stringify(driverVersion)}\n` : ''}`;
   writeFileSync(join(project, 'pnpm-workspace.yaml'), workspaceYaml);
   writeFileSync(
     join(project, 'package.json'),
@@ -86,6 +84,7 @@ try {
       type: 'module',
       devDependencies: {
         e2e: tarball('e2e-0'),
+        '@e2e-dev/otel': tarball('e2e-dev-otel-'),
         '@e2e-dev/web': tarball('e2e-dev-web-'),
         '@e2e-dev/mobile': tarball('e2e-dev-mobile-'),
         '@e2e-dev/desktop': tarball('e2e-dev-desktop-'),
@@ -106,6 +105,7 @@ try {
     "import { expect, test } from 'e2e';\n\nenum Answer { Yes = 'yes' }\n\ntest('TypeScript runs', () => {\n  expect(Answer.Yes).toBe('yes');\n});\n",
   );
 
+  writeFileSync(join(project, 'otel-types.ts'), "export type { AiTraceDocument } from '@e2e-dev/otel';\n");
   writeFileSync(join(project, 'mobile-types.ts'), `
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -160,7 +160,7 @@ export default {
   for (const [step, args] of [
     ['pnpm install', ['install']],
     ['pnpm install --frozen-lockfile', ['install', '--frozen-lockfile']],
-    ['mobile tool types', ['exec', 'tsc', '--noEmit', '--strict', '--types', 'node,json-schema', '--module', 'NodeNext', '--target', 'ES2024', 'mobile-types.ts']],
+    ['recorder and mobile tool types', ['exec', 'tsc', '--noEmit', '--strict', '--skipLibCheck', 'false', '--types', 'node,json-schema', '--module', 'NodeNext', '--target', 'ES2024', 'otel-types.ts', 'mobile-types.ts']],
     ['config declaration', ['exec', 'tsc', '--declaration', '--emitDeclarationOnly', '--outDir', 'types', '--strict', '--skipLibCheck', '--types', 'node', '--module', 'ESNext', '--moduleResolution', 'Bundler', '--target', 'ES2024', 'engines.config.ts']],
     ['e2e run', ['exec', 'e2e', 'run', '--workers', '1']],
   ] as const) {
@@ -235,5 +235,5 @@ if (problems.length > 0) {
   process.stderr.write(`${problems.join('\n\n')}\n`);
   process.exitCode = 1;
 } else {
-  process.stdout.write(`install smoke: pnpm ${pnpmVersion} installs ${PACKAGES.join(', ')} with no build scripts, typechecks a mobile tool, emits a config's declaration, runs a TypeScript test, and loads the engines' main entries without e2e\n`);
+  process.stdout.write(`install smoke: pnpm ${pnpmVersion} installs ${PACKAGES.join(', ')} with no build scripts, typechecks the recorder and a mobile tool, emits a config's declaration, runs a TypeScript test, and loads the engines' main entries without e2e\n`);
 }

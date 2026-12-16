@@ -1140,9 +1140,6 @@ importers:
         specifier: 3.1.2
         version: 3.1.2(@opentelemetry/api@1.10.0)
     devDependencies:
-      '@e2e-dev/core':
-        specifier: workspace:*
-        version: link:../core
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12

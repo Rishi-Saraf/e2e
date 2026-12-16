@@ -201,10 +201,14 @@ test('runs everything but the Rust and native jobs for the runner', () => {
   });
 });
 
-test('runs everything but the Rust-only job for core', () => {
+test('runs every package except the standalone recorder for core', () => {
+  const packages = WORKSPACE
+    .filter(({ dir }) => /^packages\/[^/]+$/u.test(dir))
+    .map(({ name }) => name)
+    .filter(name => !OWN_LEGS.includes(name) && name !== '@e2e-dev/otel');
   assert.deepEqual(jobs(plan('packages/core/src/engine.ts')), {
     suites: SUITES,
-    packages: 'all',
+    packages: packages.toSorted(),
     testbed: true,
     bun: true,
     install: true,

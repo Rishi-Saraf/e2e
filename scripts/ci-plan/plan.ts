@@ -62,6 +62,7 @@ export const INSTALL_SMOKE: readonly string[] = [
   '@e2e-dev/core',
   '@e2e-dev/dom',
   'e2e',
+  '@e2e-dev/otel',
   '@e2e-dev/web',
   '@e2e-dev/mobile',
   '@e2e-dev/desktop',

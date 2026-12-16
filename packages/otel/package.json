@@ -43,7 +43,6 @@
     "ai": "^7.1.4"
   },
   "devDependencies": {
-    "@e2e-dev/core": "workspace:*",
     "@types/node": "26.6.12",
     "ai": "7.1.5",
     "typescript": "7.0.2",

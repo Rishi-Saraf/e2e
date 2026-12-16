@@ -1,11 +1,11 @@
 import { scopeStorage } from '@e2e-dev/core/lib/internal/ai-trace';
 import { ConfigurationError, providerFailureMessage } from '@e2e-dev/core/lib/internal/errors';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
-import type { AiTraceDocument, AiTraceSnapshot } from '@e2e-dev/otel';
+import type { AiTraceDocument, AiTraceSnapshot, RecorderOptions } from '@e2e-dev/otel';
 
 export type { AiTraceRecorder } from '@e2e-dev/otel';
 
-export const aiTraceOptions = { scopeStorage, redact: processSecrets.redact, providerFailureMessage };
+export const aiTraceOptions: RecorderOptions = { scopeStorage, redact: processSecrets.redact, providerFailureMessage };
 
 /** Check once in the runner before starting workers. */
 export async function loadAiTraceSdk() {

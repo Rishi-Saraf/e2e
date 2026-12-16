@@ -18,7 +18,7 @@ interface Verdict {
 }
 
 /** Shared timing and verdict for an attempt or step. Each recorder owns its spans. */
-export interface ActiveScope {
+interface ActiveScope {
   readonly scope: Attribution;
   readonly parent?: ActiveScope;
   readonly startMs: number;
