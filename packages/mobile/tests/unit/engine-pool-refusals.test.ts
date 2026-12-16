@@ -7,12 +7,17 @@
  */
 
 import { AppError } from 'agent-device';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineProvisionResult } from '@e2e-dev/core/engine';
 import type { MobileResource } from '../../src/bindings.ts';
 import { buildEngine, mobileRuntime } from '../../src/engine.ts';
 import { createFakeClient, type FakeClient } from '../helpers/fake-client.ts';
 import { disposeHarnesses, harness, PROJECT_ROOT, IOS_TARGET, OWNER } from '../helpers/harness.ts';
+
+beforeEach(() => {
+  // Refusal tests exercise local auto-discovery pools where more devices are booted than slots.
+  vi.stubEnv('CI', '');
+});
 
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -221,6 +226,7 @@ describe('a device another agent-device session holds', () => {
     pinned.fake.respond('command.prepare', refuse(inSession, ['A']));
     expect(await bound(pinned.prepare())).toBe(`rejected: prepare ios-runner failed: Device is already in use by session "e2e-other"; ${NONE_FREE}`);
     vi.unstubAllEnvs();
+    vi.stubEnv('CI', '');
     await disposeHarnesses();
 
     for (const after of [free, []]) {

@@ -180,6 +180,17 @@ class ConfiguredDevices implements LocalSource {
   }
 }
 
+/** A listed device's display name, with its id in parentheses when they differ. */
+function formatListedDevice(device: Pick<ListedDevice, 'id' | 'name'>): string {
+  return device.name === device.id ? device.name : `${device.name} (${device.id})`;
+}
+
+/** True when `CI` is set and not blank, `0`, or `false`. */
+function isCi(env: Readonly<Record<string, string | undefined>>): boolean {
+  const value = env['CI']?.trim().toLowerCase();
+  return value !== undefined && value !== '' && value !== '0' && value !== 'false';
+}
+
 /**
  * Every booted device of the platform no other agent-device session holds, as
  * many as the run has slots; with none booted, one slot that boots a shut-down
@@ -197,8 +208,9 @@ class BootedDevices implements LocalSource {
     const booted = await this.booted(info.signal);
     const own = new Set(Array.from({ length: info.slots }, (_, slot) => this.session(info.runId, slot, info.targetName)));
     const held = booted.filter((device) => device.claimedBy !== undefined && !own.has(device.claimedBy));
-    const chosen = booted.filter((device) => !held.includes(device)).slice(0, info.slots);
-    const heldBy = held.map((device) => `${device.name} by session "${device.claimedBy}"`).join(', ');
+    const free = booted.filter((device) => !held.includes(device));
+    const chosen = free.slice(0, info.slots);
+    const heldBy = held.map((device) => `${formatListedDevice(device)} by session "${device.claimedBy}"`).join(', ');
     if (chosen.length === 0 && held.length > 0) {
       throw new EngineError(
         'ENGINE_FAILURE',
@@ -210,8 +222,19 @@ class BootedDevices implements LocalSource {
       info.log(`no booted ${this.platform} device; agent-device boots a shut-down one (iPhone over iPad over Apple TV on iOS, phone or tablet over TV on Android, then newest OS, then name)`);
       return [{}];
     }
+    if (isCi(info.env) && free.length > info.slots) {
+      const devices = free.map(formatListedDevice).join(', ');
+      throw new ConfigurationError(
+        'INVALID_CONFIG',
+        `${free.length} free booted ${this.platform} device(s) match, but this target only needs ${info.slots} worker slot(s) (${devices}); in CI, set \`device\` on the target or pass \`--device\` (\`E2E_DEVICE\`) to choose one`,
+      );
+    }
     const skipped = held.length === 0 ? '' : `, skipping ${held.length} held by another agent-device session (${heldBy})`;
-    info.log(`${booted.length} booted ${this.platform} device(s)${skipped}; driving ${chosen.length}: ${chosen.map((device) => device.name).join(', ')}`);
+    const others = free.slice(chosen.length);
+    const extra = others.length === 0
+      ? ''
+      : ` (other free booted device(s): ${others.map(formatListedDevice).join(', ')}; set \`device\` or pass \`--device\` to choose one)`;
+    info.log(`${booted.length} booted ${this.platform} device(s)${skipped}; driving ${chosen.length}: ${chosen.map(formatListedDevice).join(', ')}${extra}`);
     return chosen.map((device) => ({ deviceId: device.id }));
   }
 
