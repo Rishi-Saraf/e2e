@@ -5,7 +5,7 @@
  */
 
 import type { Page } from 'playwright-core';
-import { Deadline, withTimeout, type EngineCall, type EngineScreen, type EngineScreens } from '@e2e-dev/core/engine';
+import { Deadline, EngineError, withTimeout, type EngineCall, type EngineScreen, type EngineScreens } from '@e2e-dev/core/engine';
 import { NO_PAGE_OPEN } from './tab-target.ts';
 import { readTab } from './page-reads.ts';
 import type { AttemptSession, AttemptTab } from './attempt-session.ts';
@@ -68,9 +68,12 @@ export function screensOf(surface: PlaywrightSurface): Required<EngineScreens> {
         activeId: listed[tabs.findIndex((tab) => session.shownTab() === tab)]?.id,
       };
     }),
-    focus: ({ id, foreground }, call) => surface.guard(call, 'screen', () => {
+    focus: ({ id, foreground }, call) => surface.guard(call, 'screen', (current) => {
       const session = surface.requireSession();
-      return session.showTab(session.target(id).tab, { foreground: foreground === true });
+      if (foreground === true && !surface.worker.headed && surface.worker.settings.connect === undefined && surface.worker.leases === undefined) {
+        throw new EngineError('UNSUPPORTED_CAPABILITY', 'cannot bring a headless browser window to the front; open the session with headed: true', { retryable: false });
+      }
+      return session.showTab(session.target(id).tab, { foreground: foreground === true, signal: current.signal });
     }),
     close: ({ id }, call) => surface.guard(call, 'screen', () => {
       const session = surface.requireSession();

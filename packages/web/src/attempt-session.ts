@@ -489,16 +489,19 @@ export class AttemptSession {
   }
 
   /** Shows one open tab: every read and action that names no screen is on its page from now on; with `foreground`, brings the tab and window to the front. */
-  async showTab(tab: AttemptTab, options?: { readonly foreground?: boolean }): Promise<void> {
+  async showTab(tab: AttemptTab, options?: { readonly foreground?: boolean; readonly signal?: AbortSignal }): Promise<void> {
     const open = (): void => {
       if (!this.isOpen(tab)) throw new TestError('ACTION_FAILED', 'the tab is closed');
     };
+    options?.signal?.throwIfAborted();
     open();
-    // Checked again in turn: a change queued before this one may be the tab closing.
+    // Checked again in turn: a change queued before this one may be the tab closing or cancelling.
     await this.inTurn(async () => {
+      options?.signal?.throwIfAborted();
       open();
-      await this.show(tab);
+      await this.show(tab, options?.signal);
       if (options?.foreground === true && !tab.page.isClosed()) {
+        options.signal?.throwIfAborted();
         await tab.page.bringToFront();
       }
     }, true);

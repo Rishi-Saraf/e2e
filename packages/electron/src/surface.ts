@@ -568,10 +568,12 @@ export class ElectronSurface {
       // Commit the active window only if the step still has time after raising it.
       budget.check();
       if (options?.foreground === true) {
-        await this.app.focusApp(window.page);
+        await this.app.focusApp(window.page, budget);
         budget.check();
+        await budget.send(() => window.page.bringToFront());
+      } else {
+        await window.page.bringToFront().catch(() => undefined);
       }
-      await window.page.bringToFront().catch(() => undefined);
       budget.check();
       this.windowList.activate(window);
     });

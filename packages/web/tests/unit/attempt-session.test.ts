@@ -8,6 +8,8 @@ import { FIRST_SCREEN } from '@e2e-dev/core/engine';
 import { connectCdp } from '../../src/browser-connection.ts';
 import { VideoRecorder } from '../../src/video.ts';
 import { AttemptSession } from '../../src/attempt-session.ts';
+import { screensOf } from '../../src/screens.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
 import type { WebMedia } from '../../src/media.ts';
 
 vi.mock('../../src/browser-connection.ts', () => ({ connectCdp: vi.fn() }));
@@ -680,11 +682,18 @@ describe('AttemptSession', () => {
     }
   });
 
-  it('brings an already-active tab to the front when showTab asks for foreground', async () => {
+  it('brings an already-active tab to the front when showTab asks for foreground, and skips bringToFront when cancelled', async () => {
     const current = remote('current');
     const bringToFront = vi.fn(async () => undefined);
+    const secondBringToFront = vi.fn(async () => undefined);
     const initial = target('initial');
+    const second = target('second');
+    const prepareGate = deferred<void>();
     Object.assign(initial.page, { bringToFront });
+    Object.assign(second.page, {
+      bringToFront: secondBringToFront,
+      setViewportSize: async () => { await prepareGate.promise; },
+    });
     current.pages.push(initial.page);
     vi.mocked(connectCdp).mockResolvedValue(current.browser);
     const owner = session();
@@ -695,6 +704,27 @@ describe('AttemptSession', () => {
     expect(bringToFront).not.toHaveBeenCalled();
     await owner.showTab(active, { foreground: true });
     expect(bringToFront).toHaveBeenCalledTimes(1);
+
+    current.popup(second.page);
+    const secondTab = owner.openTabs().find((tab) => tab.page === second.page)!;
+    const cancel = new AbortController();
+    const pending = owner.showTab(secondTab, { foreground: true, signal: cancel.signal });
+    cancel.abort();
+    prepareGate.resolve();
+    await expect(pending).rejects.toThrow();
+    expect(secondBringToFront).not.toHaveBeenCalled();
+
+    // Headless local launches reject foreground focus with UNSUPPORTED_CAPABILITY.
+    const headlessSurface = {
+      worker: { headed: false, settings: { connect: undefined }, leases: undefined },
+      requireSession: () => owner,
+      guard: async (_call: unknown, _label: string, work: (current: { signal: AbortSignal }) => Promise<void>) =>
+        await work({ signal: new AbortController().signal }),
+    } as unknown as PlaywrightSurface;
+    await expect(
+      screensOf(headlessSurface).focus({ id: FIRST_SCREEN, foreground: true }, { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+
     await owner.close(cleanup());
   });
 });
