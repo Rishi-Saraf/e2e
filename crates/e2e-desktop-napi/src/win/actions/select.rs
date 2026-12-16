@@ -38,10 +38,7 @@ pub(super) fn select(element: &Element, option: &str, guard: &Guard) -> Outcome<
         available = listed;
     }
     let Some(item) = item else {
-        return Err(close(Failure::refused(
-            codes::ELEMENT_NOT_FOUND,
-            crate::failure::missing_option_message("the control", option, &available),
-        )));
+        return Err(close(Failure::refused(codes::ELEMENT_NOT_FOUND, crate::failure::missing_option_message("the control", option, &available))));
     };
     let Some(pick) = pattern::<IUIAutomationSelectionItemPattern>(&item, UIA_SelectionItemPatternId) else {
         return Err(close(Failure::refused(codes::ACTION_NOT_SUPPORTED, format!("the option \"{option}\" cannot be selected"))));
@@ -77,6 +74,53 @@ fn shown_text(combo: HWND) -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..read.min(length)]))
 }
 
+/// Restores a Win32 combo box's selection index and displayed text after silent `CB_SETCURSEL` writes.
+/// `CB_SETCURSEL` tells no one, so the selection it had goes back unheard; an editable combo box may show text no
+/// option holds, which only `WM_SETTEXT` puts back.
+fn restore_combo(combo: HWND, selected: isize, original: &str) {
+    const CB_SETCURSEL: u32 = 0x014E;
+    ask(combo, CB_SETCURSEL, selected as usize, 0);
+    if shown_text(combo).as_deref() != Some(original) {
+        let wide: Vec<u16> = original.encode_utf16().chain(std::iter::once(0)).collect();
+        ask(combo, WM_SETTEXT, 0, wide.as_ptr() as isize);
+    }
+}
+
+/// Available option labels of a Win32 combo box for missing-option errors: reads UI Automation descendants when
+/// present, otherwise probes each item silently via `CB_SETCURSEL` + `WM_GETTEXT` (never `CB_GETLBTEXT`, which takes
+/// no buffer size) and restores the original selection and displayed text.
+fn combo_options(element: &Element, combo: HWND, option: &str, count: usize, guard: &Guard) -> Vec<String> {
+    const CB_GETCURSEL: u32 = 0x0147;
+    const CB_SETCURSEL: u32 = 0x014E;
+    if let Ok((_, listed)) = find_option(element, option)
+        && !listed.is_empty()
+    {
+        return listed;
+    }
+    if count == 0 {
+        return Vec::new();
+    }
+    let Some(selected) = ask(combo, CB_GETCURSEL, 0, 0) else { return Vec::new() };
+    let Some(original) = shown_text(combo) else { return Vec::new() };
+    let mut available = Vec::with_capacity(count.min(64));
+    let mut mutated = false;
+    for index in 0..count {
+        if guard.go("select").is_err() || guard.live("select").is_err() {
+            break;
+        }
+        mutated = true;
+        if ask(combo, CB_SETCURSEL, index, 0) == Some(index as isize)
+            && let Some(text) = shown_text(combo)
+        {
+            available.push(text);
+        }
+    }
+    if mutated {
+        restore_combo(combo, selected, &original);
+    }
+    available
+}
+
 /// Chooses an option of a Win32 combo box as the user does from its drop-down list, without opening it. The combo box
 /// finds the options whose text is `option` (its own search ignores case), and each is selected in turn
 /// (`CB_SETCURSEL`, which tells no one) until the combo box shows exactly `option`; with none, or once the run stops,
@@ -92,13 +136,13 @@ fn select_in_combo(element: &Element, combo: HWND, option: &str, guard: &Guard) 
     const CBN_SELENDOK: usize = 9;
     let unanswered =
         || Failure::refused(codes::APP_UNRESPONSIVE, "select: the combo box did not answer").with_details(serde_json::json!({ "retryable": true }));
-    let missing = || {
-        let available = find_option(element, option).ok().map(|(_, listed)| listed).unwrap_or_default();
-        Failure::refused(codes::ELEMENT_NOT_FOUND, crate::failure::missing_option_message("the control", option, &available))
-    };
     let wanted = option.trim();
     let text = super::super::text_arg(wanted, "select")?;
     let count = ask(combo, CB_GETCOUNT, 0, 0).ok_or_else(unanswered)?.max(0) as usize;
+    let missing = || {
+        let available = combo_options(element, combo, option, count, guard);
+        Failure::refused(codes::ELEMENT_NOT_FOUND, crate::failure::missing_option_message("the control", option, &available))
+    };
     // Each search starts after the last match and wraps to the top, so it ends once it comes back to the first.
     let mut matches = Vec::new();
     let mut after = usize::MAX;
@@ -118,15 +162,6 @@ fn select_in_combo(element: &Element, combo: HWND, option: &str, guard: &Guard) 
     if usize::try_from(selected).is_ok_and(|selected| matches.contains(&selected)) && original.trim() == wanted {
         return Ok(());
     }
-    // `CB_SETCURSEL` tells no one, so the selection it had goes back unheard. An editable combo box may show text no
-    // option holds, which only `WM_SETTEXT` puts back.
-    let restore = |selected: isize, original: &str| {
-        ask(combo, CB_SETCURSEL, selected as usize, 0);
-        if shown_text(combo).as_deref() != Some(original) {
-            let wide: Vec<u16> = original.encode_utf16().chain(std::iter::once(0)).collect();
-            ask(combo, WM_SETTEXT, 0, wide.as_ptr() as isize);
-        }
-    };
     let mut chosen = None;
     // What is put back is read after the wait for the window, as the app may have moved the selection while this waited,
     // and nothing is put back before this action has written one.
@@ -134,7 +169,7 @@ fn select_in_combo(element: &Element, combo: HWND, option: &str, guard: &Guard) 
     for index in matches {
         if let Err(failure) = guard.go("select") {
             if let Some((selected, original)) = &saved {
-                restore(*selected, original);
+                restore_combo(combo, *selected, original);
             }
             return Err(failure);
         }
@@ -152,13 +187,13 @@ fn select_in_combo(element: &Element, combo: HWND, option: &str, guard: &Guard) 
     let Some(index) = chosen else {
         // Only a different case matched.
         if let Some((selected, original)) = &saved {
-            restore(*selected, original);
+            restore_combo(combo, *selected, original);
         }
         return Err(missing());
     };
     if let Err(failure) = guard.go("select") {
         if let Some((selected, original)) = &saved {
-            restore(*selected, original);
+            restore_combo(combo, *selected, original);
         }
         return Err(failure);
     }
