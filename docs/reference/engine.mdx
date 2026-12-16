@@ -1121,16 +1121,16 @@ if the node matched on the first check before any scroll step, and
 | `'read'` | Minimal scroll needed to show the whole node | Same as unset |
 | `'scrolled'` | Minimal scroll needed to show the whole node | Same as unset, and also drags a node toward the middle if it lands more than a fifth of the container from center toward hidden content |
 
-Because a node with `found` set was just confirmed visible, the web engine
-scrolls it in without waiting for animations to settle, avoiding hangs on
-continuously animated nodes. The mobile engine still waits for transitions
-and moving controls as it does for other actions. A retryable `NODE_STALE`
-sends the search back to re-read the target. In `scrollUntilVisible()`, an
-`OPERATION_TIMEOUT`, or an `ACTION_MAY_HAVE_COMMITTED` with an
-`OPERATION_TIMEOUT` cause, still lets the search succeed, as does an
-`ACTION_MAY_HAVE_COMMITTED` when less than 100 ms of the timeout is left. Any
-other error fails it. The agent's `scroll_to` fails on every error except
-the retryable `NODE_STALE`.
+When `found` is set, the web engine skips waiting for animations to settle
+because the node was already confirmed visible, so continuously animated
+nodes don't hang the scroll. The mobile engine still waits for transitions
+and moving controls as it does for other actions. Both searches re-read the
+target on a retryable `NODE_STALE`. In `scrollUntilVisible()`, the search
+still succeeds if `scrollIntoView` fails with `OPERATION_TIMEOUT`,
+`ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` cause, or
+`ACTION_MAY_HAVE_COMMITTED` within 100 ms of the deadline, and fails on any
+other error. The agent's `scroll_to` retries only on a retryable
+`NODE_STALE` and fails on all other errors.
 
 On a viewport swipe, `continuation: true` signals that the same
 `screen.scrollUntilVisible()` call has already swiped and re-checked the

@@ -19,12 +19,11 @@ export const SCROLL_EDGES = ['top', 'bottom', 'left', 'right'] as const;
 /** An edge of a scroll container, which `scrollTo` scrolls to. */
 export type ScrollEdge = (typeof SCROLL_EDGES)[number];
 /**
- * One step of a scroll that reads the screen between steps
- * (`scrollUntilVisible` and the agent's `scroll_to`): 0.65 of the scroll
- * container, which a device sends as one drag. The drag takes 800 ms,
- * since after a faster one the list keeps moving further once the finger
- * lifts. How much of the previous view stays on screen depends on how far
- * the list moves after that.
+ * Default step for `scrollUntilVisible` and the agent's `scroll_to`. Each step
+ * scrolls `0.65` of the scroll container, which a device sends as a single
+ * `800` ms drag. The slower `800` ms drag limits how far a touch list keeps
+ * moving after the finger lifts, though how much of the previous view stays on
+ * screen still depends on that post-lift drift.
  */
 export const SCROLL_STEP = { distance: 0.65, durationMs: 800 } as const;
 /** One option of a select: its label (a bare string too), its `value` attribute, or its zero-based index. */
@@ -412,18 +411,18 @@ export type LocatorAction =
   | {
       readonly kind: 'scrollIntoView';
       /**
-       * Set when a scroll search (`scrollUntilVisible`, the agent's
-       * `scroll_to`) found the node visible: `read` when it was visible on
-       * the first read, before any scroll step, and `scrolled` when it
-       * showed after scroll steps. Unset for `locator.scrollIntoView()`.
+       * Set by `scrollUntilVisible` and the agent's `scroll_to` once they find
+       * the node visible. `'read'` means it matched on the first check before
+       * any scroll step, and `'scrolled'` means it appeared after scrolling.
+       * Direct `locator.scrollIntoView()` calls leave this unset.
        *
-       * The node was just read as visible, so an engine brings it in without
-       * waiting for it to stop moving, which an endlessly animated node never
-       * does. A browser uses its minimal scroll for both. A device only
-       * moves a node cut off at its scroll container's edge, and after
-       * `scrolled` also drags a node more than a fifth of the container from
-       * the middle toward the center when content is hidden on that side,
-       * since a row near the edge can sit under a sticky header or footer.
+       * Because the node was already confirmed visible, browser engines use a
+       * minimal scroll for both values and skip waiting for animations to
+       * settle, so continuously animated nodes don't hang. Device engines drag
+       * a node toward the center when it's clipped at its scroll container's
+       * edge. With `'scrolled'`, they also recenter a node that lands more
+       * than a fifth of the container from center toward hidden content, since
+       * a row near the edge can sit under a sticky header or footer.
        */
       readonly found?: 'read' | 'scrolled';
     }
@@ -457,29 +456,29 @@ export type LocatorAction =
     };
 
 /**
- * A scroll gesture in a direction. `direction` is the way the content
- * scrolls (`down` shows what is below).
+ * A directional scroll gesture. `direction` is the direction the content
+ * scrolls, so `'down'` reveals content below.
  */
 export type SwipeAction = {
   readonly kind: 'swipe';
   readonly direction: ScrollDirection;
   /**
-   * How far the content scrolls, as a share of the swiped box along the
-   * swipe (above 0 and at most 1). The box is the node, or the scroll
-   * container under the viewport's center for the root. A touch surface
-   * may split a long distance into several drags.
+   * Fraction of the target box to scroll along `direction`, greater than `0`
+   * and up to `1`. The box is the node itself, or the scroll container under
+   * the viewport's center for the root. Touch engines may split a long
+   * distance into multiple drags.
    */
   readonly distance: number;
   /**
-   * How long each drag takes, in milliseconds. A platform that scrolls
-   * without a drag (a wheel) ignores it. An engine that refuses a swipe
-   * because what is left of the operation's timeout can't fit its drags
-   * gives the `OPERATION_TIMEOUT` (nothing sent) or
-   * `ACTION_MAY_HAVE_COMMITTED` (some drags sent) an `OPERATION_TIMEOUT`
-   * cause, so `scrollUntilVisible` reads it as the search timing out.
+   * Duration of each touch drag in milliseconds. Wheel-based engines ignore
+   * this field. If the remaining timeout isn't enough for the drags, the
+   * engine throws `OPERATION_TIMEOUT` when no drag was sent, or
+   * `ACTION_MAY_HAVE_COMMITTED` when some drags already went out. Give the
+   * error an `OPERATION_TIMEOUT` cause so `scrollUntilVisible` treats it as
+   * the search timing out.
    */
   readonly durationMs: number;
-  /** A further viewport swipe in the same scrollUntilVisible search, after a fresh check of the target. */
+  /** Set on follow-up viewport swipes within the same `scrollUntilVisible` search, after re-checking the target. */
   readonly continuation?: true;
 };
 

@@ -517,48 +517,48 @@ export interface PressSequentiallyOptions extends ActionOptions {
   delay?: number;
 }
 
-/** A swipe in a direction. */
+/** Options for a directional swipe. */
 export interface SwipeOptions {
-  /** Swipe direction. */
+  /** Direction the content scrolls. */
   direction: ScrollDirection;
   /**
-   * How far the content scrolls, as a share of a box's length along the
-   * swipe (above 0 and at most 1). On a locator, the box is the node. On
-   * `screen`, it's the scroll container under the screen's center (web and
-   * device). Default `0.5`.
+   * Fraction of the target box to scroll along `direction`, greater than `0`
+   * and up to `1`. On a locator, the box is the node itself. On `screen`, web
+   * and mobile engines target the scroll container under the screen's center.
+   * Default `0.5`.
    */
   distance?: number;
   /**
-   * How long each drag takes, an integer from 16 through 10000 ms. Default
-   * `400`. It's ignored where the scroll is a wheel event instead of a drag.
+   * Duration of each touch drag in milliseconds, an integer from `16` to
+   * `10000`. Wheel-based engines ignore this option. Default `400`.
    */
   duration?: number;
   from?: never;
   to?: never;
 }
 
-/** `scrollUntilVisible` options. */
+/** Options for `scrollUntilVisible`. */
 export interface ScrollUntilVisibleOptions {
-  /** The way the content scrolls. Default `down`. */
+  /** Direction the content scrolls. Default `down`. */
   direction?: ScrollDirection;
-  /** How far each step scrolls, as a share of the scroll container's box. Default `0.65`. */
+  /** Fraction of the scroll container to scroll per step, greater than `0` and up to `1`. Default `0.65`. */
   distance?: number;
   /**
-   * How long each drag takes, an integer from 16 through 10000 ms. Default
-   * `800`. It's ignored where the scroll is a wheel event instead of a drag.
+   * Duration of each touch drag in milliseconds, an integer from `16` to
+   * `10000`. Wheel-based engines ignore this option. Default `800`.
    */
   duration?: number;
-  /** Milliseconds for the whole scroll. Default `30000`. */
+  /** Maximum time in milliseconds for the whole search. Default `30000`. */
   timeout?: number;
 }
 
-/** A swipe along a path between two viewport points: a touch swipe on a device, a pointer drag on a document platform. */
+/** Options for a swipe between two viewport points. Runs as a touch swipe on a device and a pointer drag on a document platform. */
 export interface SwipePathOptions {
-  /** Where the finger goes down. */
+  /** Starting point of the swipe. */
   from: ScreenPoint;
-  /** Where it lifts. */
+  /** Ending point of the swipe. */
   to: ScreenPoint;
-  /** Gesture duration, an integer from 16 through 10000 ms; omitted = the engine's default. */
+  /** Gesture duration in milliseconds, an integer from `16` to `10000`. Omit to use the engine's default. */
   duration?: number;
   direction?: never;
   distance?: never;
@@ -607,9 +607,10 @@ export interface Screen extends ScreenQueries {
   /** Performs a viewport-level swipe: in a direction, or along a path from one point to another. */
   swipe(options: SwipeOptions | SwipePathOptions): Promise<void>;
   /**
-   * Scrolls the container under the screen's center (web and device) until
-   * a locator resolves visibly or times out. The found node is then brought
-   * into view when the engine supports `scrollIntoView`.
+   * Scrolls until `target` becomes visible or the search times out. On web
+   * and mobile, each step scrolls the container under the screen's center.
+   * Once found, the engine brings the node into view if it supports
+   * `scrollIntoView`.
    */
   scrollUntilVisible(target: Locator, options?: ScrollUntilVisibleOptions): Promise<void>;
   /**

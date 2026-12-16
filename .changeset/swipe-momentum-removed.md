@@ -7,13 +7,13 @@
 '@e2e-dev/electron': minor
 ---
 
-**Breaking:** Remove the `momentum` option from `screen.swipe()`, `locator.swipe()`, and `scrollUntilVisible()`, along with the `Momentum` type. Use `distance` to set how much of the container to scroll (default `0.5` for swipes, `0.65` for `scrollUntilVisible` steps) and `duration` to set each touch drag in milliseconds (default `400` and `800`).
+**Breaking:** Remove the `momentum` option from `screen.swipe()`, `locator.swipe()`, and `scrollUntilVisible()`, along with the `Momentum` type. Pass `distance` to set how much of the container to scroll and `duration` to set each touch drag in milliseconds. Swipes default to `distance: 0.5` and `duration: 400`, while each `scrollUntilVisible()` step defaults to `distance: 0.65` and `duration: 800`.
 
-`screen.swipe()` and `screen.scrollUntilVisible()` now scroll the container under the screen's center instead of the whole viewport on both web and mobile. Mobile swipes run as one or more touch drags, while web swipes send a single wheel event and ignore `duration`.
+On both web and mobile, `screen.swipe()` and `screen.scrollUntilVisible()` now scroll the container under the screen's center instead of the whole viewport. Mobile swipes run as one or more touch drags, while web swipes send a single wheel event and ignore `duration`.
 
 #### Migration
 
-Previously, `momentum: 'fast'` scrolled 1.5 viewports on the web and 0.8 of a device node's box, and `momentum: 'slow'` scrolled 0.75 and 0.25. A device screen swipe ignored `momentum`. Set the same share with `distance`. Since `distance` caps at `1`, swipe twice on the web when you need a longer scroll, and lower `duration` on a device to fling.
+Replace `momentum` with `distance`. On web, `'fast'` scrolled 1.5 viewports and `'slow'` scrolled 0.75. Because `distance` caps at `1`, swipe twice on web when you need to travel further than one container. On a device, screen swipes ignored `momentum`, while node swipes scrolled `0.8` of the node's box for `'fast'` and `0.25` for `'slow'`. Lower `duration` on a device if you want a fling.
 
 ```diff
   // Web
@@ -26,4 +26,4 @@ Previously, `momentum: 'fast'` scrolled 1.5 viewports on the web and 0.8 of a de
 + await screen.scrollUntilVisible(row, { distance: 0.5 });
 ```
 
-For engine authors, `SwipeAction` now requires `distance` and `durationMs` and drops `momentum`. See [screen.swipe](https://e2e.com/docs/reference/screen#screen-swipe) and [Locator actions](https://e2e.com/docs/reference/engine#locator-actions).
+For engine authors, `SwipeAction` now requires `distance` and `durationMs` instead of `momentum`. See [screen.swipe](https://e2e.com/docs/reference/screen#screen-swipe) and [Locator actions](https://e2e.com/docs/reference/engine#locator-actions).
