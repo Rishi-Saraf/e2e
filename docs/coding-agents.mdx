@@ -132,8 +132,9 @@ Add "headed" to watch a local browser or simulator.
 ## How an agent writes and runs a test
 
 The skill tells your agent to read your config and an existing test first.
-With `e2e mcp`, it then walks the flow in a session. Each action answers
-with the [test line](/reference/mcp#test_lines) that repeats it, and the
+With `e2e mcp`, it then walks the flow in a project session. Each action answers
+with the [test line](/reference/mcp#test_lines) that repeats it (ad-hoc `engine`
+sessions skip test lines unless opened with `testLines: true`), and the
 agent tries any other line, such as an assertion, with
 [`run_code`](/reference/mcp#run_code) before it writes it:
 
@@ -248,9 +249,10 @@ install the engine once in `~/.e2e/engines`.
 It suits apps made of controls: buttons, lists, forms, and settings screens.
 Content an app draws itself, such as a spreadsheet's cell grid or a design
 canvas, is not in the accessibility tree. On macOS, an app in the background
-turns off commands such as Bold and Save, so the agent brings the app to the
-front to edit a document: your pointer stays free, but your typing goes to
-that app while it is in front.
+turns off commands such as Bold and Save, so the agent can call
+[`activate`](/reference/mcp#activate) to bring the app to the front without
+reopening the session: your pointer stays free, while your typing goes to
+that app until you switch away.
 
 ## Next
 

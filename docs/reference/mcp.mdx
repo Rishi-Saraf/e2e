@@ -97,8 +97,10 @@ no build, so a local device target needs `app.bundleId`. Returns the session
 id, the catalog, and one line that names the first screen: its revision, path,
 and node count. [`observe`](#observe) lists the nodes, and action results
 report changes against that screen. The catalog in the reply gives the single
-actions by name and arguments only; [`tools`](#tools-2) describes each. The summary tells the agent to read the e2e skill (`e2e://guide` or `.agents/skills/e2e/SKILL.md`) before it
-writes or edits a test.
+actions by name and arguments only; [`tools`](#tools-2) describes each. When
+`testLines` is enabled (the default for config-file sessions), the summary tells
+the agent to read the e2e skill (`e2e://guide` or `.agents/skills/e2e/SKILL.md`)
+before it writes or edits a test.
 
 The summary names the app's URL, with the port a free-port `url` was
 assigned, and the app command: its executable, readiness URL, `env` and
@@ -124,6 +126,7 @@ open_session {target: "web", headed: true}
 | `test` | string | no | One test to run first, named like an `e2e run` positional. The session stops where the test stopped. See [Running a test](#running-a-test). |
 | `engine` | string or object | no | The session's engine in a directory with no config file, as a package name or `{package, export, options}`. See [Without a config](#without-a-config). |
 | `app` | object | no | The app under test for an `engine` session, written as a target's [`app`](/reference/config#the-app-under-test). |
+| `testLines` | boolean | no | Record and print a test line after each action, and serve `locate` and `test_lines`. Default: `true` for config-file sessions, `false` for ad-hoc `engine` sessions. |
 | `attach` | string | no | ID from the pause header of a [held test](#attaching-to-a-held-test). Pass only this field. |
 
 #### `tools`
@@ -188,10 +191,11 @@ What `call` can run depends on the session's target.
 | --- | --- |
 | [`observe`](#observe) | Returns a fresh observation |
 | [Actions](#actions) | Act on an observed node |
+| [`activate`](#activate) | Brings the active window and its app to the front |
 | [`dismiss_keyboard`](#dismiss_keyboard) | Hides the on-screen keyboard |
-| [`locate`](#locate) | Tries a semantic locator |
+| [`locate`](#locate) | Tries a semantic locator (when `testLines` is on) |
 | [`run_code`](#run_code) | Runs JavaScript on the test API |
-| [`test_lines`](#test_lines) | Returns the session's test lines |
+| [`test_lines`](#test_lines) | Returns the session's test lines (when `testLines` is on) |
 | [`screenshot`](#screenshot) | Returns the masked viewport, optionally saved to a file |
 | [Point tools](#point-tools) | Act at a screenshot point |
 | [`start_recording`, `stop_recording`](#recording) | Records a video of the app |
@@ -221,8 +225,8 @@ marked nodes. The overall output cap can still omit a visible marked node.
 `tap`, `double_tap`, `long_press`, `right_click`, `hover`, `type`, `press`,
 `select`, `check`, `scroll`, `scroll_to`, `drag`, `upload`, `navigate`,
 `back`, `resize_viewport`, `switch_tab`, `close_tab`, `type_secret`. Each returns the action's summary, the
-[test line](#test_lines) that repeats it or why there is none, and what
-changed on screen.
+[test line](#test_lines) that repeats it or why there is none (when `testLines`
+is enabled), and what changed on screen.
 
 | Input | Does |
 | --- | --- |
@@ -238,6 +242,16 @@ changed on screen.
   `secrets` and the engine declares the `fill` action. The plaintext never
   reaches the agent as text; see
   [screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill).
+
+#### `activate`
+
+Brings the active window and its app to the front without closing or reopening
+the session, then reports any screen changes. Takes no arguments. Listed when
+the engine has addressable windows (`@e2e-dev/desktop`, `@e2e-dev/web`, and
+`@e2e-dev/electron`). Fails with `ACTION_FAILED` when no window is open.
+
+Use `activate` when a background desktop shortcut or action requires the app in
+front.
 
 #### `dismiss_keyboard`
 
@@ -413,7 +427,9 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | `drag_at` between two listed controls | `dragTo(locator)` |
 | `swipe_at` | `screen.swipe({ from, to })` in the viewport's pixels, with the same comment |
 
-No line: `type` or `press` with no target, `press` with `times` over 1,
+No line: `activate` (foreground activation has no test line; run the test with
+`--headed` or configure the engine for foreground input), `type` or `press`
+with no target, `press` with `times` over 1,
 `scroll`, `scroll_to` a text, `dismiss_keyboard`, `resize_viewport` (set the
 size with the engine's members, `context.setViewport` on web), `switch_tab`
 and `close_tab` (`activate()` and `close()` on a screen from
@@ -665,9 +681,18 @@ To pass options, or to name an export, write `engine` as an object:
   packaged app named by `options: {executablePath}`.
 - **Files.** The project root is the server's working directory, and the
   session writes `.e2e/` there.
+- **Lean by default.** Ad-hoc `engine` sessions default to `testLines: false`,
+  returning a shorter opening summary without test-authoring prompts, omitting
+  `locate` and `test_lines`, and skipping per-action locator probes. Pass
+  `testLines: true` to record test lines and expose `locate` and `test_lines`.
+- **JSON option hints.** When an engine error suggests a factory option such as
+  `desktop({ attach: true })` or `desktop({ maxDepth })`, ad-hoc sessions
+  rewrite the hint as valid `open_session` JSON (such as
+  `{"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}`).
+  Config-file sessions and `e2e run` keep TypeScript config syntax.
 - **Tests.** `e2e run` and `open_session {test}` need a config. To keep
-  the session's test lines as a test, write a config with
-  [`e2e init`](/reference/cli#e2e-init).
+  an ad-hoc session's test lines as a test, pass `testLines: true` and write a
+  config with [`e2e init`](/reference/cli#e2e-init).
 - **Several sessions.** Sessions opened with `engine` run side by side. A
   session on a config doesn't open beside them and fails with
   `CONFIG_IN_USE`.

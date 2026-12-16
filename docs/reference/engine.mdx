@@ -1519,7 +1519,7 @@ export interface EngineScreenTarget {
 
 export interface EngineScreens {
   list(call: EngineCall): Promise<EngineScreenList>;
-  focus(options: EngineScreenTarget, call: EngineCall): Promise<void>;
+  focus(options: EngineScreenTarget & { readonly foreground?: boolean }, call: EngineCall): Promise<void>;
   close(options: EngineScreenTarget, call: EngineCall): Promise<void>;
   open?(call: EngineCall): Promise<EngineScreen>;
   url?(call: EngineCall): Promise<string>;
@@ -1530,7 +1530,7 @@ export interface EngineScreens {
 | Hook | Does |
 | --- | --- |
 | `list` | Returns the open screens in the order they opened. Return `{ screens: [] }` before launch. For a named read such as `screen.title()`, check that the app is running. |
-| `focus({ id })` | Makes a screen the focused one, and brings it to the front where the platform has a front. |
+| `focus({ id, foreground? })` | Makes a screen the focused one; when `foreground` is `true`, also brings the window and its app to the front. |
 | `close({ id })` | Closes a screen. The engine focuses another when it was the focused one. |
 | `url` | Reads the selected screen's URL. Implement it to provide `screen.url()` and [browser matchers](#expectations). |
 | `title` | Reads the selected screen's title directly. Without it, `screen.title()` uses the title in `list()`. |

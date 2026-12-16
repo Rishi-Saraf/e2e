@@ -55,10 +55,10 @@ unless the tool's `toModelOutput` renders it.
 
 <Note>
 Avoid naming a custom tool after built-in actions (`tap`, `screenshot`,
-`complete_step`, `locate`, `run_code`, `test_lines`, `start_recording`,
-`stop_recording`, or `report_finding`), because reserved names fail config
-validation. Always wrap tools with `defineTool`, and don't combine an
-agent's `tools` with a custom `executor`.
+`complete_step`, `activate`, `locate`, `run_code`, `test_lines`,
+`start_recording`, `stop_recording`, or `report_finding`), because reserved
+names fail config validation. Always wrap tools with `defineTool`, and don't
+combine an agent's `tools` with a custom `executor`.
 </Note>
 
 Keep secret values out of a tool's definition. The agent reads
