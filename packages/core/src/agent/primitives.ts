@@ -653,7 +653,7 @@ export function grammarTools(
   // them, and a type, press, or select acts on a listed control under the
   // point by id, else through the keyboard.
   const description =
-    'Attach a screenshot of the current viewport. Use it when the screen lists too little to act on (a canvas, a map, an image, a game, a system sheet) or contradicts what you expect. From then on action results carry a fresh screenshot too, except point tools resolved by id to a listed control or refused before acting; call screenshot again if a listed control may have redrawn unlisted content before aiming another point action.';
+    'Attach a screenshot of the current viewport. Use it when the screen lists too little to act on (a canvas, a map, an image, a game, a system sheet) or contradicts what you expect. From then on action results carry a fresh screenshot too, except point tools resolved by id to a listed control or refused before acting; call screenshot again if the screen may have redrawn or shifted before aiming another point action.';
   const look = async (): Promise<ScreenOutput> => screen.present(await context.observe({ pixels: true }));
   const save = options.saveScreenshot;
   tools['screenshot'] =

@@ -458,7 +458,7 @@ The built-in agent offers these tools:
   screenshot before it uses a point tool, and should prefer node ids for
   listed controls. Point tools resolved by id to a listed control or refused
   before dispatching input omit a fresh screenshot; call `screenshot` again if
-  a listed control may have redrawn unlisted content.
+  the screen may have redrawn or shifted before aiming another point action.
 - `type_at`, `press_at`, and `select_at` check each point against the tree.
   A point on a listed control gets the same policy checks and
   [replay cache](/cache) recording as an action by id. A `tap_at` or
