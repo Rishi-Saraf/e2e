@@ -427,6 +427,43 @@ describe('SessionTestLines', () => {
     }
   });
 
+  it('emits pressSequentially for type with target and replace: false, fill for replace: true or omitted, and no line without target', async () => {
+    const notes: Fake = { id: 'n772', role: 'textbox', name: 'Document', y: 40 };
+    const calls: unknown[] = [];
+    const session = await harness({
+      screen: [notes],
+      matches: { 'getByRole("textbox", name: "Document")': [notes] },
+      actions: {
+        tap: async (target) => { calls.push(['tap', target]); },
+        type: async (target, value) => { calls.push(['type', target, value]); },
+        typeText: async (value, typing) => { calls.push(['typeText', value, { replace: typing?.replace === true }]); },
+      },
+    });
+    expect(noteOf(await session.run('type', { target: 'n772', value: ' + append', replace: false }))).toBe(
+      'Test line: await screen.getByRole("textbox", "Document").pressSequentially(" + append");',
+    );
+    expect(noteOf(await session.run('type', { target: 'n772', value: 'fresh', replace: true }))).toBe(
+      'Test line: await screen.getByRole("textbox", "Document").fill("fresh");',
+    );
+    expect(noteOf(await session.run('type', { target: 'n772', value: 'default' }))).toBe(
+      'Test line: await screen.getByRole("textbox", "Document").fill("default");',
+    );
+    expect(noteOf(await session.run('type', { value: 'focused', replace: false }))).toBe(
+      'No test line: the value went to the focused field; type into a listed node by id for a line.',
+    );
+    expect(noteOf(await session.run('type', { value: 'cleared', replace: true }))).toBe(
+      'No test line: the value went to the focused field; type into a listed node by id for a line.',
+    );
+    expect(calls).toEqual([
+      ['tap', { id: 'n772' }],
+      ['typeText', ' + append', { replace: false }],
+      ['type', { id: 'n772' }, 'fresh'],
+      ['type', { id: 'n772' }, 'default'],
+      ['typeText', 'focused', { replace: false }],
+      ['typeText', 'cleared', { replace: true }],
+    ]);
+  });
+
   it('says why an action has no line: no node, a repeated key, a scroll, a keyboard fallback, a sample file', async () => {
     const field: Fake = { id: 'n60', role: 'textbox', name: 'Notes', y: 40 };
     const canvas: Fake = { id: 'n61', role: 'image', name: 'Pad', y: 80 };
@@ -555,6 +592,9 @@ describe('SessionTestLines', () => {
       expect(noteOf(await session.run('hover_at', { x: 20, y: 100 }))).toBe('Test line: await screen.getByRole("button", "Save").hover();');
       expect(noteOf(await session.run('type_at', { x: 20, y: 220, value: 'ada@example.test' }))).toBe(
         'Test line: await screen.getByRole("textbox", "Notes").fill(credentials.user("admin").username);',
+      );
+      expect(noteOf(await session.run('type_at', { x: 20, y: 220, value: ' + append', replace: false }))).toBe(
+        'Test line: await screen.getByRole("textbox", "Notes").pressSequentially(" + append");',
       );
       expect(noteOf(await session.run('press_at', { x: 20, y: 220, key: 'Enter' }))).toBe('Test line: await screen.getByRole("textbox", "Notes").press("Enter");');
       expect(noteOf(await session.run('select_at', { x: 20, y: 300, value: 'Pro' }))).toBe('Test line: await screen.getByRole("combobox", "Plan").selectOption("Pro");');

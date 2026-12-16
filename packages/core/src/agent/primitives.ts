@@ -447,23 +447,35 @@ export function grammarTools(
     tools['type'] = screenTool({
       description:
         canTarget && focused
-          ? 'Type a plain-text value into one input node, or into whatever has focus when target is omitted. With target the value replaces the node\'s value. After tap_at on a field the screen does not list, call type with NO target (not the document or a container id): the value is inserted at the caret of the focused field; set replace to clear it first. Several fields can be typed in one turn.'
+          ? 'Type a plain-text value into one input node, or into whatever has focus when target is omitted. With target, the value replaces the node\'s value by default (replace omitted or true); set replace to false to tap the node to focus it and insert at the caret instead of clearing existing text. After tap_at on a field the screen does not list, call type with NO target (not the document or a container id): the value is inserted at the caret of the focused field; set replace to true to clear it first. Several fields can be typed in one turn.'
           : canTarget
             ? 'Type a plain-text value into one input node, replacing its current value. Several fields can be typed in one turn.'
             : 'Type a plain-text value into whatever has focus. The value is inserted at the caret; set replace to clear it first. Several fields can be typed in one turn.',
       inputSchema: z.object({
         ...(canTarget ? { target: focused ? target.optional() : target } : {}),
         value: z.string(),
-        ...(focused ? { replace: z.boolean().optional().describe('Without target: select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.') } : {}),
+        ...(focused
+          ? {
+              replace: z
+                .boolean()
+                .optional()
+                .describe(
+                  canTarget
+                    ? 'Whether to replace existing text before typing. With target, defaults to true (replaces the node\'s value); set false to tap the target to focus it and insert at the caret without clearing. Without target, defaults to false (inserts at the caret); set true to select all and delete before typing.'
+                    : 'Select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.',
+                ),
+            }
+          : {}),
       }),
       execute: (input) => {
         const id = 'target' in input ? (input.target as string | undefined) : undefined;
+        const replace = 'replace' in input ? (input.replace as boolean | undefined) : undefined;
         const { value } = input;
         return id === undefined
           ? acting({ done: 'Typed into the focused field.', attempt: 'type into the focused field' }, () =>
-              context.actions.typeText(value, { replace: (input as { replace?: boolean }).replace === true }),
+              context.actions.typeText(value, { replace: replace === true }),
             )
-          : acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, { id }, value, `#${id}`));
+          : acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, { id }, value, `#${id}`, replace));
       },
     });
   }
@@ -707,31 +719,45 @@ export function grammarTools(
 }
 
 /**
- * Types into one listed node. A node the engine cannot fill (a focusable
- * canvas, a custom widget with its own key handling, or a container the
- * model named after a tap_at) still takes keystrokes when the engine has a
- * keyboard: the node is tapped so it holds focus, then the value goes to the
- * focused field. The tap comes first because whatever had focus before may be
- * an unrelated field an earlier action left focused, and typing into it
- * would corrupt that field while reporting success on this node. Returns
- * that path's outcome: its lead, and no change expected of the tree, which
- * does not list what such a node holds, so an unchanged listing would
- * otherwise read as the typing having failed.
+ * Types into one listed node. When `replace` is `false`, taps the node to
+ * focus it and inserts at the caret through the keyboard instead of calling
+ * `fill` (which replaces the entire value). Otherwise fills the node; a node
+ * the engine cannot fill (a focusable canvas, a custom widget with its own key
+ * handling, or a container the model named after a tap_at) still takes
+ * keystrokes when the engine has a keyboard: the node is tapped so it holds
+ * focus, then the value goes to the focused field. The tap comes first because
+ * whatever had focus before may be an unrelated field an earlier action left
+ * focused, and typing into it would corrupt that field while reporting success
+ * on this node. Returns that path's outcome: its lead, and no change expected
+ * of the tree, which does not list what such a node holds, so an unchanged
+ * listing would otherwise read as the typing having failed.
  */
 async function typeIntoNode(
   context: ActionContext,
   target: { readonly id: string },
   value: string,
   label: string,
+  replace?: boolean,
 ): Promise<ActionOutcome | undefined> {
+  if (replace === false) {
+    if (!context.target.verbs.has('typeText') || !context.target.verbs.has('tap')) {
+      throw new TestError(
+        'UNSUPPORTED_CAPABILITY',
+        'type with target and replace: false requires tap and keyboard support on this engine',
+      );
+    }
+    await context.actions.tap(target);
+    await context.actions.typeText(value, { replace: false });
+    return undefined;
+  }
   try {
     await context.actions.type(target, value);
     return undefined;
   } catch (cause) {
-    if (isRuntimeHardStop(cause) || !context.target.verbs.has('typeText') || !isNotFillable(cause)) throw cause;
+    if (isRuntimeHardStop(cause) || !context.target.verbs.has('typeText') || !context.target.verbs.has('tap') || !isNotFillable(cause)) throw cause;
   }
   await context.actions.tap(target);
-  await context.actions.typeText(value, { replace: false });
+  await context.actions.typeText(value, { replace: replace === true });
   return {
     lead: `${label} ${TYPED_THROUGH_KEYBOARD}. The tree does not list this node's text, so an unchanged listing says nothing about the typing: verify it through the app's reaction or a screenshot.`,
     expectChange: false,
@@ -899,22 +925,32 @@ function createPointTools(
   if (verbs.has('type') || keyboard) {
     tools['type_at'] = screenTool({
       description: keyboard
-        ? 'Type a plain-text value into the field at a point in the latest screenshot, for a field the screen does not list. A listed input under the point is filled by id, replacing its value; anything else is tapped to focus it and typed into through the keyboard, inserting at the caret unless replace is set. Last resort: when the screen lists the field, type by id.'
+        ? 'Type a plain-text value into the field at a point in the latest screenshot, for a field the screen does not list. A listed input under the point is filled by id, replacing its value unless replace is false; anything else is tapped to focus it and typed into through the keyboard, inserting at the caret unless replace is set. Last resort: when the screen lists the field, type by id.'
         : 'Type a plain-text value into the input at a point in the latest screenshot, replacing its value. Aim at the field itself; a point on nothing listed fails. Last resort: when the screen lists the field, type by id.',
       inputSchema: z.object({
         x,
         y,
         value: z.string(),
-        ...(keyboard ? { replace: z.boolean().optional().describe('Select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.') } : {}),
+        ...(keyboard
+          ? {
+              replace: z
+                .boolean()
+                .optional()
+                .describe(
+                  'Whether to replace existing text before typing. On a listed control, defaults to true (replaces its value); set false to tap it to focus and insert at the caret. On an unlisted point, defaults to false (inserts at the caret); set true to select all and delete before typing.',
+                ),
+            }
+          : {}),
       }),
       execute: ({ x: px, y: py, value, ...rest }) =>
         atPoint('type_at', px, py, async (point) => {
+          const replace = (rest as { replace?: boolean }).replace;
           const found = await focusAt(point, px, py, 'type_at');
           if (found.kind === 'control') {
-            const note = await typeIntoNode(context, found.control, value, found.summary);
+            const note = await typeIntoNode(context, found.control, value, found.summary, replace);
             if (note !== undefined) return note;
           } else {
-            await context.actions.typeText(value, { replace: (rest as { replace?: boolean }).replace === true });
+            await context.actions.typeText(value, { replace: replace === true });
           }
           return `Typed into ${found.summary}.`;
         }),

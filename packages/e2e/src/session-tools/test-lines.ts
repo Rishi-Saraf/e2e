@@ -400,7 +400,8 @@ export class SessionTestLines {
       case 'type': {
         if (target === undefined) return { reason: 'the value went to the focused field; type into a listed node by id for a line' };
         const value = stringField(input, 'value') ?? '';
-        return this.onTarget(target, (locator) => `${locator}.fill(${this.typed(value)})`);
+        const verb = input['replace'] === false ? 'pressSequentially' : 'fill';
+        return this.onTarget(target, (locator) => `${locator}.${verb}(${this.typed(value)})`);
       }
       case 'type_secret': {
         const secret = this.secretExpression(stringField(input, 'name') ?? '');
@@ -506,7 +507,10 @@ export class SessionTestLines {
       return { reason: name === 'select_at' ? 'no listed control is at the point' : 'no listed control is at the point: it was tapped to focus what is there and the keys went through the keyboard, which no locator line repeats' };
     }
     const value = stringField(input, 'value') ?? '';
-    if (name === 'type_at') return this.onTarget(hit.control.id, (locator) => `${locator}.fill(${this.typed(value)})`);
+    if (name === 'type_at') {
+      const method = input['replace'] === false ? 'pressSequentially' : 'fill';
+      return this.onTarget(hit.control.id, (locator) => `${locator}.${method}(${this.typed(value)})`);
+    }
     if (name === 'select_at') return this.onTarget(hit.control.id, (locator) => `${locator}.selectOption(${JSON.stringify(value)})`);
     return this.onTarget(hit.control.id, (locator) => `${locator}.press(${JSON.stringify(stringField(input, 'key') ?? '')})`);
   }

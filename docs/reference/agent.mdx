@@ -375,7 +375,7 @@ click, as a Shift-click extends a selection.
 | `long_press({ target })` | `longPress` | Presses one node and holds, for a long-press menu or action. |
 | `right_click({ target, modifiers? })` | `secondaryTap` | Right-clicks one node to open its context menu. |
 | `hover({ target })` | `hover` | Moves the pointer over one node without pressing: hover menus, flyouts, tooltips, controls revealed on mouse-over. |
-| `type({ target?, value, replace? })` | `fill`; without `target`, `keyboard` | Replaces the node's value; without a target, types into whatever has focus. |
+| `type({ target?, value, replace? })` | `fill`; with `replace: false` or without `target`, `keyboard` | Replaces the node's value by default (`replace` omitted or `true`); with `replace: false`, taps the node to focus it and inserts at the caret. Without a target, types into whatever has focus. |
 | `type_secret({ target, name })` | `fill` | Fills a secret declared in the step's params. On a step that declares none, it fills nothing. |
 | `press({ target?, key, times? })` | `press`; without `target`, `keyboard` | Sends one key to a node or to the focused control, up to 20 times in one call. Each press is one action; with a target, the first press addresses the node and the rest go to whatever has focus, so a repeated `Tab` walks on. |
 | `select({ target, value })` | `selectOption` | Picks an option by its visible label. |
@@ -410,9 +410,11 @@ click, as a Shift-click extends a selection.
 
 On engines with a keyboard, including the browser and device engines, `type`
 and `press` can omit `target` to act on the focused field. `type` then
-inserts at the caret; `replace: true` clears first. The browser engine
-rejects typing when no editable field has focus, inside shadow roots and
-frames too.
+inserts at the caret; `replace: true` clears first. With `target`, `type`
+replaces the node's value by default (`replace` omitted or `true`); passing
+`replace: false` taps the target to focus it and inserts at the caret instead.
+The browser engine rejects typing when no editable field has focus, inside
+shadow roots and frames too.
 
 When the engine reports text selected inside the focused field, the screen
 the model reads lists it as `selection="..."` after the value. The web engine
@@ -450,7 +452,7 @@ The built-in agent offers these tools:
 | `hover_at({ x, y })` | Moves the pointer to the coordinates. On an engine that cannot, hovers the listed control at the point by node id. Needs the `hover` action or pointer kind. |
 | `drag_at({ x, y, to_x, to_y })` | Drags from one point to the other, for a shape on a canvas or a pin on a map. On an engine that cannot, drags by node id when the points land on two different listed controls. Needs the `dragTo` action or pointer kind. |
 | `swipe_at({ x, y, to_x, to_y })` | Swipes a finger from one point to the other, to reveal a row action, move a card, or dismiss a sheet. Offered on an engine with the `swipeTo` pointer kind and no `dragTo` one, such as a device. |
-| `type_at({ x, y, value, replace? })` | Replaces a listed input's value. For an unlisted input, taps to focus and types at the caret unless `replace` is set. Unlisted inputs require keyboard support. |
+| `type_at({ x, y, value, replace? })` | Replaces a listed input's value unless `replace` is `false` (which taps to focus and inserts at the caret). For an unlisted input, taps to focus and types at the caret unless `replace` is set. Unlisted inputs require keyboard support. |
 | `press_at({ x, y, key })` | Sends a key to the control at the point. If no control is listed, taps to focus and uses the engine's keyboard. |
 | `select_at({ x, y, value })` | Selects an option by visible label in the control at the point. |
 
