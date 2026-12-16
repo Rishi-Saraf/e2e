@@ -39,6 +39,7 @@ function installFakeClockRuntime(): void {
 
   let installed = false;
   let paused = false;
+  let replaying = false;
   let fixedTime: number | undefined;
   let baseWall = RealDate.now();
   let basePerf = realPerformanceNow();
@@ -48,7 +49,7 @@ function installFakeClockRuntime(): void {
 
   const currentNow = (): number => {
     if (fixedTime !== undefined) return fixedTime;
-    if (paused) return virtualTime;
+    if (paused || replaying) return virtualTime;
     return baseWall + (realPerformanceNow() - basePerf);
   };
 
@@ -194,6 +195,16 @@ function installFakeClockRuntime(): void {
   const controller = {
     now: () => currentNow(),
     countTimers: () => timers.size,
+    replay(fn: () => void): void {
+      replaying = true;
+      try {
+        fn();
+      } finally {
+        replaying = false;
+        syncAnchor(virtualTime);
+        if (!paused) rescheduleAll();
+      }
+    },
     install(time?: number): void {
       if (installed) return;
       ensureInstalled(time ?? RealDate.now());
@@ -309,7 +320,9 @@ export function clockInitScript(calls: readonly ClockCall[]): string {
   return `(() => {
     (${installFakeClockRuntime.toString()})();
     const c = globalThis.__pwClock.controller;
-    ${replay}
+    c.replay(() => {
+      ${replay}
+    });
   })();`;
 }
 
