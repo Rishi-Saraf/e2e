@@ -50,8 +50,9 @@ export default {
 
 On Windows, `app.appPath` names an `.exe`. `app.bundleId` names an installed
 app instead (`'com.apple.calculator'` or an app name on macOS, an executable
-name such as `'mspaint'` on Windows), and `app.launchArguments` are passed to
-every launch.
+name such as `'mspaint'` on Windows), `app.launchArguments` are passed as
+process arguments, and `app.openFiles` opens local files as documents on launch
+(through LaunchServices on macOS so sandboxed apps receive file access).
 
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/desktop';

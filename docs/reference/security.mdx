@@ -532,6 +532,6 @@ a test drive a copy of a macOS app that you started.
 | Which copy | Only one you started. A copy that another e2e run or session launched carries that run's launch token, and the engine never attaches to it, since that run quits it at its end. |
 | Quitting | The engine never quits an attached copy. Closing the session lets it go, `app.close()` refuses with `UNSUPPORTED_CAPABILITY`, and no launch record names it, so no later run's cleanup ends it. |
 | Environment | The copy keeps the environment you started it with. Nothing of the run's environment reaches it, so the [environment rule](/reference/desktop#environment) has nothing to cut. |
-| Launch arguments | A running copy cannot be given the target's `launchArguments`, so launching it fails with `INVALID_STATE` rather than drive a copy set up otherwise. |
+| Launch arguments and files | A running copy cannot be given the target's `launchArguments` or `openFiles`, so launching it fails with `INVALID_STATE` rather than drive a copy set up otherwise. |
 | Model input | The same as for a launched app: the redacted tree, and screenshots with secure fields masked or withheld. What the copy shows outside a secure field, such as your messages and documents, reaches your model provider. |
 | Secret fills | Authorized as in any session. See [secret fills](#secret-fills). |

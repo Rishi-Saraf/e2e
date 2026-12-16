@@ -155,6 +155,9 @@ pub struct LaunchOptions {
     pub path: Option<String>,
     pub bundle_id: Option<String>,
     pub arguments: Vec<String>,
+    /// Local file paths to open as documents on launch: passed through LaunchServices on macOS so sandboxed apps
+    /// receive file access, and as positional arguments after `arguments` on Windows.
+    pub open_files: Option<Vec<String>>,
     /// The whole environment the app is started with, beside launchd's own.
     pub environment: HashMap<String, String>,
     /// Marks the process the launch starts, as `E2E_DESKTOP_LAUNCH`.
@@ -179,6 +182,7 @@ pub async fn launch(options: LaunchOptions) -> Value {
             path: options.path,
             bundle_id: options.bundle_id,
             arguments: options.arguments,
+            open_files: options.open_files.unwrap_or_default(),
             environment,
             token: options.token,
             activate: options.activate,

@@ -146,6 +146,7 @@ a computer.
 | `linkBase` | `mobile()` | What `screen.navigate(path)` joins the path to and opens as a link. See [config](/reference/config#linkbase). |
 | `identity` | all | The app's name for recordings. Default: for an HTTP(S) `url`, its origin and base path; for a `file:` `url`, the file's URL; with no `url`, `bundleId`, else `appPath`. See [config](/reference/config#identity). |
 | `launchArguments` | `mobile()`, `desktop()`, `electron()` | Arguments the app launches with. Electron takes a list of strings. See [config](/reference/config#launcharguments). |
+| `openFiles` | `desktop()` | Local file paths to open as documents on launch. On macOS they pass through LaunchServices for sandboxed apps. See [config](/reference/config#openfiles). |
 | `permissions` | `web()`, `mobile()` | Permissions to grant or deny, or `'all'` to grant every one the engine can. See [config](/reference/config#permissions). |
 
 <a id="timeout" />

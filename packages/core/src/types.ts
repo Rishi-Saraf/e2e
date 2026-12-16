@@ -1124,6 +1124,13 @@ export interface AppConfig {
    */
   launchArguments?: LaunchArguments | undefined;
   /**
+   * Local file paths a desktop app opens as documents on every fresh launch
+   * (`app.open()`, `app.open({ restart: true })`), resolved against the
+   * project root when relative. On macOS they pass through LaunchServices so
+   * sandboxed apps receive file access without permission dialogs.
+   */
+  openFiles?: readonly string[] | undefined;
+  /**
    * Permissions the app holds, by name. A device app has each granted,
    * denied, or reset before every fresh launch. A browser target takes
    * `grant` only and holds it on every page of the attempt; what it leaves

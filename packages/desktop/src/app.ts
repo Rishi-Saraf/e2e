@@ -15,6 +15,8 @@ export interface DesktopApp {
   /** A built `.app` bundle or `.exe`, relative to the project root. */
   readonly appPath?: string;
   readonly launchArguments?: ResolvedLaunchArguments;
+  /** Local file paths to open as documents on launch, resolved relative to the project root when relative. */
+  readonly openFiles?: readonly string[];
 }
 
 /**
@@ -23,7 +25,7 @@ export interface DesktopApp {
  * `permissions` are listed so each is refused with its reason rather than
  * as a misspelling.
  */
-const APP_KEYS: readonly string[] = ['url', 'basicAuth', 'linkBase', 'identity', 'environment', 'bundleId', 'appPath', 'launchArguments', 'permissions'];
+const APP_KEYS: readonly string[] = ['url', 'basicAuth', 'linkBase', 'identity', 'environment', 'bundleId', 'appPath', 'launchArguments', 'openFiles', 'permissions'];
 
 /**
  * A desktop target launches an app: `bundleId` names an installed one, or
@@ -71,11 +73,34 @@ export function desktopApp(declared: EngineAppDeclaration): DesktopApp {
   const bundleId = nonEmpty(declared['bundleId'], 'app.bundleId');
   const appPath = nonEmpty(declared['appPath'], 'app.appPath');
   const launchArguments = checkLaunchArguments('app.launchArguments', declared['launchArguments']);
+  const openFiles = checkOpenFiles('app.openFiles', declared['openFiles']);
   return {
     ...(bundleId === undefined ? {} : { bundleId }),
     ...(appPath === undefined ? {} : { appPath }),
     ...(launchArguments === undefined ? {} : { launchArguments }),
+    ...(openFiles === undefined ? {} : { openFiles }),
   };
+}
+
+/**
+ * Local file paths to open as documents on launch: an array of non-empty
+ * strings without NUL characters. A malformed value fails with `INVALID_CONFIG`.
+ */
+function checkOpenFiles(label: string, declared: unknown): readonly string[] | undefined {
+  if (declared === undefined) return undefined;
+  if (!Array.isArray(declared)) {
+    const got = declared === null ? 'null' : `a ${typeof declared}`;
+    throw new ConfigurationError('INVALID_CONFIG', `${label} must be an array of file paths, got ${got}`);
+  }
+  for (const [index, entry] of declared.entries()) {
+    if (typeof entry !== 'string' || entry.trim() === '') {
+      throw new ConfigurationError('INVALID_CONFIG', `${label} item ${index} must be a non-empty file path`);
+    }
+    if (entry.includes('\u0000')) {
+      throw new ConfigurationError('INVALID_CONFIG', `${label} item ${index} holds a NUL character`);
+    }
+  }
+  return declared as readonly string[];
 }
 
 function nonEmpty(value: unknown, label: string): string | undefined {

@@ -45,7 +45,11 @@ void ((await launched.waitForScreen({ title: 'Settings' })) satisfies WindowScre
 void (launched.screen satisfies WindowScreen);
 // @ts-expect-error the app opens its windows: a desktop context opens none of its own
 void launched.newScreen();
-const config = { targets: [{ engine: desktop(), app: { bundleId: 'com.apple.TextEdit' } }] } satisfies E2EConfig;
+const config = { targets: [{ engine: desktop(), app: { bundleId: 'com.apple.TextEdit', openFiles: ['fixtures/sample.txt'] } }] } satisfies E2EConfig;
+// @ts-expect-error openFiles is a list of file paths
+({ targets: [{ engine: desktop(), app: { bundleId: 'com.apple.TextEdit', openFiles: 'fixtures/sample.txt' } }] }) satisfies E2EConfig;
+// @ts-expect-error openFiles holds strings only
+({ targets: [{ engine: desktop(), app: { bundleId: 'com.apple.TextEdit', openFiles: [1] } }] }) satisfies E2EConfig;
 e2eTest.extend<{}, {}, typeof config>()('reads the windows', async ({ context, screen }) => {
   void ((await context.screens()) satisfies readonly WindowScreen[]);
   void (screen satisfies WindowScreen);

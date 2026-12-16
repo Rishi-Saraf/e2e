@@ -88,6 +88,8 @@ describe('desktop()', () => {
     expect(check({ bundleId: 'com.example.app', linkBase: 'example://' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/opens no links/) }));
     expect(check({ bundleId: 'com.example.app', launchArguments: 'yes' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
     expect(check({ bundleId: 'com.example.app', launchArguments: ['--profile', 'test'], identity: 'mac-app', environment: 'test' })()).toEqual({ appIdentity: 'com.example.app' });
+    expect(check({ bundleId: 'com.apple.Preview', openFiles: ['fixtures/sample.png'] })()).toEqual({ appIdentity: 'com.apple.Preview' });
+    expect(check({ bundleId: 'com.apple.Preview', openFiles: [''] })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
   });
 
   it('labels its platform with the OS the config loads on', async () => {

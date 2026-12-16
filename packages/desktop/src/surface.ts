@@ -360,6 +360,14 @@ export class DesktopSurface {
       const checked = existsSync(bundle) ? await checkAppPath(bundle, app.bundleId, this.platform, info.signal) : { problem: `app.appPath ${bundle} does not exist; build the app or fix the path` };
       checks.push('problem' in checked ? { id: 'app-path', status: 'fail', message: checked.problem } : { id: 'app-path', status: 'pass', message: bundle });
     }
+    if (app.openFiles !== undefined && app.openFiles.length > 0) {
+      const missing = app.openFiles.map((entry) => path.resolve(info.projectRoot, entry)).filter((resolved) => !existsSync(resolved));
+      checks.push(
+        missing.length === 0
+          ? { id: 'open-files', status: 'pass', message: `${app.openFiles.length} ${app.openFiles.length === 1 ? 'file' : 'files'} to open on launch` }
+          : { id: 'open-files', status: 'fail', message: `app.openFiles path ${missing.join(', ')} does not exist` },
+      );
+    }
     return checks;
   }
 
@@ -395,14 +403,22 @@ export class DesktopSurface {
   private async launchFresh(operation: EngineCall): Promise<void> {
     const target = this.launchTarget;
     if (target === undefined) throw unsupported("launching the app needs the target's app.bundleId or app.appPath");
+    const launchArgs = launchArgumentList(this.app, this.platform);
+    const hasOpenFiles = (this.app.openFiles?.length ?? 0) > 0;
     if (this.options.attach) {
       const copy = await this.appProcess.attach(target, operation);
       this.forget();
       if (copy !== undefined) {
-        // The copy runs with the arguments the user started it with: a session that needs its own cannot have them, so it fails rather than drive a copy set up otherwise.
-        if (launchArgumentList(this.app, this.platform).length > 0) {
+        // The copy runs with the arguments and documents the user started it with: a session that needs its own cannot have them, so it fails rather than drive a copy set up otherwise.
+        if (launchArgs.length > 0 || hasOpenFiles) {
           this.appProcess.drop();
-          throw invalidState(`${copy.app || target.label} is already running (process ${copy.pid}), and desktop({ attach: true }) cannot give a running copy the target's launchArguments; quit the app, or remove launchArguments`);
+          const what =
+            launchArgs.length > 0 && hasOpenFiles
+              ? "cannot give a running copy the target's launchArguments or openFiles; quit the app, or remove launchArguments and openFiles"
+              : launchArgs.length > 0
+                ? "cannot give a running copy the target's launchArguments; quit the app, or remove launchArguments"
+                : "does not open the target's openFiles in a running copy; quit the app, or remove openFiles";
+          throw invalidState(`${copy.app || target.label} is already running (process ${copy.pid}), and desktop({ attach: true }) ${what}`);
         }
         this.notice(`attached to the copy of ${this.appProcess.appName ?? target.label} the user already runs (process ${copy.pid}), with the user's own documents and accounts; closing the session leaves it open`);
         await this.reopenAttached(copy, operation);
@@ -410,10 +426,34 @@ export class DesktopSurface {
         return;
       }
     }
-    const launched = await this.appProcess.launch(target, { arguments: launchArgumentList(this.app, this.platform), macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
+    const openFiles = await this.resolveOpenFiles();
+    const launched = await this.appProcess.launch(target, { arguments: launchArgs, openFiles, macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
     this.forget();
     // A checkout's addon built before the driver reported them answers without the list.
     await this.waitReadable(operation, target.label, { attached: false, runningBefore: launched.running_before ?? [] });
+  }
+
+  /**
+   * Resolves `app.openFiles` against `projectRoot` and verifies each entry
+   * exists on disk before launching the app.
+   */
+  private async resolveOpenFiles(): Promise<readonly string[]> {
+    const declared = this.app.openFiles;
+    if (declared === undefined || declared.length === 0) return [];
+    const resolved: string[] = [];
+    for (const entry of declared) {
+      const target = path.resolve(this.projectRoot, entry);
+      try {
+        resolved.push(await realpath(target));
+      } catch (cause) {
+        const code = (cause as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') {
+          throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} does not exist`, { retryable: false, cause });
+        }
+        throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} cannot be accessed: ${(cause as Error).message}`, { retryable: false, cause });
+      }
+    }
+    return resolved;
   }
 
   /**

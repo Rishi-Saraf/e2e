@@ -54,13 +54,21 @@ export function handOffClause(lead: string, before: readonly number[]): string {
  * such as Finder, refuses a second copy (`Launchd job spawn failed`), and
  * only attaching reaches the one that runs. The refusal has other causes,
  * so that stays a condition. Attaching gives the running copy no launch
- * arguments, so a target that declares some is told to drop them first.
+ * arguments and opens no `openFiles` in it, so a target that declares either
+ * is told to drop them first.
  */
-export function secondCopyClause(lead: string, before: readonly number[], launchArguments: boolean): string {
+export function secondCopyClause(lead: string, before: readonly number[], launchArguments: boolean, openFiles = false): string {
   const copies = before.filter(alive);
   if (copies.length === 0) return '';
   const one = copies.length === 1;
   const running = one ? `a copy of it is already running (process ${copies[0]})` : `copies of it are already running (processes ${copies.join(', ')})`;
-  const attach = launchArguments ? 'remove the target\'s launchArguments, which no running copy can be given, and work' : 'work';
+  const attach =
+    launchArguments && openFiles
+      ? "remove the target's launchArguments and openFiles, which desktop({ attach: true }) does not pass to a running copy, and work"
+      : launchArguments
+        ? "remove the target's launchArguments, which no running copy can be given, and work"
+        : openFiles
+          ? "remove the target's openFiles, which desktop({ attach: true }) does not open in a running copy, and work"
+          : 'work';
   return `${lead}${running}, and an app that always runs, such as Finder, starts no second copy. If this app does, ${attach} in the running ${one ? 'copy' : 'one'} from an e2e mcp session with desktop({ attach: true })`;
 }

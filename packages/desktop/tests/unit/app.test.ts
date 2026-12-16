@@ -48,4 +48,23 @@ describe('validateDesktopApp', () => {
     // A bundle id names the app before any path does.
     expect(validateDesktopApp({ bundleId: 'com.example.app', appPath: './build/App.app' }, {}, 'macos')).toEqual({ appIdentity: 'com.example.app' });
   });
+
+  it('validates app.openFiles as an array of non-empty file paths without NUL characters', () => {
+    expect(validateDesktopApp({ bundleId: 'com.apple.Preview', openFiles: [] }, {}, 'macos')).toEqual({ appIdentity: 'com.apple.Preview' });
+    expect(validateDesktopApp({ bundleId: 'com.apple.Preview', openFiles: ['fixtures/sample.png', '/tmp/doc.pdf'] }, {}, 'macos')).toEqual({ appIdentity: 'com.apple.Preview' });
+    expect(validateDesktopApp({ appPath: 'build/App.exe', openFiles: ['fixtures\\doc.txt'] }, {}, 'windows')).toEqual({ appIdentity: 'build/App.exe' });
+    for (const bad of ['sample.png', null, 42, { path: 'sample.png' }]) {
+      expect(() => validateDesktopApp({ bundleId: 'com.apple.Preview', openFiles: bad }, {}, 'macos')).toThrowError(
+        expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('app.openFiles must be an array of file paths') }),
+      );
+    }
+    for (const badItem of ['', '   ', 42, null, undefined]) {
+      expect(() => validateDesktopApp({ bundleId: 'com.apple.Preview', openFiles: ['ok.png', badItem] }, {}, 'macos')).toThrowError(
+        expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('app.openFiles item 1 must be a non-empty file path') }),
+      );
+    }
+    expect(() => validateDesktopApp({ bundleId: 'com.apple.Preview', openFiles: ['ok\u0000.png'] }, {}, 'macos')).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('app.openFiles item 0 holds a NUL character') }),
+    );
+  });
 });

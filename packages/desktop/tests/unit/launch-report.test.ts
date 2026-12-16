@@ -66,6 +66,8 @@ describe('secondCopyClause', () => {
 
   it('tells a target with launch arguments to drop them, since attaching gives a running copy none', () => {
     expect(secondCopyClause('; ', [standIn()], true)).toMatch(/remove the target's launchArguments.*desktop\(\{ attach: true \}\)/);
+    expect(secondCopyClause('; ', [standIn()], false, true)).toMatch(/remove the target's openFiles.*desktop\(\{ attach: true \}\)/);
+    expect(secondCopyClause('; ', [standIn()], true, true)).toMatch(/remove the target's launchArguments and openFiles.*desktop\(\{ attach: true \}\)/);
   });
 });
 

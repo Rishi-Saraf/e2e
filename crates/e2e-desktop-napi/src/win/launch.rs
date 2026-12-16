@@ -40,6 +40,8 @@ pub struct LaunchRequest {
     /// An installed app: an executable's name, looked up as Windows' Run dialog does (`App Paths`, then `PATH`).
     pub bundle_id: Option<String>,
     pub arguments: Vec<String>,
+    /// Local file paths to open on launch, passed as positional arguments after `arguments`.
+    pub open_files: Vec<String>,
     /// The whole environment the app is started with.
     pub environment: Vec<(String, String)>,
     /// Marks the process the launch starts.
@@ -137,9 +139,29 @@ fn quote(argument: &str) -> String {
     out
 }
 
-/// The command line of a launch: the executable, then each argument.
-fn command_line(executable: &Path, arguments: &[String]) -> String {
-    std::iter::once(quote(&executable.to_string_lossy())).chain(arguments.iter().map(|argument| quote(argument))).collect::<Vec<_>>().join(" ")
+/// The command line of a launch: the executable, then each argument, then each file to open.
+fn command_line(executable: &Path, arguments: &[String], open_files: &[String]) -> String {
+    std::iter::once(quote(&executable.to_string_lossy()))
+        .chain(arguments.iter().map(|argument| quote(argument)))
+        .chain(open_files.iter().map(|file| quote(file)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Validates `open_files`: each entry must be a non-empty path without NUL bytes that exists on disk.
+fn validate_open_files(open_files: &[String]) -> Outcome<()> {
+    for (index, file) in open_files.iter().enumerate() {
+        if file.is_empty() || file.trim().is_empty() {
+            return Err(Failure::refused(codes::INVALID_ARGS, format!("open_files item {index} must be a non-empty file path")));
+        }
+        if file.contains('\0') {
+            return Err(Failure::refused(codes::INVALID_ARGS, format!("open_files item {index} holds a NUL character")));
+        }
+        if !Path::new(file).exists() {
+            return Err(Failure::refused(codes::INVALID_ARGS, format!("open_files path \"{file}\" does not exist")));
+        }
+    }
+    Ok(())
 }
 
 /// The environment block of a launch: every variable given and the launch token, one entry per name (Windows reads
@@ -180,6 +202,7 @@ fn unclaimed(executable: &str, before: &[i32]) -> Failure {
 pub fn launch(request: LaunchRequest) -> Outcome<Launched> {
     let started = request.asked;
     let run = TypingRun::start(request.input_id);
+    validate_open_files(&request.open_files)?;
     let executable = match (&request.path, &request.bundle_id) {
         (Some(path), _) => {
             let path = PathBuf::from(path);
@@ -199,7 +222,7 @@ pub fn launch(request: LaunchRequest) -> Outcome<Launched> {
     };
     let label = executable.display().to_string();
     let before = process::running_image(&label);
-    let mut command = super::text_arg(&command_line(&executable, &request.arguments), "launch")?;
+    let mut command = super::text_arg(&command_line(&executable, &request.arguments, &request.open_files), "launch")?;
     let block = environment_block(&request.environment, &request.token)?;
     let application = wide(&label);
     let directory = executable.parent().map(|parent| wide(&parent.to_string_lossy()));
@@ -287,7 +310,7 @@ fn launched(pid: i32, executable: &Path, running_before: Vec<i32>) -> Launched {
 
 #[cfg(test)]
 mod tests {
-    use super::{command_line, environment_block, quote};
+    use super::{command_line, environment_block, quote, validate_open_files};
     use std::path::Path;
 
     #[test]
@@ -298,9 +321,20 @@ mod tests {
         assert_eq!(quote("say \"hi\""), "\"say \\\"hi\\\"\"");
         assert_eq!(quote("C:\\dir with space\\"), "\"C:\\dir with space\\\\\"");
         assert_eq!(
-            command_line(Path::new("C:\\Program Files\\App\\app.exe"), &["--flag".into(), "a b".into()]),
-            "\"C:\\Program Files\\App\\app.exe\" --flag \"a b\""
+            command_line(Path::new("C:\\Program Files\\App\\app.exe"), &["--flag".into(), "a b".into()], &["C:\\docs\\my file.txt".into()]),
+            "\"C:\\Program Files\\App\\app.exe\" --flag \"a b\" \"C:\\docs\\my file.txt\""
         );
+    }
+
+    #[test]
+    fn validates_open_files_on_windows() {
+        assert!(validate_open_files(&[]).is_ok());
+        for bad in ["", "   ", "C:\\bad\0file.txt", "C:\\definitely\\missing\\eng-1859.txt"] {
+            let refused = validate_open_files(&[bad.to_owned()]).expect_err(bad);
+            assert_eq!(refused.code, crate::failure::codes::INVALID_ARGS);
+        }
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(validate_open_files(&[manifest.to_string_lossy().into_owned()]).is_ok());
     }
 
     #[test]

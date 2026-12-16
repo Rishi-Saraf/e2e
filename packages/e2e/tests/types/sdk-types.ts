@@ -312,8 +312,12 @@ customExecutorObservation.keyboardVisible satisfies boolean | undefined;
   targets: [{ engine, app: { url: 'http://localhost:3000', command: { executable: 'pnpm', args: ['dev'] }, readyUrl: 'http://localhost:3000/health' } }],
 }) satisfies E2EConfig;
 ({
-  targets: [{ engine, app: { bundleId: 'dev.shop.app', appPath: './build/Shop.app', launchArguments: ['-e2e'], permissions: { camera: 'grant' } } }],
+  targets: [{ engine, app: { bundleId: 'dev.shop.app', appPath: './build/Shop.app', launchArguments: ['-e2e'], openFiles: ['fixtures/sample.png'], permissions: { camera: 'grant' } } }],
 }) satisfies E2EConfig;
+// @ts-expect-error openFiles is a list of file paths
+({ targets: [{ engine, app: { bundleId: 'dev.shop.app', openFiles: 'fixtures/sample.png' } }] }) satisfies E2EConfig;
+// @ts-expect-error openFiles holds strings only
+({ targets: [{ engine, app: { bundleId: 'dev.shop.app', openFiles: [1] } }] }) satisfies E2EConfig;
 ({ targets: [{ engine, app: { bundleId: 'dev.shop.app', permissions: 'all' } }] }) satisfies E2EConfig;
 // @ts-expect-error a permission is granted, denied, or reset; there is no `allow`
 ({ targets: [{ engine, app: { bundleId: 'dev.shop.app', permissions: { camera: 'allow' } } }] }) satisfies E2EConfig;

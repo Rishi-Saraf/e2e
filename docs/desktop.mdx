@@ -100,7 +100,10 @@ Windows, such as `mspaint`, found through the registry's App Paths and then
 `PATH`. With both, the `appPath` build is launched, and `bundleId` must name
 it. `app.launchArguments` go to every launch. An object entry becomes
 `-name value`, as on iOS, so on macOS `{ AppleLanguages: ['fr'] }` opens the
-app in French.
+app in French. To open local documents on launch, pass their paths in
+`app.openFiles` instead of `app.launchArguments`: on macOS they pass through
+LaunchServices, so sandboxed apps such as Preview and TextEdit receive file
+access without a permission dialog.
 
 The launched app gets only a minimal environment, so your secrets, model
 keys, and CI tokens never leak into it. The reference lists
@@ -143,8 +146,8 @@ window the app saved at its last quit comes back.
 On macOS, a session or test can work in the copy you already run instead,
 with [`desktop({ attach: true })`](/reference/desktop#attach). Closing the
 session leaves that copy open. A running copy
-cannot be given launch arguments, so on a target that declares
-`launchArguments`, the launch fails with `INVALID_STATE` while one runs.
+cannot be given launch arguments or `openFiles`, so on a target that declares
+either, the launch fails with `INVALID_STATE` while one runs.
 
 To let a coding agent use a desktop app for you, with no e2e project, see
 [Use a desktop app](/coding-agents#use-a-desktop-app).

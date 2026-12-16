@@ -62,9 +62,10 @@ interface LaunchRecord {
   readonly started?: number;
 }
 
-/** What a launch gives the app besides its target: the target's launch arguments, the environment it inherits, and whether it comes forward. */
+/** What a launch gives the app besides its target: the target's launch arguments, files to open, the environment it inherits, and whether it comes forward. */
 interface LaunchSpec {
   readonly arguments: readonly string[];
+  readonly openFiles: readonly string[];
   /** Whether the app is a macOS one, which gets `FRESH_STATE_ARGUMENTS` first. */
   readonly macos: boolean;
   readonly environment: Readonly<Record<string, string>>;
@@ -165,6 +166,7 @@ export class AppProcess {
       (started = driver.launch({
         ...(('path' in target ? { path: target.path } : { bundleId: target.bundleId }) satisfies Partial<LaunchOptions>),
         arguments: [...(spec.macos ? FRESH_STATE_ARGUMENTS : []), ...spec.arguments],
+        ...(spec.openFiles.length > 0 ? ({ openFiles: [...spec.openFiles] } satisfies Partial<LaunchOptions>) : {}),
         environment: spec.environment,
         token,
         // In the background unless `physicalInput` or the run's `--headed`: otherwise the app takes the keyboard from whoever is at the computer.
@@ -181,7 +183,7 @@ export class AppProcess {
       if (started !== undefined && !(cause instanceof DriverFailure && cause.notDelivered)) {
         this.pending = { target: target.label, token, settled: started.then((answer: Envelope<Launched>) => (answer.ok ? answer.data : answer.error.disposition?.delivery === 'not_delivered' ? 'not_started' : undefined), () => undefined) };
       }
-      throw this.launchFailure(cause, target, spec.arguments.length > 0);
+      throw this.launchFailure(cause, target, spec.arguments.length > 0, spec.openFiles.length > 0);
     }
     this.appName = launched.app === '' ? target.label : launched.app;
     this.pid = launched.pid;
@@ -232,11 +234,11 @@ export class AppProcess {
     return copy;
   }
 
-  /** The engine error for a failed launch, naming what to fix where the driver says what went wrong; `launchArguments` is whether the target declared any. */
-  private launchFailure(cause: unknown, target: LaunchTarget, launchArguments: boolean): Error {
+  /** The engine error for a failed launch, naming what to fix where the driver says what went wrong; `launchArguments` and `openFiles` say whether the target declared either. */
+  private launchFailure(cause: unknown, target: LaunchTarget, launchArguments: boolean, openFiles = false): Error {
     if (cause instanceof DriverFailure && cause.notDelivered) {
       if (cause.code === 'APP_NOT_FOUND') return new EngineError('ENGINE_FAILURE', `${cause.message}; check the target's app.bundleId or app.appPath`, { retryable: false, cause });
-      if (cause.details.kind === 'not_started') return new EngineError('ENGINE_FAILURE', `launch ${target.label}: ${cause.message}${secondCopyClause('; ', cause.runningBefore, launchArguments)}`, { retryable: false, cause });
+      if (cause.details.kind === 'not_started') return new EngineError('ENGINE_FAILURE', `launch ${target.label}: ${cause.message}${secondCopyClause('; ', cause.runningBefore, launchArguments, openFiles)}`, { retryable: false, cause });
     }
     if (cause instanceof DriverFailure && cause.details.kind === 'unclaimed') {
       return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${cause.message}, so none can be shown to be its own; the end of the attempt looks for it again${handOffClause('; ', cause.runningBefore)}`, { retryable: false, cause });

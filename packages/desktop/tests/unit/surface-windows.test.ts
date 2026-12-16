@@ -21,9 +21,13 @@ describe('DesktopSurface on Windows', () => {
   });
 
   it("launches with the target's arguments alone, and only the system's variables of the run's environment, in any case", async () => {
-    const { fake } = await launched({}, { platform: 'windows', env: windowsEnv, launchArguments: ['--e2e', 'on'], observe: false });
-    const launch = last<{ arguments: string[]; environment: Record<string, string> }>(fake, 'launch')!;
+    const directory = scratchDir();
+    const doc = path.join(directory, 'note.txt');
+    writeFileSync(doc, 'hello');
+    const { fake } = await launched({}, { platform: 'windows', env: windowsEnv, projectRoot: directory, app: { bundleId: 'notepad', launchArguments: ['--e2e', 'on'], openFiles: ['note.txt'] }, observe: false });
+    const launch = last<{ arguments: string[]; openFiles?: string[]; environment: Record<string, string> }>(fake, 'launch')!;
     expect(launch.arguments).toEqual(['--e2e', 'on']);
+    expect(launch.openFiles).toEqual([realpathSync(doc)]);
     expect(launch.environment).toEqual({ SystemRoot: 'C:\\Windows', windir: 'C:\\Windows', Path: 'C:\\Windows\\system32', TEMP: 'C:\\Temp', USERPROFILE: 'C:\\Users\\ada' });
     expect(JSON.stringify(launch)).not.toContain('hunter2');
   });

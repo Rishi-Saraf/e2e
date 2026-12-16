@@ -13,7 +13,37 @@ describe('DesktopSurface: launching', () => {
 
   it("passes the target's launch arguments after its own, an object spelled as user defaults", async () => {
     const { fake } = await launched({}, { launchArguments: { AppleLanguages: ['fr'], e2e: true } });
-    expect(last<{ arguments: string[] }>(fake, 'launch')?.arguments).toEqual(['-ApplePersistenceIgnoreState', 'YES', '-AppleLanguages', '(fr)', '-e2e', 'YES']);
+    expect(last<{ arguments: string[]; openFiles?: string[] }>(fake, 'launch')?.arguments).toEqual(['-ApplePersistenceIgnoreState', 'YES', '-AppleLanguages', '(fr)', '-e2e', 'YES']);
+    expect(last<{ openFiles?: string[] }>(fake, 'launch')).not.toHaveProperty('openFiles');
+  });
+
+  it('resolves app.openFiles relative to projectRoot and passes them separately from launch arguments', async () => {
+    const directory = scratchDir();
+    const relative = path.join(directory, 'fixtures', 'test.png');
+    const absolute = path.join(directory, 'doc.pdf');
+    mkdirSync(path.dirname(relative), { recursive: true });
+    writeFileSync(relative, 'png');
+    writeFileSync(absolute, 'pdf');
+    const { fake } = await launched({}, { projectRoot: directory, app: { bundleId: 'com.apple.Preview', launchArguments: ['--flag'], openFiles: ['fixtures/test.png', absolute] }, observe: false });
+    const launch = last<{ arguments: string[]; openFiles?: string[] }>(fake, 'launch');
+    expect(launch?.arguments).toEqual(['-ApplePersistenceIgnoreState', 'YES', '--flag']);
+    expect(launch?.openFiles).toEqual([realpathSync(relative), realpathSync(absolute)]);
+  });
+
+  it('fails before launching when an app.openFiles entry does not exist, and reports it in doctor', async () => {
+    const directory = scratchDir();
+    const present = path.join(directory, 'present.png');
+    writeFileSync(present, 'png');
+    const { surface, fake } = await startedSurface({}, { projectRoot: directory, app: { bundleId: 'com.apple.Preview', openFiles: ['missing.png'] } });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining(`${path.join(directory, 'missing.png')} does not exist`),
+    });
+    expect(fake.of('launch')).toEqual([]);
+    const failed = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.Preview', openFiles: ['missing.png'] } }, signal });
+    expect(failed).toContainEqual({ id: 'open-files', status: 'fail', message: expect.stringContaining('missing.png') });
+    const passed = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.Preview', openFiles: ['present.png'] } }, signal });
+    expect(passed).toContainEqual({ id: 'open-files', status: 'pass', message: '1 file to open on launch' });
   });
 
   it('launches the app by id in the background, and reads only the windows of the process it launched', async () => {
@@ -363,6 +393,19 @@ describe('DesktopSurface: attaching to a running copy', () => {
     await expect(surface.observe(operation(), undefined)).rejects.toMatchObject({ code: 'INVALID_STATE' });
     expect(fake.of('snapshot')).toEqual([]);
     expect(alive(fake.pid)).toBe(true);
+  });
+
+  it("refuses a running copy when the target declares openFiles, and launches fresh with them when none runs", async () => {
+    const directory = scratchDir();
+    const file = path.join(directory, 'sample.png');
+    writeFileSync(file, 'png');
+    const { surface, fake } = await startedSurface({ runningCopies: [runningCopy()] }, { ...attach, projectRoot: directory, app: { bundleId: 'com.apple.Preview', openFiles: ['sample.png'] } });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/does not open the target's openFiles in a running copy/) });
+    expect(fake.of('launch')).toEqual([]);
+    expect(alive(fake.pid)).toBe(true);
+
+    const { fake: fresh } = await launched({}, { ...attach, projectRoot: directory, app: { bundleId: 'com.apple.Preview', openFiles: ['sample.png'] }, observe: false });
+    expect(last<{ openFiles?: string[] }>(fresh, 'launch')?.openFiles).toEqual([realpathSync(file)]);
   });
 
   it('never quits an attached copy on app.close(), and lets it go when the app opens again', async () => {

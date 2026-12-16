@@ -789,7 +789,7 @@ export class SessionHost {
           })
           .optional()
           .describe(
-            "With engine: the app under test, with any key of a config target's app, such as launchArguments, permissions, or command. @e2e-dev/web needs url; @e2e-dev/mobile and @e2e-dev/desktop need bundleId or appPath",
+            "With engine: the app under test, with any key of a config target's app, such as launchArguments, openFiles, permissions, or command. @e2e-dev/web needs url; @e2e-dev/mobile and @e2e-dev/desktop need bundleId or appPath",
           ),
       }).strict(),
       readOnly: false,

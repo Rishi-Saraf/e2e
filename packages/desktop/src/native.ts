@@ -56,6 +56,11 @@ export interface LaunchOptions {
   path?: string
   bundleId?: string
   arguments: Array<string>
+  /**
+   * Local file paths to open as documents on launch: passed through LaunchServices on macOS so sandboxed apps
+   * receive file access, and as positional arguments after `arguments` on Windows.
+   */
+  openFiles?: Array<string>
   /** The whole environment the app is started with, beside launchd's own. */
   environment: Record<string, string>
   /** Marks the process the launch starts, as `E2E_DESKTOP_LAUNCH`. */
