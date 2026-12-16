@@ -474,23 +474,16 @@ describe('SessionTestLines', () => {
     expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe('No test line: #n2 is not on the newest screen.');
   });
 
-  it('skips locator probes immediately while the current observation is truncated, and resumes once it is whole', async () => {
+  it('still resolves test lines when the current observation is truncated, and reports probe failures immediately', async () => {
     const field: Fake = { id: 'n3', role: 'textbox', name: 'Name', y: 80 };
-    let truncated = true;
     const session = await harness({
       screen: [save, field],
       matches: { 'getByRole("button", name: "Save")': [save], 'getByRole("textbox", name: "Name")': [field] },
-      truncated: () => truncated,
+      truncated: () => true,
     });
-    expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe('No test line: the screen observation was truncated.');
-    expect(noteOf(await session.run('right_click', { target: 'n2' }))).toBe('No test line: the screen observation was truncated.');
-    expect(noteOf(await session.run('type', { target: 'n3', value: 'hello' }))).toBe('No test line: the screen observation was truncated.');
-    expect(session.resolves()).toBe(0);
-    // Once a complete observation arrives, locator probing resumes normally.
-    truncated = false;
-    await session.context.observe();
     expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe('Test line: await screen.getByRole("button", "Save").tap();');
-    expect(session.resolves()).toBe(1);
+    expect(noteOf(await session.run('type', { target: 'n3', value: 'hello' }))).toBe('Test line: await screen.getByRole("textbox", "Name").fill("hello");');
+    expect(session.resolves()).toBe(2);
   });
 
   it('finds an id an earlier screen listed on the newest one, as the step does for the action', async () => {

@@ -178,6 +178,32 @@ describe('invokeTool', () => {
     await expect(invokeTool('observe', failing, {}, extra)).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
   });
 
+  it('probes test lines with retry: false so stale reads do not block session actions', async () => {
+    const { context } = fakeExecutorContext();
+    const readAllNow = vi.fn(async () => [{ ref: { id: 'n2', revision: 'r1' }, role: 'button', name: 'Save', rect: { x: 0, y: 0, width: 80, height: 30 } }]);
+    const observed = {
+      revision: 'r1',
+      text: '#root document "Page"\n  #n2 button "Save"',
+      truncated: true,
+      viewport: { width: 800, height: 600 },
+      tree: { id: 'root', role: 'document', name: 'Page', children: [{ id: 'n2', role: 'button', name: 'Save', rect: { x: 0, y: 0, width: 80, height: 30 } }] },
+    };
+    const catalog = createSessionCatalog({
+      context: { ...context, observe: async () => observed, actions: { ...context.actions, tap: async () => undefined } },
+      screen: new ScreenPresenter(),
+      locator: { readAllNow } as never,
+      session: {} as never,
+      tools: {},
+      redaction: { redact: (text) => text, redactCut: (text) => text },
+      projectRoot: '/project',
+      recorder: undefined,
+      warn: () => undefined,
+    });
+    await catalog.context.observe();
+    await invokeTool('tap', catalog.tools['tap']!, { target: 'n2' }, extra);
+    expect(readAllNow).toHaveBeenCalledWith(expect.anything(), undefined, undefined, { retry: false });
+  });
+
   it('refuses a tool without an execute function', async () => {
     const inert: ToolSet[string] = { description: 'x', inputSchema: z.object({}) };
     await expect(invokeTool('inert', inert, {}, extra)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });

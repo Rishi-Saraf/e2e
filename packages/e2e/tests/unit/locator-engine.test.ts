@@ -600,6 +600,18 @@ describe('LocatorEngine reads that do not wait', () => {
     expect(calls.resolve).toBe(2);
   });
 
+  it('readAllNow with retry: false fails immediately on a stale resolve without looping, while keeping missing-frame empty', async () => {
+    const stale = makeEngine({ resolve: ['stale', () => [REF]] }, { actionTimeout: 5_000 });
+    await expect(stale.engine.readAllNow(EXPRESSION, undefined, undefined, { retry: false })).rejects.toMatchObject({
+      code: 'LOCATOR_NOT_FOUND',
+    });
+    expect(stale.calls.resolve).toBe(1);
+
+    const frame = makeEngine({ resolve: ['frame', () => [REF]] }, { actionTimeout: 5_000 });
+    expect(await frame.engine.readAllNow(EXPRESSION, undefined, undefined, { retry: false })).toEqual([]);
+    expect(frame.calls.resolve).toBe(1);
+  });
+
   it('readAllNow translates a non-retryable failure without retrying', async () => {
     const { engine, calls } = makeEngine({ resolve: ['failure'] });
     await expect(engine.readAllNow(EXPRESSION)).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
