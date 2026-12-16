@@ -74,6 +74,12 @@ fn shown_text(combo: HWND) -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..read.min(length)]))
 }
 
+/// Whether a Win32 combo box is a non-editable drop-down list (`CBS_DROPDOWNLIST`, no edit control or undo buffer).
+fn win32_dropdown_list(hwnd: HWND) -> bool {
+    const CBS_DROPDOWNLIST: u32 = 0x0003;
+    (unsafe { GetWindowLongW(hwnd, GWL_STYLE) as u32 } & CBS_DROPDOWNLIST) == CBS_DROPDOWNLIST
+}
+
 /// Restores a Win32 combo box's selection index and displayed text after silent `CB_SETCURSEL` writes, returning
 /// whether both the selection index and text were verified to match what they were before.
 /// `CB_SETCURSEL` tells no one, so the selection it had goes back unheard; an editable combo box may show text no
@@ -90,9 +96,10 @@ fn restore_combo(combo: HWND, selected: isize, original: &str) -> bool {
 }
 
 /// Available option labels of a Win32 combo box for missing-option errors: reads UI Automation descendants when
-/// present, otherwise waits for input readiness, captures the current selection and text, probes each item silently
-/// via `CB_SETCURSEL` + `WM_GETTEXT` (never `CB_GETLBTEXT`, which takes no buffer size), and verifies that both the
-/// original selection and text are restored. Fails as delivered (`ACTION_FAILED`) when restoration cannot be confirmed.
+/// present; for a non-editable `CBS_DROPDOWNLIST` with no UIA descendants while closed, probes each item silently via
+/// `CB_SETCURSEL` + `WM_GETTEXT` (never `CB_GETLBTEXT`, which takes no buffer size) and verifies restoration. Editable
+/// combo boxes without UIA descendants omit the list rather than rewriting their edit control and clearing undo history.
+/// Never sends restoration writes after cancellation; fails as delivered when prior probe writes cannot be restored.
 fn combo_options(element: &Element, combo: HWND, option: &str, count: usize, guard: &Guard) -> Outcome<Vec<String>> {
     const CB_GETCURSEL: u32 = 0x0147;
     const CB_SETCURSEL: u32 = 0x014E;
@@ -101,7 +108,7 @@ fn combo_options(element: &Element, combo: HWND, option: &str, count: usize, gua
     {
         return Ok(listed);
     }
-    if count == 0 {
+    if count == 0 || !win32_dropdown_list(combo) {
         return Ok(Vec::new());
     }
     guard.go("select")?;
@@ -113,6 +120,9 @@ fn combo_options(element: &Element, combo: HWND, option: &str, count: usize, gua
         if index > 0
             && let Err(failure) = guard.go("select")
         {
+            if guard.run.cancelled() {
+                return Err(failure.delivered());
+            }
             let restored = restore_combo(combo, selected, &original);
             return Err(if restored { failure } else { failure.delivered() });
         }
@@ -121,6 +131,9 @@ fn combo_options(element: &Element, combo: HWND, option: &str, count: usize, gua
         {
             available.push(text);
         }
+    }
+    if guard.run.cancelled() {
+        return Err(Failure::unconfirmed(codes::TIMEOUT, "select: the action was cancelled before the original selection could be restored"));
     }
     if !restore_combo(combo, selected, &original) {
         return Err(Failure::unconfirmed(
@@ -180,6 +193,9 @@ fn select_in_combo(element: &Element, combo: HWND, option: &str, guard: &Guard) 
     let mut saved: Option<(isize, String)> = None;
     for index in matches {
         if let Err(failure) = guard.go("select") {
+            if saved.is_some() && guard.run.cancelled() {
+                return Err(failure.delivered());
+            }
             let restored = saved.as_ref().is_none_or(|(selected, original)| restore_combo(combo, *selected, original));
             return Err(if restored { failure } else { failure.delivered() });
         }
@@ -196,17 +212,23 @@ fn select_in_combo(element: &Element, combo: HWND, option: &str, guard: &Guard) 
     }
     let Some(index) = chosen else {
         // Only a different case matched.
-        if let Some((selected, original)) = &saved
-            && !restore_combo(combo, *selected, original)
-        {
-            return Err(Failure::unconfirmed(
-                codes::ACTION_FAILED,
-                format!("the control has no option \"{option}\" (the original selection could not be restored)"),
-            ));
+        if let Some((selected, original)) = &saved {
+            if guard.run.cancelled() {
+                return Err(Failure::unconfirmed(codes::TIMEOUT, "select: the action was cancelled before the original selection could be restored"));
+            }
+            if !restore_combo(combo, *selected, original) {
+                return Err(Failure::unconfirmed(
+                    codes::ACTION_FAILED,
+                    format!("the control has no option \"{option}\" (the original selection could not be restored)"),
+                ));
+            }
         }
         return Err(missing());
     };
     if let Err(failure) = guard.go("select") {
+        if saved.is_some() && guard.run.cancelled() {
+            return Err(failure.delivered());
+        }
         let restored = saved.as_ref().is_none_or(|(selected, original)| restore_combo(combo, *selected, original));
         return Err(if restored { failure } else { failure.delivered() });
     }
