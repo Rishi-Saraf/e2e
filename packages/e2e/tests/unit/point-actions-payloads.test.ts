@@ -293,4 +293,42 @@ describe('desktop-style point actions and screenshot payloads', () => {
     // Call 2 (`tap_at` no-op + same-turn verdict) must be rejected instead of inheriting the focus tap's repaint.
     expect(loopCalls[3]!.lastToolResult).toContain('Rejected: tap_at had no visible effect in this turn');
   });
+
+  it('keeps waiting for a delayed canvas redraw after an untouched point-tool refusal omitted pixels', async () => {
+    let tappedAt: number | undefined;
+    const engine = defineEngine({
+      name: 'canvas-delay-stub',
+      version: '1.0.0',
+      platform: 'macos',
+      start: startWith({
+        actions: { kinds: ['tap', 'selectOption'] },
+        perform: async () => undefined,
+        pointerActions: { kinds: ['tap'] },
+        performAt: async () => {
+          tappedAt = Date.now();
+        },
+        observe: async (options) => {
+          const redrawn = tappedAt !== undefined && Date.now() - tappedAt >= 300;
+          return snapshot([], options?.pixels === true ? { pixels: redrawn ? FRAME_B : FRAME_A, maskedRegionCount: 0 } : {});
+        },
+      }),
+    });
+
+    const model = installFakeLoopModel((call) => {
+      const n = call.toolResults.length;
+      if (n === 0) return [{ toolName: 'select_at', input: { x: 200, y: 200, value: 'Fast' } }];
+      if (n === 1) return [{ toolName: 'tap_at', input: { x: 200, y: 200 } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'canvas redrew' } }];
+    });
+
+    const { fixtures, session } = await attemptFixtures(engine, { config: { agents: { default: { model } } } });
+    await fixtures.agent.act('refused select_at then delayed canvas tap');
+    await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
+
+    // Call 0 (`select_at` on empty canvas) failed pre-dispatch without pixels.
+    expect(loopCalls[1]!.lastToolResult).not.toContain('"type":"file"');
+    // Call 1 (`tap_at`) must still wait out the 300 ms canvas redraw instead of short-circuiting on FRAME_A.
+    expect(loopCalls[2]!.lastToolResult).toContain('"type":"file"');
+    expect(loopCalls[2]!.lastToolResult).toContain('the screenshot changed');
+  });
 });
