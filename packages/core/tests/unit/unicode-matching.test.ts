@@ -78,6 +78,11 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     expect(compareText(APPLE_ACCOUNT_NFD_NBSP, toTextPattern('Apple 계정'), contains)).toBe(true);
     // Latin NFD combining mark vs NFC uppercase with ignoreCase.
     expect(compareText('cafe\u0301', toTextPattern('CAFÉ'), { mode: 'equals', normalize: true, ignoreCase: true })).toBe(true);
+    // Greek uppercase whose lowercase decomposes (`ΜΑΪ́ΟΥ` -> `μαΐου`) still matches canonically equivalent lowercase.
+    const greekUpper = 'Μαΐου'.normalize('NFD').toUpperCase();
+    const greekLowerNfd = 'Μαΐου'.normalize('NFD').toLowerCase();
+    expect(matchesText(greekUpper, toTextPattern(greekLowerNfd, { exact: false }))).toBe(true);
+    expect(compareText(greekUpper, toTextPattern(greekLowerNfd), { mode: 'equals', normalize: true, ignoreCase: true })).toBe(true);
   });
 
   it('leaves raw comparisons untouched when normalize is false', () => {
@@ -123,6 +128,20 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     const namedBackref = compileTextMatcher(toTextPattern(new RegExp(`^(?<cafe${combiningAcute}>.)\\k<cafe${combiningAcute}>$`, 'u')));
     expect(namedBackref('aa')).toBe(true);
     expect(namedBackref('ab')).toBe(false);
+
+    // Negative lookahead with a decomposed literal does not match its excluded NFD input.
+    const negativeLookahead = compileTextMatcher(toTextPattern(new RegExp(`^(?!Cafe${combiningAcute}$).+$`, 'u')));
+    expect(negativeLookahead(`Cafe${combiningAcute}`)).toBe(false);
+    expect(negativeLookahead('Other')).toBe(true);
+
+    // Non-quantifier literal `{...}` does not block NFC normalization, while numeric quantifiers still protect their atom.
+    const literalBraceKorean = compileTextMatcher(toTextPattern(new RegExp('^무제{version}$'.normalize('NFD'))));
+    expect(literalBraceKorean('무제{version}')).toBe(true);
+    const literalBraceLatin = compileTextMatcher(toTextPattern(new RegExp(`^Cafe${combiningAcute}{draft}$`)));
+    expect(literalBraceLatin('Café{draft}')).toBe(true);
+    const numericQuantifier = compileTextMatcher(toTextPattern(new RegExp(`^Cafe${combiningAcute}{2}$`, 'u')));
+    expect(numericQuantifier(`Cafe${combiningAcute}${combiningAcute}`)).toBe(true);
+    expect(numericQuantifier('CaféCafé')).toBe(false);
 
     // Escaped decomposed forms still match NFD candidates without falsely matching NFC text.
     expect(compileTextMatcher(toTextPattern(new RegExp('^cafe\\u0301$', 'u')))('cafe\u0301')).toBe(true);

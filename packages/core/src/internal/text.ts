@@ -57,9 +57,12 @@ function normalizeForMatch(text: string): string {
 /** Characters that act as RegExp syntax outside character classes and escapes. */
 const REGEXP_SYNTAX_CHARS = new Set(['^', '$', '.', '*', '+', '?', '(', ')', '{', '}', '|', '/']);
 
-/** Whether `ch` can start a RegExp quantifier after an atom. */
-function isQuantifierStart(ch: string | undefined): boolean {
-  return ch === '?' || ch === '*' || ch === '+' || ch === '{';
+/** Whether a RegExp quantifier (`?`, `*`, `+`, or `{n}` / `{n,}` / `{n,m}`) starts at `source[index]`. */
+function isQuantifierAt(source: string, index: number): boolean {
+  const ch = source[index];
+  if (ch === '?' || ch === '*' || ch === '+') return true;
+  if (ch !== '{') return false;
+  return /^\{[0-9]+(?:,[0-9]*)?\}/.test(source.slice(index));
 }
 
 /** Length of an escape sequence starting at `source[index]` (`\\`). */
@@ -180,7 +183,7 @@ function normalizeRegexpSource(source: string, flags: string): string {
       out += chunk;
       continue;
     }
-    if (isQuantifierStart(source[index])) {
+    if (isQuantifierAt(source, index)) {
       let split = chunk.length - 1;
       if (unicodeMode && split > 0) {
         const lead = chunk.charCodeAt(split - 1);
@@ -291,21 +294,25 @@ export function compileTextMatcher(
       if (rawTest(collapsed)) return true;
       if (!normalizeUnicode) return false;
       const nfc = hasNonAscii(collapsed) ? collapsed.normalize('NFC') : collapsed;
-      if (nfc !== collapsed && rawTest(nfc)) return true;
-      if (normalizedSource === source) return false;
+      if (normalizedSource === source) return nfc !== collapsed && rawTest(nfc);
       normalizedTest ??= compilePattern(normalizedSource, flags);
       return normalizedTest(nfc);
     };
   }
+  const foldLower = (text: string): string => {
+    const folded = read(text).toLowerCase();
+    // Lowercasing can yield a non-NFC sequence (e.g. Greek `ΜΑΪ́ΟΥ` -> `μαΐου`), so re-compose under NFC mode.
+    return normalizeUnicode && hasNonAscii(folded) ? folded.normalize('NFC') : folded;
+  };
   if (!pattern.exact) {
-    const needle = read(pattern.value).toLowerCase();
-    return (actual) => read(actual).toLowerCase().includes(needle);
+    const needle = foldLower(pattern.value);
+    return (actual) => foldLower(actual).includes(needle);
   }
-  const fold = comparison.ignoreCase === true ? (text: string): string => text.toLowerCase() : (text: string): string => text;
-  const expected = fold(read(pattern.value));
+  const prepare = comparison.ignoreCase === true ? foldLower : read;
+  const expected = prepare(pattern.value);
   return comparison.mode === 'equals'
-    ? (actual) => fold(read(actual)) === expected
-    : (actual) => fold(read(actual)).includes(expected);
+    ? (actual) => prepare(actual) === expected
+    : (actual) => prepare(actual).includes(expected);
 }
 
 /** `compileTextMatcher` for one comparison. */
