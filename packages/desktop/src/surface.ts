@@ -75,8 +75,8 @@ const NO_WINDOW_CODES = new Set(['APP_NOT_FOUND', 'WINDOW_NOT_FOUND']);
 /** A quit has a deadline even if the caller never aborts disposal. */
 const QUIT_CEILING_MS = 30_000;
 
-/** Bound on waiting for an aborted or timed-out drag to post mouse-up before returning to JavaScript. */
-const DRAG_RELEASE_WAIT_MS = 250;
+/** Bound on waiting for an aborted or timed-out drag to post mouse-up before returning to JavaScript when not known to be pressed. */
+const DRAG_RELEASE_WAIT_MS = 500;
 
 /** The handle open on this surface: it may emit `snapshot` events when traced. */
 interface OpenHandle {
@@ -1143,7 +1143,7 @@ export class DesktopSurface {
       signal: operation.signal,
       timeoutMs: operation.timeoutMs,
       onCutOff: () => this.driver?.cancelInput(inputId),
-      ...(action === 'dragTo' ? { settleOnCutOffMs: DRAG_RELEASE_WAIT_MS } : {}),
+      ...(action === 'dragTo' ? { settleOnCutOffMs: DRAG_RELEASE_WAIT_MS, isCleanupPending: () => this.driver?.inputPressed(inputId) === true } : {}),
     });
   }
 
@@ -1362,6 +1362,7 @@ export class DesktopSurface {
         timeoutMs: operation.timeoutMs,
         onCutOff: () => this.driver?.cancelInput(inputId),
         settleOnCutOffMs: DRAG_RELEASE_WAIT_MS,
+        isCleanupPending: () => this.driver?.inputPressed(inputId) === true,
       },
     ).catch((cause: unknown) => Promise.reject(translate(cause, 'dragTo', true)));
   }
@@ -1630,11 +1631,17 @@ export class DesktopSurface {
   }
 
   /** A driver call that sends input: refused once the budget is spent, its failure left untranslated for the caller. */
-  private input<T>(start: (driver: DesktopDriver, timeoutMs: number) => Promise<Envelope<T>>, options: { label: string; input: true; signal: AbortSignal; timeoutMs: number; onCutOff?: () => void; settleOnCutOffMs?: number }): Promise<T> {
+  private input<T>(
+    start: (driver: DesktopDriver, timeoutMs: number) => Promise<Envelope<T>>,
+    options: { label: string; input: true; signal: AbortSignal; timeoutMs: number; onCutOff?: () => void; settleOnCutOffMs?: number; isCleanupPending?: () => boolean },
+  ): Promise<T> {
     return this.driverCall(start, options);
   }
 
-  private async driverCall<T>(start: (driver: DesktopDriver, timeoutMs: number) => Promise<Envelope<T>>, options: { label: string; input: boolean; signal: AbortSignal; timeoutMs: number; onCutOff?: () => void; settleOnCutOffMs?: number }): Promise<T> {
+  private async driverCall<T>(
+    start: (driver: DesktopDriver, timeoutMs: number) => Promise<Envelope<T>>,
+    options: { label: string; input: boolean; signal: AbortSignal; timeoutMs: number; onCutOff?: () => void; settleOnCutOffMs?: number; isCleanupPending?: () => boolean },
+  ): Promise<T> {
     const driver = this.requireDriver();
     // Nothing is sent once the operation's budget is spent: a later step of an action never starts past the deadline.
     if (options.timeoutMs <= 0) throw new EngineError('OPERATION_TIMEOUT', `${options.label}: the operation's budget ran out before it was sent`, { retryable: false, cause: NOT_SENT });

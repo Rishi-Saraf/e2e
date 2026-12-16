@@ -2,14 +2,27 @@
 //! `press`, `pointer`, `drag`, `launch`, `reopen`, `focusWindow`, `closeWindow`) is given an
 //! id, and checks before each input it sends whether that id was cancelled.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 /// How far behind the newest run a leftover cancel mark is dropped.
 const STALE_IDS: u32 = 4096;
 
-/// The typing runs by the id their caller gave (from `next_input_id`), each marked once it is cancelled.
-static TYPING: Mutex<Option<HashMap<u32, bool>>> = Mutex::new(None);
+/// Live state of one cancellable input run.
+#[derive(Clone, Copy, Default)]
+struct RunState {
+    cancelled: bool,
+    pressed: bool,
+}
+
+/// The active input runs by the id their caller gave (from `next_input_id`).
+static TYPING: Mutex<Option<HashMap<u32, RunState>>> = Mutex::new(None);
+
+thread_local! {
+    /// Input id of the run currently executing on this thread, if any.
+    static CURRENT_INPUT_ID: Cell<Option<u32>> = const { Cell::new(None) };
+}
 
 /// The last input id handed out: one counter for the process, which every Node worker thread that loads the addon shares,
 /// as it shares the registry below.
@@ -27,11 +40,48 @@ pub fn next_input_id() -> u32 {
 
 /// Marks the input run `id` cancelled: it sends nothing more. A cancel that comes before the run starts holds too.
 pub fn cancel_input(id: u32) {
-    TYPING.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(id, true);
+    let mut guard = TYPING.lock().unwrap_or_else(PoisonError::into_inner);
+    let runs = guard.get_or_insert_with(HashMap::new);
+    runs.entry(id).or_default().cancelled = true;
+}
+
+/// Whether the live input run `id` currently holds a physical mouse button pressed (e.g. mid-drag).
+pub fn input_pressed(id: u32) -> bool {
+    TYPING.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|runs| runs.get(&id).map(|state| state.pressed)).unwrap_or(false)
+}
+
+/// Marks the thread's current input run as holding a mouse button pressed until dropped.
+pub struct PressedGuard(Option<u32>);
+
+impl PressedGuard {
+    pub fn enter() -> Self {
+        let id = CURRENT_INPUT_ID.with(Cell::get);
+        if let Some(id) = id {
+            let mut guard = TYPING.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(state) = guard.as_mut().and_then(|runs| runs.get_mut(&id)) {
+                state.pressed = true;
+            }
+        }
+        PressedGuard(id)
+    }
+}
+
+impl Drop for PressedGuard {
+    fn drop(&mut self) {
+        if let Some(id) = self.0 {
+            let mut guard = TYPING.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(state) = guard.as_mut().and_then(|runs| runs.get_mut(&id)) {
+                state.pressed = false;
+            }
+        }
+    }
 }
 
 /// One input run (an action, or the text it types), registered while it lives so `cancel_input` can reach it.
-pub struct TypingRun(Option<u32>);
+pub struct TypingRun {
+    id: Option<u32>,
+    previous: Option<u32>,
+}
 
 impl TypingRun {
     pub fn start(id: Option<u32>) -> Self {
@@ -41,30 +91,34 @@ impl TypingRun {
             // A cancel that came after its run ended left a mark; ids only grow, so marks far behind this one go. A newer id
             // stays whatever order the runs start in: its cancel may have come before it started.
             runs.retain(|other, _| *other >= id || id - *other < STALE_IDS);
-            runs.entry(id).or_insert(false);
+            runs.entry(id).or_default();
         }
-        TypingRun(id)
+        let previous = CURRENT_INPUT_ID.with(|current| current.replace(id));
+        TypingRun { id, previous }
     }
 
     pub fn cancelled(&self) -> bool {
-        cancelled(self.0)
+        cancelled(self.id)
     }
 
     /// The id the run's caller gave, which `cancelled` reads from another thread while the run lives.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn id(&self) -> Option<u32> {
-        self.0
+        self.id
     }
 }
 
 /// Whether the live run with this id was cancelled; false for no id, or once its run ended.
 pub fn cancelled(id: Option<u32>) -> bool {
-    id.is_some_and(|id| TYPING.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|runs| runs.get(&id).copied()).unwrap_or(false))
+    id.is_some_and(|id| {
+        TYPING.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|runs| runs.get(&id).map(|state| state.cancelled)).unwrap_or(false)
+    })
 }
 
 impl Drop for TypingRun {
     fn drop(&mut self) {
-        if let Some(id) = self.0
+        CURRENT_INPUT_ID.with(|current| current.set(self.previous));
+        if let Some(id) = self.id
             && let Some(runs) = TYPING.lock().unwrap_or_else(PoisonError::into_inner).as_mut()
         {
             runs.remove(&id);
@@ -94,5 +148,21 @@ mod tests {
         let cancelled = TypingRun::start(Some(1_000_021));
         assert!(!older.cancelled());
         assert!(cancelled.cancelled());
+    }
+
+    #[test]
+    fn tracks_pressed_state_for_current_input_run() {
+        let id = 1_000_099;
+        assert!(!super::input_pressed(id));
+        {
+            let _run = TypingRun::start(Some(id));
+            assert!(!super::input_pressed(id));
+            {
+                let _pressed = super::PressedGuard::enter();
+                assert!(super::input_pressed(id));
+            }
+            assert!(!super::input_pressed(id));
+        }
+        assert!(!super::input_pressed(id));
     }
 }

@@ -109,6 +109,111 @@ describe('call: onCutOff', () => {
     await call(() => Promise.resolve({ ok: true, data: {} }), { label: 'type', input: true, signal, timeoutMs: 1_000, onCutOff });
     expect(cutOff).toBe(2);
   });
+
+  it('wraps synchronous throws from start() as ENGINE_FAILURE and cleans up abort listeners', async () => {
+    const controller = new AbortController();
+    let added = 0;
+    let removed = 0;
+    const origAdd = controller.signal.addEventListener.bind(controller.signal);
+    const origRemove = controller.signal.removeEventListener.bind(controller.signal);
+    controller.signal.addEventListener = ((...args: Parameters<typeof origAdd>) => {
+      added += 1;
+      return origAdd(...args);
+    }) as typeof origAdd;
+    controller.signal.removeEventListener = ((...args: Parameters<typeof origRemove>) => {
+      removed += 1;
+      return origRemove(...args);
+    }) as typeof origRemove;
+
+    await expect(
+      call(
+        () => {
+          throw new TypeError('InvalidArg: bad option');
+        },
+        { label: 'drag', input: true, signal: controller.signal, timeoutMs: 5_000 },
+      ),
+    ).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('InvalidArg: bad option'),
+    });
+    expect(added).toBe(1);
+    expect(removed).toBe(1);
+  });
+
+  it('keeps waiting past settleOnCutOffMs while isCleanupPending reports button pressed and surfaces buttonStuck failures', async () => {
+    // Delays release past settleOnCutOffMs (30ms) while isCleanupPending is true.
+    {
+      const controller = new AbortController();
+      const events: string[] = [];
+      let pressed = true;
+      let finish: (() => void) | undefined;
+      const pending = call(
+        () =>
+          new Promise((resolve) => {
+            events.push('down');
+            finish = () => {
+              setTimeout(() => {
+                events.push('up');
+                pressed = false;
+                resolve({ ok: false, error: { code: 'TIMEOUT', message: 'cancelled', disposition: { delivery: 'delivered_unverified' } } });
+              }, 90);
+            };
+          }),
+        {
+          label: 'dragTo',
+          input: true,
+          signal: controller.signal,
+          timeoutMs: 5_000,
+          onCutOff: () => {
+            events.push('cancel');
+            finish?.();
+          },
+          settleOnCutOffMs: 30,
+          isCleanupPending: () => pressed,
+        },
+      );
+      setTimeout(() => controller.abort(), 15);
+      await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+      expect(events).toEqual(['down', 'cancel', 'up']);
+    }
+
+    // Surfaces a mouse-up failure reported with details.buttonStuck instead of generic CANCELLED.
+    {
+      const controller = new AbortController();
+      let finish: (() => void) | undefined;
+      const pending = call(
+        () =>
+          new Promise((resolve) => {
+            finish = () => {
+              setTimeout(() => {
+                resolve({
+                  ok: false,
+                  error: {
+                    code: 'TIMEOUT',
+                    message: 'cancelled; releasing the mouse button also failed: SendInput refused',
+                    disposition: { delivery: 'delivered_unverified' },
+                    details: { buttonStuck: true },
+                  },
+                });
+              }, 20);
+            };
+          }),
+        {
+          label: 'dragTo',
+          input: true,
+          signal: controller.signal,
+          timeoutMs: 5_000,
+          onCutOff: () => finish?.(),
+          settleOnCutOffMs: 200,
+        },
+      );
+      setTimeout(() => controller.abort(), 15);
+      await expect(pending).rejects.toMatchObject({
+        code: 'ACTION_MAY_HAVE_COMMITTED',
+        message: expect.stringContaining('SendInput refused'),
+      });
+    }
+  });
 });
 
 /** Every function of `DesktopDriver`; `satisfies` fails the typecheck when the interface gains or loses one. */
@@ -127,6 +232,7 @@ const NATIVE_FUNCTIONS = [
   'statusItems',
   'act',
   'inputId',
+  'inputPressed',
   'cancelInput',
   'press',
   'checkCombo',

@@ -53,10 +53,13 @@ fn finish_after_error(primary: Failure, release: Outcome<()>) -> Failure {
     match release {
         Ok(()) => primary.delivered(),
         Err(up_failure) => {
-            let mut failure =
-                Failure::unconfirmed(primary.code, format!("{}; releasing the mouse button also failed: {}", primary.message, up_failure.message));
-            failure.details = primary.details;
-            failure
+            let mut details = match primary.details {
+                Some(serde_json::Value::Object(map)) => map,
+                _ => serde_json::Map::new(),
+            };
+            details.insert("buttonStuck".to_string(), serde_json::Value::Bool(true));
+            Failure::unconfirmed(primary.code, format!("{}; releasing the mouse button also failed: {}", primary.message, up_failure.message))
+                .with_details(serde_json::Value::Object(details))
         }
     }
 }
@@ -88,6 +91,7 @@ pub(crate) fn run_drag(
     emit_move(from)?;
     proceed(DragPhase::Down).map_err(Failure::delivered)?;
     emit_down(from).map_err(Failure::delivered)?;
+    let _pressed = crate::runs::PressedGuard::enter();
     let mut last = from;
     for (index, point) in drag_points(from, to, steps).into_iter().enumerate() {
         let step = (index + 1) as u32;
@@ -100,7 +104,7 @@ pub(crate) fn run_drag(
         }
         last = point;
     }
-    emit_up(last).map_err(Failure::delivered)
+    emit_up(last).map_err(|up_failure| Failure::unconfirmed(up_failure.code, up_failure.message).with_details(serde_json::json!({ "buttonStuck": true })))
 }
 
 #[cfg(test)]
@@ -371,6 +375,7 @@ mod tests {
         assert_eq!((err.code, err.delivery), (codes::TIMEOUT, Delivery::Unknown));
         assert!(err.message.contains("cancelled"), "missing primary cause: {}", err.message);
         assert!(err.message.contains("SendInput refused"), "missing release failure: {}", err.message);
+        assert_eq!(err.details, Some(serde_json::json!({ "buttonStuck": true })));
 
         let err = run_drag(
             (0.0, 0.0),
@@ -386,6 +391,7 @@ mod tests {
         assert_eq!((err.code, err.delivery), (codes::INTERNAL, Delivery::Unknown));
         assert!(err.message.contains("drag event failed"), "missing primary cause: {}", err.message);
         assert!(err.message.contains("up event failed"), "missing release failure: {}", err.message);
+        assert_eq!(err.details, Some(serde_json::json!({ "buttonStuck": true })));
     }
 
     #[test]

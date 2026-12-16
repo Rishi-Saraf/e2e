@@ -354,6 +354,12 @@ pub fn cancel_input(input_id: u32) {
     runs::cancel_input(input_id);
 }
 
+/// Whether the live call with `inputId` currently holds a physical mouse button pressed (for example mid-drag).
+#[napi]
+pub fn input_pressed(input_id: u32) -> bool {
+    runs::input_pressed(input_id)
+}
+
 #[napi(object)]
 pub struct PressOptions {
     pub pid: i32,

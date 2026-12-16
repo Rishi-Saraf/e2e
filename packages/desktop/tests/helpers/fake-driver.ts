@@ -192,6 +192,10 @@ export class FakeDriver implements DesktopDriver {
     this.calls.push({ method: 'cancelInput', args: [inputId] });
   }
 
+  inputPressed(_inputId: number): boolean {
+    return false;
+  }
+
   /** Answers like the driver's layout check: a combo this fake's keyboard cannot type is listed in `untypable`. */
   readonly untypable = new Set<string>();
 

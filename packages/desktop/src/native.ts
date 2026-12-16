@@ -75,6 +75,9 @@ export declare function inDock(pid: number): boolean | null
  */
 export declare function inputId(): number
 
+/** Whether the live call with `inputId` currently holds a physical mouse button pressed (for example mid-drag). */
+export declare function inputPressed(inputId: number): boolean
+
 /** Starts a new instance of an app. */
 export declare function launch(options: LaunchOptions): Promise<Envelope<Launched>>
 
