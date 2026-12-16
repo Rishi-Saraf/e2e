@@ -250,6 +250,16 @@ pub(super) fn html_number(text: &str) -> bool {
     mantissa_ok && exponent_ok && finite(text).is_ok()
 }
 
+/// The decimal a 32-bit float stands for, as Chromium reports one widened to 64 bits: the shortest decimal that rounds
+/// to it, so 0.30000001192092896 reads as 0.3. A number that is no 32-bit float is left as it is.
+pub(super) fn single_decimal(number: f64) -> f64 {
+    let single = number as f32;
+    if f64::from(single) != number {
+        return number;
+    }
+    single.to_string().parse().unwrap_or(number)
+}
+
 /// The number a text names, when it names a finite one: `NaN` or `inf` is no value a control can take.
 pub(super) fn finite(text: &str) -> Result<f64, ()> {
     text.trim().parse::<f64>().ok().filter(|number| number.is_finite()).ok_or(())
@@ -276,19 +286,20 @@ pub(super) fn set_value(entry: &Entry, text: &str, deadline: Instant) -> Outcome
         if let (Some(first), Ok(target)) = (current, finite(text)) {
             // Chromium keeps a range input's value and bounds as 32-bit floats: a step of 0.1 reaches `0.3` as
             // 0.30000001192092896, further from the 64-bit 0.3 than the rounding a sum of steps is allowed, and `min="0.1"`
-            // reads above the 64-bit 0.1. A whole number is left as it is: one past 2^24 has no exact 32-bit form, and
-            // rounding it would take a neighbour for it.
-            let target = if entry.web_content && target.fract() != 0.0 { f64::from(target as f32) } else { target };
+            // reads above the 64-bit 0.1. Each is read as the decimal it stands for, and the value asked for is compared
+            // as written, so `0.099999999` stays below `min="0.1"`.
+            let read = |number: f64| if entry.web_content { single_decimal(number) } else { number };
+            let first = read(first);
             // A value outside the range the stepper reports is one no step reaches: refused before any press.
             let bound = |name: &str| match element.attribute(name) {
-                Ok(Value::Number(number)) => Some(number),
+                Ok(Value::Number(number)) => Some(read(number)),
                 _ => None,
             };
             if outside(target, bound("AXMinValue"), bound("AXMaxValue")) {
                 return Err(Failure::refused(codes::ACTION_FAILED, format!("the value is outside the range of this {role}")));
             }
             let number = || match element.attribute("AXValue") {
-                Ok(Value::Number(number)) => Some(number),
+                Ok(Value::Number(number)) => Some(read(number)),
                 _ => None,
             };
             // The number read above, not a second read, which a stall would turn into no number and a fill that stops
@@ -389,5 +400,46 @@ pub(super) fn select_all(element: &Element, deadline: Instant) -> Outcome<()> {
         Ok(())
     } else {
         Err(Failure::unconfirmed(codes::ACTION_FAILED, "select all: the field's text did not become selected"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{outside, same, single_decimal, step_to};
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn reads_a_chromium_range_as_the_decimals_its_32_bit_floats_stand_for() {
+        let single = |number: f32| f64::from(number);
+        assert_eq!(single_decimal(single(0.3)), 0.3);
+        assert_eq!(single_decimal(single(0.1)), 0.1);
+        assert_eq!(single_decimal(single(16_777_216.0)), 16_777_216.0);
+        // A number that is no 32-bit float, as a native slider reports, is left as it is.
+        assert_eq!(single_decimal(0.1), 0.1);
+        assert_eq!(single_decimal(1.0 / 3.0), 1.0 / 3.0);
+        // `min="0.1"`: a value just below it is outside, though it rounds to the same 32-bit float.
+        assert!(outside(0.099_999_999, Some(single_decimal(single(0.1))), None));
+        assert!(!outside(0.1, Some(single_decimal(single(0.1))), None));
+    }
+
+    #[test]
+    fn does_not_take_a_value_between_two_steps_for_the_step_it_rounds_to() {
+        // A range of step 0.1 at 0.2, asked for 0.300000001: 0.3 is a step short of it and 0.4 past it.
+        let value = Cell::new(0.2_f64);
+        let reached = step_to(
+            0.300_000_001,
+            Some(0.2),
+            Instant::now() + Duration::from_secs(5),
+            |up| {
+                let next = if up { value.get() + 0.1 } else { value.get() - 0.1 };
+                value.set(single_decimal(f64::from(next as f32)));
+                Ok(())
+            },
+            || Some(value.get()),
+        );
+        // Refused, and stepped back to where it started.
+        assert_eq!(reached.unwrap_err().code, "ACTION_FAILED");
+        assert!(same(value.get(), 0.2, Some(0.1)));
     }
 }
