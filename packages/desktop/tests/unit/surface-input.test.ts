@@ -1041,4 +1041,68 @@ describe('DesktopSurface: drag', () => {
     expect(dragCall?.inputId).toEqual(expect.any(Number));
     expect(slow.fake.of('cancelInput').map((call) => call.args[0])).toContain(dragCall?.inputId);
   });
+
+  it('waits for native mouse-up release before rejecting an aborted drag on both point and node paths', async () => {
+    const at = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 100, y: 200, width: 400, height: 300 } }]);
+    // Point-to-point drag path (`driver.drag`).
+    {
+      const { surface, fake } = await launched({ listWindows: [at] }, { observe: false, options: { physicalInput: true } });
+      const events: string[] = [];
+      let release: (() => void) | undefined;
+      fake.drag = () =>
+        new Promise((resolve) => {
+          events.push('down');
+          release = () => {
+            setTimeout(() => {
+              events.push('up');
+              resolve({ ok: false, error: { code: 'TIMEOUT', message: 'cancelled', disposition: { delivery: 'delivered_unverified' } } });
+            }, 40);
+          };
+        });
+      const origCancel = fake.cancelInput.bind(fake);
+      fake.cancelInput = (id: number) => {
+        origCancel(id);
+        events.push('cancel');
+        release?.();
+      };
+      const controller = new AbortController();
+      const pending = surface.performAt({ x: 20, y: 30 }, { kind: 'dragTo', target: { x: 180, y: 150 } }, { signal: controller.signal, timeoutMs: 10_000, origin: 'test' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+      expect(events).toEqual(['down', 'cancel', 'up']);
+    }
+
+    // Two-ref node drag path (`driver.act` with `action: 'dragTo'`).
+    {
+      const { surface, fake, byTestId } = await launched({}, { options: { physicalInput: true } });
+      const events: string[] = [];
+      let release: (() => void) | undefined;
+      const origAct = fake.act.bind(fake);
+      fake.act = (options) => {
+        if (options.action !== 'dragTo') return origAct(options);
+        return new Promise((resolve) => {
+          events.push('down');
+          release = () => {
+            setTimeout(() => {
+              events.push('up');
+              resolve({ ok: false, error: { code: 'TIMEOUT', message: 'cancelled', disposition: { delivery: 'delivered_unverified' } } });
+            }, 40);
+          };
+        });
+      };
+      const origCancel = fake.cancelInput.bind(fake);
+      fake.cancelInput = (id: number) => {
+        origCancel(id);
+        events.push('cancel');
+        release?.();
+      };
+      const controller = new AbortController();
+      const pending = surface.perform(byTestId('username'), { kind: 'dragTo', target: byTestId('sign-in') }, { signal: controller.signal, timeoutMs: 10_000, origin: 'test' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+      expect(events).toEqual(['down', 'cancel', 'up']);
+    }
+  });
 });

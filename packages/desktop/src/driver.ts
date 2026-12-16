@@ -223,6 +223,12 @@ export interface DriverCall {
   readonly label: string;
   /** Runs when the budget or the signal cuts the call off, to stop work the driver would otherwise go on with. */
   readonly onCutOff?: () => void;
+  /**
+   * When set, waits up to this many milliseconds after `onCutOff` for the native
+   * call to settle before rejecting (for example so an aborted drag finishes
+   * posting mouse-up before returning control to JavaScript).
+   */
+  readonly settleOnCutOffMs?: number;
 }
 
 /**
@@ -243,16 +249,34 @@ export async function call<T>(start: () => Promise<Envelope<T>>, options: Driver
     onAbort = () => resolve('aborted');
     options.signal.addEventListener('abort', onAbort, { once: true });
   });
+  const pending = start();
+  // Prevent an unhandled rejection if cutOff wins and the native promise rejects later.
+  pending.catch(() => undefined);
   let outcome: Envelope<T> | 'timeout' | 'aborted';
   try {
-    outcome = await Promise.race([start(), cutOff]);
+    outcome = await Promise.race([pending, cutOff]);
   } catch (cause) {
     throw new EngineError('ENGINE_FAILURE', `${options.label}: the native driver failed: ${(cause as Error).message}`, { retryable: false, cause });
   } finally {
     clearTimeout(timer);
     if (onAbort !== undefined) options.signal.removeEventListener('abort', onAbort);
   }
-  if (outcome === 'aborted' || outcome === 'timeout') options.onCutOff?.();
+  if (outcome === 'aborted' || outcome === 'timeout') {
+    options.onCutOff?.();
+    if (options.settleOnCutOffMs !== undefined && options.settleOnCutOffMs > 0) {
+      let graceTimer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          pending.catch(() => undefined),
+          new Promise<void>((resolve) => {
+            graceTimer = setTimeout(resolve, options.settleOnCutOffMs);
+          }),
+        ]);
+      } finally {
+        clearTimeout(graceTimer);
+      }
+    }
+  }
   if (outcome === 'aborted') throw abortError(options.signal, options.label, options.input);
   if (outcome === 'timeout') {
     throw options.input
