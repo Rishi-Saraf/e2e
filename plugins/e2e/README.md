@@ -117,8 +117,8 @@ plugin uses `npx` to download and run the MCP server without prompting.
 Codex starts the plugin's server in the plugin's own directory, not the
 project's, so the server finds no project config on its own. The agent opens
 a session by passing the config's absolute path,
-`open_session {config: "/path/to/project/e2e.config.ts"}`, or, in a project
-with no e2e config, by naming the engine package:
+`open_session {config: "/path/to/project/e2e.config.ts"}`, or, for an ad-hoc
+session on any app, by naming the engine package:
 `open_session {engine: "@e2e-dev/web", app: {url: "http://localhost:3000"}}`.
 
 Writing and running tests through the CLI does not require an MCP connection.
