@@ -8,18 +8,20 @@ export declare function act(options: ActOptions): Promise<Envelope<unknown>>
 export interface ActOptions {
   /** The ref a snapshot handed out. */
   ref: string
-  /** `click`, `doubleClick`, `rightClick`, `focus`, `clear`, `check`, `uncheck`, `scrollTo`, `hover`, `setValue`, `selectAll`, `select`, `scroll`, or `type`. */
+  /** `click`, `doubleClick`, `rightClick`, `focus`, `clear`, `check`, `uncheck`, `scrollTo`, `hover`, `setValue`, `selectAll`, `select`, `scroll`, `type`, or `dragTo`. */
   action: string
   value?: string
   direction?: string
   pages?: number
   physical?: boolean
+  /** The drop target's ref, for `dragTo`. */
+  targetRef?: string
   /** Names this action's run, so `cancelInput` can stop it before it sends input. */
   inputId?: number
   timeoutMs: number
 }
 
-/** Stops the call (`act`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent. */
+/** Stops the call (`act`, `press`, `pointer`, `drag`, `launch`, `reopen`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent. */
 export declare function cancelInput(inputId: number): void
 
 /**
@@ -30,6 +32,28 @@ export declare function checkCombo(combo: string): Promise<Envelope<unknown>>
 
 /** Closes a window as its close button does. `inputId` names it, so `cancelInput` stops it before the button is pressed. */
 export declare function closeWindow(pid: number, windowIdText: string, inputId?: number | undefined | null, timeoutMs?: number | undefined | null): Promise<Envelope<unknown>>
+
+/**
+ * Physical pointer drag from `(fromX, fromY)` to `(toX, toY)` on screen. `inputId` names it, so `cancelInput` stops
+ * the drag and always releases the mouse button if it was already pressed. With `target`, no drag starts once another
+ * window, a new sheet, or another app took the focus from that window.
+ */
+export declare function drag(options: DragOptions): Promise<Envelope<unknown>>
+
+/** Options for a physical pointer drag between two points on screen. */
+export interface DragOptions {
+  fromX: number
+  fromY: number
+  toX: number
+  toY: number
+  /** How many intermediate drag steps to send between start and end (defaults to 10, clamped to 1..=200). */
+  steps?: number
+  /** Names this drag, so `cancelInput` stops it and releases the mouse button cleanly. */
+  inputId?: number
+  timeoutMs: number
+  /** The window the points were taken in, which must still take the drag when it starts. */
+  target?: PointerTarget
+}
 
 /** Brings a window and its app forward. `inputId` names it, so `cancelInput` stops it before it changes the focus. */
 export declare function focusWindow(pid: number, windowIdText: string, inputId?: number | undefined | null, timeoutMs?: number | undefined | null): Promise<Envelope<unknown>>
@@ -44,7 +68,7 @@ export declare function forgetProcess(pid: number): void
 export declare function inDock(pid: number): boolean | null
 
 /**
- * A fresh id for one call's input (`act`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
+ * A fresh id for one call's input (`act`, `press`, `pointer`, `drag`, `launch`, `reopen`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
  * thread shares the addon, and with it the ids `cancelInput` reaches.
  */
 export declare function inputId(): number

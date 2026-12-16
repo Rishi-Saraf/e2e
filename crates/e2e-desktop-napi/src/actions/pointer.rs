@@ -124,6 +124,24 @@ pub(super) fn physical(entry: &Entry, action: Pointer) -> Outcome<()> {
     input::pointer(x, y, action, &|click| if click == 1 { still_aimed(|| aim_at(&entry.element, x, y)) } else { go("pointer") })
 }
 
+/// Physical pointer drag from the center of `entry` to the center of `target_entry`, once the source window is
+/// forward and nothing covers either point.
+pub(super) fn drag_on(entry: &Entry, target_entry: &Entry) -> Outcome<()> {
+    let source_window = window_of(entry, "dragging")?;
+    let _target_window = window_of(target_entry, "dragging")?;
+    go("drag")?;
+    raise(entry.pid, &source_window)?;
+    let from = center(&entry.element)?;
+    let to = center(&target_entry.element)?;
+    aimed(aim_at(&entry.element, from.0, from.1), true, "before the move")?;
+    aimed(aim_at(&target_entry.element, to.0, to.1), false, "before the move")?;
+    input::drag(from, to, None, &|phase| match phase {
+        crate::drag::DragPhase::Move => go("drag"),
+        crate::drag::DragPhase::Down => still_aimed(|| aim_at(&entry.element, from.0, from.1)),
+        crate::drag::DragPhase::Step(_) => go("drag"),
+    })
+}
+
 /// Whether a click may go: the caller still wants it, the point still lands on the element, and the caller still
 /// wants it after that check, which waits on the app.
 pub(super) fn still_aimed(aim: impl FnOnce() -> Result<Aim, AXError>) -> Outcome<()> {
@@ -257,6 +275,32 @@ pub fn pointer_at(x: f64, y: f64, kind: &str, input_id: Option<u32>, deadline: I
                 }
                 _ => Ok(()),
             }
+        })
+    })
+}
+
+/// Physical pointer drag from `from` to `to` on screen, sent only while `input_id` is not cancelled and `deadline`
+/// has not passed. With `target`, the drag starts only while that window still takes input at `from` and shows at
+/// `to`. If cancelled or timed out mid-drag, `input::drag` always releases the left mouse button before returning.
+pub fn drag_at(from: (f64, f64), to: (f64, f64), steps: Option<u32>, input_id: Option<u32>, deadline: Instant, target: Option<PointTarget>) -> Outcome<()> {
+    crate::drag::validate_points(from, to)?;
+    guarded(input_id, deadline, || {
+        if let Some(target) = target.as_ref() {
+            go("drag")?;
+            window_takes_point(target, from.0, from.1)?;
+            window_on_point(target, to.0, to.1)?;
+        }
+        input::drag(from, to, steps, &|phase| match phase {
+            crate::drag::DragPhase::Move => go("drag"),
+            crate::drag::DragPhase::Down => {
+                go("drag")?;
+                if let Some(target) = target.as_ref() {
+                    window_takes_point(target, from.0, from.1)?;
+                    go("drag")?;
+                }
+                Ok(())
+            }
+            crate::drag::DragPhase::Step(_) => go("drag"),
         })
     })
 }

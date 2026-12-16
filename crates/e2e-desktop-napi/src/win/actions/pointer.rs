@@ -18,6 +18,67 @@ pub fn pointer_at(x: f64, y: f64, kind: &str, input_id: Option<u32>, deadline: I
     point(x, y, Pointer::parse(kind)?, &guard, target)
 }
 
+/// Physical pointer drag between two points on screen. With `target`, the window the points were taken in is brought
+/// forward first, and no drag starts once another window covers either point.
+pub fn drag_at(from: (f64, f64), to: (f64, f64), steps: Option<u32>, input_id: Option<u32>, deadline: Instant, target: Option<PointTarget>) -> Outcome<()> {
+    crate::drag::validate_points(from, to)?;
+    let guard = Guard::new(input_id, deadline);
+    let target = match target {
+        Some(target) => {
+            let hwnd = window_list::find(target.pid, target.window)?;
+            guard.go("drag")?;
+            bring_forward(hwnd, &guard)?;
+            until((Instant::now() + Duration::from_millis(500)).min(guard.deadline), || {
+                over(from.0, from.1, &target, hwnd).is_ok() && over(to.0, to.1, &target, hwnd).is_ok()
+            });
+            over(to.0, to.1, &target, hwnd)?;
+            Some((target, hwnd))
+        }
+        None => None,
+    };
+    drag_points_guarded(from, to, steps, &guard, target)
+}
+
+/// Drags from the center of `entry` to the center of `target_entry` with the real pointer.
+pub(super) fn drag_on(entry: &Entry, target_entry: &Entry, guard: &Guard) -> Outcome<()> {
+    require_enabled(&entry.element, "drag")?;
+    let hwnd = window_list::find(entry.pid, entry.home.window())?;
+    let target_hwnd = window_list::find(target_entry.pid, target_entry.home.window())?;
+    guard.go("drag")?;
+    bring_forward(hwnd, guard)?;
+    let from =
+        bounds(&entry.element).map(|rect| rect.center()).ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "the control has no place on screen"))?;
+    let to = bounds(&target_entry.element)
+        .map(|rect| rect.center())
+        .ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "the drop target has no place on screen"))?;
+    let source_target = PointTarget { pid: entry.pid, window: entry.home.window(), sheet: Sheet::None, content: false };
+    let dest_target = PointTarget { pid: target_entry.pid, window: target_entry.home.window(), sheet: Sheet::None, content: false };
+    until((Instant::now() + Duration::from_millis(500)).min(guard.deadline), || {
+        over(from.0, from.1, &source_target, hwnd).is_ok() && over(to.0, to.1, &dest_target, target_hwnd).is_ok()
+    });
+    over(to.0, to.1, &dest_target, target_hwnd)?;
+    drag_points_guarded(from, to, None, guard, Some((source_target, hwnd)))
+}
+
+fn drag_points_guarded(from: (f64, f64), to: (f64, f64), steps: Option<u32>, guard: &Guard, target: Option<(PointTarget, HWND)>) -> Outcome<()> {
+    input::drag(from, to, steps, &|phase| match phase {
+        crate::drag::DragPhase::Move => {
+            if let Some((target, hwnd)) = &target {
+                covered(from.0, from.1, Pointer::Tap, target, *hwnd)?;
+            }
+            guard.go("drag")
+        }
+        crate::drag::DragPhase::Down => {
+            if let Some((target, hwnd)) = &target {
+                covered(from.0, from.1, Pointer::Tap, target, *hwnd)?;
+            }
+            input::cursor_at(from.0, from.1)?;
+            guard.go("drag")
+        }
+        crate::drag::DragPhase::Step(_) => guard.live("drag"),
+    })
+}
+
 fn point(x: f64, y: f64, kind: Pointer, guard: &Guard, target: Option<PointTarget>) -> Outcome<()> {
     let target = match target {
         Some(target) => {

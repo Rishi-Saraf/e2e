@@ -108,7 +108,7 @@ desktop({ physicalInput: true }); // default: false
 
 Turns on the real pointer and keyboard. A launch brings the app forward (a copy it [attaches](#attach) to stays where it is), keys and
 typing go through the real keyboard, and the engine also offers `doubleTap`,
-`hover`, and taps at a point. [Input](#input) lists what each
+`hover`, `dragTo`, and taps and drags at a point. [Input](#input) lists what each
 mode sends and what it refuses.
 
 #### `settle`
@@ -294,8 +294,8 @@ flag also get `-E2EDesktopLaunch=<token>` as their last launch argument.
 | Contract member | On a desktop target |
 | --- | --- |
 | `observe` | A window's accessibility tree, with sheets and open context or pop-up menus: the first window for `screen`, the active one for the agent. See [Reading a window](#reading-a-window). |
-| `perform` | `tap`, `secondaryTap`, `fill`, `clear`, `check`, `uncheck`, `focus`, `scrollIntoView`, `selectOption`, `swipe`, and `press`. With [`physicalInput`](#physicalinput), also `doubleTap` and `hover`. `blur`, `longPress`, `dragTo`, `setInputFiles`, and tap `modifiers` are not declared. |
-| `performAt` | With `physicalInput` only: `tap`, `doubleTap`, `secondaryTap`, and `hover` at a point. |
+| `perform` | `tap`, `secondaryTap`, `fill`, `clear`, `check`, `uncheck`, `focus`, `scrollIntoView`, `selectOption`, `swipe`, and `press`. With [`physicalInput`](#physicalinput), also `doubleTap`, `hover`, and `dragTo`. `blur`, `longPress`, `setInputFiles`, and tap `modifiers` are not declared. |
+| `performAt` | With `physicalInput` only: `tap`, `doubleTap`, `secondaryTap`, `hover`, and `dragTo` at a point. |
 | `keyboard` | `type` and `press` into whatever has focus. [`screen.keyboard`](/reference/screen#keyboard) makes that screen's window the app's key window first. See [Keys](#keys). |
 | `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `isClosed`, `isActive`, `activate`, and `close`. Desktop has no `newScreen` and runs one app per test. To [launch another client](/reference/context#launch), specify a different target. |
 | `locate` | Every `screen` query except `getByPlaceholder`. |
@@ -493,15 +493,17 @@ background, like document-based apps, need `--headed` or
 
 ### Physical input
 
-`doubleTap`, `hover`, and coordinate taps require
+`doubleTap`, `hover`, `dragTo`, and coordinate taps and drags require
 `desktop({ physicalInput: true })`, which brings the app forward and uses the
 real pointer. Keys and typing then use the real keyboard.
 
-- A click is refused when another window, of the app or any other, or a
-  control inside the element (a row's button or text field) is under the
+- A click or drag start is refused when another window, of the app or any other,
+  or a control inside the element (a row's button or text field) is under the
   pointer, before the move or after it.
-- A tap at a point, or a hover, is refused when another window is on top
-  there.
+- A tap, drag, or hover at a point is refused when another window is on top
+  there, or when a point lies outside the window.
+- A cancelled or timed-out drag always releases the left mouse button before
+  returning so the pointer is never left pressed.
 - Once a double-click's first click goes, the second follows at once,
   whatever the first opened.
 - Two desktop targets run at the same time. With `physicalInput: true` they
@@ -689,8 +691,8 @@ await screen.getByRole('menuitem', '50 minutes').tap();
 - Tapping a menu item picks it and closes the menu.
 - The app stays in the background: none of this needs `physicalInput`.
 - A status item, its menu, and its popover are in no window, whichever window
-  is active or minimized. `press`, typing key by key, `hover`, and
-  `doubleTap` go through a window, so they fail on those nodes. `fill` works,
+  is active or minimized. `press`, typing key by key, `hover`, `doubleTap`, and
+  `dragTo` go through a window, so they fail on those nodes. `fill` works,
   since it sets the value through accessibility.
 - A screenshot is of a window: it shows no status item, and fails for an app
   with no window.
@@ -780,7 +782,7 @@ After a scroll, locate a row again rather than act on an id read before it.
 ### Not supported
 
 `getByPlaceholder`, `toBeInViewport`, `toBeEmpty`, `blur`, `longPress`,
-`dragTo`, `setInputFiles`, tap `modifiers`, and `selectOption({ index })`
+`setInputFiles`, tap `modifiers`, and `selectOption({ index })`
 fail with a message that says so.
 
 ## Security and cleanup

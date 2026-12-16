@@ -31,7 +31,7 @@ export interface Answer {
 export type Scripted = Answer | ((fake: FakeDriver, args: readonly unknown[]) => Answer);
 
 /** The async methods a scenario scripts. */
-type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
+type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'drag' | 'screenshot';
 
 export type Scenario = Partial<Record<AsyncMethod, readonly Scripted[]>>;
 
@@ -226,6 +226,10 @@ export class FakeDriver implements DesktopDriver {
   pointer(x: number, y: number, kind: string, inputId?: number | null, timeoutMs?: number | null, target?: PointerTarget | null): Promise<Envelope<unknown>> {
     this.pointerOptions.push({ inputId: inputId ?? undefined, timeoutMs: timeoutMs ?? undefined, target: target ?? undefined });
     return this.answer('pointer', [x, y, kind], ok({}));
+  }
+
+  drag(options: Parameters<DesktopDriver['drag']>[0]): Promise<Envelope<unknown>> {
+    return this.answer('drag', [options], ok({}));
   }
 
   /** The desktop engine never reads the menu bar (`@e2e-dev/electron` does): a call fails the test. */

@@ -161,7 +161,7 @@ export function inputs(fake: FakeDriver): string[] {
   return fake.calls.flatMap((call) => {
     if (call.method === 'act') return [(call.args[0] as { action: string }).action];
     if (call.method === 'press') return [`press ${(call.args[0] as { combo: string }).combo}`];
-    if (call.method === 'pointer' || call.method === 'focusWindow') return [call.method];
+    if (call.method === 'pointer' || call.method === 'drag' || call.method === 'focusWindow') return [call.method];
     return [];
   });
 }

@@ -230,7 +230,7 @@ and what doesn't work without a window.
 | Area | On a desktop target |
 | --- | --- |
 | Input | The app runs in the background. Actions use the macOS Accessibility API or Windows UI Automation, so your mouse and keyboard stay free. On Windows, some actions can still bring the app forward, as in WPF and WinUI apps and in an app that runs as administrator. Apps that don't open a window in the background, like document-based apps, need `--headed` or `physicalInput: true`. See [Input](/reference/desktop#input) |
-| Physical input | `doubleTap`, `hover`, and coordinate taps require `desktop({ physicalInput: true })`, which brings the app forward and uses the real pointer and keyboard. See [Physical input](/reference/desktop#physical-input) |
+| Physical input | `doubleTap`, `hover`, `dragTo`, and coordinate taps and drags require `desktop({ physicalInput: true })`, which brings the app forward and uses the real pointer and keyboard. See [Physical input](/reference/desktop#physical-input) |
 | Clipboard | On macOS, e2e puts back your clipboard when a test or session that pressed Copy or Cut ends. On Windows, a Copy or Cut replaces your clipboard. See [Clipboard](/reference/desktop#clipboard) |
 | Keys | `press` and typing reach only the focused control in the app's key window. Shortcuts that quit, lock, or log out, like `ControlOrMeta+q` on macOS and `Alt+F4` on Windows, are blocked: `app.close()` ends the app instead. `ControlOrMeta` is Command on macOS and Control on Windows, and some shortcuts need `physicalInput`. See [Keys](/reference/desktop#keys) |
 | Select | `selectOption` matches by option label, not index. For editable combo boxes, use `fill()` instead. See [Select](/reference/desktop#select) |
@@ -241,7 +241,7 @@ and what doesn't work without a window.
 | Workers | Limited to one worker per desktop target. If you run two desktop targets with `physicalInput: true`, set `workers: 1` so they don't fight over the cursor and keyboard. |
 | Scrolling | `scrollTo(edge)` isn't supported. Use `scrollUntilVisible` instead. |
 | State | `context.storage.clear()` and `screen.back()` aren't supported yet, and neither are a `test.setup` session or `video: 'on'`. |
-| Not supported | `getByPlaceholder`, `toBeInViewport`, `toBeEmpty`, `blur`, `longPress`, `dragTo`, `setInputFiles`, tap `modifiers`, and `selectOption({ index })` fail with a message that says so. |
+| Not supported | `getByPlaceholder`, `toBeInViewport`, `toBeEmpty`, `blur`, `longPress`, `setInputFiles`, tap `modifiers`, and `selectOption({ index })` fail with a message that says so. |
 | Secrets | Password fields never expose their value and are painted black in screenshots. A screenshot that can't cover one fails instead of saving. |
 
 `desktop()` takes four options: `snapshot`, `physicalInput`, `settle`, and

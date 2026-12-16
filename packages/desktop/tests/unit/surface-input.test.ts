@@ -863,3 +863,134 @@ describe('DesktopSurface: points', () => {
     expect(fake.of('focusWindow')).toHaveLength(0);
   });
 });
+
+describe('DesktopSurface: drag', () => {
+  it('refuses dragTo and point drag without physicalInput, naming desktop({ physicalInput: true })', async () => {
+    const { surface, fake, byTestId } = await launched({});
+    await expect(surface.perform(byTestId('username'), { kind: 'dragTo', target: byTestId('sign-in') }, operation())).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CAPABILITY',
+      message: expect.stringContaining('desktop({ physicalInput: true })'),
+    });
+    await expect(surface.performAt({ x: 10, y: 20 }, { kind: 'dragTo', target: { x: 80, y: 90 } }, operation())).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CAPABILITY',
+      message: expect.stringContaining('desktop({ physicalInput: true })'),
+    });
+    expect(inputs(fake)).toEqual([]);
+  });
+
+  it('drags between two controls with refs through act dragTo when physicalInput is on', async () => {
+    const { surface, fake, byTestId } = await launched({}, { options: { physicalInput: true } });
+    await surface.perform(byTestId('username'), { kind: 'dragTo', target: byTestId('sign-in') }, operation());
+    expect(last(fake, 'act')).toMatchObject({
+      ref: '@s1y1hxmo5pexrl:e1',
+      action: 'dragTo',
+      targetRef: '@s1y1hxmo5pexrl:e5',
+      inputId: expect.any(Number),
+      timeoutMs: expect.any(Number),
+    });
+  });
+
+  it('drags between nodes when either lacks a ref by measuring fresh centers in the window', async () => {
+    const placed = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 100, y: 200, width: 400, height: 300 } }]);
+    const board = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 100, y: 200, width: 400, height: 300 },
+      children: [
+        { role: 'statictext', value: 'Card A', bounds: { x: 120, y: 220, width: 60, height: 20 } },
+        { role: 'group', name: 'Done', bounds: { x: 300, y: 260, width: 100, height: 80 } },
+      ],
+    });
+    const { surface, fake } = await launched({ snapshot: [board], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [card, done] = (await surface.observe(operation(), undefined)).root.children!;
+    await surface.perform(card!.ref, { kind: 'dragTo', target: done!.ref }, operation());
+    expect(inputs(fake)).toEqual(['focusWindow', 'drag']);
+    expect(last(fake, 'drag')).toMatchObject({
+      fromX: 150,
+      fromY: 230,
+      toX: 350,
+      toY: 300,
+      inputId: expect.any(Number),
+      timeoutMs: expect.any(Number),
+      target: { pid: fake.pid, windowId: 'w-mine', sheet: false, content: true },
+    });
+  });
+
+  it('refuses a node drag without a ref when the node disappeared, is hidden, or is covered by a control', async () => {
+    const placed = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 0, y: 0, width: 300, height: 200 } }]);
+    const withBoth = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        { role: 'statictext', value: 'Card A', bounds: { x: 10, y: 10, width: 60, height: 20 } },
+        { role: 'group', name: 'Done', bounds: { x: 150, y: 10, width: 80, height: 40 } },
+      ],
+    });
+    const goneTarget = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [{ role: 'statictext', value: 'Card A', bounds: { x: 10, y: 10, width: 60, height: 20 } }],
+    });
+    const stale = await launched({ snapshot: [withBoth, withBoth, goneTarget], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [card, done] = (await stale.surface.observe(operation(), undefined)).root.children!;
+    await expect(stale.surface.perform(card!.ref, { kind: 'dragTo', target: done!.ref }, operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+    expect(inputs(stale.fake)).toEqual([]);
+
+    const covered = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        {
+          role: 'group',
+          name: 'Card',
+          bounds: { x: 10, y: 10, width: 80, height: 40 },
+          children: [{ role: 'button', name: 'Open', ref_id: '@s:e1', available_actions: ['Click'], bounds: { x: 30, y: 20, width: 40, height: 20 } }],
+        },
+        { role: 'group', name: 'Done', bounds: { x: 150, y: 10, width: 80, height: 40 } },
+      ],
+    });
+    const blocked = await launched({ snapshot: [covered], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [cardGroup, doneGroup] = (await blocked.surface.observe(operation(), undefined)).root.children!;
+    await expect(blocked.surface.perform(cardGroup!.ref, { kind: 'dragTo', target: doneGroup!.ref }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/button is at the center of node/),
+    });
+    expect(inputs(blocked.fake)).toEqual([]);
+  });
+
+  it('drags between two viewport points in the raised window, validates bounds, and cancels on abort', async () => {
+    const at = (x: number) => windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x, y: 200, width: 400, height: 300 } }]);
+    const { surface, fake } = await launched({ listWindows: [at(100), at(100), at(500)] }, { observe: false, options: { physicalInput: true } });
+    await surface.performAt({ x: 20, y: 30 }, { kind: 'dragTo', target: { x: 180, y: 150 } }, operation());
+    expect(fake.of('focusWindow').at(-1)?.args).toEqual([fake.pid, 'w-mine']);
+    expect(last(fake, 'drag')).toMatchObject({
+      fromX: 520,
+      fromY: 230,
+      toX: 680,
+      toY: 350,
+      inputId: expect.any(Number),
+      timeoutMs: expect.any(Number),
+      target: { pid: fake.pid, windowId: 'w-mine', sheet: false },
+    });
+
+    // Either start or end outside the window is refused before raising.
+    const bounded = await launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 100, y: 100, width: 100, height: 100 } }])] }, { observe: false, options: { physicalInput: true } });
+    await expect(bounded.surface.performAt({ x: 10, y: 10 }, { kind: 'dragTo', target: { x: 120, y: 50 } }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    await expect(bounded.surface.performAt({ x: -1, y: 10 }, { kind: 'dragTo', target: { x: 50, y: 50 } }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(bounded.fake.of('drag')).toHaveLength(0);
+    expect(bounded.fake.of('focusWindow')).toHaveLength(0);
+
+    // An aborted drag cancels its inputId so the native driver releases the mouse button cleanly.
+    const slow = await launched(
+      { listWindows: [at(100)], drag: [{ ok: true, data: {}, sleepMs: 3_000 }] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    const controller = new AbortController();
+    const pending = slow.surface.performAt({ x: 20, y: 30 }, { kind: 'dragTo', target: { x: 180, y: 150 } }, { signal: controller.signal, timeoutMs: 10_000, origin: 'test' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+    const dragCall = last<{ inputId: number }>(slow.fake, 'drag');
+    expect(dragCall?.inputId).toEqual(expect.any(Number));
+    expect(slow.fake.of('cancelInput').map((call) => call.args[0])).toContain(dragCall?.inputId);
+  });
+});

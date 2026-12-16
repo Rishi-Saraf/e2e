@@ -1084,10 +1084,15 @@ export class DesktopSurface {
       case 'swipe':
         await this.scroll(binding, action.direction, action.momentum, operation);
         break;
+      case 'dragTo':
+        if (!this.options.physicalInput) {
+          throw unsupported('dragTo requires physical input; set desktop({ physicalInput: true })');
+        }
+        await this.dragNode(binding, action.target, where, operation);
+        break;
       case 'longPress':
       case 'setInputFiles':
       case 'setInputFilePayloads':
-      case 'dragTo':
         // Not declared in `actions` (engine.ts), so the harness never sends them; kept exhaustive.
         throw unsupported(`the desktop engine cannot perform ${action.kind}`);
     }
@@ -1116,7 +1121,7 @@ export class DesktopSurface {
   }
 
   /** One action on a node's ref, failures translated. */
-  private async refCommand(action: string, binding: NodeBinding, operation: EngineCall, extra: { value?: string; direction?: string; pages?: number; physical?: boolean } = {}): Promise<void> {
+  private async refCommand(action: string, binding: NodeBinding, operation: EngineCall, extra: Pick<ActOptions, 'value' | 'direction' | 'pages' | 'physical' | 'targetRef'> = {}): Promise<void> {
     try {
       await this.tryRef(action, binding, operation, extra);
     } catch (cause) {
@@ -1125,7 +1130,7 @@ export class DesktopSurface {
   }
 
   /** One action on a node's ref, a failure left as the driver reported it so a caller can tell what was sent. */
-  private async tryRef(action: string, binding: NodeBinding, operation: EngineCall, extra: Pick<ActOptions, 'value' | 'direction' | 'pages' | 'physical'> = {}): Promise<unknown> {
+  private async tryRef(action: string, binding: NodeBinding, operation: EngineCall, extra: Pick<ActOptions, 'value' | 'direction' | 'pages' | 'physical' | 'targetRef'> = {}): Promise<unknown> {
     const ref = this.refOf(binding, action);
     // Input still to send once the call is given up is never sent: the app may be another's by then, or the step over.
     const inputId = this.requireDriver().inputId();
@@ -1207,10 +1212,153 @@ export class DesktopSurface {
     await this.pointerAt(center, { kind }, operation, kind === 'doubleTap');
   }
 
+  /** Drags one node onto another: through live element refs when both carry one, else by fresh centers in the window. */
+  private async dragNode(source: NodeBinding, targetRef: NodeRef, where: CallWindow, operation: EngineCall): Promise<void> {
+    const target = this.binding(targetRef, where);
+    if (source.ref !== undefined && target.ref !== undefined) {
+      await this.refCommand('dragTo', source, operation, { targetRef: target.ref });
+      return;
+    }
+    if (source.windowId === undefined) throw notActionable(`node ${source.id} (${source.role ?? 'unknown'}) has no box on screen to drag`);
+    if (target.windowId === undefined) throw notActionable(`node ${target.id} (${target.role ?? 'unknown'}) has no box on screen to drop onto`);
+    if (source.windowId !== target.windowId) throw notActionable('cannot drag between nodes in different windows when one has no control reference');
+    if (source.states?.hidden === true) throw notActionable(`node ${source.id} is not on screen; scroll it into view first`);
+    if (target.states?.hidden === true) throw notActionable(`node ${target.id} is not on screen; scroll it into view first`);
+    const sourceRead = await this.capture(operation, source.windowId, false, !source.interactive, source.offscreenItems);
+    if (sourceRead?.cutShort === true) throw partialRead(`whether node ${source.id} is still on screen`);
+    if (source.ref === undefined && sourceRead?.truncated === true) {
+      throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${source.id} cannot be told`, { retryable: true });
+    }
+    const freshSource = [...(sourceRead?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, source));
+    if (freshSource === undefined) throw new EngineError('NODE_STALE', `node ${source.id} (${source.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
+    if (freshSource.states?.hidden === true) throw notActionable(`node ${source.id} is not on screen; scroll it into view first`);
+    const fromRect = freshSource.rect;
+    if (fromRect === undefined || fromRect.width <= 0 || fromRect.height <= 0) throw notActionable(`node ${source.id} (${source.role ?? 'unknown'}) has no box on screen to drag`);
+    const fromCenter = { x: fromRect.x + fromRect.width / 2, y: fromRect.y + fromRect.height / 2 };
+    if (source.ref === undefined) {
+      const around = new Set(sourceRead === undefined ? [] : ancestors(sourceRead.root, freshSource.id));
+      const other = [...(sourceRead?.bindings.values() ?? [])].find(
+        (candidate) =>
+          candidate.id !== freshSource.id &&
+          (!around.has(candidate.id) || pressable(candidate)) &&
+          candidate.ref !== undefined &&
+          candidate.states?.hidden !== true &&
+          candidate.rect !== undefined &&
+          holds(candidate.rect, fromCenter),
+      );
+      if (other !== undefined) throw notActionable(`a ${other.role ?? 'control'} is at the center of node ${source.id}, so a drag there would press it; act on that control instead`);
+    }
+    const sameRead = source.interactive === target.interactive && source.offscreenItems === target.offscreenItems;
+    const targetRead = sameRead ? sourceRead : await this.capture(operation, target.windowId, false, !target.interactive, target.offscreenItems);
+    if (targetRead?.cutShort === true) throw partialRead(`whether node ${target.id} is still on screen`);
+    const freshTarget = [...(targetRead?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, target));
+    if (freshTarget === undefined) throw new EngineError('NODE_STALE', `node ${target.id} (${target.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
+    if (freshTarget.states?.hidden === true) throw notActionable(`node ${target.id} is not on screen; scroll it into view first`);
+    const toRect = freshTarget.rect;
+    if (toRect === undefined || toRect.width <= 0 || toRect.height <= 0) throw notActionable(`node ${target.id} (${target.role ?? 'unknown'}) has no box on screen to drop onto`);
+    const toCenter = { x: toRect.x + toRect.width / 2, y: toRect.y + toRect.height / 2 };
+    this.points.taken(where, { id: source.windowId, sheet: targetRead?.sheet ?? sourceRead?.sheet });
+    await this.dragAt(fromCenter, toCenter, operation, source.ref === undefined);
+  }
+
   /** Physical pointer input at a point in the window: only with `physicalInput`, and only then declared. */
   async performAt(point: ViewportPoint, action: PointerAction, context: EngineCall): Promise<void> {
     this.requireApp();
+    if (action.kind === 'dragTo') {
+      if (!this.options.physicalInput) {
+        throw unsupported('dragTo requires physical input; set desktop({ physicalInput: true })');
+      }
+      const operation = withDeadline(context);
+      await this.dragAt(point, action.target, operation, false);
+      await this.settle(operation);
+      return;
+    }
     await this.pointerAt(point, action, context, false);
+  }
+
+  /**
+   * Resolves and raises the window for one or more viewport points, verifies focus, sheet identity, and bounds before
+   * and after raising, and returns the window's live screen coordinates for physical pointer dispatch.
+   */
+  private async resolvePointWindow(
+    points: readonly ViewportPoint[],
+    what: 'click' | 'drag',
+    operation: EngineCall,
+  ): Promise<{ readonly pid: number; readonly windowId: string; readonly bounds: Rect; readonly sheetNow: string | undefined }> {
+    // The point is in the observed window's coordinates: find that window where it is now (it may have moved), or the app's own window before any observation.
+    const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'lenient' : 'appMustRun');
+    const where = this.named(operation, windows);
+    // A call that names a window measures in that one, and from the sheet its last read there saw.
+    const observed = this.points.observed(where);
+    const measured = where.kind === 'window' ? where.id : observed?.id;
+    const target = where.kind === 'active' && measured === undefined ? this.activeWindow(windows) : windows.find((candidate) => candidate.id === measured);
+    const window = target?.bounds;
+    if (target === undefined || window === undefined) throw notActionable('the window the point was taken from is no longer on screen; observe again');
+    for (const point of points) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 || point.x >= window.width || point.y >= window.height) {
+        throw notActionable(`(${point.x}, ${point.y}) is outside the ${window.width}x${window.height} window; a ${what} there would land on another app`);
+      }
+    }
+    const pid = this.appProcess.pid;
+    if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
+    // Physical input lands on whatever is frontmost at the point: bring the window forward first.
+    await this.raise(pid, target.id, operation);
+    // Coming forward can move the window (onto another space, out from under the menu bar): points are measured from where it is now.
+    const forward = (await this.ownWindows(operation)).find((candidate) => candidate.id === target.id);
+    const focused = forward?.bounds;
+    if (forward === undefined || focused === undefined) throw notActionable('the window the point was taken from closed as it was brought forward; observe again');
+    // Physical pointer events carry no window, only screen coordinates: if another window (a sheet, a panel the app raised) took focus as this one came forward, it could be under the point.
+    if (forward.is_focused !== true) throw notActionable('another window took focus as the window the point was taken from was brought forward, and could be under the point; observe again');
+    // A sheet counts as its window's focus, for keys. The point was taken on the sheet there then (in the observation, or as this action began when none came first): one that opened since could cover it, one that closed uncovered what was under it, and one in its place is another.
+    const sheetThen = observed === undefined ? sheetKey(target) : observed.sheet;
+    const sheetNow = sheetKey(forward);
+    if (!sameSheet(sheetNow, sheetThen)) {
+      const sheetChange = sheetThen === undefined ? 'a sheet opened over the window' : sheetNow === undefined ? 'the sheet the point was taken on closed' : 'another sheet took the place of the one the point was taken on';
+      throw notActionable(`${sheetChange} since the point was taken, and the ${what} could land on something else; observe again`);
+    }
+    for (const point of points) {
+      if (point.x >= focused.width || point.y >= focused.height) {
+        throw notActionable(`(${point.x}, ${point.y}) is outside the ${focused.width}x${focused.height} window; a ${what} there would land on another app`);
+      }
+    }
+    return { pid, windowId: target.id, bounds: focused, sheetNow };
+  }
+
+  /** Builds the `PointerTarget` descriptor passed to the native driver for post-move window and sheet checks. */
+  private pointerTarget(pid: number, windowId: string, sheetNow: string | undefined, content: boolean): PointerTarget {
+    return {
+      pid,
+      windowId,
+      sheet: sheetNow !== undefined,
+      ...((sheetNow === undefined || sheetNow === UNKNOWN_SHEET ? {} : { sheetId: sheetNow }) satisfies Partial<PointerTarget>),
+      ...((content ? { content } : {}) satisfies Partial<PointerTarget>),
+    };
+  }
+
+  /** Physical pointer drag between two viewport points in the window. */
+  private async dragAt(from: ViewportPoint, to: ViewportPoint, operation: EngineCall, content: boolean): Promise<void> {
+    const { pid, windowId, bounds, sheetNow } = await this.resolvePointWindow([from, to], 'drag', operation);
+    const inputId = this.requireDriver().inputId();
+    const target = this.pointerTarget(pid, windowId, sheetNow, content);
+    await this.input(
+      (driver, timeoutMs) =>
+        driver.drag({
+          fromX: bounds.x + from.x,
+          fromY: bounds.y + from.y,
+          toX: bounds.x + to.x,
+          toY: bounds.y + to.y,
+          inputId,
+          timeoutMs,
+          target,
+        }),
+      {
+        label: 'dragTo',
+        input: true,
+        signal: operation.signal,
+        timeoutMs: operation.timeoutMs,
+        onCutOff: () => this.driver?.cancelInput(inputId),
+      },
+    ).catch((cause: unknown) => Promise.reject(translate(cause, 'dragTo', true)));
   }
 
   /**
@@ -1222,51 +1370,14 @@ export class DesktopSurface {
     if (action.kind !== 'hover' && action.kind !== 'tap' && action.kind !== 'doubleTap' && action.kind !== 'secondaryTap') {
       throw unsupported(`the desktop engine cannot perform ${action.kind} at a point`);
     }
-    // The point is in the observed window's coordinates: find that window where it is now (it may have moved), or the app's own window before any observation.
-    const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'lenient' : 'appMustRun');
-    const where = this.named(operation, windows);
-    // A call that names a window measures in that one, and from the sheet its last read there saw.
-    const observed = this.points.observed(where);
-    const measured = where.kind === 'window' ? where.id : observed?.id;
-    const target = where.kind === 'active' && measured === undefined ? this.activeWindow(windows) : windows.find((candidate) => candidate.id === measured);
-    const window = target?.bounds;
-    if (target === undefined || window === undefined) throw notActionable('the window the point was taken from is no longer on screen; observe again');
-    if (point.x < 0 || point.y < 0 || point.x >= window.width || point.y >= window.height) {
-      throw notActionable(`(${point.x}, ${point.y}) is outside the ${window.width}x${window.height} window; a click there would land on another app`);
-    }
-    const pid = this.appProcess.pid;
-    if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
-    // Physical input lands on whatever is frontmost at the point: bring the window forward first.
-    await this.raise(pid, target.id, operation);
-    // Coming forward can move the window (onto another space, out from under the menu bar): the click is measured from where it is now.
-    const forward = (await this.ownWindows(operation)).find((candidate) => candidate.id === target.id);
-    const focused = forward?.bounds;
-    if (forward === undefined || focused === undefined) throw notActionable('the window the point was taken from closed as it was brought forward; observe again');
-    // A click carries no window, only screen coordinates: if another window (a sheet, a panel the app raised) took focus as this one came forward, it could be the one under the point.
-    if (forward.is_focused !== true) throw notActionable('another window took focus as the window the point was taken from was brought forward, and could be under the point; observe again');
-    // A sheet counts as its window's focus, for keys. The point was taken on the sheet there then (in the observation, or as this action began when none came first): one that opened since could cover it, one that closed uncovered what was under it, and one in its place is another.
-    const sheetThen = observed === undefined ? sheetKey(target) : observed.sheet;
-    const sheetNow = sheetKey(forward);
-    if (!sameSheet(sheetNow, sheetThen)) {
-      const what = sheetThen === undefined ? 'a sheet opened over the window' : sheetNow === undefined ? 'the sheet the point was taken on closed' : 'another sheet took the place of the one the point was taken on';
-      throw notActionable(`${what} since the point was taken, and the click could land on something else; observe again`);
-    }
-    if (point.x >= focused.width || point.y >= focused.height) {
-      throw notActionable(`(${point.x}, ${point.y}) is outside the ${focused.width}x${focused.height} window; a click there would land on another app`);
-    }
+    const { pid, windowId, bounds, sheetNow } = await this.resolvePointWindow([point], 'click', operation);
     // Unrounded: the driver takes fractional points, and rounding could carry a point past the window's edge.
     const kind = action.kind;
     // As for `tryRef`: pointer input still unsent once the call is given up is never sent.
     const inputId = this.requireDriver().inputId();
     // The driver checks the window again after the move, before the click: a sheet or window that opens meanwhile would take it.
-    const takes = {
-      pid,
-      windowId: target.id,
-      sheet: sheetNow !== undefined,
-      ...((sheetNow === undefined || sheetNow === UNKNOWN_SHEET ? {} : { sheetId: sheetNow }) satisfies Partial<PointerTarget>),
-      ...((content ? { content } : {}) satisfies Partial<PointerTarget>),
-    };
-    await this.input((driver, timeoutMs) => driver.pointer(focused.x + point.x, focused.y + point.y, kind, inputId, timeoutMs, takes), {
+    const takes = this.pointerTarget(pid, windowId, sheetNow, content);
+    await this.input((driver, timeoutMs) => driver.pointer(bounds.x + point.x, bounds.y + point.y, kind, inputId, timeoutMs, takes), {
       label: kind,
       input: true,
       signal: operation.signal,

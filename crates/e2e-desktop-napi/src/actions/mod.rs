@@ -22,7 +22,7 @@ mod typing;
 mod values;
 
 use pointer::*;
-pub use pointer::{PointTarget, Sheet, pointer_at};
+pub use pointer::{PointTarget, Sheet, drag_at, pointer_at};
 pub use scroll::scroll_bar;
 use scroll::*;
 use select::*;
@@ -59,6 +59,7 @@ pub enum Action {
     Select(String),
     Scroll { direction: String, pages: f64 },
     Type { text: String, physical: bool },
+    DragTo { target_ref: String },
 }
 
 /// The failure for an AX error of a request that changed nothing.
@@ -563,6 +564,11 @@ fn run(reference: &str, action: Action, deadline: Instant) -> Outcome<()> {
         Action::Select(label) => select(&entry, &label, deadline),
         Action::Scroll { direction, pages } => scroll(element, &direction, pages),
         Action::Type { text, physical } => type_text(&entry, &text, physical, deadline),
+        Action::DragTo { target_ref } => {
+            let target_entry = resolve(&target_ref)?;
+            enabled(element, deadline, "drag")?;
+            drag_on(&entry, &target_entry)
+        }
     }
 }
 
@@ -968,6 +974,15 @@ mod tests {
         assert_eq!((failure.code, failure.delivery), (crate::failure::codes::TIMEOUT, crate::failure::Delivery::NotDelivered));
         let late = super::focus_window(-1, 1, Some(1_000_040), Instant::now()).expect_err("out of time");
         assert_eq!(late.code, crate::failure::codes::TIMEOUT);
+    }
+
+    #[test]
+    fn sends_no_drag_once_the_call_was_cancelled_or_ran_out_of_time() {
+        crate::runs::cancel_input(1_000_055);
+        let cancelled = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_055), later(), None).expect_err("cancelled before move");
+        assert_eq!((cancelled.code, cancelled.delivery), (crate::failure::codes::TIMEOUT, crate::failure::Delivery::NotDelivered));
+        let late = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_056), Instant::now(), None).expect_err("out of time before move");
+        assert_eq!((late.code, late.delivery), (crate::failure::codes::TIMEOUT, crate::failure::Delivery::NotDelivered));
     }
 
     #[test]

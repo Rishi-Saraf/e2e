@@ -99,8 +99,8 @@ test('signs in', async ({ app, screen }) => {
   runs as administrator. A shortcut with a modifier, other than Shift with a letter, fails as
   unsupported there unless `physicalInput` is on.
   `desktop({ physicalInput: true })` brings the app forward and allows physical
-  input: `doubleTap`, `hover`, point-addressed taps, and keys through the
-  real keyboard.
+  input: `doubleTap`, `hover`, `dragTo`, point-addressed taps and drags, and
+  keys through the real keyboard.
 - A fill passes its text to the driver in the test process, and the driver
   hands it to the app under test through the accessibility API; no helper
   process sees it. A secure field reports no value, and screenshots paint over its

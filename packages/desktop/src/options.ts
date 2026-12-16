@@ -28,7 +28,8 @@ export interface DesktopOptions {
    * user's pointer and focus alone, and the app stays in the background. On,
    * `app.open()` brings the app forward, which some apps need before they
    * show a window, keys and typing go through the real keyboard, and the
-   * engine also offers `doubleTap`, `hover`, and point-addressed taps.
+   * engine also offers `doubleTap`, `hover`, `dragTo`, and point-addressed
+   * pointer actions.
    */
   readonly physicalInput?: boolean | undefined;
   /**

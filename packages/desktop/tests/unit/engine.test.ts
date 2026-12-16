@@ -38,6 +38,7 @@ describe('desktop()', () => {
     const plain = await plainRuntime.launch({ signal });
     expect(plain.actions?.kinds).not.toContain('doubleTap');
     expect(plain.actions?.kinds).not.toContain('hover');
+    expect(plain.actions?.kinds).not.toContain('dragTo');
     // A key goes into the app's own event queue, which reaches its key window while it stays in the background.
     expect(plain.actions?.kinds).toContain('press');
     expect(plain.keyboard).toBeDefined();
@@ -46,8 +47,8 @@ describe('desktop()', () => {
     await plain.dispose({ signal });
     const physicalRuntime = (await started(undefined, { physicalInput: true })).runtime;
     const physical = await physicalRuntime.launch({ signal });
-    expect(physical.actions?.kinds).toEqual(expect.arrayContaining(['doubleTap', 'hover', 'press']));
-    expect(physical.pointerActions?.kinds).toEqual(expect.arrayContaining(['tap', 'doubleTap', 'secondaryTap', 'hover']));
+    expect(physical.actions?.kinds).toEqual(expect.arrayContaining(['doubleTap', 'hover', 'dragTo', 'press']));
+    expect(physical.pointerActions?.kinds).toEqual(expect.arrayContaining(['tap', 'doubleTap', 'secondaryTap', 'hover', 'dragTo']));
     expect(physical.keyboard).toBeDefined();
     await physical.dispose({ signal });
   });

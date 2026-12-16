@@ -1,5 +1,5 @@
 //! The input runs a caller can cancel: every call that sends input (`act`,
-//! `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`) is given an
+//! `press`, `pointer`, `drag`, `launch`, `reopen`, `focusWindow`, `closeWindow`) is given an
 //! id, and checks before each input it sends whether that id was cancelled.
 
 use std::collections::HashMap;
