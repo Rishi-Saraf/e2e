@@ -478,12 +478,60 @@ fn transparent_wrapper(node: &RawNode) -> bool {
     matches!(node.role, "group" | "unknown" | "layoutitem" | "matte" | "splitter")
 }
 
-/// The semantic level `node` sits at and whether the depth limit stops before its children.
+/// Why depth bounds stop descending below a node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DepthStop {
+    Continue,
+    /// Reached the caller-configured semantic `max_depth` (report `children_count` so `maxDepth` can be raised).
+    MaxDepth,
+    /// Reached the hard raw nesting guard `MAX_RAW_DEPTH` (report `subtree_truncated`, not `maxDepth`).
+    RawDepthCap,
+}
+
+/// The semantic level `node` sits at and whether depth limits stop before its children.
 /// Transparent wrappers keep their parent's semantic level so deeply nested anonymous containers
 /// do not exhaust `max_depth` on small windows; `MAX_RAW_DEPTH` still caps raw nesting against cycles.
-fn depth_at(parent_level: usize, raw_depth: usize, max_depth: usize, root: bool, node: &RawNode) -> (usize, bool) {
+fn depth_at(parent_level: usize, raw_depth: usize, max_depth: usize, root: bool, node: &RawNode) -> (usize, DepthStop) {
     let level = if !root && transparent_wrapper(node) { parent_level } else { parent_level + 1 };
-    (level, level >= max_depth || raw_depth >= MAX_RAW_DEPTH)
+    let stop = if level >= max_depth {
+        DepthStop::MaxDepth
+    } else if raw_depth >= MAX_RAW_DEPTH {
+        DepthStop::RawDepthCap
+    } else {
+        DepthStop::Continue
+    };
+    (level, stop)
+}
+
+/// Collapses transparent anonymous wrapper children into their parent before NAPI serialization,
+/// matching `nodes.ts`'s wrapper-lifting rules so deeply nested anonymous containers do not exceed
+/// NAPI's JSON nesting depth limit.
+fn collapse_transparent(node: &mut RawNode) {
+    let mut kept = Vec::with_capacity(node.children.len());
+    for mut child in std::mem::take(&mut node.children) {
+        collapse_transparent(&mut child);
+        if transparent_wrapper(&child) && child.children_count.is_none() && child.elided == 0 {
+            if child.subtree_truncated {
+                node.subtree_truncated = true;
+            }
+            let hidden = child.states.contains(&"hidden");
+            let offscreen = !hidden && child.states.contains(&"offscreen");
+            for mut grandchild in child.children {
+                if hidden {
+                    grandchild.states.retain(|state| *state != "offscreen");
+                    if !grandchild.states.contains(&"hidden") {
+                        grandchild.states.push("hidden");
+                    }
+                } else if offscreen && !grandchild.states.contains(&"hidden") && !grandchild.states.contains(&"offscreen") {
+                    grandchild.states.push("offscreen");
+                }
+                kept.push(grandchild);
+            }
+        } else {
+            kept.push(child);
+        }
+    }
+    node.children = kept;
 }
 
 /// Result of reading a container's children.
@@ -917,7 +965,7 @@ impl Walk {
 
         let inner = inner_clip(role, read.bounds, clip);
         let content_from = self.content.len();
-        let (semantic_level, depth_limited) = depth_at(parent_level, raw_depth, self.max_depth, root, &node);
+        let (semantic_level, depth_stop) = depth_at(parent_level, raw_depth, self.max_depth, root, &node);
         if role == "scrollbar" {
             // A scroll bar's arrows and page areas are its parts, not controls of their own.
         } else if undrawn_row(&read.ax_role, node.states.contains(&"offscreen"), || element.count("AXVisibleChildren")) {
@@ -925,7 +973,7 @@ impl Walk {
             // hole in the read. The row itself stays, hidden, so a scroll can bring it into view; `unread` says its
             // name, which a row takes from that content, is missing too, so it cannot stand for the row.
             node.states.push("unread");
-        } else if depth_limited {
+        } else if depth_stop != DepthStop::Continue {
             let count = match element.count("AXChildren") {
                 Ok(count) => count,
                 Err(error) => {
@@ -938,7 +986,11 @@ impl Walk {
                 }
             };
             if count > 0 {
-                node.children_count = Some(count);
+                if depth_stop == DepthStop::MaxDepth {
+                    node.children_count = Some(count);
+                } else {
+                    node.subtree_truncated = true;
+                }
             }
         } else if self.out_of_time() {
             node.subtree_truncated = match element.count("AXChildren") {
@@ -1054,7 +1106,8 @@ impl Walk {
     }
 
     /// The snapshot of a walk that read `tree`, its refs kept for the actions that name them.
-    pub(crate) fn finish(mut self, tree: RawNode, window: Option<WindowRef>) -> RawSnapshot {
+    pub(crate) fn finish(mut self, mut tree: RawNode, window: Option<WindowRef>) -> RawSnapshot {
+        collapse_transparent(&mut tree);
         let ref_count = self.refs.len();
         refs::insert_all(std::mem::take(&mut self.refs));
         RawSnapshot {
@@ -1111,8 +1164,8 @@ pub fn snapshot(request: Request, id: u32) -> Outcome<RawSnapshot> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ChildrenRead, MAX_NODES, MAX_RAW_DEPTH, NativeId, RawNode, Request, Walk, content_name, depth_at, expanded, inner_clip, large_children, level_of,
-        missed, outside, selected, shown_value, transparent_wrapper, undrawn_row,
+        ChildrenRead, DepthStop, MAX_NODES, MAX_RAW_DEPTH, NativeId, RawNode, Request, Walk, collapse_transparent, content_name, depth_at, expanded,
+        inner_clip, large_children, level_of, missed, outside, selected, shown_value, transparent_wrapper, undrawn_row,
     };
     use crate::ax;
     use crate::refs::Home;
@@ -1283,14 +1336,13 @@ mod tests {
         // 30 nested anonymous wrappers do not spend semantic max_depth = 24.
         let mut level = 1;
         for raw_depth in 2..=31 {
-            let (next_level, stopped) = depth_at(level, raw_depth, 24, false, &anonymous_group);
-            assert_eq!(next_level, 1);
-            assert!(!stopped);
+            let (next_level, stop) = depth_at(level, raw_depth, 24, false, &anonymous_group);
+            assert_eq!((next_level, stop), (1, DepthStop::Continue));
             level = next_level;
         }
         // A control nested inside those 30 wrappers sits at semantic level 2 and is not truncated.
         let button = RawNode { role: "button", ref_id: Some("@s:e1".into()), ..RawNode::default() };
-        assert_eq!(depth_at(level, 32, 24, false, &button), (2, false));
+        assert_eq!(depth_at(level, 32, 24, false, &button), (2, DepthStop::Continue));
 
         // Any identity, name, value, ref, secure state, non-wrapper role, or root spends a semantic level.
         let non_wrappers = [
@@ -1303,13 +1355,48 @@ mod tests {
         ];
         for node in &non_wrappers {
             assert!(!transparent_wrapper(node), "role={}", node.role);
-            assert_eq!(depth_at(23, 24, 24, false, node), (24, true));
+            assert_eq!(depth_at(23, 24, 24, false, node), (24, DepthStop::MaxDepth));
         }
 
-        // Root always spends level 1; max_depth = 1 stops at root.
-        assert_eq!(depth_at(0, 1, 1, true, &anonymous_group), (1, true));
-        // Cyclic transparent wrappers still stop fail-closed at MAX_RAW_DEPTH.
-        assert_eq!(depth_at(1, MAX_RAW_DEPTH, 24, false, &anonymous_group), (1, true));
+        // Root always spends level 1; max_depth = 1 stops at root with MaxDepth.
+        assert_eq!(depth_at(0, 1, 1, true, &anonymous_group), (1, DepthStop::MaxDepth));
+        // Cyclic transparent wrappers stop fail-closed with RawDepthCap (not MaxDepth).
+        assert_eq!(depth_at(1, MAX_RAW_DEPTH, 24, false, &anonymous_group), (1, DepthStop::RawDepthCap));
+    }
+
+    #[test]
+    fn collapses_deep_transparent_wrappers_for_napi_serialization_and_propagates_truncation_and_visibility() {
+        fn json_depth(value: &serde_json::Value) -> usize {
+            match value {
+                serde_json::Value::Array(items) => 1 + items.iter().map(json_depth).max().unwrap_or(0),
+                serde_json::Value::Object(map) => 1 + map.values().map(json_depth).max().unwrap_or(0),
+                _ => 0,
+            }
+        }
+
+        // 80 nested anonymous groups (which would otherwise exceed NAPI's 128 JSON nesting limit)
+        // collapse into the parent while preserving semantic children, offscreen state, and subtree_truncated.
+        let mut inner = RawNode { role: "button", name: Some("Save".into()), ref_id: Some("@s:e1".into()), ..RawNode::default() };
+        for i in 0..80 {
+            let mut wrapper = RawNode { role: "group", children: vec![inner], ..RawNode::default() };
+            if i == 10 {
+                wrapper.states.push("offscreen");
+            }
+            if i == 0 {
+                wrapper.subtree_truncated = true;
+            }
+            inner = wrapper;
+        }
+        let mut root = RawNode { role: "window", name: Some("App".into()), children: vec![inner], ..RawNode::default() };
+        collapse_transparent(&mut root);
+        assert!(root.subtree_truncated);
+        assert_eq!(root.children.len(), 1);
+        assert_eq!(root.children[0].role, "button");
+        assert_eq!(root.children[0].name.as_deref(), Some("Save"));
+        assert!(root.children[0].states.contains(&"offscreen"));
+
+        let value = serde_json::to_value(&root).expect("serializes to JSON");
+        assert!(json_depth(&value) < 16, "collapsed tree JSON depth should stay tiny, got {}", json_depth(&value));
     }
 
     #[test]
