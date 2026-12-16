@@ -309,7 +309,7 @@ fn pieces(text: &str) -> Vec<Piece> {
 }
 
 /// Where typed text goes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Route {
     /// Posted to one window: the control that holds its thread's focus.
     Window(HWND),
