@@ -641,6 +641,7 @@ describe('projectSnapshot', () => {
             children: Array.from({ length: markerCount }, (_, index) => ({
               role: 'unknown',
               ref_id: `@${snap}:m${index}`,
+              available_actions: ['ScrollTo'],
               bounds: { x: 28 * (index + 1), y: 60, width: 8, height: 10 },
             })),
           },
@@ -667,6 +668,8 @@ describe('projectSnapshot', () => {
     // Adding or removing a ruler marker changes the group count so no shifted marker inherits an earlier id.
     const removed = projectSnapshot(textEdit('s4', 'hello world', 14), mint);
     const rulerIds = (screen: typeof first) => (screen.root.children?.[0]?.children ?? []).map((node) => node.ref.id);
+    expect(rulerIds(first)).toHaveLength(15);
+    expect(rulerIds(removed)).toHaveLength(14);
     expect(rulerIds(removed).some((id) => rulerIds(first).includes(id))).toBe(false);
     expect(doc(removed)?.ref.id).toBe(doc(first)?.ref.id);
   });
@@ -756,9 +759,9 @@ describe('projectSnapshot', () => {
     expect(collapsed.root.children?.[0]?.ref.id).not.toBe(first.root.children?.[1]?.ref.id);
   });
 
-  it('keeps Finder Icon View item ids stable across reads and across item insertion, removal, and reordering', () => {
+  it('keeps Finder Icon View item ids stable across reads and across item insertion, removal, reordering, named images, and singleton filtering', () => {
     const names = Array.from({ length: 36 }, (_, index) => `File ${String(index + 1).padStart(2, '0')}`);
-    const finder = (snap: string, files: readonly string[], search = ''): RawSnapshot => ({
+    const finder = (snap: string, files: readonly string[], search = '', namedImages = false): RawSnapshot => ({
       snapshot_id: snap,
       complete: true,
       tree: {
@@ -788,7 +791,7 @@ describe('projectSnapshot', () => {
                   ref_id: `@${snap}:item${index}`,
                   bounds: { x: 20 + (index % 6) * 100, y: 20 + Math.floor(index / 6) * 100, width: 80, height: 80 },
                   children: [
-                    { role: 'image', ref_id: `@${snap}:img${index}` },
+                    { role: 'image', ...(namedImages ? { name: file } : {}), ref_id: `@${snap}:img${index}` },
                     { role: 'statictext', value: file },
                   ],
                 })),
@@ -798,32 +801,105 @@ describe('projectSnapshot', () => {
         ],
       },
     });
-    const mint = minter();
-    const first = projectSnapshot(finder('s1', names), mint);
-    const second = projectSnapshot(finder('s2', names), mint);
-    const searched = projectSnapshot(finder('s3', names, 'File'), mint);
-    const ids = (screen: typeof first) => all(screen.root).map((node) => node.ref.id);
-    expect(ids(second)).toEqual(ids(first));
-    expect(ids(searched)).toEqual(ids(first));
-    // Deleting the first item and adding a new one keeps every surviving file item's id intact instead of shifting them.
-    const itemIdByFile = (screen: typeof first) => {
-      const grid = screen.root.children?.[2]?.children?.[0];
-      return new Map((grid?.children ?? []).map((item) => [item.children?.[1]?.text ?? '', item.ref.id]));
+    const run = (namedImages: boolean) => {
+      const store = new Map<string, string>();
+      let fresh = 0;
+      const idFor = (identity: string | undefined) => {
+        if (identity === undefined) return `fresh${(fresh += 1)}`;
+        if (!store.has(identity)) store.set(identity, `n${store.size + 1}`);
+        return store.get(identity)!;
+      };
+      const priorIdOf = (identity: string) => store.get(identity);
+      const first = projectSnapshot(finder('s1', names, '', namedImages), idFor, { priorIdOf });
+      const second = projectSnapshot(finder('s2', names, '', namedImages), idFor, { priorIdOf });
+      const searched = projectSnapshot(finder('s3', names, 'File', namedImages), idFor, { priorIdOf });
+      const ids = (screen: typeof first) => all(screen.root).map((node) => node.ref.id);
+      expect(ids(second)).toEqual(ids(first));
+      expect(ids(searched)).toEqual(ids(first));
+      // Deleting the first item and adding a new one keeps every surviving file item's id intact instead of shifting them.
+      const itemIdByFile = (screen: typeof first) => {
+        const grid = screen.root.children?.[2]?.children?.[0];
+        return new Map((grid?.children ?? []).map((item) => [item.children?.[1]?.text ?? '', item.ref.id]));
+      };
+      const firstMap = itemIdByFile(first);
+      const mutated = projectSnapshot(finder('s4', [...names.slice(1), 'File 37'], '', namedImages), idFor, { priorIdOf });
+      const mutatedMap = itemIdByFile(mutated);
+      for (const file of names.slice(1)) expect(mutatedMap.get(file)).toBe(firstMap.get(file));
+      expect(mutatedMap.get('File 37')).not.toBe(firstMap.get('File 01'));
+      // Reordering keeps each file's id attached to the same file, even when file images carry filenames.
+      const reversed = projectSnapshot(finder('s5', names.toReversed(), '', namedImages), idFor, { priorIdOf });
+      const reversedMap = itemIdByFile(reversed);
+      for (const file of names) expect(reversedMap.get(file)).toBe(firstMap.get(file));
+      // Filtering down to a single tile and expanding back preserves the surviving tile's id and keeps binding.stable false.
+      const filtered = projectSnapshot(finder('s6', ['File 02'], '02', namedImages), idFor, { priorIdOf });
+      const filteredId = itemIdByFile(filtered).get('File 02')!;
+      expect(filteredId).toBe(firstMap.get('File 02'));
+      expect(filtered.bindings.get(filteredId)?.stable).toBe(false);
+      const restored = projectSnapshot(finder('s7', ['File 03', 'File 02'], '', namedImages), idFor, { priorIdOf });
+      expect(itemIdByFile(restored).get('File 02')).toBe(firstMap.get('File 02'));
     };
-    const firstMap = itemIdByFile(first);
-    const mutated = projectSnapshot(finder('s4', [...names.slice(1), 'File 37']), mint);
-    const mutatedMap = itemIdByFile(mutated);
-    for (const file of names.slice(1)) expect(mutatedMap.get(file)).toBe(firstMap.get(file));
-    expect(mutatedMap.get('File 37')).not.toBe(firstMap.get('File 01'));
-    // Reordering keeps each file's id attached to the same file.
-    const reversed = projectSnapshot(finder('s5', names.toReversed()), mint);
-    const reversedMap = itemIdByFile(reversed);
-    for (const file of names) expect(reversedMap.get(file)).toBe(firstMap.get(file));
-    // Filtering down to a single tile and expanding back preserves the surviving tile's id across the singleton transition.
-    const filtered = projectSnapshot(finder('s6', ['File 02'], '02'), mint);
-    expect(itemIdByFile(filtered).get('File 02')).toBe(firstMap.get('File 02'));
-    const restored = projectSnapshot(finder('s7', ['File 03', 'File 02']), mint);
-    expect(itemIdByFile(restored).get('File 02')).toBe(firstMap.get('File 02'));
+    run(false);
+    run(true);
+  });
+
+  it('keeps standalone unnamed display-only singletons stable across in-place text edits', () => {
+    const status = (snap: string, progress: string): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Sync',
+        children: [
+          {
+            role: 'group',
+            ref_id: `@${snap}:tile`,
+            available_actions: ['Click'],
+            children: [
+              { role: 'image', name: 'Sync', ref_id: `@${snap}:img` },
+              { role: 'statictext', value: progress },
+            ],
+          },
+        ],
+      },
+    });
+    const store = new Map<string, string>();
+    const idFor = (identity: string | undefined) => {
+      if (identity === undefined) return 'fresh';
+      if (!store.has(identity)) store.set(identity, `n${store.size + 1}`);
+      return store.get(identity)!;
+    };
+    const priorIdOf = (identity: string) => store.get(identity);
+    const first = projectSnapshot(status('s1', '1 of 3'), idFor, { priorIdOf });
+    const next = projectSnapshot(status('s2', '2 of 3'), idFor, { priorIdOf });
+    expect(next.root.children?.[0]?.ref.id).toBe(first.root.children?.[0]?.ref.id);
+  });
+
+  it('includes image names in display labels so clickable tiles never swap or inherit ids when status text matches', () => {
+    const contacts = (snap: string, pairs: readonly [string, string][]): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Contacts',
+        children: pairs.map(([person, state], index) => ({
+          role: 'group',
+          ref_id: `@${snap}:t${index}`,
+          available_actions: ['Click'],
+          children: [
+            { role: 'image', name: person, ref_id: `@${snap}:img${index}` },
+            { role: 'statictext', value: state },
+          ],
+        })),
+      },
+    });
+    const mint = minter();
+    const first = projectSnapshot(contacts('s1', [['Alice', 'Available'], ['Bob', 'Busy']]), mint);
+    const swapped = projectSnapshot(contacts('s2', [['Alice', 'Busy'], ['Bob', 'Available']]), mint);
+    const tileIds = (screen: typeof first) => (screen.root.children ?? []).map((node) => node.ref.id);
+    expect(tileIds(swapped).some((id) => tileIds(first).includes(id))).toBe(false);
+    const replaced = projectSnapshot(contacts('s3', [['Invoice C', 'Open'], ['Preview', 'Ready']]), mint);
+    const beforeReplace = projectSnapshot(contacts('s4', [['Invoice A', 'Open'], ['Preview', 'Ready']]), mint);
+    expect(replaced.root.children?.[0]?.ref.id).not.toBe(beforeReplace.root.children?.[0]?.ref.id);
   });
 
   it('keeps fresh ids on bare interactive look-alike controls so same-count replacement never steals an id', () => {
@@ -906,6 +982,85 @@ describe('projectSnapshot', () => {
     const dup2 = projectSnapshot(cards('d2', [{ title: 'Same' }, { title: 'Same' }]), mint3);
     const dupIds = (screen: typeof dup1) => (screen.root.children ?? []).map((card) => card.children?.[1]?.ref.id);
     expect(dupIds(dup2).some((id) => dupIds(dup1).includes(id))).toBe(false);
+    // Editable cards (with an input or slider), cards sharing a generic heading, and text-less named cards never
+    // inherit a replaced card's control ids through landmark-only matching.
+    const editable = (snap: string, firstTitle: string, withHeading = false, cardName?: string): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Orders',
+        children: [
+          {
+            role: 'group',
+            ...(cardName === undefined ? {} : { name: cardName }),
+            ref_id: `@${snap}:c1`,
+            children: [
+              ...(withHeading ? [{ role: 'heading', name: 'Task', level: 2 }] : []),
+              { role: 'statictext', value: firstTitle },
+              { role: 'textfield', name: 'Quantity', ref_id: `@${snap}:q1`, value: '1', available_actions: ['SetValue'] },
+              { role: 'button', name: 'Publish', ref_id: `@${snap}:p1`, available_actions: ['Click'] },
+              { role: 'button', name: 'Delete', ref_id: `@${snap}:d1`, available_actions: ['Click'] },
+            ],
+          },
+          {
+            role: 'group',
+            ...(cardName === undefined ? {} : { name: cardName }),
+            ref_id: `@${snap}:c2`,
+            children: [
+              ...(withHeading ? [{ role: 'heading', name: 'Task', level: 2 }] : []),
+              { role: 'statictext', value: 'Pub B' },
+              { role: 'textfield', name: 'Quantity', ref_id: `@${snap}:q2`, value: '2', available_actions: ['SetValue'] },
+              { role: 'button', name: 'Unpublish', ref_id: `@${snap}:u2`, available_actions: ['Click'] },
+              { role: 'button', name: 'Delete', ref_id: `@${snap}:d2`, available_actions: ['Click'] },
+            ],
+          },
+        ],
+      },
+    });
+    for (const [withHeading, cardName] of [
+      [false, 'Card'],
+      [false, undefined],
+      [true, 'Card'],
+      [true, undefined],
+    ] as const) {
+      const m = minter();
+      const before = projectSnapshot(editable('e1', 'Draft A', withHeading, cardName), m);
+      const after = projectSnapshot(editable('e2', 'Draft C', withHeading, cardName), m);
+      const firstDelete = (screen: typeof before) => screen.root.children?.[0]?.children?.find((node) => node.name === 'Delete')?.ref.id;
+      const secondDelete = (screen: typeof before) => screen.root.children?.[1]?.children?.find((node) => node.name === 'Delete')?.ref.id;
+      expect(firstDelete(after)).not.toBe(firstDelete(before));
+      expect(secondDelete(after)).toBe(secondDelete(before));
+    }
+    const textless = (snap: string): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Textless',
+        children: [
+          {
+            role: 'group',
+            name: 'Card',
+            ref_id: `@${snap}:c1`,
+            children: [
+              { role: 'button', name: 'Edit', ref_id: `@${snap}:e1`, available_actions: ['Click'] },
+              { role: 'button', name: 'Delete', ref_id: `@${snap}:d1`, available_actions: ['Click'] },
+            ],
+          },
+          {
+            role: 'group',
+            name: 'Card',
+            ref_id: `@${snap}:c2`,
+            children: [{ role: 'button', name: 'Delete', ref_id: `@${snap}:d2`, available_actions: ['Click'] }],
+          },
+        ],
+      },
+    });
+    const mint4 = minter();
+    const tl1 = projectSnapshot(textless('t1'), mint4);
+    const tl2 = projectSnapshot(textless('t2'), mint4);
+    expect(tl2.root.children?.[1]?.children?.[0]?.ref.id).not.toBe(tl1.root.children?.[1]?.children?.[0]?.ref.id);
   });
 
   it('invalidates non-interactive leaf nth keys when any sibling in the same group is added or removed', () => {

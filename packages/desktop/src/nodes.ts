@@ -241,6 +241,9 @@ const NON_INTERACTIVE_LEAF_ROLES = new Set([
   'helptag',
 ]);
 
+/** Driver actions that only scroll or reveal a node without activating a control or mutating state. */
+const PASSIVE_ACTIONS = new Set(['Scroll', 'ScrollTo']);
+
 /** Most nodes examined and deepest nesting walked when extracting a container's landmark signature. */
 const MAX_LANDMARK_NODES = 64;
 const MAX_LANDMARK_DEPTH = 4;
@@ -324,20 +327,35 @@ function identityOf(node: RawNode, named = false): string {
   return JSON.stringify(named ? ['id+name', node.role, id, name] : ['id', node.role, id]);
 }
 
+/** Whether a node has neither a developer identifier nor a non-empty accessible name. */
+function isUnnamed(node: RawNode): boolean {
+  return node.native_id === undefined && label(node.name) === undefined;
+}
+
 /**
- * The static display label of a small, display-only look-alike item container
- * (such as an unnamed Finder Icon View tile wrapping an icon image and filename
- * text). Returns `undefined` if the container is not an item role, was cut
- * short, contains any non-display descendant (so dynamic forms, toolbars, or
- * scroll panes never churn ids when a status text changes), has too many
+ * The static display signature of a small, display-only item container (such
+ * as an unnamed Finder Icon View tile wrapping an icon image and filename
+ * text). Keeps both text and image names in order so clickable tiles with
+ * distinct image names cannot swap or inherit each other's ids when their
+ * status text swaps or matches. Returns `undefined` if the container is not an
+ * item role, was cut short, contains any non-display descendant, has too many
  * leaves, or carries no visible text or image name.
  */
 function displayLabel(node: RawNode): string | undefined {
   if (!DISPLAY_CONTAINER_ROLES.has(node.role) || childrenCut(node)) return undefined;
-  const texts: string[] = [];
-  const images: string[] = [];
+  const parts: string[] = [];
   let leaves = 0;
+  let totalChars = 0;
   let valid = true;
+  const pushPart = (kind: 'text' | 'image', value: string): void => {
+    const token = JSON.stringify([kind, value]);
+    totalChars += token.length;
+    if (totalChars > MAX_LABEL_CHARS) {
+      valid = false;
+      return;
+    }
+    parts.push(token);
+  };
   const walk = (parent: RawNode): void => {
     for (const child of parent.children ?? []) {
       if (!valid) return;
@@ -357,7 +375,7 @@ function displayLabel(node: RawNode): string | undefined {
             valid = false;
             return;
           }
-          texts.push(shown.trim());
+          pushPart('text', shown.trim());
         } else if ((child.children?.length ?? 0) > 0) {
           walk(child);
         }
@@ -370,7 +388,7 @@ function displayLabel(node: RawNode): string | undefined {
           return;
         }
         const imageName = label(child.name);
-        if (imageName !== undefined) images.push(imageName.trim());
+        if (imageName !== undefined) pushPart('image', imageName.trim());
         continue;
       }
       valid = false;
@@ -378,41 +396,43 @@ function displayLabel(node: RawNode): string | undefined {
     }
   };
   walk(node);
-  if (!valid) return undefined;
-  const combined = label((texts.length > 0 ? texts : images).join(' '));
-  return combined !== undefined && combined.length <= MAX_LABEL_CHARS ? combined : undefined;
+  if (!valid || parts.length === 0) return undefined;
+  return JSON.stringify(parts);
 }
 
 /**
- * Whether a node is a non-interactive leaf (such as a TextEdit ruler marker or
- * a scrollbar) eligible for count-and-order disambiguation among look-alike
- * siblings. Interactive controls and containers with children never take a
- * positional id, so reordering or replacing items at the same count cannot
- * silently redirect an action to another control.
+ * Whether a node is a non-interactive leaf (such as a TextEdit ruler marker
+ * offering only `ScrollTo`, or a scrollbar) eligible for count-and-order
+ * disambiguation among look-alike siblings. Interactive controls and
+ * containers with children never take a positional id, so reordering or
+ * replacing items at the same count cannot silently redirect an action to
+ * another control.
  */
 function isNonInteractiveLeaf(node: RawNode): boolean {
   if (!NON_INTERACTIVE_LEAF_ROLES.has(node.role)) return false;
   if ((node.children?.length ?? 0) > 0 || childrenCut(node)) return false;
   const actions = node.available_actions;
-  return actions === undefined || actions.every((action) => action === 'Scroll');
+  return actions === undefined || actions.every((action) => PASSIVE_ACTIONS.has(action));
 }
 
 /**
  * Structural landmarks inside a look-alike container (such as System Settings
  * sibling scroll areas and form sections, or Finder's sidebar vs icon grid).
- * Stops at collection roles (outline, table, list, ...) so dynamic list items
- * never churn an enclosing pane's id. Marks `allowLandmarksOnly: false` for
- * non-pane containers holding static text without a heading, input, or
- * collection anchor (such as data cards), so those fall through to the full
- * content signature instead of ignoring their identifying text.
+ * Stops at collection roles (outline, table, list, ...) and display-only item
+ * tiles, and ignores image names and static text so dynamic list items and
+ * file labels never churn an enclosing pane's id. Only unnamed layout panes
+ * and unnamed groups with either no static text or a sibling-unique heading
+ * may use landmarks alone; cards with static text or shared headings fall
+ * through to the full content signature.
  */
-function landmarkSignature(node: RawNode): { readonly key: string; readonly allowLandmarksOnly: boolean } | undefined {
+function landmarkSignature(node: RawNode): { readonly key: string; readonly headings: readonly string[]; readonly hasStaticText: boolean } | undefined {
   if ((node.children?.length ?? 0) === 0 || childrenCut(node)) return undefined;
   const tokens: string[] = [];
   const seenTokens = new Set<string>();
+  const headings: string[] = [];
+  const seenHeadings = new Set<string>();
   let visited = 0;
   let valid = true;
-  let hasAnchor = false;
   let hasStaticText = false;
   const addToken = (token: string): void => {
     if (seenTokens.has(token)) return;
@@ -430,7 +450,6 @@ function landmarkSignature(node: RawNode): { readonly key: string; readonly allo
         return;
       }
       if (COLLECTION_ROLES.has(child.role)) {
-        hasAnchor = true;
         addToken(JSON.stringify([child.role, child.native_id?.value ?? '', label(child.name) ?? '']));
         continue;
       }
@@ -443,16 +462,26 @@ function landmarkSignature(node: RawNode): { readonly key: string; readonly allo
         continue;
       }
       if (child.role === 'heading') {
-        hasAnchor = true;
-        addToken(JSON.stringify(['heading', shownText(child)?.trim() ?? '']));
+        const headingText = shownText(child)?.trim() ?? '';
+        const token = JSON.stringify(['heading', headingText]);
+        addToken(token);
+        if (headingText !== '' && !seenHeadings.has(token)) {
+          seenHeadings.add(token);
+          headings.push(token);
+        }
         continue;
       }
       if (child.role === 'statictext') {
         if (shownText(child) !== undefined) hasStaticText = true;
         continue;
       }
+      if (child.role === 'image') continue;
+      if (isUnnamed(child) && DISPLAY_CONTAINER_ROLES.has(child.role) && displayLabel(child) !== undefined) {
+        hasStaticText = true;
+        addToken(JSON.stringify([child.role, '', '']));
+        continue;
+      }
       if (INPUT_ROLES.has(child.role) || child.role === 'search') {
-        hasAnchor = true;
         addToken(JSON.stringify([child.role, child.native_id?.value ?? '', label(child.name) ?? '']));
         continue;
       }
@@ -468,8 +497,7 @@ function landmarkSignature(node: RawNode): { readonly key: string; readonly allo
   };
   walk(node, 0);
   if (!valid) return undefined;
-  const allowLandmarksOnly = !hasStaticText || LAYOUT_PANE_ROLES.has(node.role) || hasAnchor;
-  return { key: JSON.stringify(tokens), allowLandmarksOnly };
+  return { key: JSON.stringify(tokens), headings, hasStaticText };
 }
 
 /**
@@ -707,19 +735,20 @@ export function projectSnapshot(
     const plain = tally(false);
     const named = tally(true);
     // Look-alike sibling groups sharing `identityOf(child, true)`. A group with an unread sibling cannot be stabilized
-    // because the unread row lost its content-derived name. Unnamed display-only item containers always key on their
-    // unique static label so filtering down to a single item preserves its id; other look-alike containers key on
-    // unique structural landmarks or full content-and-control signatures so reorders keep each item's own id and
-    // replacements retire old ids; only non-interactive leaves fall back to count and order.
+    // because the unread row lost its content-derived name. Display-only item containers key on their unique static
+    // text and image signature (and carry that key across a singleton transition only when it already existed from an
+    // earlier multi-item read, so standalone singletons keep plainKey across in-place text edits); unnamed layout
+    // panes and unnamed groups with no static text or a sibling-unique heading key on unique structural landmarks;
+    // remaining look-alike containers key on full content-and-control signatures; only non-interactive leaves fall
+    // back to count and order.
     const namedUnread = new Set<string>();
     const contentLabels = new Map<RawNode, string>();
     const contentCounts = new Map<string, number>();
-    const landmarks = new Map<RawNode, { readonly key: string; readonly allowLandmarksOnly: boolean }>();
+    const landmarks = new Map<RawNode, { readonly key: string; readonly headings: readonly string[]; readonly hasStaticText: boolean }>();
     const landmarkCounts = new Map<string, number>();
+    const headingCounts = new Map<string, number>();
     const contentSigs = new Map<RawNode, string>();
     const contentSigCounts = new Map<string, number>();
-    const unnamedDisplayItem = (child: RawNode): boolean =>
-      child.native_id === undefined && label(child.name) === undefined && DISPLAY_CONTAINER_ROLES.has(child.role);
     for (const child of kept) {
       const namedKey = identityOf(child, true);
       const namedCount = named.get(namedKey) ?? 0;
@@ -728,7 +757,7 @@ export function projectSnapshot(
         continue;
       }
       if (namedCount <= 1) {
-        if (unnamedDisplayItem(child)) {
+        if (isUnnamed(child) && DISPLAY_CONTAINER_ROLES.has(child.role)) {
           const display = displayLabel(child);
           if (display !== undefined) {
             contentLabels.set(child, display);
@@ -750,6 +779,10 @@ export function projectSnapshot(
         landmarks.set(child, lm);
         const landmarkKey = JSON.stringify(['landmarks', namedKey, lm.key]);
         landmarkCounts.set(landmarkKey, (landmarkCounts.get(landmarkKey) ?? 0) + 1);
+        for (const heading of lm.headings) {
+          const headingKey = `${namedKey}\0${heading}`;
+          headingCounts.set(headingKey, (headingCounts.get(headingKey) ?? 0) + 1);
+        }
       }
       const cs = contentSignature(child);
       if (cs !== undefined) {
@@ -773,21 +806,33 @@ export function projectSnapshot(
       const contentKey = display === undefined ? undefined : JSON.stringify(['content', namedKey, display]);
       const lm = landmarks.get(child);
       const landmarkKey = lm === undefined ? undefined : JSON.stringify(['landmarks', namedKey, lm.key]);
+      const canUseLandmarks =
+        lm !== undefined &&
+        landmarkKey !== undefined &&
+        isUnnamed(child) &&
+        landmarkCounts.get(landmarkKey) === 1 &&
+        (LAYOUT_PANE_ROLES.has(child.role) ||
+          (child.role === 'group' &&
+            ((!lm.hasStaticText && lm.key !== '[]') || lm.headings.some((heading) => headingCounts.get(`${namedKey}\0${heading}`) === 1))));
       const cs = contentSigs.get(child);
       const contentSigKey = cs === undefined ? undefined : JSON.stringify(['content-sig', namedKey, cs]);
       let seen: string | undefined;
       let intrinsic = false;
       if (!unread(child)) {
         if (plainCount === 1) {
-          seen = contentKey ?? plainKey;
-          intrinsic = true;
+          if (contentKey !== undefined && prior !== undefined && priorIdOf?.(`${prior}/${contentKey}`) !== undefined) {
+            seen = contentKey;
+          } else {
+            seen = plainKey;
+            intrinsic = true;
+          }
         } else if (namedCount === 1) {
           seen = namedKey;
           intrinsic = true;
         } else if (!namedUnread.has(namedKey)) {
           if (contentKey !== undefined && contentCounts.get(contentKey) === 1) {
             seen = contentKey;
-          } else if (landmarkKey !== undefined && lm?.allowLandmarksOnly === true && landmarkCounts.get(landmarkKey) === 1) {
+          } else if (canUseLandmarks) {
             seen = landmarkKey;
           } else if (contentSigKey !== undefined && contentSigCounts.get(contentSigKey) === 1) {
             seen = contentSigKey;
