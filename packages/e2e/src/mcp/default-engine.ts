@@ -17,6 +17,7 @@ import type { Engine } from '@e2e-dev/core/lib/engine/index';
 import { isEngine } from '@e2e-dev/core/lib/engine/results';
 import { ConfigurationError, errorMessage, isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
+import { translateEngineOptionHints } from './option-hints.ts';
 
 const ENGINE_CONDITIONS = [
   'node',
@@ -109,8 +110,12 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
     return await (factory as (options: unknown) => unknown)(options);
   } catch (cause) {
     // The factory's own refusal (`mobile()` without a platform) already says what to pass.
-    if (isE2EError(cause)) throw cause;
-    throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} refused its options: ${errorMessage(cause)}`, { cause });
+    const hintName = role === 'engine' && factory.name !== '' ? factory.name : undefined;
+    if (isE2EError(cause)) {
+      throw role === 'engine' ? translateEngineOptionHints(cause, ref, hintName) : cause;
+    }
+    const refusal = new ConfigurationError('INVALID_CONFIG', `${describe(ref)} refused its options: ${errorMessage(cause)}`, { cause });
+    throw role === 'engine' ? translateEngineOptionHints(refusal, ref, hintName) : refusal;
   }
 }
 

@@ -234,10 +234,10 @@ describe('invokeTool', () => {
     const result = await invokeTool('activate', tools['activate']!, {}, extra);
     const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
     expect(focused).toEqual([{ id: 'w-2', foreground: true }]);
-    expect(text).toMatch(/^Activated window "Inspector"\.\nNo test line: foreground activation has no test line/);
+    expect(text).toMatch(/^Activated window "Inspector"\.\nNo test line: foreground activation has no test equivalent/);
     const draft = await invokeTool('test_lines', tools['test_lines']!, {}, extra);
     const draftText = draft.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
-    expect(draftText).toContain('// activate: no test line: foreground activation has no test line');
+    expect(draftText).toContain('// activate: no test line: foreground activation has no test equivalent');
 
     screens = [];
     activeId = undefined;

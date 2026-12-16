@@ -63,6 +63,7 @@ export function translateEngineOptionHints(
   return new E2EError(classified.category, classified.code, translated, {
     retryable: classified.retryable,
     cause,
+    ...(classified.details === undefined ? {} : { details: classified.details }),
   });
 }
 
@@ -158,7 +159,7 @@ function parseValue(cursor: Cursor): string | undefined {
     cursor.index += keyword[0].length;
     return keyword[0];
   }
-  const number = /^-?\d+(?:\.\d+)?(?![A-Za-z0-9_$])/.exec(rest);
+  const number = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?(?![A-Za-z0-9_$])/.exec(rest);
   if (number !== null) {
     cursor.index += number[0].length;
     return number[0];
@@ -199,6 +200,18 @@ function parseArray(cursor: Cursor): string | undefined {
   return undefined;
 }
 
+const SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
+  "'": "'",
+  '"': '"',
+  '\\': '\\',
+  '/': '/',
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+};
+
 function parseRawString(cursor: Cursor): string | undefined {
   const quote = cursor.text[cursor.index];
   if (quote !== "'" && quote !== '"') return undefined;
@@ -212,8 +225,19 @@ function parseRawString(cursor: Cursor): string | undefined {
       if (cursor.index >= cursor.text.length) return undefined;
       const escaped = cursor.text[cursor.index]!;
       cursor.index += 1;
-      value += escaped === 'n' ? '\n' : escaped === 'r' ? '\r' : escaped === 't' ? '\t' : escaped;
-      continue;
+      const mapped = SIMPLE_ESCAPES[escaped];
+      if (mapped !== undefined) {
+        value += mapped;
+        continue;
+      }
+      if (escaped === 'u') {
+        const hex = cursor.text.slice(cursor.index, cursor.index + 4);
+        if (!/^[0-9A-Fa-f]{4}$/.test(hex)) return undefined;
+        cursor.index += 4;
+        value += String.fromCharCode(Number.parseInt(hex, 16));
+        continue;
+      }
+      return undefined;
     }
     value += ch;
   }

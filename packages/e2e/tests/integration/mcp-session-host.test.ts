@@ -470,10 +470,10 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     try {
       const activated = await sessions.call(authoringId, 'activate', {}, { signal });
       const text = activated.content.map((part) => ('text' in part ? part.text : '')).join('\n');
-      expect(text).toContain('No test line: foreground activation has no test line');
+      expect(text).toContain('No test line: foreground activation has no test equivalent');
       const draft = await sessions.call(authoringId, 'test_lines', {}, { signal });
       const draftText = draft.content.map((part) => ('text' in part ? part.text : '')).join('\n');
-      expect(draftText).toContain('// activate: no test line: foreground activation has no test line');
+      expect(draftText).toContain('// activate: no test line: foreground activation has no test equivalent');
     } finally {
       await sessions.close('done', authoringId);
     }
@@ -534,9 +534,45 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(scriptFailed.isError).toBe(true);
       expect(scriptText).toContain('console:\n   desktop({ attach: true })');
       expect(scriptText).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}');
+
+      // Assertions and user-thrown errors in run_code keep their original values untouched.
+      const assertionFailed = await callFail.call(
+        adHocId,
+        'run_code',
+        { code: "expect('desktop({ attach: true })').toBe('ok');" },
+        { signal },
+      );
+      const assertionText = assertionFailed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(assertionFailed.isError).toBe(true);
+      expect(assertionText).toContain('desktop({ attach: true })');
+      expect(assertionText).not.toContain('"attach": true');
+
+      const userThrow = await callFail.call(
+        adHocId,
+        'run_code',
+        { code: "throw new Error('desktop({ attach: true })');" },
+        { signal },
+      );
+      const userThrowText = userThrow.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(userThrow.isError).toBe(true);
+      expect(userThrowText).toContain('Error: desktop({ attach: true })');
+      expect(userThrowText).not.toContain('"attach": true');
     } finally {
       await callFail.close('done', adHocId);
     }
+
+    // Teardown cleanup errors translate hints in ad-hoc sessions.
+    const closeFail = host(
+      engines({
+        onDispose: () => {
+          throw new Error('cannot close with desktop({ attach: true })');
+        },
+      }).next,
+    );
+    const closeId = sessionId(await closeFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP }));
+    const closedText = await closeFail.close('done', closeId);
+    expect(closedText).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}');
+    expect(closedText).not.toContain('desktop({ attach: true })');
 
     // Call-time action failure in a config-file session keeps TypeScript config syntax.
     const configId = sessionId(await callFail.open({}));

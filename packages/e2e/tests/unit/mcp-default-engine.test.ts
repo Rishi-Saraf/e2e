@@ -46,6 +46,14 @@ describe('loadEngine', () => {
     expect(await loadEngine({ package: 'named/web' }, lookup)).toMatchObject({ name: 'from-subpath' });
   });
 
+  it('translates option hints from a named default factory whose name differs from its package', async () => {
+    install(lookup.cwd, 'kiosk-engine', "export default function kiosk() { throw new Error('Start with kiosk({ reuse: true })'); }\n");
+    await expect(loadEngine({ package: 'kiosk-engine' }, lookup)).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringContaining('Start with {"engine": {"package": "kiosk-engine", "options": {"reuse": true}}}'),
+    });
+  });
+
   it('loads a package that exports its entries to import alone', async () => {
     install(lookup.cwd, 'esm-only', FACTORY, { web: FACTORY.replace("'fake'", "'from-subpath'") }, 'import');
     expect(await loadEngine({ package: 'esm-only' }, lookup)).toMatchObject({ name: 'fake' });

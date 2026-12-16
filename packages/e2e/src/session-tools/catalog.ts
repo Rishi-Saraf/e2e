@@ -233,7 +233,7 @@ function activateTool(
       const note =
         lines === undefined
           ? undefined
-          : lines.noLine('activate', 'foreground activation has no test line; run the test with --headed or configure the engine for foreground input');
+          : lines.noLine('activate', 'foreground activation has no test equivalent; run with --headed where a visible window is needed');
       return `${lead}${note === undefined ? '' : `\n${note}`}\n\n${screen.update(await context.observe(), { expectChange: false })}`;
     },
   };
