@@ -75,6 +75,7 @@
     "@e2e-dev/core": "workspace:*",
     "@swc/anyfiles-image": "0.4.0",
     "@types/node": "26.6.12",
+    "devtools-protocol": "0.0.1772697",
     "e2e": "workspace:*",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

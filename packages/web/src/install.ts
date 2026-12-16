@@ -51,6 +51,45 @@ function headlessShellBeside(executable: string): string | undefined {
 }
 
 /**
+ * Resolves the local Chromium executable from the Playwright browser cache:
+ * `chrome-headless-shell` when headless (falling back to the full Chromium build
+ * when only that is installed), or the full Chromium build when headed.
+ */
+export async function chromiumExecutablePath(headed: boolean): Promise<{ readonly executablePath: string; readonly isHeadlessShell: boolean }> {
+  const full = (await browserType('chromium')).executablePath();
+  if (!headed) {
+    const shell = headlessShellBeside(full);
+    if (shell !== undefined) return { executablePath: shell, isHeadlessShell: true };
+  }
+  if (existsSync(full)) return { executablePath: full, isHeadlessShell: false };
+  throw new EngineError(
+    'ENGINE_FAILURE',
+    `Chromium is not installed at ${full}; run "npx @e2e-dev/web install chromium" first`,
+    { retryable: false },
+  );
+}
+
+/** Resolves Playwright's cached ffmpeg binary when installed beside the Chromium cache, or undefined. */
+export async function playwrightFfmpegPath(): Promise<string | undefined> {
+  try {
+    const full = (await browserType('chromium')).executablePath();
+    const marker = `${path.sep}chromium-`;
+    const at = full.lastIndexOf(marker);
+    if (at === -1) return undefined;
+    const browsersPath = full.slice(0, at);
+    const binaryName = process.platform === 'win32' ? 'ffmpeg-win64.exe' : process.platform === 'darwin' ? 'ffmpeg-mac' : 'ffmpeg-linux';
+    for (const entry of readdirSync(browsersPath, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('ffmpeg-')) continue;
+      const candidate = path.join(browsersPath, entry.name, binaryName);
+      if (existsSync(candidate)) return candidate;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
  * The system libraries the installed build of `name` cannot resolve on Linux;
  * empty when the build is absent, elsewhere, or on another platform.
  */

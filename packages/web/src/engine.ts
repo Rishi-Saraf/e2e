@@ -77,8 +77,8 @@ function boundSurface(value: unknown): PlaywrightSurface | undefined {
  */
 export interface WebEngine extends Engine<WebResource, 'web', WebExtension, WebLaunchOptions> {}
 
-/** Creates a Playwright engine with a fresh browser context per launch. */
-export function web(options: WebOptions = {}): WebEngine {
+/** Validates `web()` options and resolves normalized `WebSettings` and persistent mode. */
+export function validateWebOptions(options: WebOptions): { readonly settings: ReturnType<typeof webSettings>; readonly mode: string | undefined } {
   if ('allowedOrigins' in options) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
@@ -126,13 +126,19 @@ export function web(options: WebOptions = {}): WebEngine {
   // A per-attempt lease rides the same persistent context as `reconnectEndpoint`, with the same limits.
   const mode = persistentMode(settings);
   validateContextOptions(settings);
+  return { settings, mode };
+}
+
+/** Creates a Playwright engine with a fresh browser context per launch. */
+export function web(options: WebOptions = {}): WebEngine {
+  const { settings, mode } = validateWebOptions(options);
   return defineEngine<WebResource, 'web', WebExtension, WebLaunchOptions>({
     name: 'web',
     version: ownVersion(),
     platform: 'web',
     validate: (app, validateOptions) => {
       contextSettings(settings, validateOptions.overrides);
-      validateApp(app, validateOptions, options, mode);
+      validateWebApp(app, validateOptions, options, mode);
     },
     replayProfile: (overrides) => {
       const { viewport, locale, timezoneId } = contextSettings(settings, overrides);
@@ -359,7 +365,7 @@ function validateChromiumSandbox(chromiumSandbox: unknown): void {
  * `persistent` names the persistent context the options ride, which takes
  * no credentials: they are set when a context is created.
  */
-function validateApp(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions, options: WebOptions, persistent: string | undefined): void {
+export function validateWebApp(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions, options: WebOptions, persistent: string | undefined): void {
   for (const key of NATIVE_APP_KEYS) {
     if (app[key] !== undefined) {
       throw new ConfigurationError('INVALID_CONFIG', `declares app.${key}, which describes an installed device app; a web() target opens app.url`);
@@ -409,7 +415,7 @@ function validateFileApp(options: WebOptions): void {
 }
 
 /** This package's published version, read through require resolution. */
-function ownVersion(): string {
+export function ownVersion(): string {
   try {
     return (createRequire(import.meta.url)('../package.json') as { version: string }).version;
   } catch {

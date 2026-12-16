@@ -1184,6 +1184,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
+      devtools-protocol:
+        specifier: 0.0.1772697
+        version: 0.0.1772697
       e2e:
         specifier: workspace:*
         version: link:../e2e
