@@ -377,17 +377,10 @@ each flow. Unnamed contexts share the default name. The cache also uses
 the app, effective engine settings, agent name, instruction, params and
 occurrence within the context.
 
-When you dispose of the context, e2e saves an action only if a passing
-check like `locator.waitFor()`, `agent.assert()`, or `agent.waitFor()`
-started after the action finished.
-
-If you catch an agent failure, it affects only that step and actions that
-had finished without confirmation when it failed. Actions still running can
-be confirmed by a later check. A locator timeout or an unreachable model
-leaves existing recordings in place. If you catch a provider outage and
-then an action fails, e2e still evicts replays that were unconfirmed when
-the action failed.
-See [Caching](/cache) for how replay and self-healing work.
+Recordings are saved when the context closes if a passing check like
+`locator.waitFor()`, `agent.assert()`, or `agent.waitFor()` followed the
+step. A failed agent step drops unconfirmed recordings. See [Caching](/cache)
+for how replay and self-healing work.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

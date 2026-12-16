@@ -265,8 +265,7 @@ executor brings itself ends the recording as a gap at its first call, whatever
 its `mutates`: a tool under another name, a tool from `extend({ tools })`, a
 plain `ctx.budgets.runTool` call, or any other tool added to
 `createToolLoopExecutor`. An agent with a custom executor has no configured
-`tools`, so only `agent.act` tools can match. Earlier releases left a gap only
-for `mutates: true` calls and replayed steps with custom loop tools whole.
+`tools`, so only `agent.act` tools can match.
 Entries are keyed by the configured agent and its context, not the executor, so
 changing an agent's executor keeps its entries.
 

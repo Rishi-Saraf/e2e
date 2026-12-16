@@ -333,8 +333,7 @@ test('imports a large file', async ({ screen }) => {
 
 - The new timeout counts from the start of the attempt, like the
   [`timeout`](#timeout) option, and replaces it for this attempt. A retry
-  starts from the option again. Call `test.setTimeout()` before the current
-  deadline. Extending it after the deadline cannot revive the test.
+  starts from the option again.
 - A timeout shorter than the time already spent times the test out at once.
 - In a `beforeAll` hook, it replaces that hook's timeout, the config
   `timeout`, counted from the hook's start. The tests keep their own.
@@ -728,32 +727,6 @@ including one with no `beforeAll`. It cannot run when the worker itself is
 killed. It receives the same fixtures as
 [`beforeAll`](#beforeall) and has `cleanupTimeout` to finish. A throw is
 `HOOK_FAILED`, as for `beforeAll`.
-
-#### Blocked event loop
-
-A test, hook or test fixture teardown that blocks the event loop past its
-deadline times out when it returns. If fixture setup or a `beforeEach`
-hook runs out of time, the remaining setup and the test body do not run.
-Calling `test.skip()` or `test.fixme()` after the deadline also times out.
-A thrown error still reports the original failure.
-
-While the event loop is blocked, the worker cannot run its timeout handler.
-
-- When the worker has not responded `cleanupTimeout` (at least 5 s) after the
-  test timeout, the runner kills it.
-- That attempt is reported `timed-out` with `TEST_TIMEOUT` and no artifacts,
-  after the attempts before it, and is not retried.
-- The rest of its file runs on a new worker. In a serial group, the members
-  after it are skipped.
-- A `beforeAll` or `afterAll` that blocks the event loop and never returns still hangs the run.
-
-<Note>
-A worker with a debugger attached when the test starts (an editor's
-auto-attach, or `NODE_OPTIONS=--inspect=0`) is never killed this way, so a
-breakpoint can stay paused. A programmatic run with an inline config or
-in-memory tests runs in the runner's own process and has no worker to kill: a
-blocked event loop hangs it.
-</Note>
 
 ### Options
 
@@ -1259,9 +1232,7 @@ export const test = base.extend<{}, { database: Database }>({
   suite hook registered through its `test`, named or not.
 - Teardown runs when the worker ends, before the engine is disposed, last set
   up first. Each teardown has `cleanupTimeout`. One that throws is a run error
-  in phase `cleanup`. The worker reports a failed or overdue teardown before
-  starting the next teardown. If the runner kills the worker before it sends
-  a teardown result, the report can omit that result.
+  in phase `cleanup`.
 - It sees worker fixtures only: `platform`, `services`, the worker fixtures
   of the `test` it extends, and the ones declared beside it. Naming a test
   fixture, such as `screen` or `context`, is `COLLECTION_ERROR`.

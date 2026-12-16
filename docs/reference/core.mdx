@@ -240,10 +240,6 @@ several parallel launches fails.
 `fill`, `app.basicAuth`, or an agent's params. A step given a name `launch`
 didn't get throws `SECRET_UNAVAILABLE`.
 
-Every context redacts the values a secret provider returns on that launch.
-The values stay in the shared set until the engine closes. A long-running
-prepared engine can accumulate values as a provider rotates them.
-
 ```ts
 import { secrets } from '@e2e-dev/core';
 
