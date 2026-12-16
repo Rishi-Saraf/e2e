@@ -326,11 +326,35 @@ test.describe('controls window', () => {
     await controls.getByRole('menuitem', 'Toolbar Two').tap();
     await expect(controls.getByTestId('controls-status')).toHaveText('Toolbar Toolbar Two');
 
-    // Custom AXPopUpButton whose menu opens via detached NSMenu.popUp: selectOption finds and picks from it.
+    // Custom AXPopUpButton whose menu opens via detached NSMenu.popUp: selectOption works from closed and already-open.
     const detachedPopUp = controls.getByRole('combobox', 'Detached popup');
     await detachedPopUp.selectOption('Beta');
     await expect(detachedPopUp).toHaveValue('Beta');
     await expect(controls.getByTestId('controls-status')).toHaveText('Detached Beta');
+
+    // Already-open detached popup: selecting a different option, the displayed option, or a missing option reuses and closes it.
+    await detachedPopUp.tap();
+    await expect(controls.getByRole('menuitem', 'Alpha')).toBeVisible();
+    await detachedPopUp.selectOption('Alpha');
+    await expect(detachedPopUp).toHaveValue('Alpha');
+    await expect(controls.getByRole('menuitem', 'Alpha')).toHaveCount(0);
+
+    await detachedPopUp.tap();
+    await expect(controls.getByRole('menuitem', 'Alpha')).toBeVisible();
+    await detachedPopUp.selectOption('Alpha');
+    await expect(controls.getByRole('menuitem', 'Alpha')).toHaveCount(0);
+
+    await detachedPopUp.tap();
+    await expect(controls.getByRole('menuitem', 'Alpha')).toBeVisible();
+    const detachedMiss = await detachedPopUp.selectOption('Ghost').then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(detachedMiss).toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringMatching(/no option "Ghost" \(available: "Alpha", "Beta"\)/),
+    });
+    await expect(controls.getByRole('menuitem', 'Alpha')).toHaveCount(0);
   });
 
   test('surfaces a standalone detached popup menu only in its owning window even when another window is active', async ({ screen, controls, context }) => {

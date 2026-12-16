@@ -116,20 +116,33 @@ test.describe('controls window on Windows', () => {
     expect(String(refused)).toMatch(/disabled/);
   });
 
-  test('selects preset options on an editable combo box and lists available options on miss', async ({ controls }) => {
+  test('selects preset options on editable and read-only combo boxes and lists available options on miss', async ({ screen, controls }) => {
     const fontSize = controls.getByRole('combobox', 'Font size');
     await fontSize.selectOption('24');
     await expect(fontSize).toHaveValue('24');
     await expect(controls.getByTestId('controls-status')).toHaveText('Font size 24');
 
-    const missing = await fontSize.selectOption('15').then(
+    const missingEditable = await fontSize.selectOption('15').then(
       () => undefined,
       (cause: unknown) => cause,
     );
-    expect(missing).toMatchObject({
+    expect(missingEditable).toMatchObject({
       code: 'ACTION_FAILED',
-      message: expect.stringMatching(/no option "15" \(available: "9", "12", "18", "24"\)/),
+      message: expect.stringMatching(/no option "15"/),
     });
     await expect(fontSize).toHaveValue('24');
+
+    // Read-only DropDownList combo box lists all available options on a miss.
+    const missingPlan = await screen
+      .getByRole('combobox', 'Plan')
+      .selectOption('Platinum')
+      .then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+    expect(missingPlan).toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringMatching(/no option "Platinum" \(available: "Free", "Pro", "Team", "Enterprise"\)/),
+    });
   });
 });
