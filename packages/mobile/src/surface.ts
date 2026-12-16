@@ -1072,7 +1072,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let closeFailure: Error | undefined;
     const close = (): void => {
       if (client === undefined) return;
-      this.closingSession ??= this.closeSession(client, recording);
+      this.closingSession ??= this.closeSession(client, recording).finally(() => {
+        this.closingSession = undefined;
+      });
       closing ??= this.closingSession.catch((cause: unknown) => {
         // Extra sessions have no provision cleanup to fall back on.
         if (!this.primary) closeFailure = translateError(cause, `close ${this.where}`);
@@ -1088,9 +1090,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (closing !== undefined) await untilAborted(closing, signal);
     } finally {
       reuseSignal?.removeEventListener('abort', close);
-      this.closingSession = undefined;
     }
     if (closeFailure !== undefined) throw closeFailure;
+    if (signal.aborted && this.pendingClose !== undefined) {
+      throw new EngineError('ENGINE_FAILURE', `close ${this.where} timed out`, { retryable: false });
+    }
     if (restoreFailure !== undefined) throw restoreFailure.cause;
   }
 

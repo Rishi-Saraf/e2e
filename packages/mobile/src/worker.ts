@@ -296,16 +296,23 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
   async dispose(options: EngineDisposeOptions): Promise<void> {
     this.disposed = true;
     this.closing.abort(disposedWorker());
-    const extra = [...this.extra];
-    for (const surface of [this.primary, ...extra]) this.runtime.open.delete(surface);
-    const budget = options.timeoutMs === undefined ? options.signal : AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs)]);
+    for (const surface of [this.primary, ...this.extra]) this.runtime.open.delete(surface);
+    const signal = options.timeoutMs === undefined ? options.signal : AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs)]);
+    // An interrupted launch can leave a surface in extra if its own close fails.
+    let drainFailure: { cause: unknown } | undefined;
+    if (this.pending.size > 0) {
+      await raceAbort(Promise.allSettled(this.pending), signal, 'stopping an open under way').catch((cause: unknown) => {
+        drainFailure = { cause };
+      });
+    }
+    const cleanup = { ...options, signal };
     const results = await Promise.allSettled([
-      raceAbort(Promise.allSettled(this.pending), budget, 'stopping an open under way').catch(() => undefined),
-      ...extra.map((surface) => this.disposeExtra(surface, options)),
-      this.primary.dispose(options),
+      ...[...this.extra].map((surface) => this.disposeExtra(surface, cleanup)),
+      this.primary.dispose(cleanup),
     ]);
     const failure = results.find((result) => result.status === 'rejected');
     if (failure !== undefined) throw failure.reason;
+    if (drainFailure !== undefined) throw drainFailure.cause;
   }
 }
 

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeClient, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { cleanup, contextOn, harness, openHandle, operation, testCall, IOS_TARGET, OWNER, HOST_TAG } from '../helpers/harness.ts';
 import { surfaceOf } from '../../src/handle.ts';
+import { AgentDeviceSurface } from '../../src/surface.ts';
 import { deferred, observed, screenRootOf } from '../helpers/engine.ts';
 
 // The harness's project root, `/project`, is not on disk: a build under it
@@ -266,6 +267,80 @@ describe('lifecycle', () => {
     closed.resolve();
     await Promise.all([disposing, stopping]);
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares a close past the handle deadline and retries only after it fails', async () => {
+    const started = deferred();
+    const finish = deferred();
+    const close = vi.fn().mockImplementationOnce(async () => {
+      started.resolve();
+      await finish.promise;
+      throw new Error('late refusal');
+    }).mockResolvedValue({});
+    const { h, second, surface } = await secondDevice(close);
+    const deadline = new AbortController();
+    const disposing = second.dispose({ signal: deadline.signal });
+    await started.promise;
+    deadline.abort();
+    await expect(disposing).rejects.toThrow('timed out');
+    expect(surface.drives).toBeDefined();
+
+    const stopping = h.worker.dispose(cleanup());
+    finish.resolve();
+    await expect(stopping).rejects.toThrow('late refusal');
+    expect(close).toHaveBeenCalledTimes(1);
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(surface.drives).toBeUndefined();
+  });
+
+  it('reports an extra session still closing when the worker deadline expires', async () => {
+    const closed = deferred();
+    const close = vi.fn(() => closed.promise);
+    const { h, surface } = await secondDevice(close);
+    await expect(h.worker.dispose({ signal: AbortSignal.abort() })).rejects.toThrow('timed out');
+    expect(surface.drives).toBeDefined();
+    closed.resolve();
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(surface.drives).toBeUndefined();
+  });
+
+  it('retries and reports a failed close from a launch interrupted by worker teardown', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    await openHandle(h);
+    const close = vi.fn()
+      .mockRejectedValueOnce(new Error('launch cleanup failed'))
+      .mockRejectedValueOnce(new Error('teardown failed'))
+      .mockResolvedValue({});
+    vi.spyOn(h.runtime, 'createClient').mockReturnValueOnce(createFakeClient({ 'sessions.close': close }).client);
+    const started = deferred();
+    const finish = deferred();
+    using open = vi.spyOn(AgentDeviceSurface.prototype, 'open');
+    open.mockImplementationOnce(() => {
+      started.resolve();
+      return finish.promise;
+    });
+    const opening = h.open();
+    await started.promise;
+    const stopping = h.worker.dispose(cleanup());
+    finish.resolve();
+    await expect(opening).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(stopping).rejects.toThrow('teardown failed');
+    expect(close).toHaveBeenCalledTimes(2);
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(3);
+  });
+
+  it('still closes the primary session when a pending launch exhausts the worker budget', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    const reservations = deferred<string[]>();
+    await openHandle(h, { getReservedResources: () => reservations.promise });
+    const opening = h.open();
+    await expect(h.worker.dispose({ ...cleanup(), timeoutMs: 1 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(h.fake.methods()).toContain('sessions.close');
+    reservations.resolve([]);
+    await expect(opening).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 
   it('reports a failed worker teardown and retries the unclosed device', async () => {
@@ -683,12 +758,10 @@ describe('lifecycle', () => {
     await expect(cold.worker.dispose(cleanup())).resolves.toBeUndefined();
   });
 
-  it('gives up on a session close that outlives the cleanup budget, a worker\'s or a second context\'s', async () => {
-    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+  it('leaves a primary session close that outlives the cleanup budget to provision cleanup', async () => {
+    const h = harness();
     await openHandle(h);
-    const second = await h.worker.launch({ signal: new AbortController().signal });
     h.fake.respond('sessions.close', () => new Promise(() => undefined));
-    await expect(second.dispose({ signal: AbortSignal.abort() })).resolves.toBeUndefined();
     await expect(h.worker.dispose({ signal: AbortSignal.abort() })).resolves.toBeUndefined();
   });
 
