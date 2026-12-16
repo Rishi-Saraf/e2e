@@ -8,11 +8,12 @@
  * stay strictly pinned to the first screen.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { isClosedFirstScreenError } from '../engine/closed-screen.ts';
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { EngineScreenshotOptions, EngineStepFactory } from '../engine/index.ts';
 import { isPendingError } from '../engine/pending-errors.ts';
-import { EngineError, type SessionCall, type TargetSession } from '../engine/surface.ts';
+import { diagnosticCall, EngineError, type EngineCall, type SessionCall, type TargetSession } from '../engine/surface.ts';
 import { asEngineError } from '../internal/errors.ts';
 
 /** Options for adapting a session's `FIRST_SCREEN` fallback. */
@@ -22,10 +23,46 @@ interface FirstScreenFallbackOptions {
 }
 
 const fallbackStepWrappers = new WeakMap<TargetSession, (inner: EngineStepFactory) => EngineStepFactory>();
+const unwrappedSessions = new WeakMap<TargetSession, TargetSession>();
+/** Tracks whether a compound locator action's initial focus step triggered `FIRST_SCREEN` fallback. */
+const compoundFallbackScope = new AsyncLocalStorage<{ fellBack: boolean }>();
 
 /** Returns the step-factory wrapper for an adapted session, or `undefined` for an unadapted session. */
 export function firstScreenFallbackStepWrapper(session: TargetSession): ((inner: EngineStepFactory) => EngineStepFactory) | undefined {
   return fallbackStepWrappers.get(session);
+}
+
+/**
+ * Runs `focus()` while observing whether `FIRST_SCREEN` fallback triggered,
+ * then returns the unwrapped session and concrete `screenId` so subsequent
+ * keystrokes of a compound locator action (`pressSequentially`) stay bound to
+ * the window that received focus and fail if it closes mid-action.
+ */
+export async function resolveCompoundTarget(
+  session: TargetSession,
+  screen: string | undefined,
+  operation: () => EngineCall,
+  focus: () => Promise<void>,
+): Promise<{ readonly session: TargetSession; readonly screenId: string | undefined }> {
+  const raw = unwrappedSessions.get(session);
+  if (raw === undefined || screen !== FIRST_SCREEN) {
+    await focus();
+    return { session, screenId: screen };
+  }
+  const scope = { fellBack: false };
+  await compoundFallbackScope.run(scope, focus);
+  if (!scope.fellBack) {
+    return { session: raw, screenId: FIRST_SCREEN };
+  }
+  if (!raw.windows.addressable) return { session: raw, screenId: undefined };
+  try {
+    const { screenId: _screen, ...op } = operation();
+    const listed = await raw.windows.list(diagnosticCall(op));
+    const active = listed.activeId !== undefined && listed.screens.some((each) => each.id === listed.activeId) ? listed.activeId : undefined;
+    return { session: raw, screenId: active };
+  } catch {
+    return { session: raw, screenId: undefined };
+  }
 }
 
 /** Strips `screenId` from an operation so the engine targets the active screen. */
@@ -77,6 +114,8 @@ async function withFirstFallback<T, O extends SessionCall>(
   } catch (cause) {
     if (operation.signal.aborted || !canFallbackOnError(cause)) throw cause;
     const remaining = leftSince(operation, startedAt);
+    const scope = compoundFallbackScope.getStore();
+    if (scope !== undefined) scope.fellBack = true;
     onFallback?.();
     return run(withoutScreen(remaining));
   }
@@ -219,6 +258,7 @@ export function followClosedFirstScreen(session: TargetSession, options?: FirstS
   };
 
   fallbackStepWrappers.set(adapted, wrapStep);
+  unwrappedSessions.set(adapted, session);
 
   return adapted;
 }

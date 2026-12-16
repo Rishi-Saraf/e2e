@@ -138,7 +138,7 @@ function createStartupWindowEngine() {
           return {
             logs: true,
             errors: true,
-            actions: { kinds: ['tap', 'fill'] as const },
+            actions: { kinds: ['tap', 'fill', 'focus'] as const },
             async openApp() {
               open.length = 0;
               firstId = undefined;
@@ -164,6 +164,9 @@ function createStartupWindowEngine() {
               const win = resolveWindow(call.screenId);
               if (action.kind === 'fill' && ref.id === `${win.id}:editor`) {
                 win.text = action.value;
+                return;
+              }
+              if (action.kind === 'focus' && ref.id === `${win.id}:editor`) {
                 return;
               }
               if (action.kind === 'tap' && ref.id === `${win.id}:action`) {
@@ -692,6 +695,32 @@ return { firstLogs, firstErrors, replacementLogs, replacementErrors };
     const result = await runCode('await screen.spoofedMutation();');
     expect(result.failed).toBe(true);
     expect(fake.spoofedRuns()).toBe(1);
+  });
+
+  it('keeps pressSequentially bound to the focused window if it closes mid-typing, and still works when started after fallback', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode, testLines } = await openHarness(fake.engine);
+
+    fake.addWindow('Other', 'Save', true);
+    const firstWinId = fake.open[0]!.id;
+    // Close the first window while pressSequentially is between characters: remaining characters must not leak into Other.
+    const typing = runCode("await screen.getByRole('textbox', 'Document').pressSequentially('ABC', { delay: 60 });");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    fake.closeWindowById(firstWinId);
+    const midClose = await typing;
+    expect(midClose.failed).toBe(true);
+    expect(midClose.text).toContain('ACTION_FAILED');
+    expect(fake.open).toHaveLength(1);
+    expect(fake.open[0]?.title).toBe('Other');
+    expect(fake.open[0]?.text).toBe('');
+
+    // Starting pressSequentially after the first window already closed targets the replacement window and annotates the line.
+    const afterClose = await runCode("await screen.getByRole('textbox', 'Document').pressSequentially('XY', { delay: 10 });");
+    expect(afterClose.failed, afterClose.text).toBe(false);
+    expect(fake.open[0]?.text).toBe('XY');
+    expect(await testLines()).toContain(
+      "await screen.getByRole('textbox', 'Document').pressSequentially('XY', { delay: 10 }); // the first screen closed; in a test take the new screen with context.waitForScreen() or context.screens()",
+    );
   });
 
   it('annotates callback-triggered fallbacks in test_lines', async () => {
