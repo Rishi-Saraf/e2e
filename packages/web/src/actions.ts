@@ -448,7 +448,7 @@ export async function dispatchPointerAction(
       await performPointDrag(mouse, point, action.target, action.durationMs, signal);
       return;
     case 'swipe':
-      await performPointSwipe(page, point, action.direction, action.distance);
+      await performPointSwipe(page, point, action.direction, action.distance, signal);
       return;
   }
 }

@@ -740,6 +740,31 @@ describe('deterministic actions', () => {
     expect(reads).toBe(10);
   });
 
+  it('re-reads a control until it rests after a split swipe that failed once its first drag went out', async () => {
+    const h = harness({ settle: false, transition: 0 });
+    await openHandle(h);
+    await sleep(0);
+    const root = await screenRootOf(h);
+    const about = await observed(h, 'About');
+
+    // The first drag is acknowledged late, so too little of the budget is left for the second.
+    h.fake.respond('interactions.pan', () => sleep(700));
+    await expect(
+      h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down', distance: 1, durationMs: 400 }, { ...test(), timeoutMs: 1000 }),
+    ).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+
+    let reads = 0;
+    h.fake.respond('capture.snapshot', () => {
+      reads += 1;
+      const y = reads === 1 ? 150 : 180;
+      return { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map((node) => (node.ref === '@e4' ? { ...node, rect: { ...node.rect!, y } } : node)) };
+    });
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+    // One read that sees the control moved, two more to see it rest.
+    expect(reads).toBe(3);
+    expect(h.fake.methods().slice(-2)).toEqual(['capture.snapshot', 'interactions.press']);
+  });
+
   it('keeps the input checks on every re-read, so a field that turned disabled after a gesture is never filled', async () => {
     autoAdvanceTimers();
     const h = harness({ settle: false, transition: 0 });

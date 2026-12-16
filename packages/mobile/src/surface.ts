@@ -2129,9 +2129,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       const { raw, projected } = await this.fullCapture(operation, input);
       const region = this.scrollRegion(undefined, raw, projected, action.direction);
-      await this.command('swipe', (client) => this.pan(client, swipeDrags(region, action.direction, action.distance), action.durationMs, settle, input, operation.signal), operation.signal);
-      this.noteGesture(operation);
-      this.markAction(projected);
+      try {
+        await this.command('swipe', (client) => this.pan(client, swipeDrags(region, action.direction, action.distance), action.durationMs, settle, input, operation.signal), operation.signal);
+      } finally {
+        // A split swipe that fails after its first drag still moved the
+        // screen, so the next action waits for it to settle.
+        if (input.hasSent) {
+          this.noteGesture(operation);
+          this.markAction(projected);
+        }
+      }
       return;
     }
     const entry = this.resolveRef(ref);
@@ -2285,6 +2292,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     try {
       await raceAbort(() => this.track(run()), operation.signal, label);
     } catch (cause) {
+      // A split swipe that fails after its first drag still moved the
+      // screen, so the next action waits for it to settle.
+      if ((action.kind === 'swipe' || action.kind === 'scrollIntoView') && input.hasSent) {
+        this.noteGesture(operation);
+        this.markAction(before);
+      }
       throw staleOr(cause, label, this.where);
     }
     // A `scrollIntoView` with nothing to move sends nothing, so it isn't an

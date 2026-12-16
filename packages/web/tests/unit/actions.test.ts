@@ -551,6 +551,19 @@ describe('dispatchPointerAction', () => {
     expect(calls).toEqual(['move 10,20', 'wheel 0,300', 'frame']);
   });
 
+  it('sends no pointer input for a swipe aborted while the container size is read', async () => {
+    const { page, calls } = stubPage();
+    const controller = new AbortController();
+    (page as unknown as { evaluate: (fn: unknown, arg?: unknown) => Promise<unknown> }).evaluate = async () => {
+      controller.abort();
+      return 600;
+    };
+    await expect(
+      dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, controller.signal),
+    ).rejects.toThrow();
+    expect(calls).toEqual([]);
+  });
+
   it('resolves a swipe only once the frame after the wheel rendered', async () => {
     const { page } = stubPage();
     let render!: () => void;

@@ -962,7 +962,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
         if (action.kind === 'swipe' && ref.id === ROOT_NODE_ID) {
           tab.requireObservation();
           const viewport = await currentViewport(page);
-          return performPointSwipe(page, { x: viewport.width / 2, y: viewport.height / 2 }, action.direction, action.distance);
+          return performPointSwipe(page, { x: viewport.width / 2, y: viewport.height / 2 }, action.direction, action.distance, currentOperation.signal);
         }
         if (action.kind === 'scrollTo' && ref.id === ROOT_NODE_ID) {
           tab.requireObservation();
