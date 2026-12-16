@@ -52,6 +52,8 @@ export interface RawSnapshot {
   /** The app did not answer for the window itself: the tree is a bare window, no window read yet. */
   readonly root_unread?: boolean;
   readonly truncated?: boolean;
+  /** True when a subtree was cut structurally (raw depth cap, child limit, or an unreadable container) independently of stalls or the deadline. */
+  readonly subtree_cut?: boolean;
   readonly tree: RawNode;
   /** The window read; absent from a read of the app's status items. */
   readonly window?: { readonly id: string; readonly title?: string };
@@ -553,7 +555,7 @@ function collectTruncationReasons(raw: RawSnapshot): readonly TruncationReason[]
   if (raw.complete === false) reasons.push('incomplete');
   if (raw.truncated === true) reasons.push('node_budget');
   if (hasDepthTruncated(raw.tree)) reasons.push('max_depth');
-  if (hasSubtreeTruncated(raw.tree) && raw.complete !== false && raw.truncated !== true) reasons.push('subtree_truncated');
+  if (raw.subtree_cut === true || (hasSubtreeTruncated(raw.tree) && raw.complete !== false && raw.truncated !== true)) reasons.push('subtree_truncated');
   return reasons.length === 0 ? undefined : reasons;
 }
 

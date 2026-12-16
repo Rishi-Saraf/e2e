@@ -132,6 +132,10 @@ pub struct RawSnapshot {
     root_unread: bool,
     /// True when the node budget stopped the read.
     truncated: bool,
+    /// True when a subtree was cut structurally (raw depth cap, `MAX_CHILDREN`, or an unreadable/inconsistent container)
+    /// independently of any transient stall or deadline.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    subtree_cut: bool,
     ref_count: usize,
     tree: RawNode,
     /// The window read; none for a read of the app's status items.
@@ -182,6 +186,8 @@ pub(crate) struct Walk {
     /// How many reads of an element that still exists failed; a parent whose subtree lost one is truncated.
     lost: usize,
     truncated: bool,
+    /// Whether any subtree hit a structural cut independently of transient stalls or the deadline.
+    subtree_cut: bool,
     refs: Vec<(String, Entry)>,
     /// The text of every text node read so far, in reading order, pruned ones too: a row or cell with no name of its
     /// own takes it from the text inside it.
@@ -534,13 +540,43 @@ fn collapse_transparent(node: &mut RawNode) {
     node.children = kept;
 }
 
+/// Counts an element's children when traversal stops before descending (`max_depth` or `MAX_RAW_DEPTH`).
+/// Falls back to a bounded 1-element ranged read and then `AXChildren` when `AXUIElementGetAttributeValueCount`
+/// is unsupported or fails, failing closed on stalls or unexplained errors.
+/// Returns `(count, stalled)`.
+fn count_children_for_stop(
+    count: impl FnOnce() -> Result<usize, ax::AXError>,
+    first_child: impl FnOnce() -> Result<bool, ax::AXError>,
+    all_count: impl FnOnce() -> Result<usize, ax::AXError>,
+) -> (usize, bool) {
+    match count() {
+        Ok(count) => (count, false),
+        Err(error) if missed(error) => (0, true),
+        Err(ax::AX_INVALID_ELEMENT | ax::AX_NO_VALUE) => (0, false),
+        Err(_) => {
+            match first_child() {
+                Ok(true) => return (1, false),
+                Err(error) if missed(error) => return (0, true),
+                Err(ax::AX_INVALID_ELEMENT) => return (0, false),
+                Ok(false) | Err(_) => {}
+            }
+            match all_count() {
+                Ok(count) => (count, false),
+                Err(error) if missed(error) => (0, true),
+                Err(ax::AX_INVALID_ELEMENT | ax::AX_NO_VALUE | ax::AX_ATTRIBUTE_UNSUPPORTED) => (0, false),
+                Err(_) => (1, false),
+            }
+        }
+    }
+}
+
 /// Result of reading a container's children.
 #[derive(Debug, PartialEq, Eq)]
 struct ChildrenRead<T> {
     items: Vec<T>,
     total: usize,
     stalled: bool,
-    /// True when paging hit overlapping elements, the deadline, or a failed fallback so the subtree must stay truncated.
+    /// True when paging hit a boundary shift, duplicate, contradictory fallback, deadline, or failed fallback so the subtree must stay truncated.
     incomplete: bool,
 }
 
@@ -557,8 +593,9 @@ fn read_all_children<T>(max_children: usize, all: impl FnOnce() -> Result<Vec<T>
 }
 
 /// Reads the children of a `roles::large` container (`table`, `outline`, `list`, `browser`, `grid`, `column`),
-/// paging `AXUIElementCopyAttributeValues` up to `max_children` and falling back to `AXChildren` when the
-/// reported count is within `max_children` and the ranged read fails, overlaps, or returns fewer items than reported.
+/// paging `AXUIElementCopyAttributeValues` up to `max_children` with 1-element boundary overlap checks across pages
+/// and falling back to `AXChildren` when the reported count is within `max_children` and the ranged read fails,
+/// shifts, duplicates, or returns fewer items than reported.
 fn large_children<T: Eq + Hash + Clone>(
     max_children: usize,
     mut expired: impl FnMut() -> bool,
@@ -581,30 +618,47 @@ fn large_children<T: Eq + Hash + Clone>(
     let want = total.min(max_children);
     let mut items = Vec::new();
     let mut seen = HashSet::new();
-    let mut overlapped = false;
+    let mut inconsistent = false;
     while items.len() < want {
         if expired() {
             return ChildrenRead { items, total, stalled: false, incomplete: true };
         }
-        let remaining_cap = max_children - items.len();
-        match range(items.len(), remaining_cap) {
+        let overlap = usize::from(!items.is_empty());
+        let start = items.len() - overlap;
+        let remaining_cap = max_children - items.len() + overlap;
+        match range(start, remaining_cap) {
             Ok(page) if page.is_empty() => break,
             Ok(page) => {
+                if overlap == 1 {
+                    if page.first() != items.last() {
+                        inconsistent = true;
+                        for item in page {
+                            if seen.insert(item.clone()) && items.len() < max_children {
+                                items.push(item);
+                            }
+                        }
+                        break;
+                    }
+                    if page.len() == 1 {
+                        break;
+                    }
+                }
                 let before = items.len();
-                let page_len = page.len();
-                for item in page {
+                let new_items = &page[overlap..];
+                let new_len = new_items.len();
+                for item in new_items {
                     if !seen.insert(item.clone()) {
-                        overlapped = true;
+                        inconsistent = true;
                         continue;
                     }
                     if items.len() < max_children {
-                        items.push(item);
+                        items.push(item.clone());
                     }
                 }
-                if !overlapped && before + page_len > total {
-                    total = before + page_len;
+                if !inconsistent && before + new_len > total {
+                    total = before + new_len;
                 }
-                if overlapped {
+                if inconsistent {
                     break;
                 }
             }
@@ -613,23 +667,41 @@ fn large_children<T: Eq + Hash + Clone>(
             Err(_) => break,
         }
     }
-    if !overlapped && items.len() >= want {
+    if !inconsistent && items.len() >= want {
         return ChildrenRead { items, total, stalled: false, incomplete: false };
     }
     if total > max_children {
-        let incomplete = overlapped || items.len() < want;
+        let incomplete = inconsistent || items.len() < want;
         return ChildrenRead { items, total, stalled: false, incomplete };
     }
-    // `total <= max_children`, yet the ranged read failed, overlapped, or returned fewer items than `count`:
-    // fall back to reading `AXChildren` whole so an inconsistent count or unimplemented ranged read
-    // does not falsely mark a small container truncated, while keeping already-read children and failing closed on errors.
+    // `total <= max_children`, yet the ranged read failed, shifted, duplicated, or returned fewer items than `count`:
+    // fall back to reading `AXChildren` whole so an inconsistent count or unimplemented ranged read does not falsely
+    // mark a small container truncated, while rejecting contradictory or duplicate fallbacks fail-closed.
     if expired() {
         return ChildrenRead { items, total, stalled: false, incomplete: true };
     }
     match all() {
         Ok(full) => {
             let full_total = full.len();
-            ChildrenRead { items: full.into_iter().take(max_children).collect(), total: full_total, stalled: false, incomplete: false }
+            let mut full_seen = HashSet::with_capacity(full_total);
+            let mut full_dups = false;
+            for item in &full {
+                if !full_seen.insert(item.clone()) {
+                    full_dups = true;
+                }
+            }
+            let covers_seen = seen.iter().all(|item| full_seen.contains(item));
+            if !full_dups && covers_seen {
+                ChildrenRead { items: full.into_iter().take(max_children).collect(), total: full_total, stalled: false, incomplete: false }
+            } else {
+                for item in full {
+                    if seen.insert(item.clone()) && items.len() < max_children {
+                        items.push(item);
+                    }
+                }
+                let merged_total = total.max(full_total).max(items.len());
+                ChildrenRead { items, total: merged_total, stalled: false, incomplete: true }
+            }
         }
         Err(error) if missed(error) => ChildrenRead { items, total, stalled: true, incomplete: true },
         Err(ax::AX_INVALID_ELEMENT) => ChildrenRead { items: Vec::new(), total: 0, stalled: false, incomplete: false },
@@ -974,31 +1046,35 @@ impl Walk {
             // name, which a row takes from that content, is missing too, so it cannot stand for the row.
             node.states.push("unread");
         } else if depth_stop != DepthStop::Continue {
-            let count = match element.count("AXChildren") {
-                Ok(count) => count,
-                Err(error) => {
-                    // A stalled count could hide children past the depth limit: the read has a hole.
-                    if missed(error) {
-                        self.lose();
-                        node.subtree_truncated = true;
-                    }
-                    0
-                }
-            };
-            if count > 0 {
+            let (count, stalled) = count_children_for_stop(
+                || element.count("AXChildren"),
+                || element.elements_from("AXChildren", 0, 1).map(|items| !items.is_empty()),
+                || match element.attribute("AXChildren") {
+                    Ok(Value::Array(items)) => Ok(items.into_iter().filter(|item| matches!(item, Value::Element(_))).count()),
+                    Ok(_) => Ok(0),
+                    Err(error) => Err(error),
+                },
+            );
+            if stalled {
+                self.lose();
+                node.subtree_truncated = true;
+            } else if count > 0 {
                 if depth_stop == DepthStop::MaxDepth {
                     node.children_count = Some(count);
                 } else {
                     node.subtree_truncated = true;
+                    self.subtree_cut = true;
                 }
             }
         } else if self.out_of_time() {
             node.subtree_truncated = match element.count("AXChildren") {
                 Ok(count) => count > 0,
-                Err(error) => missed(error),
+                Err(ax::AX_INVALID_ELEMENT | ax::AX_NO_VALUE | ax::AX_ATTRIBUTE_UNSUPPORTED) => false,
+                Err(_) => true,
             };
         } else {
             let lost = self.lost;
+            let was_timed_out = self.timed_out;
             let read = self.children(element, role);
             let (mut children, mut count) = (read.items, read.total);
             if !self.left_out.is_empty() {
@@ -1008,6 +1084,9 @@ impl Walk {
             }
             if read.incomplete || count > children.len() {
                 node.subtree_truncated = true;
+                if !read.stalled && (was_timed_out || !self.timed_out) {
+                    self.subtree_cut = true;
+                }
             }
             let out_of_view = self.out_of_view(role, &children, inner);
             let mut listed = Vec::new();
@@ -1099,6 +1178,7 @@ impl Walk {
             root_unread: false,
             lost: 0,
             truncated: false,
+            subtree_cut: false,
             refs: Vec::new(),
             content: Vec::new(),
             deferred: Vec::new(),
@@ -1116,6 +1196,7 @@ impl Walk {
             timed_out: self.timed_out,
             root_unread: self.root_unread,
             truncated: self.truncated,
+            subtree_cut: self.subtree_cut,
             ref_count,
             tree,
             window,
@@ -1164,8 +1245,8 @@ pub fn snapshot(request: Request, id: u32) -> Outcome<RawSnapshot> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ChildrenRead, DepthStop, MAX_NODES, MAX_RAW_DEPTH, NativeId, RawNode, Request, Walk, collapse_transparent, content_name, depth_at, expanded,
-        inner_clip, large_children, level_of, missed, outside, selected, shown_value, transparent_wrapper, undrawn_row,
+        ChildrenRead, DepthStop, MAX_NODES, MAX_RAW_DEPTH, NativeId, RawNode, Request, Walk, collapse_transparent, content_name, count_children_for_stop,
+        depth_at, expanded, inner_clip, large_children, level_of, missed, outside, selected, shown_value, transparent_wrapper, undrawn_row,
     };
     use crate::ax;
     use crate::refs::Home;
@@ -1428,26 +1509,26 @@ mod tests {
         );
         assert_eq!(read, ChildrenRead { items: vec!["a", "b", "c"], total: 3, stalled: false, incomplete: false });
 
-        // Paged ranged read: loops until all reported children are read.
-        let pages = [vec!["a", "b"], vec!["c", "d"], vec!["e"]];
+        // Paged ranged read: re-reads 1 boundary element on each subsequent page and loops until all reported children are read.
+        let backing = ["a", "b", "c", "d", "e"];
         let mut calls = 0;
         let read = large_children(
             8_000,
             never,
-            || Ok(5),
+            || Ok(backing.len()),
             |start, _max| {
-                assert_eq!(start, calls * 2);
-                let page = pages[calls].clone();
                 calls += 1;
-                Ok(page)
+                let end = (start + 3).min(backing.len());
+                Ok(backing[start..end].to_vec())
             },
             || panic!("unexpected fallback"),
         );
+        assert_eq!(calls, 2);
         assert_eq!(read, ChildrenRead { items: vec!["a", "b", "c", "d", "e"], total: 5, stalled: false, incomplete: false });
 
         // Small container where ranged read returns fewer items than count (or fails):
         // falls back to AXChildren and avoids false count > children.len() truncation.
-        let read = large_children(8_000, never, || Ok(3), |start, _| Ok(if start == 0 { vec!["a", "b"] } else { vec![] }), || Ok(vec!["a", "b"]));
+        let read = large_children(8_000, never, || Ok(3), |start, _| Ok(if start == 0 { vec!["a", "b"] } else { vec!["b"] }), || Ok(vec!["a", "b"]));
         assert_eq!(read, ChildrenRead { items: vec!["a", "b"], total: 2, stalled: false, incomplete: false });
 
         let read = large_children(8_000, never, || Ok(2), |_, _| Err(ax::AX_ATTRIBUTE_UNSUPPORTED), || Ok(vec!["file1", "file2"]));
@@ -1489,19 +1570,69 @@ mod tests {
         // Failed whole-array fallback (including AX_ATTRIBUTE_UNSUPPORTED and AX_NO_VALUE) preserves
         // already-read children (such as a secure field) and keeps total > items.len() fail-closed.
         for fallback_error in [ax::AX_ATTRIBUTE_UNSUPPORTED, ax::AX_NO_VALUE, ax::AX_FAILURE] {
-            let read =
-                large_children(8_000, never, || Ok(3), |start, _| if start == 0 { Ok(vec!["secure"]) } else { Err(ax::AX_FAILURE) }, || Err(fallback_error));
+            let mut calls = 0;
+            let read = large_children(
+                8_000,
+                never,
+                || Ok(3),
+                |_, _| {
+                    calls += 1;
+                    if calls == 1 { Ok(vec!["secure"]) } else { Err(ax::AX_FAILURE) }
+                },
+                || Err(fallback_error),
+            );
             assert_eq!(read, ChildrenRead { items: vec!["secure"], total: 3, stalled: false, incomplete: true });
             assert!(read.total > read.items.len());
         }
 
-        // Overlapping/repeated ranged pages never falsely satisfy count; they fall back to AXChildren
+        // Contradictory whole-array fallback (omitting an already-read secure child or containing duplicates)
+        // never drops the secure child and stays fail-closed (incomplete: true).
+        for contradictory_full in [vec!["a", "b"], vec!["a", "a", "b"]] {
+            let mut calls = 0;
+            let read = large_children(
+                8_000,
+                never,
+                || Ok(3),
+                |_, _| {
+                    calls += 1;
+                    if calls == 1 { Ok(vec!["a", "secure"]) } else { Err(ax::AX_FAILURE) }
+                },
+                || Ok(contradictory_full.clone()),
+            );
+            assert!(read.incomplete);
+            assert!(read.items.contains(&"secure"));
+        }
+
+        // Repeated ranged pages never falsely satisfy count; they fall back to AXChildren
         // when within max_children, or stay fail-closed if fallback fails.
         let read = large_children(8_000, never, || Ok(3), |_, _| Ok(vec!["a"]), || Ok(vec!["a", "secure", "c"]));
         assert_eq!(read, ChildrenRead { items: vec!["a", "secure", "c"], total: 3, stalled: false, incomplete: false });
 
-        let read = large_children(8_000, never, || Ok(3), |start, _| Ok(if start == 0 { vec!["a", "b"] } else { vec!["b", "c"] }), || Err(ax::AX_FAILURE));
-        assert_eq!(read, ChildrenRead { items: vec!["a", "b", "c"], total: 3, stalled: false, incomplete: true });
+        // Duplicate elements inside a ranged page fail closed when fallback fails.
+        let read = large_children(8_000, never, || Ok(3), |_, _| Ok(vec!["a", "b", "a"]), || Err(ax::AX_FAILURE));
+        assert_eq!(read, ChildrenRead { items: vec!["a", "b"], total: 3, stalled: false, incomplete: true });
+
+        // Live list shifting across a page boundary ([a, b, secure] -> [b, secure, c]) is caught by
+        // the boundary element mismatch, preserves the secure child, and fails closed.
+        let mut calls = 0;
+        let read = large_children(
+            8_000,
+            never,
+            || Ok(3),
+            |start, _| {
+                calls += 1;
+                if calls == 1 {
+                    assert_eq!(start, 0);
+                    Ok(vec!["a", "b"])
+                } else {
+                    assert_eq!(start, 1);
+                    Ok(vec!["secure", "c"])
+                }
+            },
+            || Ok(vec!["b", "secure", "c"]),
+        );
+        assert!(read.incomplete);
+        assert!(read.items.contains(&"secure"));
 
         // Deadline expiration stops further ranged pages and skips the fallback read.
         let mut checks = 0;
@@ -1536,5 +1667,29 @@ mod tests {
             || panic!("must not call fallback after deadline"),
         );
         assert_eq!(read, ChildrenRead { items: vec![], total: 3, stalled: false, incomplete: true });
+    }
+
+    #[test]
+    fn counts_children_at_depth_stop_when_count_is_unsupported_and_fails_closed() {
+        // Fast path: count() succeeds.
+        assert_eq!(count_children_for_stop(|| Ok(4), || panic!("unexpected range"), || panic!("unexpected all")), (4, false));
+        assert_eq!(count_children_for_stop(|| Ok(0), || panic!("unexpected range"), || panic!("unexpected all")), (0, false));
+
+        // Unsupported count() falls back to 1-element range check, then whole AXChildren.
+        assert_eq!(count_children_for_stop(|| Err(ax::AX_NOT_IMPLEMENTED), || Ok(true), || panic!("unexpected all")), (1, false));
+        assert_eq!(count_children_for_stop(|| Err(ax::AX_NOT_IMPLEMENTED), || Ok(false), || Ok(2)), (2, false));
+        assert_eq!(count_children_for_stop(|| Err(ax::AX_NOT_IMPLEMENTED), || Err(ax::AX_NO_VALUE), || Ok(1)), (1, false));
+
+        // Genuine leaf where count, range, and AXChildren are all unsupported reports 0.
+        assert_eq!(
+            count_children_for_stop(|| Err(ax::AX_ATTRIBUTE_UNSUPPORTED), || Err(ax::AX_ATTRIBUTE_UNSUPPORTED), || Err(ax::AX_ATTRIBUTE_UNSUPPORTED),),
+            (0, false)
+        );
+
+        // Stalls report stalled = true; unexplained AX_FAILURE on all reads fails closed with count >= 1.
+        assert_eq!(count_children_for_stop(|| Err(ax::AX_CANNOT_COMPLETE), || Ok(false), || Ok(0)), (0, true));
+        assert_eq!(count_children_for_stop(|| Err(ax::AX_NOT_IMPLEMENTED), || Err(ax::AX_CANNOT_COMPLETE), || Ok(0)), (0, true));
+        assert_eq!(count_children_for_stop(|| Err(ax::AX_NOT_IMPLEMENTED), || Ok(false), || Err(ax::AX_CANNOT_COMPLETE)), (0, true));
+        assert_eq!(count_children_for_stop(|| Err(ax::AX_FAILURE), || Err(ax::AX_FAILURE), || Err(ax::AX_FAILURE)), (1, false));
     }
 }

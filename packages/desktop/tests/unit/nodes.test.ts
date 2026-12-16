@@ -387,6 +387,9 @@ describe('projectSnapshot', () => {
     const subtree = projectSnapshot({ snapshot_id: 's', complete: true, tree: { role: 'window', name: 'W', children: [{ role: 'outline', subtree_truncated: true }] } }, mint);
     expect(subtree.truncationReasons).toEqual(['subtree_truncated']);
 
+    const stallAndSubtree = projectSnapshot({ snapshot_id: 's', complete: false, subtree_cut: true, tree: { role: 'window', name: 'W', children: [{ role: 'outline', subtree_truncated: true }] } }, mint);
+    expect(stallAndSubtree.truncationReasons).toEqual(['incomplete', 'subtree_truncated']);
+
     const items = projectSnapshot({ snapshot_id: 't', complete: true, tree: { role: 'application', children: [{ role: 'menubar', children: [{ role: 'menuitem', name: 'Menu', children_count: 2 }] }] } }, mint);
     expect(withStatusItems(subtree, items).truncationReasons).toEqual(['subtree_truncated', 'max_depth']);
   });
