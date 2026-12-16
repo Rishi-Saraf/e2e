@@ -511,9 +511,17 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
                 } else if combo_list(element).ok().flatten().is_some() {
                     go("choose the option").map_err(|failure| failure.delivered())?;
                     // Non-editable NSComboBox exposes neither settable AXValue nor AXConfirm; while its popup window is
-                    // open, AppKit's NSComboBoxWindow intercepts Return to copy the highlighted row into AXValue.
+                    // open, AppKit's NSComboBoxWindow intercepts Return to copy the highlighted row into AXValue, and a
+                    // second Return while still expanded dismisses the popup tracking loop cleanly (closing solely via
+                    // AXExpanded = false can leave the next open's first Return closing the stale tracking state).
                     let _ = input::parse_combo("enter").and_then(|combo| input::press(&combo, Route::Process(entry.pid)));
                     let _ = until(deadline.min(Instant::now() + MENU_CLOSE_WAIT), || value_text(element).as_deref() == Some(label));
+                    if element.boolean("AXExpanded") == Some(true) && combo_list(element).ok().flatten().is_some() && go("close the combo box").is_ok() {
+                        let _ = input::parse_combo("enter").and_then(|combo| input::press(&combo, Route::Process(entry.pid)));
+                        let _ = until(deadline.min(Instant::now() + MENU_CLOSE_WAIT), || {
+                            element.boolean("AXExpanded") != Some(true) && combo_list(element).ok().flatten().is_none()
+                        });
+                    }
                 }
             }
             let _ = close_combo(element);
