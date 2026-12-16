@@ -9,6 +9,11 @@ The `e2e` CLI sends anonymous usage data: which commands, engines, and
 features people use, and where runs fail. Telemetry is on by default. It
 sends counts and versions, never test content, app content, or credentials.
 
+The Claude Code plugin's MCP server has telemetry off by default. To opt in,
+run `/plugin configure e2e@e2e`, turn on **Share anonymous e2e MCP usage data?**
+and restart Claude Code. If you previously chose **Yes**, turn on the new
+switch to opt in again. The opt-outs below still apply.
+
 ## Opt out
 
 Any one of these turns telemetry off:
