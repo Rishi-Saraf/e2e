@@ -172,6 +172,22 @@ describe('foldListing', () => {
 
     const desktopMultiTrees = foldListing(['#w1 window "Admin"', ' #g1 group', ...permTree('a'), ...permTree('b'), ...permTree('c'), '  #apply button "Apply filters"'].join('\n'));
     expect(desktopMultiTrees.text.split('\n')).toContain('  #apply button "Apply filters"');
+
+    // Four-column desktop outline rows (5 lines each) are tabular data, not navigation sidebars, so they fold at 12 and preserve trailing controls.
+    const fourColRows = Array.from({ length: 24 }, (_row, index) => [
+      `  #f${String(index)} treeitem`,
+      `   #f${String(index)}a textbox column="Job" value="job-${String(index)}"`,
+      `   #f${String(index)}b textbox column="Worker" value="w-${String(index)}"`,
+      `   #f${String(index)}c textbox column="Status" value="ok"`,
+      `   #f${String(index)}d textbox column="Priority" value="high"`,
+    ].join('\n'));
+    const propGroups = Array.from({ length: 12 }, (_group, groupIndex) => [
+      ` #pg${String(groupIndex)} group "Props ${String(groupIndex)}"`,
+      ...Array.from({ length: 11 }, (_text, textIndex) => `  #pt${String(groupIndex)}_${String(textIndex)} text "Field ${String(textIndex)}"`),
+    ].join('\n'));
+    const jobOutline = foldListing(['#w1 window "Jobs"', ' #o1 tree "Jobs"', ...fourColRows, ...propGroups, ' #apply button "Apply filters"'].join('\n'));
+    expect(jobOutline.text.split('\n')).toContain('  … 16 more treeitems like these (80 lines folded)');
+    expect(jobOutline.text.split('\n')).toContain(' #apply button "Apply filters"');
   });
 
   it('keeps a short run and a run broken by another role whole', () => {

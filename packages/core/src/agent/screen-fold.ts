@@ -71,6 +71,10 @@ const NODE_LINE = /^( *)#(\S+)(?: (\S+))?/;
 const STATES = /\[([^\]]*)\]$/;
 /** A rendered developer identifier (`testid="..."`), excluded when judging whether navigation items carry distinct visible labels. */
 const TEST_ID = /\btestid="(?:[^"\\]|\\.)*"/g;
+/** A rendered column annotation (`column="..."`), identifying a tabular data cell inside an outline row. */
+const COLUMN_ATTR = /\bcolumn="(?:[^"\\]|\\.)*"/;
+/** Descendant roles that represent tabular data cells when repeated inside a `treeitem`. */
+const DATA_CELL_ROLES: ReadonlySet<string> = new Set(['cell', 'textbox']);
 /** States that keep a node of a folded run listed: where typing goes, and what the app has chosen. */
 const MARKED_STATES: readonly string[] = ['focused', 'selected'];
 /** A marking state carried by more visible nodes than this picks out none of them. */
@@ -169,6 +173,24 @@ function hasContentFeedRole(node: ListedNode): boolean {
   return CONTENT_FEED_ROLES.has(node.role) || node.children.some(hasContentFeedRole);
 }
 
+/** Whether a `treeitem` carries multiple data cells (such as a 4-column file or job outline), not a single-label navigation item. */
+function isMultiColumnRow(node: ListedNode): boolean {
+  let cells = 0;
+  const count = (current: ListedNode): boolean => {
+    for (const child of current.children) {
+      if (child.hidden) continue;
+      if (COLUMN_ATTR.test(child.line) || DATA_CELL_ROLES.has(child.role)) {
+        cells += 1;
+        if (cells >= 2) return true;
+        continue;
+      }
+      if (count(child)) return true;
+    }
+    return false;
+  };
+  return count(node);
+}
+
 /** Run length above which a sibling run of `role` folds, and how many lines of the shared navigation budget an unfolded run spends. */
 function foldThreshold(
   role: string,
@@ -181,6 +203,7 @@ function foldThreshold(
   if (!NAV_ITEMS.has(role) || run.length <= FOLD_RUN || run.length > FOLD_NAV_RUN) return { limit: FOLD_RUN, navLines: 0 };
   if (!inNavLandmark && !inDesktopWindow) return { limit: FOLD_RUN, navLines: 0 };
   if (role === 'listitem' && run.some(hasContentFeedRole)) return { limit: FOLD_RUN, navLines: 0 };
+  if (role === 'treeitem' && run.some(isMultiColumnRow)) return { limit: FOLD_RUN, navLines: 0 };
   let totalLines = 0;
   const signatures = new Set<string>();
   for (const node of run) {
