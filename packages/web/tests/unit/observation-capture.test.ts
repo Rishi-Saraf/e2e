@@ -60,7 +60,9 @@ async function setup(stalled?: ReadStage) {
   const doc = document(stalled);
   const screenshot = vi.fn(async () => Buffer.from([1, 2, 3]));
   const count = vi.fn(async () => 0);
+  const navigation = new EventEmitter();
   const frame = {
+    _eventEmitter: navigation,
     url: () => 'https://app.test',
     parentFrame: () => null,
     isDetached: () => false,
@@ -98,7 +100,7 @@ async function setup(stalled?: ReadStage) {
   workers.add(worker);
   const { handle: surface } = await openHandle(worker);
   await playwrightOf(surface).ensurePage();
-  return { ...doc, surface, page, makePage, context, connected, screenshot, count, operation, controller };
+  return { ...doc, surface, page, navigation, makePage, context, connected, screenshot, count, operation, controller };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -226,6 +228,56 @@ describe('whole observation capture ownership', () => {
     expect((await fixture.surface.observe({}, fixture.operation)).treeUnavailable).toBeUndefined();
     expect(fixture.captured.dispose).toHaveBeenCalledOnce();
     expect(fixture.elements.evaluateHandle).not.toHaveBeenCalled();
+  });
+
+  it.each(['tree', 'pixels'])('omits pixels when the document changes between reads (%s first)', async (first) => {
+    const fixture = await setup(first === 'pixels' ? 'metadata' : undefined);
+    if (first === 'tree') fixture.screenshot.mockImplementationOnce(async () => {
+      await fixture.gate.promise;
+      return Buffer.from([99]);
+    });
+    const pending = fixture.surface.observe({ pixels: true }, fixture.operation);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fixture.screenshot).toHaveBeenCalledOnce();
+    if (first === 'tree') expect(fixture.captured.dispose).toHaveBeenCalledOnce();
+    const frame = fixture.page.mainFrame();
+    fixture.navigation.emit('navigated', { url: 'https://app.test/next', newDocument: {} });
+    fixture.page.emit('framenavigated', frame);
+    fixture.gate.resolve();
+    const snapshot = await pending;
+    expect(snapshot.location).toBe('https://app.test');
+    expect(snapshot.root.name).toBe('Button');
+    expect(snapshot.pixels).toBeUndefined();
+    expect(snapshot.maskedRegionCount).toBeUndefined();
+    expect(fixture.screenshot).toHaveBeenCalledOnce();
+  });
+
+  it('keeps masked pixels through rapid pushState and replaceState events', async () => {
+    const fixture = await setup();
+    const frame = fixture.page.mainFrame();
+    fixture.screenshot.mockImplementationOnce(async () => {
+      for (let update = 0; update < 20; update += 1) {
+        fixture.navigation.emit('navigated', { url: `https://app.test/?update=${update}` });
+        fixture.page.emit('framenavigated', frame);
+      }
+      return Buffer.from([42]);
+    });
+    const snapshot = await fixture.surface.observe({ pixels: true }, fixture.operation);
+    expect(snapshot.pixels?.data).toEqual(new Uint8Array([42]));
+    expect(fixture.screenshot).toHaveBeenCalledOnce();
+    expect(fixture.navigation.listenerCount('navigated')).toBe(0);
+  });
+
+  it('fails closed after three discarded artifact screenshots', async () => {
+    const fixture = await setup();
+    fixture.screenshot.mockImplementation(async () => {
+      if (fixture.screenshot.mock.calls.length <= 3) fixture.page.emit('framenavigated', fixture.page.mainFrame());
+      return Buffer.from([99]);
+    });
+    await expect(fixture.surface.artifacts.screenshot({}, fixture.operation)).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE', retryable: false,
+    });
+    expect(fixture.screenshot).toHaveBeenCalledTimes(3);
   });
 
   it.each(['mask', 'screenshot'])('keeps a complete tree when optional %s capture exhausts its deadline', async (stage) => {

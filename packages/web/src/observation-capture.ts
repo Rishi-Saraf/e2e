@@ -3,8 +3,9 @@
 import type { Page } from 'playwright-core';
 import { callAborted, EngineError, type EngineObserveOptions, type EngineSnapshot, type EngineCall } from '@e2e-dev/core/engine';
 import { CaptureScope } from './capture-scope.ts';
+import { watchDocuments } from './document-watch.ts';
 import { captureDocument, ROOT_NODE_ID, type CaptureDeps } from './observation.ts';
-import { capturePixels } from './observe.ts';
+import { capturePixels, capturePixelsOnce } from './observe.ts';
 import { RefRegistry, type CapturedObservation, type ListedTarget } from './refs.ts';
 import { currentViewport } from './support.ts';
 
@@ -46,9 +47,10 @@ export async function captureObservation(
     const semanticDeadline = options?.pixelFallback === true
       ? deadline - Math.min(PIXEL_FALLBACK_RESERVE_MS, (deadline - Date.now()) / 4)
       : deadline;
-    // The initial image is independent of the reader. A fallback always takes a fresh one.
-    const pixelCapture = options?.pixels === true
-      ? capturePixels(page, { ...operation, timeoutMs: semanticDeadline - Date.now() }, capture).catch(() => undefined)
+    // Either read can finish first. Retrying the image alone could pair two documents.
+    const documents = options?.pixels === true ? watchDocuments(page, 'tree') : undefined;
+    const pixelCapture = documents !== undefined
+      ? capturePixelsOnce(page, operation, semanticDeadline, capture.fullPage).catch(() => undefined)
       : Promise.resolve(undefined);
     let snapshot: EngineSnapshot;
     try {
@@ -65,13 +67,13 @@ export async function captureObservation(
           deadline: semanticDeadline, signal: operation.signal,
         }),
         pixelCapture,
-      ]);
+      ]).finally(() => documents?.stop());
       snapshot = {
         location: captured.location,
         root: captured.tree,
         viewport: { width: viewport.width, height: viewport.height },
         ...(captured.truncated ? { truncated: true } : {}),
-        ...(pixels === undefined ? {} : { pixels: pixels.pixels, maskedRegionCount: pixels.maskedRegionCount }),
+        ...(pixels === undefined || documents?.replaced() ? {} : { pixels: pixels.pixels, maskedRegionCount: pixels.maskedRegionCount }),
       };
     } catch (cause) {
       RefRegistry.dispose(generation);

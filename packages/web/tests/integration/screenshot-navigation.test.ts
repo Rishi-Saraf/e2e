@@ -104,6 +104,31 @@ describe.runIf(hasWebKit)('Playwright screenshot retries during navigation', () 
     await worker?.dispose({ signal: AbortSignal.timeout(10_000) });
   });
 
+  it('keeps the first masked screenshot through history and hash changes', async () => {
+    await page.goto(`${origin}/hop?n=40`);
+    const screenshot = page.screenshot.bind(page);
+    const capture = vi.spyOn(page, 'screenshot').mockImplementationOnce(async (options) => {
+      await page.evaluate(() => {
+        history.pushState(null, '', '/other');
+        for (let i = 0; i < 20; i += 1) history.replaceState(null, '', `?update=${i}`);
+        location.hash = 'section';
+      });
+      return screenshot(options);
+    });
+    await expectMaskedShot();
+    expect(capture).toHaveBeenCalledOnce();
+  });
+
+  it('discards a successful screenshot during a same-URL reload', async () => {
+    await page.goto(`${origin}/hop?n=40`);
+    const capture = vi.spyOn(page, 'screenshot').mockImplementationOnce(async () => {
+      await page.reload();
+      return Buffer.from([99]);
+    });
+    await expectMaskedShot();
+    expect(capture).toHaveBeenCalledTimes(2);
+  });
+
   it('retries the capture when the navigation event arrives after the screenshot error', async () => {
     await page.goto(`${origin}/hop?n=40`);
     // The rejection reaches the catch as a microtask. Emitting on a timer is a

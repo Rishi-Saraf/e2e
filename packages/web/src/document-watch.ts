@@ -1,5 +1,6 @@
 /** Watching a page for the documents it replaces while a capture or a page call reads one. */
 
+import type { EventEmitter } from 'node:events';
 import type { Frame, Page } from 'playwright-core';
 
 /**
@@ -10,12 +11,24 @@ import type { Frame, Page } from 'playwright-core';
 export const NAVIGATION_EVENT_GRACE_MS = 250;
 
 /**
- * Watches `page` until `stop` for a frame that navigates or detaches, either
- * of which can replace a document a capture is reading. A same-document
- * navigation counts too: the page does not tell the two apart here. With
- * `frames: 'main'`, only the main frame's navigation counts, for a read of
- * the main frame's document alone. With `'tree'`, a new frame also invalidates
- * the set of documents a screenshot has masks for.
+ * Playwright 1.65 emits the frame's navigation details immediately before
+ * the public framenavigated event drops them. Only skip a confirmed history
+ * update. Without the internal emitter every navigation invalidates the masks.
+ */
+function watchHistory(frame: Frame, sameDocument: Set<Frame>): () => void {
+  const events = Reflect.get(frame, '_eventEmitter') as EventEmitter | undefined;
+  const navigated = (event: { newDocument?: unknown; error?: string }): void => {
+    if (event.newDocument === undefined && event.error === undefined) sameDocument.add(frame);
+    else sameDocument.delete(frame);
+  };
+  events?.on('navigated', navigated);
+  return () => events?.off('navigated', navigated);
+}
+
+/**
+ * Watches the main frame or every frame for navigation and detachment.
+ * Screenshot masks also depend on frame attachments, but history updates
+ * leave the same documents in place.
  */
 export function watchDocuments(page: Page, frames: 'main' | 'every' | 'tree' = 'every'): {
   readonly replaced: () => boolean;
@@ -30,8 +43,13 @@ export function watchDocuments(page: Page, frames: 'main' | 'every' | 'tree' = '
     replaced = true;
     notify?.();
   };
+  const sameDocument = new Set<Frame>();
+  const stopHistory = frames === 'tree' ? page.frames().map((frame) => watchHistory(frame, sameDocument)) : [];
+  const navigated = (frame: Frame): void => {
+    if (!sameDocument.delete(frame)) mark(frame);
+  };
   if (frames === 'tree') page.on('frameattached', mark);
-  page.on('framenavigated', mark);
+  page.on('framenavigated', navigated);
   page.on('framedetached', mark);
   return {
     replaced: () => replaced,
@@ -49,7 +67,8 @@ export function watchDocuments(page: Page, frames: 'main' | 'every' | 'tree' = '
     },
     stop: () => {
       if (frames === 'tree') page.off('frameattached', mark);
-      page.off('framenavigated', mark);
+      for (const stop of stopHistory) stop();
+      page.off('framenavigated', navigated);
       page.off('framedetached', mark);
     },
   };

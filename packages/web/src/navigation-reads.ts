@@ -10,6 +10,9 @@ import { Deadline, EngineError, type EngineCall } from '@e2e-dev/core/engine';
 import { NAVIGATION_EVENT_GRACE_MS, watchDocuments } from './document-watch.ts';
 import { isClassified, isNavigationRace, isPwTimeout } from './support.ts';
 
+/** Continually changing frames must not consume a whole step recapturing discarded images. */
+const MAX_RACED_IMAGES = 3;
+
 /**
  * Runs page code that may send the page to another document. When it fails
  * because the page replaced its document under it, the new document is left
@@ -40,7 +43,7 @@ export async function throughNavigation<T>(page: Page, operation: EngineCall, wo
  * that ends before the navigation commits reads the old document. A
  * classified failure is the page's answer and is thrown unchanged.
  * With `requireStableFrames`, even a successful read is discarded if a frame
- * attached, detached or navigated, including a reload at the same URL.
+ * attached, detached or replaced its document, including a same-URL reload.
  */
 export async function readThroughNavigation<T>(
   page: Page,
@@ -51,12 +54,17 @@ export async function readThroughNavigation<T>(
 ): Promise<T> {
   const deadline = new Deadline(operation.timeoutMs);
   const frames = options.requireStableFrames === true ? 'tree' : options.waitForMainFrameLoad === true ? 'main' : 'every';
+  let discarded = 0;
   for (;;) {
     const documents = watchDocuments(page, frames);
     try {
       const result = await read(deadline);
-      if (frames === 'tree' && documents.replaced()) throw new Error(`${label}: frames changed during capture`);
-      return result;
+      if (frames !== 'tree' || !documents.replaced()) return result;
+      discarded += 1;
+      if (discarded >= MAX_RACED_IMAGES) {
+        throw new EngineError('ENGINE_FAILURE', `${label}: frames changed during ${discarded} captures`, { retryable: false });
+      }
+      throw new Error(`${label}: frames changed during capture`);
     } catch (cause) {
       if (!(await replacedUnder(documents, cause, operation, deadline))) throw cause;
       const load = options.waitForMainFrameLoad === true ? await untilLoaded(page, deadline) : undefined;

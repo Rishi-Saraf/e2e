@@ -87,11 +87,11 @@ export async function capturePixels(
   }: { readonly fullPage?: boolean; readonly scale?: ScreenshotScale; readonly deviceScaleFactor?: number | undefined } = {},
 ): Promise<PixelCapture> {
   return readThroughNavigation(page, operation, 'screenshot', (deadline) =>
-    captureOnce(page, operation, deadline.endsAt, fullPage), { requireStableFrames: true });
+    capturePixelsOnce(page, operation, deadline.endsAt, fullPage), { requireStableFrames: true });
 }
 
-/** Each attempt owns its probes and counts, but all share the observation deadline. */
-function captureOnce(page: Page, operation: EngineCall, deadline: number, fullPage: boolean): Promise<PixelCapture> {
+/** The caller watches the frame tree for the entire read that will use these pixels. */
+export function capturePixelsOnce(page: Page, operation: EngineCall, deadline: number, fullPage: boolean): Promise<PixelCapture> {
   const scope = new CaptureScope(deadline, operation.signal);
   return scope.run(async () => {
     const masks = await scope.read(() => secureFieldMasks(page));
