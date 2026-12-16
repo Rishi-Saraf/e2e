@@ -133,4 +133,35 @@ describe('SessionHost.listApps', () => {
     expect(loadEngine).toHaveBeenCalledWith(ref);
     expect(output).toBe('No apps found on engine "desktop".');
   });
+
+  it('folds NBSP, Unicode case (ß and Greek sigma), matches appPath filenames, and preserves custom factory ref attach guidance', async () => {
+    const apps: readonly EngineDiscoveredApp[] = [
+      { bundleId: 'com.apple.findmy', name: 'Find My', localizedName: '나의\u00A0찾기', appPath: '/System/Applications/FindMy.app', running: false },
+      { bundleId: 'com.apple.AppStore', name: 'App Store', localizedName: 'App\u00A0Store', appPath: '/System/Applications/App Store.app', running: false },
+      { bundleId: 'dev.example.strasse', name: 'Straße Test', appPath: '/Applications/Straße Test.app', running: false },
+      { bundleId: 'com.apple.Notes', name: 'Notes', localizedName: 'Σημειώσεις', appPath: '/System/Applications/Notes.app', running: false },
+      { bundleId: 'com.microsoft.VSCode', name: 'Code', appPath: '/Applications/Visual Studio Code.app', running: true },
+    ];
+    const host = createHost(async () => fakeDiscoveryEngine(apps));
+
+    // Ordinary space matches U+00A0 NBSP, and NBSP-only differences are not duplicated.
+    const findMy = await host.listApps({ engine: '@e2e-dev/desktop', query: '나의 찾기' });
+    expect(findMy).toContain('com.apple.findmy');
+    const appStore = await host.listApps({ engine: '@e2e-dev/desktop', query: 'App Store' });
+    expect(appStore).toContain('- App Store (com.apple.AppStore)');
+    expect(appStore).not.toContain('App Store / App Store');
+
+    // German ß <-> SS and Greek final sigma ΣΗΜΕΙΏΣ <-> Σημειώσεις.
+    expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'STRASSE TEST' })).toContain('dev.example.strasse');
+    expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'ΣΗΜΕΙΏΣ' })).toContain('com.apple.Notes');
+
+    // Filename stem from appPath matches Finder display name when CFBundleName differs.
+    const vscode = await host.listApps({
+      engine: { package: '@acme/desktop', export: 'custom', options: { endpoint: 'secret-endpoint' } },
+      query: 'Visual Studio Code',
+    });
+    expect(vscode).toContain('- Code (com.microsoft.VSCode) [running]');
+    expect(vscode).toContain('reuse this engine reference with attach: true merged into its options:');
+    expect(vscode).not.toContain('secret-endpoint');
+  });
 });
