@@ -561,4 +561,25 @@ describe('Android sensor-driven setOrientation', () => {
       'client:fixed=false',
     ]);
   });
+
+  it('still restores the prior mode on close if adb times out after dispatching wm fixed-to-user-rotation enabled', async () => {
+    const adb = scriptedAdb((_serial, args) => {
+      if (args[0] === 'dumpsys') return dumpsysDisplays(10, false);
+      if (args.length === 2 && args[0] === 'wm') return 'default\n';
+      if (args[2] === 'enabled') throw new Error('adb timed out after device applied enabled');
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    await h.handle.dispose(cleanup());
+    expect(adb.calls.map((call) => call.args)).toEqual([
+      ['dumpsys', 'window', 'displays'],
+      ['wm', 'fixed-to-user-rotation'],
+      ['wm', 'fixed-to-user-rotation', 'enabled'],
+      ['wm', 'fixed-to-user-rotation', 'default'],
+    ]);
+  });
 });

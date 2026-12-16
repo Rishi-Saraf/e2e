@@ -570,8 +570,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * before the next attempt starts.
    */
   private fixedToUserRotationToRestore: { readonly serial: string; readonly mode: FixedToUserRotationMode; readonly sensorOrientation?: SensorOrientationName } | undefined;
-  /** `wm fixed-to-user-rotation` changes still pending, including one its caller abandoned past its budget. */
-  private readonly orientationModeChanges = new Set<Promise<unknown>>();
   /** Serializes orientation preparation, restoration, and command dispatch so concurrent calls cannot race over `fixedToUserRotationToRestore`. */
   private orientationQueue: Promise<void> = Promise.resolve();
   private orientationInFlight = 0;
@@ -938,15 +936,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (canProbeLocalAdb) {
         const prepared = await prepareAndroidOrientation(serial, orientation, this.adbShell, signal, {
           managedSensorOrientation: this.fixedToUserRotationToRestore?.sensorOrientation,
-          trackEnable: (pending) => {
-            const tracked = pending.then((previousMode) => {
-              this.fixedToUserRotationToRestore ??= { serial, mode: previousMode };
-            });
-            this.orientationModeChanges.add(tracked);
-            const settled = (): void => {
-              this.orientationModeChanges.delete(tracked);
+          beforeEnable: (previousMode, detectedSensor) => {
+            this.fixedToUserRotationToRestore = {
+              serial,
+              mode: this.fixedToUserRotationToRestore?.mode ?? previousMode,
+              sensorOrientation: detectedSensor,
             };
-            tracked.then(settled, settled);
           },
         });
         sensorOrientation = prepared.sensorOrientation;
@@ -996,14 +991,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async restoreFixedToUserRotationUnlocked(signal: AbortSignal, strict = false): Promise<void> {
-    if (this.orientationModeChanges.size > 0) {
-      try {
-        await raceAbort(Promise.allSettled(this.orientationModeChanges), signal, 'settling a fixed-to-user-rotation change');
-      } catch (cause) {
-        if (strict) throw cause;
-        return;
-      }
-    }
     const restore = this.fixedToUserRotationToRestore;
     if (restore === undefined || this.adbShell === undefined) return;
     if (signal.aborted) {
@@ -1187,7 +1174,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // worker's run error once the session is closed.
     let restoreFailure: { readonly cause: unknown } | undefined;
     const hasLocaleRestore = this.localeToRestore !== undefined || this.localeChanges.size > 0;
-    const hasOrientationRestore = this.fixedToUserRotationToRestore !== undefined || this.orientationModeChanges.size > 0 || this.orientationInFlight > 0;
+    const hasOrientationRestore = this.fixedToUserRotationToRestore !== undefined || this.orientationInFlight > 0;
     if (hasLocaleRestore || hasOrientationRestore) {
       const half = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.floor(timeoutMs / 2)))]);
       if (hasLocaleRestore) {

@@ -151,7 +151,7 @@ export async function prepareAndroidOrientation(
   signal: AbortSignal,
   options: {
     readonly managedSensorOrientation?: SensorOrientationName | undefined;
-    readonly trackEnable?: (pending: Promise<FixedToUserRotationMode>) => void;
+    readonly beforeEnable?: (previousMode: FixedToUserRotationMode, sensorOrientation: SensorOrientationName) => void;
   } = {},
 ): Promise<PreparedAndroidOrientation> {
   const managedSensor = options.managedSensorOrientation;
@@ -196,13 +196,10 @@ export async function prepareAndroidOrientation(
     return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: false };
   }
   try {
-    const enabling = (async (): Promise<FixedToUserRotationMode> => {
-      const output = await adbShell(serial, ['wm', 'fixed-to-user-rotation', 'enabled'], signal);
-      if (reportsShellError(output)) throw new Error(output.trim());
-      return currentMode;
-    })();
-    options.trackEnable?.(enabling);
-    await enabling;
+    // Record the prior mode before dispatching `enabled` so close/dispose still restores it if adb times out after the device applies the setting.
+    options.beforeEnable?.(currentMode, sensorOrientation);
+    const output = await adbShell(serial, ['wm', 'fixed-to-user-rotation', 'enabled'], signal);
+    if (reportsShellError(output)) throw new Error(output.trim());
     return { sensorOrientation, previousMode: currentMode, fixedToUserRotationActive: true, ineligibleActivity: false };
   } catch {
     return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false, ineligibleActivity: false };
