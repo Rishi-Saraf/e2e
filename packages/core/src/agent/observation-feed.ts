@@ -110,8 +110,10 @@ export class ObservationFeed {
    * to leave the displayed frame.
    */
   private lastPixelBaseline:
-    | { readonly textShape: string; readonly digest: string; readonly actionSteps: number }
+    | { readonly textShape: string; readonly digest: string; readonly committedActions: number }
     | undefined;
+  /** Number of committed or potentially committed mutations; unlike actionSteps, excludes pre-dispatch refusals. */
+  private committedActions = 0;
   /** The last pixel decision recorded on this step: `allowed`, or the withheld reason. */
   private pixelsDecided: string | undefined;
   /** Why requested pixels did not become model input, when they did not. */
@@ -236,6 +238,11 @@ export class ObservationFeed {
     };
   }
 
+  /** Records that a mutating action or tool completed or may have reached the app. */
+  noteCommitted(): void {
+    this.committedActions += 1;
+  }
+
   /**
    * Gives the screen `waitMs` from this completed action to leave the newest
    * observation's shape. Captures and time before the next observation count
@@ -248,11 +255,16 @@ export class ObservationFeed {
       shape !== undefined &&
       this.newest.kind === 'semantic' &&
       this.newest.pixels === undefined &&
-      interactiveNodeCount(this.newest) === 0 &&
-      this.lastPixelBaseline !== undefined &&
-      this.lastPixelBaseline.textShape === shape
+      interactiveNodeCount(this.newest) === 0
     ) {
-      shape = `${shape}\n<pixels ${this.lastPixelBaseline.digest}>`;
+      if (this.lastPixelBaseline !== undefined && this.lastPixelBaseline.textShape === shape) {
+        shape = `${shape}\n<pixels ${this.lastPixelBaseline.digest}>`;
+      } else {
+        // Without a pixel digest on a bare canvas, comparing a text-only baseline
+        // against the next pixel-bearing capture would treat the mere presence of
+        // pixels as an immediate change and short-circuit the redraw wait.
+        shape = undefined;
+      }
     }
     this.pendingChange = shape === undefined ? undefined : { shape, deadlineMs: Date.now() + waitMs };
   }
@@ -424,12 +436,12 @@ export class ObservationFeed {
         this.lastPixelBaseline = {
           textShape,
           digest: pixelDigest(observation.pixels.data),
-          actionSteps: this.accounting.metrics.actionSteps,
+          committedActions: this.committedActions,
         };
       } else if (
         this.lastPixelBaseline !== undefined &&
         (this.lastPixelBaseline.textShape !== textShape ||
-          this.lastPixelBaseline.actionSteps !== this.accounting.metrics.actionSteps)
+          this.lastPixelBaseline.committedActions !== this.committedActions)
       ) {
         this.lastPixelBaseline = undefined;
       }

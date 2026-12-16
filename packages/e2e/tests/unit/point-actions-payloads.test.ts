@@ -335,6 +335,47 @@ describe('desktop-style point actions and screenshot payloads', () => {
     expect(observedRedrawn).toBe(true);
   });
 
+  it('keeps waiting for a delayed canvas redraw after an engine-level UNSUPPORTED_CAPABILITY refusal from performAt', async () => {
+    let tappedAt: number | undefined;
+    let observedRedrawn = false;
+    const engine = defineEngine({
+      name: 'canvas-engine-refusal-stub',
+      version: '1.0.0',
+      platform: 'macos',
+      start: startWith({
+        actions: { kinds: ['tap'] },
+        perform: async () => undefined,
+        pointerActions: { kinds: ['tap'] },
+        performAt: async (point) => {
+          if (point.x === 10) {
+            throw new EngineError('UNSUPPORTED_CAPABILITY', 'point (10, 10) is in a reserved window margin', { retryable: false });
+          }
+          tappedAt = Date.now();
+        },
+        observe: async (options) => {
+          const redrawn = tappedAt !== undefined && Date.now() - tappedAt >= 300;
+          if (redrawn && options?.pixels === true) observedRedrawn = true;
+          return snapshot([], options?.pixels === true ? { pixels: redrawn ? FRAME_B : FRAME_A, maskedRegionCount: 0 } : {});
+        },
+      }),
+    });
+
+    const model = installFakeLoopModel((call) => {
+      const n = call.toolResults.length;
+      if (n === 0) return [{ toolName: 'tap_at', input: { x: 10, y: 10 } }];
+      if (n === 1) return [{ toolName: 'tap_at', input: { x: 200, y: 200 } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'canvas redrew after engine refusal' } }];
+    });
+
+    const { fixtures, session } = await attemptFixtures(engine, { config: { agents: { default: { model } } } });
+    await fixtures.agent.act('engine-refused tap_at then delayed canvas tap');
+    await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
+
+    expect(loopCalls[1]!.lastToolResult).not.toContain('"type":"file"');
+    expect(loopCalls[2]!.lastToolResult).toContain('"type":"file"');
+    expect(observedRedrawn).toBe(true);
+  });
+
   it('rejects a same-turn no-op verdict when the app repainted independently during a pixel-omitting refusal', async () => {
     let frame = FRAME_A;
     let sawRefusalObserve = false;

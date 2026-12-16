@@ -12,7 +12,7 @@
 
 import { isKeyModifier, KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
 import type { LocatorAction, LocatorActionKind, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
-import { asEngineError, ConfigurationError, TestError } from '../internal/errors.ts';
+import { asEngineError, ConfigurationError, hasCause, TestError } from '../internal/errors.ts';
 import { requireKey } from '../internal/keys.ts';
 import { sleep } from '../internal/time.ts';
 import { clampToViewport, requireFinitePoint, requireViewportSize, viewportShare } from '../internal/geometry.ts';
@@ -501,10 +501,14 @@ export class ActionDispatcher {
         const output = input === undefined || overlapped ? undefined : plainToolOutput(value, redact);
         if (input !== undefined && output !== undefined) completed = { tool: call.name, input, output };
         if (call.mutates) {
+          this.feed.noteCommitted();
           this.armAfter({ name: 'tool' });
           await this.notify('tool', (fields) => ({ ...fields, action: `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`, summary: `ran ${call.name}` }));
         }
         return value;
+      } catch (cause) {
+        if (call.mutates) this.feed.noteCommitted();
+        throw cause;
       } finally {
         // Recorded once it ends, a throw included. A read-only call is no repair after an end-mismatch, even as a gap.
         if (queued !== undefined) {
@@ -931,9 +935,11 @@ export class ActionDispatcher {
         ),
       );
     } catch (cause) {
+      if (!isPreDispatchRefusal(cause)) this.feed.noteCommitted();
       this.accounting.checkpoint(cause);
       throw cause;
     }
+    this.feed.noteCommitted();
     // Scrolling to text reads its last page after its last swipe, unless the
     // engine then scrolled the node into view (`armAfter`): that page is a
     // fresh look, not one the scroll acted from. A scroll that found its
@@ -1168,5 +1174,14 @@ export class ActionDispatcher {
 function isInViewport(rect: SemanticNode['rect'], viewport: { readonly width: number; readonly height: number }): boolean {
   if (rect === undefined) return true;
   return rect.x < viewport.width && rect.y < viewport.height && rect.x + rect.width > 0 && rect.y + rect.height > 0;
+}
+
+/** True when an action threw a capability, argument, or policy refusal before dispatching input. */
+function isPreDispatchRefusal(cause: unknown): boolean {
+  if (hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED')) return false;
+  return hasCause(
+    cause,
+    ({ code }) => code === 'UNSUPPORTED_CAPABILITY' || code === 'INVALID_ARGUMENT' || code === 'POLICY_DENIED',
+  );
 }
 
