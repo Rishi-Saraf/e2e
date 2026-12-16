@@ -123,6 +123,12 @@ export async function exchange(endpoint: Endpoint, request: SessionRequest, sign
     const result = SessionReply.safeParse(await readMessage(socket, REPLY_LIMIT));
     if (!result.success) throw interrupted();
     return result.data;
+  } catch (cause) {
+    signal.throwIfAborted();
+    if (request.action === 'list' && cause instanceof InfrastructureError && cause.code === 'SESSION_CLOSED') {
+      throw new InfrastructureError('SESSION_CLOSED', 'the session host did not answer the list request', { cause });
+    }
+    throw cause;
   } finally {
     signal.removeEventListener('abort', cancel);
     socket.destroy();

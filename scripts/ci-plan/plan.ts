@@ -143,7 +143,7 @@ const RULES: readonly Rule[] = [
   {
     paths: [
       'packages/e2e/src/cli/session*.ts', 'packages/e2e/src/cli/index.ts', 'packages/e2e/src/cli/bin.ts',
-      'packages/e2e/src/internal/local-socket.ts', 'packages/e2e/src/cli/step-control.ts',
+      'packages/e2e/src/internal/local-socket.ts', 'packages/e2e/src/cli/step-control.ts', 'packages/e2e/src/config/load.ts',
       'packages/e2e/src/run/step-socket.ts', 'packages/e2e/src/run/step-attachment-*.ts',
       'packages/e2e/src/run/worker/held-test-*.ts', 'packages/e2e/src/run/worker/protocol.ts',
       'packages/e2e/src/mcp/**', 'packages/e2e/src/session-tools/**',

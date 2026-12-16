@@ -13,14 +13,24 @@ import { describe, expect, it } from 'vitest';
 
 const BIN = path.resolve(import.meta.dirname, '../../dist/bin.js');
 
+/** Even the installer's dry run reads the session registry. Never consult a developer's daemons. */
+function privateEnv(dir: string): NodeJS.ProcessEnv {
+  return { ...process.env, PWTEST_DAEMON_SESSION_DIR: path.join(dir, 'sessions'), PWTEST_CLI_GLOBAL_CONFIG: dir };
+}
+
 /** Use the public bin so the session prefix, option ordering and process exit are observable. */
 function session(...args: string[]) {
-  return spawnSync(process.execPath, [BIN, 'session', ...args], { encoding: 'utf8', timeout: 20_000 });
+  const dir = mkdtempSync(path.join(tmpdir(), 'web-cli-'));
+  try {
+    return spawnSync(process.execPath, [BIN, 'session', ...args], { cwd: dir, env: privateEnv(dir), encoding: 'utf8', timeout: 20_000 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Only the processes in this test can discover its daemon and config. */
 function client(dir: string) {
-  const env = { ...process.env, PWTEST_DAEMON_SESSION_DIR: path.join(dir, 'sessions'), PWTEST_CLI_GLOBAL_CONFIG: dir };
+  const env = privateEnv(dir);
   return async (...args: string[]) => {
     const { stdout } = await promisify(execFile)(process.execPath, [BIN, 'session', '-s=checkout', '--json', ...args], {
       cwd: dir, env, timeout: 45_000,

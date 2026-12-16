@@ -1216,7 +1216,11 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
   // command; `preAction` names it again with the flags. Commander fires the
   // hook on the parent alone, hence one per command that has children.
   for (const parent of withSubcommands(program).filter((command) => command.commands.length > 0)) {
-    parent.hook('preSubcommand', (_parent, subcommand) => telemetry.session(commandPath(subcommand)));
+    parent.hook('preSubcommand', (_parent, subcommand) => {
+      // Only the host sees project telemetry settings. Commander recognizes the group even after --.
+      if (parent === program && subcommand.name() === 'session') telemetry.applyConfig({ telemetry: false });
+      telemetry.session(commandPath(subcommand));
+    });
   }
   return program;
 }
@@ -1227,8 +1231,6 @@ export async function main(argv: readonly string[]): Promise<void> {
   // Working on e2e itself is not usage: the CLI run from the repository sends nothing.
   const checkout = runsFromCheckout(import.meta.url);
   const telemetry = new Telemetry({ version, checkout });
-  // Only the host sees the project's telemetry setting. The session client sends no events.
-  if (argv[2] === 'session') telemetry.applyConfig({ telemetry: false });
   // Any command that loads the project config honors its `telemetry: false`: run, explore, mcp, list, doctor, cache, ...
   const stopFollowingConfigs = telemetry.followConfigs();
   const updateCheck = new UpdateCheck({ version, checkout });

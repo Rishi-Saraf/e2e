@@ -1370,6 +1370,17 @@ describe('e2e telemetry', () => {
     expect(run!.properties).not.toHaveProperty('error_code');
   });
 
+  it('keeps session usage errors out of telemetry even after a root argument separator', async () => {
+    await invoke('--', 'session', 'list', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(printedEvents()).toEqual([]);
+    await invoke('session', 'list', '--bogus');
+    expect(process.exitCode).toBe(2);
+    expect(printedEvents()).toEqual([]);
+    await invoke('run', '--workers', 'many');
+    expect(printedEvents().map(({ properties }) => properties['command'])).toEqual(['run']);
+  });
+
   it('names a usage error commander rejected, as a session of the command it was aimed at', async () => {
     await invoke('run', '--workers', 'many');
     const events = printedEvents();

@@ -8,6 +8,7 @@ interface ProjectHostOptions extends Pick<SessionHostOptions, 'env' | 'headed' |
   readonly cwd: string;
   readonly version: string;
   readonly configPath?: string | undefined;
+  readonly projectRoot?: string | undefined;
   readonly target?: string | undefined;
 }
 
@@ -20,7 +21,7 @@ export function projectSessionHost(options: ProjectHostOptions): SessionHost {
     connectAttachment: (id, sessionId, signal, cwd = options.cwd) =>
       connectHeldTest(cwd, options.version, id, sessionId, signal, (text) => options.log('info', text)),
     locateConfig: (configPath) => locateProjectConfig({ terminal, cwd: options.cwd, configPath: configPath ?? options.configPath }),
-    loadConfig: (configPath, graph) => loadProjectConfig(configPath, options.env, graph),
+    loadConfig: (configPath, graph) => loadProjectConfig(configPath, options.env, graph, options.projectRoot),
     loadEngineConfig: (session) => loadEngineConfig({ terminal, cwd: options.cwd, configPath: options.configPath, env: options.env, enginesDir: userEnginesDir() }, session),
   });
 }

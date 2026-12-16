@@ -279,6 +279,26 @@ describe('screen.pause() without a terminal', () => {
     expect(await run.exited).toBe(0);
   }, 90_000);
 
+  it('lets a CLI session use --config to select a host for attachment without loading its config', async () => {
+    const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE, 'e2e.config.mts': 'throw new Error("unexpected load")' });
+    const run = start(dir, ['run', '--config', 'e2e.config.ts']);
+    await run.shows('Next: e2e run --step next');
+    const id = printedPauseId(run.stdout());
+    const session = (...args: string[]) => e2e(dir, ['session', '--config', 'e2e.config.ts', ...args]);
+    try {
+      expect(e2e(dir, ['session', 'open', '--attach', id]).stderr).toContain('CONFIG_AMBIGUOUS');
+      writeFileSync(path.join(dir, 'e2e.config.ts'), 'throw new Error("cannot reload a held test")');
+      const attached = session('open', '--attach', id, '--json');
+      expect(attached.exitCode, attached.stdout + attached.stderr).toBe(0);
+      expect(JSON.parse(attached.stdout)).toMatchObject({ ok: true, kind: 'attached' });
+      expect(session('snapshot').stdout).toContain('button "Submit"');
+    } finally {
+      session('close-all');
+      e2e(dir, ['run', '--step', 'next']);
+    }
+    expect(await run.exited).toBe(0);
+  }, 90_000);
+
   it('lets a CLI session attach from the pause directory when the host started in a subdirectory', async () => {
     const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE });
     const run = await pausedRun(dir);

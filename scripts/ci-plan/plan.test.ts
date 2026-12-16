@@ -129,7 +129,7 @@ test("runs the web engine's legs, the testbed, and the packages built on it for 
 test('runs the extra session platforms for either command, the shared host and their tests', () => {
   for (const file of [
     'packages/e2e/src/cli/session.ts', 'packages/e2e/src/cli/session-client.ts', 'packages/e2e/src/mcp/session.ts',
-    'packages/e2e/src/internal/local-socket.ts', 'packages/web/src/bin.ts', 'packages/web/package.json',
+    'packages/e2e/src/internal/local-socket.ts', 'packages/e2e/src/config/load.ts', 'packages/web/src/bin.ts', 'packages/web/package.json',
     'packages/e2e/tests/unit/cli-session.test.ts', 'packages/web/tests/integration/cli-session.test.ts',
   ]) {
     const planned = plan(file);

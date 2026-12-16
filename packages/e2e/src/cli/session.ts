@@ -58,7 +58,6 @@ function opening(first: string | undefined, flags: Flags): Args {
   const { engine, target, test, attach, headed, appPath, bundleId } = flags;
   if (first !== undefined && (engine !== undefined ? flags.url : flags.path) !== undefined) invalid('pass the opening path or URL only once');
   if (engine !== undefined && flags.config !== undefined) invalid('--engine cannot be combined with --config');
-  if (attach !== undefined && flags.config !== undefined) invalid('--attach cannot be combined with --config');
   const app = flags.app === undefined ? {} : object(flags.app, '--app');
   set(app, 'url', flags.url ?? (engine === undefined ? undefined : first));
   set(app, 'bundleId', bundleId);

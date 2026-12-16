@@ -6,7 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { envValue } from '@e2e-dev/core/lib/internal/env';
-import { discoverConfig } from '../config/load.ts';
+import { discoverConfig, type DiscoveredConfig } from '../config/load.ts';
 import { ensurePrivateDir } from '../internal/local-socket.ts';
 
 const Metadata = z.strictObject({
@@ -16,8 +16,6 @@ const Metadata = z.strictObject({
 });
 
 export interface SessionAddress {
-  /** Pin discovery to the client's selection. A reused host still reloads this file for each open. */
-  readonly configPath?: string | undefined;
   readonly file: string;
   readonly lock: string;
   readonly id: string;
@@ -44,13 +42,21 @@ function address(dir: string, id: string): SessionAddress {
   return { file: path.join(dir, `${id}.json`), lock: path.join(dir, `${id}.lock`), id };
 }
 
-/** A subdirectory and its project share the same host, as do symlink aliases. */
-export function projectAddress(config?: string): SessionAddress {
+/** Pin the file and the project root separately. Removing a link must not strand a running host. */
+export function projectAddress(config?: string): SessionAddress & { project: DiscoveredConfig } {
   const { projectRoot, configPath } = discoverConfig(process.cwd(), config);
-  // Two projects can link to the same config but have different file and artifact roots.
-  const scope = createHash('sha256').update(fs.realpathSync(projectRoot));
-  if (configPath !== undefined) scope.update('\0').update(fs.realpathSync(configPath));
-  return { ...address(sessionDirectory(), scope.digest('hex').slice(0, 24)), configPath };
+  const project = {
+    projectRoot: fs.realpathSync(projectRoot),
+    configPath: configPath === undefined ? undefined : fs.realpathSync(configPath),
+  };
+  return { ...hostAddress(project), project };
+}
+
+/** Two projects can link to the same config but have different file and artifact roots. */
+export function hostAddress({ projectRoot, configPath }: DiscoveredConfig): SessionAddress {
+  const scope = createHash('sha256').update(projectRoot);
+  if (configPath !== undefined) scope.update('\0').update(configPath);
+  return address(sessionDirectory(), scope.digest('hex').slice(0, 24));
 }
 
 /** Only enumerate host records in the calling user's private directory. */

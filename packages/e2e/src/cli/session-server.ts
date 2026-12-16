@@ -4,6 +4,7 @@ import net from 'node:net';
 import { isAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
+import type { DiscoveredConfig } from '../config/load.ts';
 import { claimSocket, isSocketListening } from '../internal/local-socket.ts';
 import { onBun } from '../internal/runtime.ts';
 import { projectSessionHost } from '../mcp/project-host.ts';
@@ -12,7 +13,7 @@ import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 import { claimRunCodeStray } from '../session-tools/code-strays.ts';
 import { readRequest, sendReply } from './session-channel.ts';
 import { SessionCommands } from './session-dispatch.ts';
-import { lookup, newEndpoint, projectAddress, publish } from './session-endpoint.ts';
+import { hostAddress, lookup, newEndpoint, publish } from './session-endpoint.ts';
 import { sessionFailure, type SessionReply } from './session-wire.ts';
 
 const version = packageVersion(import.meta.url, '../../package.json', '0.0.0');
@@ -28,14 +29,14 @@ function started(reply: SessionReply): void {
 }
 
 /** A server lives from its exclusive socket claim through the last session's cleanup. */
-async function serve(config: string | undefined, limit: number): Promise<void> {
-  const at = projectAddress(config);
+async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
+  const at = hostAddress(project);
   const endpoint = newEndpoint(at, version);
   let pending = 0;
   let stopping = false;
   let opened = false;
   const host = projectSessionHost({
-    version, cwd: process.cwd(), configPath: config, env: process.env, headed: false, maxSessions: limit,
+    version, cwd: process.cwd(), ...project, env: process.env, headed: false, maxSessions: limit,
     // The server inherits no terminal. Project stdout and stderr never share a stream with a reply.
     log: () => undefined,
     terminalOpening: ({ sessionId, target, platform, kind, headed }, screen, outcome) => [
@@ -139,8 +140,8 @@ async function serve(config: string | undefined, limit: number): Promise<void> {
 }
 
 if (process.send !== undefined) {
-  process.once('message', ({ config, maxSessions }: { config?: string; maxSessions?: number }) => {
-    void serve(config, onBun ? 1 : maxSessions ?? SESSION_BOUNDS.default).catch((cause: unknown) => {
+  process.once('message', ({ project, maxSessions }: { project: DiscoveredConfig; maxSessions?: number }) => {
+    void serve(project, onBun ? 1 : maxSessions ?? SESSION_BOUNDS.default).catch((cause: unknown) => {
       started(sessionFailure(cause));
       process.exitCode = 1;
     });

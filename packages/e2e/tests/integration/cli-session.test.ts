@@ -3,7 +3,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -57,6 +57,11 @@ describe('e2e session', { timeout: 120_000 }, () => {
   beforeEach(() => {
     // A scan must never contact an existing user's hosts or another test's peer.
     const temp = mkdtempSync(path.join(tmpdir(), 's-'));
+    // On Windows Playwright also uses LOCALAPPDATA. Keep the previously installed browsers visible.
+    if (process.platform === 'win32' && !process.env['PLAYWRIGHT_BROWSERS_PATH']) {
+      const data = process.env['LOCALAPPDATA'] ?? path.join(homedir(), 'AppData', 'Local');
+      vi.stubEnv('PLAYWRIGHT_BROWSERS_PATH', path.join(data, 'ms-playwright'));
+    }
     vi.stubEnv(process.platform === 'win32' ? 'LOCALAPPDATA' : 'TMPDIR', temp);
     return () => {
       vi.unstubAllEnvs();
@@ -219,6 +224,23 @@ test('draft', async ({ screen }) => {
     }
   });
 
+  it('reuses the same project after removing the config link that opened it', () => {
+    const project = createProject({ 'alpha.ts': KIOSK });
+    const link = path.join(project.dir, 'e2e.config.ts');
+    const run = (...args: string[]): string => command(project.dir, ['--config', 'alpha.ts', ...args]);
+    try {
+      symlinkSync(path.join(project.dir, 'alpha.ts'), link, 'file');
+      const first = JSON.parse(command(project.dir, ['open', '-s', 'one', '--json']));
+      rmSync(link);
+      expect(run('list')).toContain(first.sessionId);
+      writeFileSync(path.join(project.dir, 'alpha.ts'), KIOSK.replace("'desk'", "'fresh'"));
+      expect(JSON.parse(run('open', '-s', 'two', '--json')).target).toBe('fresh');
+      expect(run('list')).toContain(first.sessionId);
+    } finally {
+      try { run('close-all'); } finally { project.cleanup(); }
+    }
+  });
+
   it('keeps project roots separate when both link to one config file', () => {
     const first = createProject({ 'e2e.config.ts': CONFIG, 'page.html': PAGE });
     const second = createProject({ 'page.html': PAGE });
@@ -315,7 +337,7 @@ export default () => createFakeEngine({
       server.listen(endpoint.socket);
       await once(server, 'listening');
       await expect(promisify(execFile)(process.execPath, [CLI, 'session', 'list', '--json'], { cwd: project.dir, timeout: 20_000 }))
-        .rejects.toMatchObject({ code: 3, stdout: expect.stringContaining('SESSION_CLOSED') });
+        .rejects.toMatchObject({ code: 3, stdout: expect.stringContaining('SESSION_CLOSED: the session host did not answer the list request') });
       await new Promise<void>((resolve) => server.close(() => resolve()));
       // A crashed older version must not keep the project locked forever.
       expect(command(project.dir, ['open'])).toContain('desk');

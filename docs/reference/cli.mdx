@@ -674,9 +674,11 @@ Run `lines` to print the test steps the session could reproduce.
   `--engine` also accepts the [factory JSON](/reference/mcp#without-a-config).
   Pass `--app-path` for a build, `--bundle-id` for an installed app, or
   `--app` for a JSON object with engine-specific app options.
-- Attach to a paused test from the directory where it paused with
-  `open --attach <id>` using its pause id. Running `close` detaches and leaves
-  the test paused. Resume it with `e2e run --step next`.
+- From the directory where the test paused, attach by running
+  `open --attach <id>` with its pause id. If more than one config matches,
+  pass `--config <path>` to select the session host. The paused test keeps
+  its own config. Use `close` to detach and leave the test paused. Resume it
+  with `e2e run --step next`.
 - Name a session on open or select one later by name or id with `-s` or
   `--session`. Names take 1 to 32 letters (A-Z, a-z), digits, hyphens, or
   underscores. When several sessions are open, choose one. Run `list` to see

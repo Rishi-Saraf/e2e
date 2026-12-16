@@ -74,10 +74,12 @@ export async function loadEngineConfig(
  * base config it spreads, or opens another project while the server runs,
  * and the next session sees the files as they are now. Every session also
  * gets engine instances of its own, even from a config that spreads a base
- * config. The project root is the config's directory. `graph` names the
- * session's module graph, which the test files it collects share.
+ * config. A terminal host can pin the directory of a link separately from the file it loads.
+ * `graph` names the session's module graph, which the test files it collects share.
  */
-export async function loadProjectConfig(configPath: string, env: NodeJS.ProcessEnv, graph: string): Promise<LoadedConfig> {
+export async function loadProjectConfig(
+  configPath: string, env: NodeJS.ProcessEnv, graph: string, projectRoot = path.dirname(configPath),
+): Promise<LoadedConfig> {
   const raw = await loadConfigModule(configPath, { graph });
-  return { ...resolveConfig(raw, { projectRoot: path.dirname(configPath), configPath, env }), configPath };
+  return { ...resolveConfig(raw, { projectRoot, configPath, env }), configPath };
 }
