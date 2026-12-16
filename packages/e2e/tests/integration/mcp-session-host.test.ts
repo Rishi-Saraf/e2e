@@ -476,7 +476,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
 
     // Background work spawned by a project config session's run_code loses credential access once the project session closes.
     const bgSlot = Symbol.for('e2e.test.bg-secret-check');
-    const closeGate = Promise.withResolvers<void>();
+    const closeGate = gate();
     let afterCloseResult: unknown;
     (globalThis as Record<PropertyKey, unknown>)[bgSlot] = {
       waitForClose: closeGate.promise,
@@ -507,7 +507,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(errors['dispose']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
       expect(credentials.user('admin').username).toBe('admin');
       await isolated.close('done', projectSession);
-      closeGate.resolve();
+      closeGate.open();
       await new Promise((resolve) => setImmediate(resolve));
       expect(afterCloseResult).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     } finally {
