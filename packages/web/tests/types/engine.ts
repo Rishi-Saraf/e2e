@@ -1,11 +1,13 @@
 /** Compile-time assertions for the handle `web()` returns: named by this package, accepted wherever an engine handle is. */
 import type { Engine } from '@e2e-dev/core/engine';
 import { createTest, defineConfig, test as baseTest } from 'e2e';
-import { test, web, type WebEngine, type WebExtension, type WebLaunchOptions } from '../../src/index.ts';
+import { chromiumEngine, test, web, type WebEngine, type WebExtension, type WebLaunchOptions } from '../../src/index.ts';
 import type { WebEngine as EntryWebEngine } from '../../src/engine-entry.ts';
 import type { WebResource } from '../../src/provider.ts';
 
 void (web() satisfies WebEngine);
+void (chromiumEngine() satisfies WebEngine);
+void (chromiumEngine() satisfies Engine<WebResource, 'web', WebExtension, WebLaunchOptions>);
 void (web() satisfies Engine);
 void (web() satisfies Engine<WebResource, 'web', WebExtension, WebLaunchOptions>);
 declare const handle: Engine<WebResource, 'web', WebExtension, WebLaunchOptions>;
