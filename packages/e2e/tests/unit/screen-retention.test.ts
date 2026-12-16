@@ -431,6 +431,56 @@ it('releases windows first listed while a restart is queued behind navigation', 
   expect(previous!.deref()).toBeUndefined();
 });
 
+it.each(['close', 'reset', 'restore'])('checks the whole session after %s queues behind a navigation', async (route) => {
+  const started = gate();
+  const closing = gate();
+  const proceed = gate();
+  let closed = false;
+  /** The web engine queues these operations behind navigation on the pinned screen. */
+  const close = async () => {
+    closing.open();
+    await proceed.promise;
+    closed = true;
+  };
+  const engine = defineEngine({
+    name: 'queued',
+    platform: 'queued',
+    version: '1.0.0',
+    start: startWith({
+      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      navigate: async () => {
+        started.open();
+        await proceed.promise;
+      },
+      closeApp: close,
+      reset: close,
+      storage: { get: async () => ({ data: new Blob(['state']) }), set: close },
+      screens: {
+        async list(call) {
+          // Web rejects a listing addressed to a screen after the last tab closes.
+          if (closed && call.screenId !== undefined) throw new Error('no page open');
+          return { screens: closed ? [] : [{ id: 'main', title: 'Main' }, { id: 'popup', title: 'Popup' }] };
+        },
+        focus: async () => undefined,
+        close: async () => undefined,
+      },
+    }),
+  });
+  const { fixtures } = await attemptFixtures(engine);
+  const context = fixtures.context as TestWindowContext;
+  const moving = context.screen.navigate('https://example.test/next');
+  await started.promise;
+  const done = route === 'close' ? context.app.close()
+    : route === 'reset' ? context.storage.clear()
+    : context.storage.set(await context.storage.get());
+  await closing.promise;
+  const popup = await context.screens({ title: 'Popup' }).then(([screen]) => new WeakRef(screen!));
+  proceed.open();
+  await Promise.all([moving, done]);
+  await collect();
+  expect(popup.deref()).toBeUndefined();
+});
+
 it('uses no extra listing for a restart without concurrent screen calls', async () => {
   const fake = createFakeEngine({ screens: {}, navigation: true });
   const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });

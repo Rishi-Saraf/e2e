@@ -199,7 +199,9 @@ export class WindowStore {
     const signal = AbortSignal.any([operation.signal, this.refresh.signal]);
     // A failed diagnostic leaves pending engine errors for the next step and cleanup for the next successful listing.
     const sequence = ++this.issued;
-    void this.readScreens({ ...operation, signal, timeoutMs, diagnostic: true }).then(({ screens }) => {
+    // Like isClosed(), this must work even after the last tab has closed.
+    const { screenId: _screen, ...unbound } = operation;
+    void this.readScreens({ ...unbound, signal, timeoutMs, diagnostic: true }).then(({ screens }) => {
       if (!signal.aborted && sequence > this.latest) this.retireMissing(sequence, screens);
     }).catch(() => undefined);
   }
