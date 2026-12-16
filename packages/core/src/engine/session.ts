@@ -726,13 +726,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   /** The open screens with the first one at the front, the rest in the engine's order. */
-  const listWindows = async (operation: SessionCall): Promise<EngineScreenList> => {
+  const readWindows = async (operation: SessionCall): Promise<EngineScreenList> => {
     // A listing cannot tell us about a window that opened after the call began.
     const sequence = ++issuedWindowCall;
     const closed = new Set<string>();
     pendingWindows.set(closed, sequence);
     try {
-      const list = await retryListing(listScreensRaw, operation);
+      const list = await listScreensRaw(operation);
       // Return stale results to their caller without replacing a newer view of the open windows.
       const current = sequence > latestListing && pendingWindows.has(closed);
       const listed = list.screens.map((screen) => windowOf(screen, closed, current, sequence));
@@ -748,6 +748,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       pendingWindows.delete(closed);
     }
   };
+
+  /** A retry reads a fresh set of windows, so it needs its own place in the listing order. */
+  const listWindows = (operation: SessionCall): Promise<EngineScreenList> => retryListing(readWindows, operation);
 
   const captureState = (operation: EngineCall): Promise<EngineStorageData> => storageGetRaw(operation);
   const restoreState = async (state: EngineStorageData, operation: SessionCall): Promise<void> => {

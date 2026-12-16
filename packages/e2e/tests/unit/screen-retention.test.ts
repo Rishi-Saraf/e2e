@@ -1,7 +1,7 @@
 import { Session } from 'node:inspector/promises';
 import { setImmediate } from 'node:timers/promises';
 import { expect, it } from 'vitest';
-import { FIRST_SCREEN } from '@e2e-dev/core/lib/engine/index';
+import { EngineError, FIRST_SCREEN } from '@e2e-dev/core/lib/engine/index';
 import type { WindowScreen } from '@e2e-dev/core/lib/types';
 import type { TestWindowContext } from '../../src/types/context.ts';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
@@ -217,6 +217,46 @@ it('retires a popup discovered by an earlier listing while a newer listing is pe
   expect(retired.deref()).toBeUndefined();
   expect(live.deref()).toBeDefined();
   expect((await context.screens())[1]).toBe(live.deref());
+});
+
+it('keeps the extension of a popup first seen on a retry after another listing completed', async () => {
+  let builds = 0;
+  const fake = createFakeEngine({ screens: { open: true }, extend: () => () => ({ screen: () => ({ serial: ++builds }) }) });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  const started = gate();
+  const resume = gate();
+  let calls = 0;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        if (++calls === 1) {
+          started.open();
+          await resume.promise;
+          throw new EngineError('NODE_STALE', 'window closed during the read', { retryable: true });
+        }
+        return hooks.list(call);
+      },
+    };
+  };
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext;
+  /** Return only the extension value so neither the promise nor its result keeps the screen alive. */
+  const popupSerial = async () => ((await context.screens({ title: 'Popup' }))[0] as WindowScreen & { serial: number }).serial;
+  const retry = popupSerial();
+  await started.promise;
+  try {
+    await context.screens();
+    windows.add('Popup');
+  } finally {
+    resume.open();
+  }
+  const serial = await retry;
+  expect(calls).toBe(3);
+  await collect();
+  expect(await popupSerial()).toBe(serial);
 });
 
 it('keeps a window the caller holds across an unreadable desktop listing', async () => {
