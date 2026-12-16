@@ -99,11 +99,7 @@ pub fn missing_option_message(subject: &str, wanted: &str, available: &[String])
     }
     let shown: Vec<String> = unique.iter().take(MAX_LISTED_OPTIONS).map(|label| format!("\"{label}\"")).collect();
     let extra = unique.len().saturating_sub(MAX_LISTED_OPTIONS);
-    if extra > 0 {
-        format!("{base} (available: {}, and {extra} more)", shown.join(", "))
-    } else {
-        format!("{base} (available: {})", shown.join(", "))
-    }
+    if extra > 0 { format!("{base} (available: {}, and {extra} more)", shown.join(", ")) } else { format!("{base} (available: {})", shown.join(", ")) }
 }
 
 /// The envelope a call resolves with: `{ ok, data }` or `{ ok, error }`.
@@ -141,10 +137,7 @@ mod tests {
     #[test]
     fn deduplicates_and_preserves_order_of_available_options() {
         let options: Vec<String> = ["Helvetica", "", "Times", "Helvetica", "   ", "Menlo"].into_iter().map(str::to_owned).collect();
-        assert_eq!(
-            missing_option_message("the list", "Arial", &options),
-            "the list has no option \"Arial\" (available: \"Helvetica\", \"Times\", \"Menlo\")"
-        );
+        assert_eq!(missing_option_message("the list", "Arial", &options), "the list has no option \"Arial\" (available: \"Helvetica\", \"Times\", \"Menlo\")");
     }
 
     #[test]
