@@ -250,4 +250,63 @@ test.describe('controls window', () => {
     await controls.getByRole('checkbox', 'Agree').check();
     await expect(controls.getByRole('checkbox', 'Agree')).toBeChecked();
   });
+
+  test('selects preset options on editable and read-only combo boxes in the background and lists available options on miss', async ({ controls }) => {
+    expect(frontmost()).not.toBe(TESTBED_APP);
+    const fontSize = controls.getByRole('combobox', 'Font size');
+    const scale = controls.getByRole('combobox', 'Scale');
+
+    // Editable NSComboBox: selects preset once in the background and fires target/action once.
+    await fontSize.selectOption('24');
+    await expect(fontSize).toHaveValue('24');
+    await expect(controls.getByTestId('controls-status')).toHaveText('Font size 24 (#1, idx 3)');
+
+    // Missing preset on editable combo box fails with ACTION_FAILED, lists available options, and suggests fill().
+    const missingEditable = await fontSize.selectOption('15').then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(missingEditable).toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringMatching(/no option "15" \(available: "9", "12", "18", "24"\); use fill\(\)/),
+    });
+    await expect(fontSize).toHaveValue('24');
+
+    // Read-only NSComboBox: commits its preset without invoking the focused editable combo box's action.
+    await fontSize.focus();
+    await scale.selectOption('3x');
+    await expect(scale).toHaveValue('3x');
+    await expect(controls.getByTestId('controls-status')).toHaveText('Scale 3x');
+
+    // Missing preset on non-editable combo box lists available options without fill() guidance.
+    const missingReadOnly = await scale.selectOption('4x').then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(missingReadOnly).toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringMatching(/no option "4x" \(available: "1x", "2x", "3x"\)/),
+    });
+    expect(String(missingReadOnly)).not.toMatch(/fill\(\)/);
+    expect(frontmost()).not.toBe(TESTBED_APP);
+  });
+
+  test('opens a pull-down menu button and picks an item', async ({ controls }) => {
+    const mode = controls.getByTestId('mode');
+    await mode.tap();
+    await expect(controls.getByRole('menuitem', 'Basic')).toBeVisible();
+    await expect(controls.getByRole('menuitem', 'Scientific')).toBeVisible();
+    await controls.getByRole('menuitem', 'Scientific').tap();
+    await expect(controls.getByTestId('controls-status')).toHaveText('Mode Scientific');
+  });
+
+  test('surfaces a standalone detached popup menu only in its owning window', async ({ screen, controls }) => {
+    await controls.getByRole('button', 'Quick actions').tap();
+    await expect(controls.getByRole('menuitem', 'Pin')).toBeVisible();
+    await expect(controls.getByRole('menuitem', 'Archive')).toBeVisible();
+    // Unrelated Sign In window must not surface Controls's detached popup menu.
+    await expect(screen.getByRole('menuitem', 'Pin')).toHaveCount(0);
+    await controls.getByRole('menuitem', 'Pin').tap();
+    await expect(controls.getByTestId('controls-status')).toHaveText('Quick Pin');
+  });
 });
