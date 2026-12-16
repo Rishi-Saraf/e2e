@@ -39,6 +39,13 @@ pub(crate) fn drag_points(from: (f64, f64), to: (f64, f64), steps: Option<u32>) 
         .collect()
 }
 
+/// Integer mouse-event delta for one drag step so the sum of deltas across all steps
+/// equals the rounded total displacement rather than accumulating per-step rounding error.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn step_delta(prev: (f64, f64), at: (f64, f64)) -> (i64, i64) {
+    (at.0.round() as i64 - prev.0.round() as i64, at.1.round() as i64 - prev.1.round() as i64)
+}
+
 /// Validates that both endpoints of a drag are finite numbers before any window or pointer call runs.
 pub(crate) fn validate_points(from: (f64, f64), to: (f64, f64)) -> Outcome<()> {
     if !from.0.is_finite() || !from.1.is_finite() || !to.0.is_finite() || !to.1.is_finite() {
@@ -392,6 +399,22 @@ mod tests {
         assert!(err.message.contains("drag event failed"), "missing primary cause: {}", err.message);
         assert!(err.message.contains("up event failed"), "missing release failure: {}", err.message);
         assert_eq!(err.details, Some(serde_json::json!({ "buttonStuck": true })));
+    }
+
+    #[test]
+    fn step_deltas_sum_to_rounded_total_displacement() {
+        let from = (100.0, 100.0);
+        let to = (104.0, 115.0);
+        let points = drag_points(from, to, None);
+        let mut prev = from;
+        let mut total = (0i64, 0i64);
+        for point in points {
+            let (dx, dy) = super::step_delta(prev, point);
+            total.0 += dx;
+            total.1 += dy;
+            prev = point;
+        }
+        assert_eq!(total, (4, 15));
     }
 
     #[test]

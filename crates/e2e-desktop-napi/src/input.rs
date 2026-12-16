@@ -450,9 +450,10 @@ pub fn drag(from: (f64, f64), to: (f64, f64), steps: Option<u32>, proceed: &dyn 
         },
         |at, prev| {
             let event = make(CGEventType::LeftMouseDragged, at)?;
+            let (dx, dy) = crate::drag::step_delta(prev, at);
             event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, 1);
-            event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, (at.0 - prev.0).round() as i64);
-            event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, (at.1 - prev.1).round() as i64);
+            event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, dx);
+            event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, dy);
             event.post(CGEventTapLocation::HID);
             sleep(Duration::from_millis(15));
             Ok(())
