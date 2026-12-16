@@ -52,6 +52,7 @@ const FIXED_TO_USER_ROTATION_MODES: ReadonlySet<string> = new Set<FixedToUserRot
 interface DisplayRotationState {
   readonly lastOrientation: number | undefined;
   readonly fixedToUserRotation: boolean | undefined;
+  readonly focusedApp: string | undefined;
 }
 
 /** Result of preparing a local Android device before `client.command.orientation`. */
@@ -60,12 +61,16 @@ interface PreparedAndroidOrientation {
   readonly sensorOrientation: SensorOrientationName | undefined;
   /** Prior `wm fixed-to-user-rotation` mode to restore when this call switched it to `'enabled'`. */
   readonly previousMode: FixedToUserRotationMode | undefined;
+  /** Foreground window/activity component parsed from `dumpsys`, when present. */
+  readonly focusedApp?: string | undefined;
   /** Whether `wm fixed-to-user-rotation` is active (already active or enabled by this call). */
   readonly fixedToUserRotationActive: boolean;
   /** True when `dumpsys window displays` succeeded and confirmed the foreground activity does not qualify. */
   readonly ineligibleActivity: boolean;
   /** True when `dumpsys window displays` failed or timed out so eligibility could not be verified. */
   readonly probeFailed?: boolean;
+  /** True when the foreground activity changed under an active override, so the caller should restore and re-probe once. */
+  readonly reprobeAfterRestore?: boolean;
 }
 
 /**
@@ -97,13 +102,16 @@ export async function runAdbShell(serial: string, args: readonly string[], signa
   return stdout;
 }
 
-/** Parses `mLastOrientation` and `mFixedToUserRotation` from `dumpsys window displays`. */
+/** Parses `mLastOrientation`, `mFixedToUserRotation`, and foreground focus from `dumpsys window displays`. */
 function parseDisplayRotation(output: string): DisplayRotationState {
   const orientationMatch = /\bmLastOrientation=(-?\d+)\b/.exec(output);
   const fixedMatch = /\bmFixedToUserRotation=(true|false)\b/.exec(output);
+  const focusMatch = /\bmCurrentFocus=Window\{[^\n}]*\s([^\s}]+)\}/.exec(output)
+    ?? /\bmFocusedApp=ActivityRecord\{[^\n}]*\s([^\s}]+\/[^\s}]+)/.exec(output);
   return {
     lastOrientation: orientationMatch === null ? undefined : Number(orientationMatch[1]),
     fixedToUserRotation: fixedMatch === null ? undefined : fixedMatch[1] === 'true',
+    focusedApp: focusMatch === null ? undefined : focusMatch[1],
   };
 }
 
@@ -151,7 +159,12 @@ export async function prepareAndroidOrientation(
   signal: AbortSignal,
   options: {
     readonly managedSensorOrientation?: SensorOrientationName | undefined;
-    readonly beforeEnable?: (previousMode: FixedToUserRotationMode, sensorOrientation: SensorOrientationName) => void;
+    readonly managedFocusedApp?: string | undefined;
+    readonly beforeEnable?: (
+      previousMode: FixedToUserRotationMode,
+      sensorOrientation: SensorOrientationName,
+      focusedApp: string | undefined,
+    ) => boolean;
   } = {},
 ): Promise<PreparedAndroidOrientation> {
   const managedSensor = options.managedSensorOrientation;
@@ -160,49 +173,75 @@ export async function prepareAndroidOrientation(
   try {
     state = parseDisplayRotation(await adbShell(serial, ['dumpsys', 'window', 'displays'], signal));
   } catch {
-    return { sensorOrientation: managedSensor, previousMode: undefined, fixedToUserRotationActive: managed, ineligibleActivity: false, probeFailed: true };
+    return { sensorOrientation: undefined, previousMode: undefined, fixedToUserRotationActive: managed, ineligibleActivity: false, probeFailed: true };
   }
   // On Android 12-16, DisplayContent.getOrientation() reports UNSPECIFIED (-1)
-  // while fixed-to-user-rotation is active, so do not classify activity
-  // eligibility from mLastOrientation=-1 while our override is still enabled.
+  // while fixed-to-user-rotation is active. Keep the override when the same
+  // foreground activity remains active and matches `orientation`, or restore
+  // and re-probe when focus moved to a different activity.
   if (managed && state.fixedToUserRotation !== false && (state.lastOrientation === undefined || state.lastOrientation === -1)) {
-    if (sensorOrientationMatches(managedSensor, orientation)) {
-      return { sensorOrientation: managedSensor, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: false };
+    if (options.managedFocusedApp !== undefined && state.focusedApp !== undefined && state.focusedApp !== options.managedFocusedApp) {
+      return {
+        sensorOrientation: undefined,
+        previousMode: undefined,
+        focusedApp: state.focusedApp,
+        fixedToUserRotationActive: true,
+        ineligibleActivity: true,
+        reprobeAfterRestore: true,
+      };
     }
-    return { sensorOrientation: undefined, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: true };
+    if (sensorOrientationMatches(managedSensor, orientation)) {
+      return {
+        sensorOrientation: managedSensor,
+        previousMode: undefined,
+        focusedApp: state.focusedApp,
+        fixedToUserRotationActive: true,
+        ineligibleActivity: false,
+      };
+    }
+    return {
+      sensorOrientation: undefined,
+      previousMode: undefined,
+      focusedApp: state.focusedApp,
+      fixedToUserRotationActive: true,
+      ineligibleActivity: true,
+    };
   }
   const sensorOrientation = sensorOrientationFor(state.lastOrientation, orientation);
   if (sensorOrientation === undefined) {
     return {
       sensorOrientation: undefined,
       previousMode: undefined,
+      focusedApp: state.focusedApp,
       fixedToUserRotationActive: state.fixedToUserRotation === true || managed,
       ineligibleActivity: true,
     };
   }
   if ((managed && state.fixedToUserRotation !== false) || state.fixedToUserRotation === true) {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: false };
+    return { sensorOrientation, previousMode: undefined, focusedApp: state.focusedApp, fixedToUserRotationActive: true, ineligibleActivity: false };
   }
   let currentMode: FixedToUserRotationMode | undefined;
   try {
     currentMode = parseFixedToUserRotationMode(await adbShell(serial, ['wm', 'fixed-to-user-rotation'], signal));
   } catch {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false, ineligibleActivity: false };
+    return { sensorOrientation, previousMode: undefined, focusedApp: state.focusedApp, fixedToUserRotationActive: false, ineligibleActivity: false };
   }
   if (currentMode === undefined) {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false, ineligibleActivity: false };
+    return { sensorOrientation, previousMode: undefined, focusedApp: state.focusedApp, fixedToUserRotationActive: false, ineligibleActivity: false };
   }
   if (currentMode === 'enabled') {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: false };
+    return { sensorOrientation, previousMode: undefined, focusedApp: state.focusedApp, fixedToUserRotationActive: true, ineligibleActivity: false };
   }
   try {
     // Record the prior mode before dispatching `enabled` so close/dispose still restores it if adb times out after the device applies the setting.
-    options.beforeEnable?.(currentMode, sensorOrientation);
+    if (options.beforeEnable?.(currentMode, sensorOrientation, state.focusedApp) === false) {
+      return { sensorOrientation, previousMode: undefined, focusedApp: state.focusedApp, fixedToUserRotationActive: false, ineligibleActivity: false };
+    }
     const output = await adbShell(serial, ['wm', 'fixed-to-user-rotation', 'enabled'], signal);
     if (reportsShellError(output)) throw new Error(output.trim());
-    return { sensorOrientation, previousMode: currentMode, fixedToUserRotationActive: true, ineligibleActivity: false };
+    return { sensorOrientation, previousMode: currentMode, focusedApp: state.focusedApp, fixedToUserRotationActive: true, ineligibleActivity: false };
   } catch {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false, ineligibleActivity: false };
+    return { sensorOrientation, previousMode: undefined, focusedApp: state.focusedApp, fixedToUserRotationActive: false, ineligibleActivity: false };
   }
 }
 

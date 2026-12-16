@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import type { DeviceOrientation } from '../../src/device.ts';
 import { resolveAdbBinary, type AdbShellRunner, type FixedToUserRotationMode } from '../../src/orientation.ts';
@@ -56,6 +56,10 @@ function scriptedAdb(handler: (serial: string, args: readonly string[], signal: 
 describe('Android sensor-driven setOrientation', () => {
   const { contextFor } = recordedExtensions();
   const originalDaemonUrl = process.env['AGENT_DEVICE_DAEMON_BASE_URL'];
+
+  beforeEach(() => {
+    delete process.env['AGENT_DEVICE_DAEMON_BASE_URL'];
+  });
 
   afterEach(() => {
     if (originalDaemonUrl === undefined) delete process.env['AGENT_DEVICE_DAEMON_BASE_URL'];
@@ -581,5 +585,98 @@ describe('Android sensor-driven setOrientation', () => {
       ['wm', 'fixed-to-user-rotation', 'enabled'],
       ['wm', 'fixed-to-user-rotation', 'default'],
     ]);
+  });
+
+  it('restores and re-probes when the focused activity changes while fixed-to-user-rotation masks mLastOrientation=-1', async () => {
+    let fixed = false;
+    let activity = 'com.example.app/.FullSensorActivity';
+    let activityOrientation = 10;
+    const timeline: string[] = [];
+    const adb = scriptedAdb((_serial, args) => {
+      timeline.push(`adb:${args.join(' ')}`);
+      if (args[0] === 'dumpsys') {
+        return `${dumpsysDisplays(fixed ? -1 : activityOrientation, fixed)}\n  mCurrentFocus=Window{1234 u0 ${activity}}\n`;
+      }
+      if (args.length === 2 && args[0] === 'wm') return `${fixed ? 'enabled' : 'default'}\n`;
+      if (args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') fixed = args[2] === 'enabled';
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    h.fake.respond('command.orientation', () => {
+      timeline.push(`client:fixed=${fixed}`);
+      return {};
+    });
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    expect(fixed).toBe(true);
+
+    // Activity switches to a portrait-locked screen while mLastOrientation is still masked as -1.
+    activity = 'com.example.app/.LockedPortraitActivity';
+    activityOrientation = 1;
+    await contextFor(h).setOrientation('landscape-right');
+    expect(fixed).toBe(false);
+    expect(timeline.slice(4)).toEqual([
+      'adb:dumpsys window displays',
+      'adb:wm fixed-to-user-rotation default',
+      'adb:dumpsys window displays',
+      'client:fixed=false',
+    ]);
+  });
+
+  it('does not claim stale sensorOrientation in error enrichment after a dumpsys probe failure', async () => {
+    let failDumpsys = false;
+    let fixed = false;
+    const adb = scriptedAdb((_serial, args) => {
+      if (args[0] === 'dumpsys') {
+        if (failDumpsys) throw new Error('dumpsys timed out');
+        return dumpsysDisplays(fixed ? -1 : 10, fixed);
+      }
+      if (args.length === 2 && args[0] === 'wm') return `${fixed ? 'enabled' : 'default'}\n`;
+      if (args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') fixed = args[2] === 'enabled';
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    failDumpsys = true;
+    h.fake.respond('command.orientation', () => {
+      throw new AppError('COMMAND_FAILED', 'Orientation did not take effect');
+    });
+    const failure = await contextFor(h).setOrientation('landscape-right').catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'ENGINE_FAILURE' });
+    expect((failure as Error).message).not.toContain('fullSensor');
+  });
+
+  it('does not send wm fixed-to-user-rotation enabled if worker dispose clears the binding before the probe finishes', async () => {
+    let releaseDump!: () => void;
+    const adb = scriptedAdb(async (_serial, args) => {
+      if (args[0] === 'dumpsys') {
+        await new Promise<void>((resolve) => {
+          releaseDump = resolve;
+        });
+        return dumpsysDisplays(10, false);
+      }
+      if (args.length === 2 && args[0] === 'wm') return 'default\n';
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    const pendingRotation = contextFor(h).setOrientation('landscape-left');
+    await vi.waitFor(() => expect(releaseDump).toBeDefined());
+
+    const disposeAbort = new AbortController();
+    const disposing = h.worker.dispose({ signal: disposeAbort.signal });
+    disposeAbort.abort();
+    await disposing.catch(() => undefined);
+
+    releaseDump();
+    await pendingRotation.catch(() => undefined);
+    expect(adb.calls.map((call) => call.args)).not.toContainEqual(['wm', 'fixed-to-user-rotation', 'enabled']);
   });
 });

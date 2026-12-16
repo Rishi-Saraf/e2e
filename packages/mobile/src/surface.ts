@@ -569,7 +569,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * `'enabled'`. Kept until a restore succeeds, so a failed one is tried again
    * before the next attempt starts.
    */
-  private fixedToUserRotationToRestore: { readonly serial: string; readonly mode: FixedToUserRotationMode; readonly sensorOrientation?: SensorOrientationName } | undefined;
+  private fixedToUserRotationToRestore: {
+    readonly serial: string;
+    readonly mode: FixedToUserRotationMode;
+    readonly sensorOrientation?: SensorOrientationName;
+    readonly focusedApp?: string;
+  } | undefined;
   /** Serializes orientation preparation, restoration, and command dispatch so concurrent calls cannot race over `fixedToUserRotationToRestore`. */
   private orientationQueue: Promise<void> = Promise.resolve();
   private orientationInFlight = 0;
@@ -928,34 +933,56 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return this.serializeOrientation(signal, async () => {
       const isAndroid = this.options.platform === 'android';
       const localAndroid = isAndroid && this.device !== undefined && isLocal(this.device) && ambientDaemonIsLocal();
-      const serial = this.bound?.deviceId;
+      const bound = this.bound;
+      const serial = bound?.deviceId;
       const canProbeLocalAdb = localAndroid && this.adbShell !== undefined && typeof serial === 'string' && serial.length > 0 && !signal.aborted;
       let sensorOrientation: Awaited<ReturnType<typeof prepareAndroidOrientation>>['sensorOrientation'];
       let fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
 
       if (canProbeLocalAdb) {
-        const prepared = await prepareAndroidOrientation(serial, orientation, this.adbShell, signal, {
-          managedSensorOrientation: this.fixedToUserRotationToRestore?.sensorOrientation,
-          beforeEnable: (previousMode, detectedSensor) => {
-            this.fixedToUserRotationToRestore = {
-              serial,
-              mode: this.fixedToUserRotationToRestore?.mode ?? previousMode,
-              sensorOrientation: detectedSensor,
-            };
-          },
-        });
+        const probe = () =>
+          prepareAndroidOrientation(serial, orientation, this.adbShell!, signal, {
+            managedSensorOrientation: this.fixedToUserRotationToRestore?.sensorOrientation,
+            managedFocusedApp: this.fixedToUserRotationToRestore?.focusedApp,
+            beforeEnable: (previousMode, detectedSensor, focusedApp) => {
+              // Do not mutate device settings or saved state if teardown cleared the surface binding while the probe ran.
+              if (this.bound !== bound) return false;
+              this.fixedToUserRotationToRestore = {
+                serial,
+                mode: this.fixedToUserRotationToRestore?.mode ?? previousMode,
+                sensorOrientation: detectedSensor,
+                ...(focusedApp === undefined ? {} : { focusedApp }),
+              };
+              return true;
+            },
+          });
+        let prepared = await probe();
         sensorOrientation = prepared.sensorOrientation;
         fixedToUserRotationActive = prepared.fixedToUserRotationActive;
-        if (prepared.previousMode !== undefined) {
+        if (prepared.previousMode !== undefined && this.bound === bound) {
           this.fixedToUserRotationToRestore = {
             serial,
             mode: this.fixedToUserRotationToRestore?.mode ?? prepared.previousMode,
             ...(prepared.sensorOrientation === undefined ? {} : { sensorOrientation: prepared.sensorOrientation }),
+            ...(prepared.focusedApp === undefined ? {} : { focusedApp: prepared.focusedApp }),
           };
         } else if ((prepared.ineligibleActivity || prepared.probeFailed === true) && this.fixedToUserRotationToRestore !== undefined) {
-          // The foreground activity no longer follows the sensor (or could not be verified): restore strictly before rotating so locked activities never run under our override.
+          // The foreground activity changed, no longer follows the sensor, or could not be verified: restore strictly before rotating.
           await this.restoreFixedToUserRotationUnlocked(signal, true);
           fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
+          if (prepared.reprobeAfterRestore === true && this.bound === bound && !signal.aborted) {
+            prepared = await probe();
+            sensorOrientation = prepared.sensorOrientation;
+            fixedToUserRotationActive = prepared.fixedToUserRotationActive;
+            if (prepared.previousMode !== undefined && this.bound === bound) {
+              this.fixedToUserRotationToRestore = {
+                serial,
+                mode: this.fixedToUserRotationToRestore?.mode ?? prepared.previousMode,
+                ...(prepared.sensorOrientation === undefined ? {} : { sensorOrientation: prepared.sensorOrientation }),
+                ...(prepared.focusedApp === undefined ? {} : { focusedApp: prepared.focusedApp }),
+              };
+            }
+          }
         }
       }
 
@@ -1255,6 +1282,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /** Apply launch options and permissions in the caller's lifecycle operation. */
   private async startApp(app: string, options: StartAppOptions, signal: AbortSignal): Promise<void> {
+    if (this.fixedToUserRotationToRestore !== undefined) {
+      await this.restoreFixedToUserRotation(signal);
+    }
     assertAppId(app);
     if (options.permissions !== undefined) assertPermissions('app.open({ permissions })', options.permissions, 'INVALID_ARGUMENT');
     const relaunch = options.relaunch === true;
