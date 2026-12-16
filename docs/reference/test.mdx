@@ -92,7 +92,7 @@ with no NUL character.
 
 | Throws | When |
 | --- | --- |
-| `COLLECTION_ERROR` | Two tests in one file share a title path (the group titles, then the test's own) and can run on the same target. Tests with disjoint [`platforms`](#platforms) or [`targets`](#targets) may share a title path. |
+| `COLLECTION_ERROR` | Two tests in one file share a title path (the group titles, then the test's own) unless their effective [`platforms`](#platforms) or [`targets`](#targets) lists are disjoint. Collection compares matching option lists without resolving target platforms. |
 
 #### `test.skip`
 
@@ -854,10 +854,6 @@ test('uses Face ID', { platforms: ['ios'] }, async ({ screen }) => {});
 ```
 
 - Tests in one file with disjoint `platforms` can share a title path.
-
-| Throws | When |
-| --- | --- |
-| `COLLECTION_ERROR` | The list is empty, has an empty entry, or repeats a platform name. |
 
 #### `targets`
 

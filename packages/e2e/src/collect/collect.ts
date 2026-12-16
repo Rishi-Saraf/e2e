@@ -5,7 +5,7 @@ import path from 'node:path';
 import { compareCodePoints, compileGlob, compileGlobList, discoverFiles, GLOB_SYNTAX, literalPrefix, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
 import { CollectionError, ConfigurationError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { isVersionSkewError } from '@e2e-dev/core/lib/internal/realm-slot';
-import { encodeTitle, setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
+import { setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
 import { explainModuleError } from '../config/diagnose.ts';
 import { collectFile } from './collect-file.ts';
 import { realPath } from './real-path.ts';
@@ -186,16 +186,43 @@ function scopesDisjoint(a: TargetScope, b: TargetScope): boolean {
   return disjointLists(a.platforms, b.platforms) || disjointLists(a.targets, b.targets);
 }
 
+/**
+ * Losslessly percent-encodes a platform or target name without Unicode
+ * normalization, so strings that compare unequal under `===` (such as NFC vs
+ * NFD forms) keep distinct disambiguated IDs.
+ */
+function encodeScopeValue(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let out = '';
+  for (const byte of bytes) {
+    const ch = String.fromCharCode(byte);
+    if (
+      (byte >= 0x41 && byte <= 0x5a) ||
+      (byte >= 0x61 && byte <= 0x7a) ||
+      (byte >= 0x30 && byte <= 0x39) ||
+      ch === '-' ||
+      ch === '.' ||
+      ch === '_' ||
+      ch === '~'
+    ) {
+      out += ch;
+    } else {
+      out += `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+    }
+  }
+  return out;
+}
+
 /** Canonical, order-independent disambiguator for a target scope. */
 function scopeDisambiguator(scope: TargetScope): string {
   const parts: string[] = [];
   if (scope.platforms !== undefined) {
     const sorted = [...new Set(scope.platforms)].toSorted(compareCodePoints);
-    parts.push(`platforms=${sorted.map(encodeTitle).join(',')}`);
+    parts.push(`platforms=${sorted.map(encodeScopeValue).join(',')}`);
   }
   if (scope.targets !== undefined) {
     const sorted = [...new Set(scope.targets)].toSorted(compareCodePoints);
-    parts.push(`targets=${sorted.map(encodeTitle).join(',')}`);
+    parts.push(`targets=${sorted.map(encodeScopeValue).join(',')}`);
   }
   return parts.join('&');
 }
@@ -275,14 +302,40 @@ function deriveSerialIds(
       resolved.set(bucket[0]!.group, baseId);
       continue;
     }
-    for (const entry of bucket) {
-      const disjointFromAnother = bucket.some(
-        (other) => other.group !== entry.group && scopesDisjoint(entry.scope, other.scope),
-      );
-      resolved.set(
-        entry.group,
-        disjointFromAnother ? `${baseId}::[${scopeDisambiguator(entry.scope)}]` : baseId,
-      );
+    // Partition sibling serial groups by overlap-connected components so any
+    // transitively overlapping groups keep one shared serial unit while fully
+    // disjoint components get distinct, deterministic serial IDs.
+    const visited = new Set<number>();
+    const components: (typeof bucket)[] = [];
+    for (let start = 0; start < bucket.length; start += 1) {
+      if (visited.has(start)) continue;
+      const component: typeof bucket = [];
+      const queue = [start];
+      visited.add(start);
+      while (queue.length > 0) {
+        const current = queue.shift()!;
+        const entry = bucket[current]!;
+        component.push(entry);
+        for (let other = 0; other < bucket.length; other += 1) {
+          if (visited.has(other)) continue;
+          if (!scopesDisjoint(entry.scope, bucket[other]!.scope)) {
+            visited.add(other);
+            queue.push(other);
+          }
+        }
+      }
+      components.push(component);
+    }
+    if (components.length === 1) {
+      for (const entry of bucket) resolved.set(entry.group, baseId);
+      continue;
+    }
+    for (const component of components) {
+      const suffix = [...new Set(component.map((entry) => scopeDisambiguator(entry.scope)))]
+        .toSorted(compareCodePoints)
+        .join('|');
+      const id = `${baseId}::[${suffix}]`;
+      for (const entry of component) resolved.set(entry.group, id);
     }
   }
   return resolved;

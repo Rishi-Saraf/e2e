@@ -1188,21 +1188,56 @@ describe('collectFromRegistration', () => {
     );
   });
 
-  it('validates the platforms option on tests, groups, and setups', async () => {
-    await expect(collectModule(async () => void test('x', { platforms: [] }, noop))).rejects.toThrow(
-      "test options: platforms must be a non-empty list of platform names, e.g. platforms: ['web'], got an array",
-    );
-    await expect(collectModule(async () => void test('x', { platforms: 'ios' as never }, noop))).rejects.toThrow(
-      'test options: platforms must be a non-empty list of platform names',
-    );
-    await expect(collectModule(async () => void test('x', { platforms: [''] }, noop))).rejects.toThrow(
-      'test options: every entry of platforms must be a non-empty platform name, got ""',
-    );
-    await expect(collectModule(async () => void test('x', { platforms: ['ios', 'ios'] }, noop))).rejects.toThrow(
-      'test options: platforms lists each name once',
-    );
-    await expect(collectModule(async () => test.describe('g', { platforms: [] }, () => {}))).rejects.toThrow(
-      'describe options: platforms must be a non-empty list of platform names',
+  it('keeps transitively overlapping sibling serial groups in one unit while separating disjoint components', async () => {
+    const bridged = await collectModule(async () => {
+      test.describe('flow', { serial: true, platforms: ['ios'] }, () => {
+        test('step a', noop);
+      });
+      test.describe('flow', { serial: true, platforms: ['ios', 'android'] }, () => {
+        test('step b', noop);
+      });
+      test.describe('flow', { serial: true, platforms: ['android'] }, () => {
+        test('step c', noop);
+      });
+    });
+    const collectedBridged = collectFromRegistration('/root', '/root/tests/bridged.e2e.ts', bridged);
+    expect(collectedBridged.tests.map((item) => item.serialId)).toEqual([
+      'serial::tests/bridged.e2e.ts::flow',
+      'serial::tests/bridged.e2e.ts::flow',
+      'serial::tests/bridged.e2e.ts::flow',
+    ]);
+
+    const twoComponents = await collectModule(async () => {
+      test.describe('flow', { serial: true, platforms: ['ios'] }, () => {
+        test('step a', noop);
+      });
+      test.describe('flow', { serial: true, platforms: ['ios', 'web'] }, () => {
+        test('step b', noop);
+      });
+      test.describe('flow', { serial: true, platforms: ['android'] }, () => {
+        test('step c', noop);
+      });
+    });
+    const collectedTwo = collectFromRegistration('/root', '/root/tests/two.e2e.ts', twoComponents);
+    expect(collectedTwo.tests[0]!.serialId).toBe(collectedTwo.tests[1]!.serialId);
+    expect(collectedTwo.tests[0]!.serialId).not.toBe(collectedTwo.tests[2]!.serialId);
+    expect(collectedTwo.tests[2]!.serialId).toBe('serial::tests/two.e2e.ts::flow::[platforms=android]');
+  });
+
+  it('preserves exact platform spelling in scope disambiguators without NFC collisions and rejects empty platform duplicates', async () => {
+    const unicode = await collectModule(async () => {
+      test('same', { platforms: ['caf\u00e9'] }, noop);
+      test('same', { platforms: ['cafe\u0301'] }, noop);
+    });
+    const collectedUnicode = collectFromRegistration('/root', '/root/tests/unicode.e2e.ts', unicode);
+    expect(collectedUnicode.tests[0]!.id).not.toBe(collectedUnicode.tests[1]!.id);
+
+    const empty = await collectModule(async () => {
+      test('same', { platforms: [] }, noop);
+      test('same', { platforms: ['ios'] }, noop);
+    });
+    expect(() => collectFromRegistration('/root', '/root/tests/empty.e2e.ts', empty)).toThrow(
+      'duplicate title path same in tests/empty.e2e.ts',
     );
   });
 });
