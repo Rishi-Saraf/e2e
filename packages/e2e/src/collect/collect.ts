@@ -239,7 +239,7 @@ export function deriveTestIds(file: string, tests: readonly RegisteredTest[]): s
     for (const existing of bucket) {
       if (!scopesDisjoint(existing.scope, entry.scope)) {
         throw new CollectionError(
-          `duplicate title path ${entry.registered.titlePath.join(' > ')} in ${file}`,
+          `duplicate title path ${entry.registered.titlePath.join(' > ')} in ${file}; tests sharing a title path must declare disjoint platforms or disjoint targets`,
         );
       }
     }
