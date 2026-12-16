@@ -425,5 +425,34 @@ describe('run_code recorder', () => {
       "await screen.keyboard.type('Hello'); // the first screen closed; in a test take the new screen with context.waitForScreen() or context.screens()",
     ]);
   });
+
+  it('propagates fallback annotations from nested callbacks onto the enclosing recorded line, including reused callbacks', async () => {
+    const recorder = recording();
+    let shouldFallback = false;
+    const screen = recorder.wrap(
+      {
+        title: async () => {
+          if (shouldFallback) markFirstScreenFallback();
+          return shouldFallback ? 'Untitled' : 'Open';
+        },
+      },
+      'screen',
+      true,
+    );
+    const context = recorder.wrap(
+      {
+        runTrigger: async (trigger: () => Promise<string>) => trigger(),
+      },
+      'context',
+    );
+    const probe = async () => screen.title();
+    await context.runTrigger(probe);
+    shouldFallback = true;
+    await context.runTrigger(probe);
+    expect(sources(recorder.outcomes)).toEqual([
+      'await context.runTrigger(async () => screen.title()); // the function brings none of the variables run_code declared: declare the ones it uses',
+      'await context.runTrigger(async () => screen.title()); // the function brings none of the variables run_code declared: declare the ones it uses // the first screen closed; in a test take the new screen with context.waitForScreen() or context.screens()',
+    ]);
+  });
 });
 

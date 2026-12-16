@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defineEngine, FIRST_SCREEN, resolveExpression, TestError, type EngineCall, type SemanticNode } from '@e2e-dev/core/engine';
+import { defineEngine, EngineError, FIRST_SCREEN, resolveExpression, TestError, type EngineCall, type EngineEvent, type SemanticNode } from '@e2e-dev/core/engine';
 import { launchSession, type AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import { startHost, type StandaloneHost } from '@e2e-dev/core/lib/run/standalone';
 import { openInteractiveSession } from '../../src/agent/interactive-session.ts';
@@ -20,6 +20,8 @@ import { createSessionCatalog } from '../../src/session-tools/catalog.ts';
 import { runCodeSession } from '../../src/session-tools/run-code.ts';
 import { invokeTool, sessionScreen } from '../../src/session-tools/tools.ts';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
+import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
+import { secrets as secretHandles } from '@e2e-dev/core/lib/secrets';
 
 interface WindowState {
   readonly id: string;
@@ -39,8 +41,14 @@ function createStartupWindowEngine() {
   let firstId: string | undefined;
   let firstClosed = false;
   let activeId: string | undefined;
+  let emitEvent: ((event: EngineEvent) => void) | undefined;
+  let listDelayMs = 0;
+  let failCloseKeyAsCommitted = false;
+  let extendCalls = 0;
+  let storedBlob: Blob = new Blob(['{}'], { type: 'application/json' });
   const open: WindowState[] = [];
   const keyboardEvents: { readonly windowId: string; readonly method: 'press' | 'type'; readonly value: string }[] = [];
+  const videoEvents: ('start' | 'stop')[] = [];
 
   const addWindow = (title: string, buttonName: string, focus = false): WindowState => {
     const id = `win-${String(seq++)}`;
@@ -117,8 +125,11 @@ function createStartupWindowEngine() {
     platform: 'macos',
     async start() {
       return {
-        async launch() {
+        async launch(launchOptions) {
+          emitEvent = launchOptions.onEvent;
           return {
+            logs: true,
+            errors: true,
             actions: { kinds: ['tap', 'fill'] as const },
             async openApp() {
               open.length = 0;
@@ -159,6 +170,12 @@ function createStartupWindowEngine() {
                 const win = resolveWindow(call.screenId);
                 keyboardEvents.push({ windowId: win.id, method: 'press', value: key });
                 if (key === 'ControlOrMeta+n') replaceStartupWithDocument('Untitled');
+                if (key === 'ControlOrMeta+w') {
+                  closeWindowById(win.id);
+                  if (failCloseKeyAsCommitted) {
+                    throw new EngineError('ACTION_MAY_HAVE_COMMITTED', 'press timed out after closing window', { retryable: false });
+                  }
+                }
               },
               async type({ text, replace }, call: EngineCall) {
                 const win = resolveWindow(call.screenId);
@@ -168,6 +185,7 @@ function createStartupWindowEngine() {
             },
             screens: {
               async list() {
+                if (listDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, listDelayMs));
                 return {
                   screens: open.map((win) => ({ id: win.id, title: win.title, location: `TextEdit › ${win.title}` })),
                   primaryId: firstId,
@@ -183,11 +201,34 @@ function createStartupWindowEngine() {
                 closeWindowById(win.id);
               },
             },
-            extend: () => ({
-              screen: (_shown, step) => ({
-                customTitle: step({ name: 'screen.customTitle', kind: 'resource' }, async (call) => resolveWindow(call.screenId).title),
-              }),
-            }),
+            artifacts: {
+              async screenshot() {
+                return new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
+              },
+              async startVideo() {
+                videoEvents.push('start');
+              },
+              async stopVideo() {
+                videoEvents.push('stop');
+                return [{ data: new Blob(['video-bytes'], { type: 'video/webm' }), startedAt: new Date().toISOString() }];
+              },
+            },
+            storage: {
+              async get() {
+                return { data: storedBlob };
+              },
+              async set({ data }) {
+                storedBlob = data;
+              },
+            },
+            extend: () => {
+              extendCalls += 1;
+              return {
+                screen: (_shown, step) => ({
+                  customTitle: step({ name: 'screen.customTitle', kind: 'resource' }, async (call) => resolveWindow(call.screenId).title),
+                }),
+              };
+            },
             async dispose() {
               open.length = 0;
             },
@@ -198,7 +239,19 @@ function createStartupWindowEngine() {
     },
   });
 
-  return { engine, open, keyboardEvents, addWindow, closeWindowById, replaceStartupWithDocument };
+  return {
+    engine,
+    open,
+    keyboardEvents,
+    videoEvents,
+    extendCalls: () => extendCalls,
+    setListDelayMs: (ms: number) => { listDelayMs = ms; },
+    setFailCloseKeyAsCommitted: (value: boolean) => { failCloseKeyAsCommitted = value; },
+    emit: (event: EngineEvent) => emitEvent?.(event),
+    addWindow,
+    closeWindowById,
+    replaceStartupWithDocument,
+  };
 }
 
 interface Harness {
@@ -206,7 +259,7 @@ interface Harness {
   readonly host: StandaloneHost;
   readonly commands: ReturnType<typeof openInteractiveSession>;
   readonly callTool: (name: string, args?: Record<string, unknown>) => Promise<{ readonly text: string; readonly failed: boolean }>;
-  readonly runCode: (code: string) => Promise<{ readonly text: string; readonly failed: boolean }>;
+  readonly runCode: (code: string, timeout?: number) => Promise<{ readonly text: string; readonly failed: boolean }>;
   readonly testLines: () => Promise<string>;
   readonly cleanup: () => Promise<void>;
 }
@@ -218,11 +271,18 @@ afterEach(async () => {
 });
 
 /** Opens a standalone MCP-like session harness with `run_code`, single-action tools, and `test_lines`. */
-async function openHarness(engine: ReturnType<typeof createStartupWindowEngine>['engine']): Promise<Harness> {
+async function openHarness(
+  engine: ReturnType<typeof createStartupWindowEngine>['engine'],
+  options?: { readonly secrets?: Record<string, () => string> | undefined },
+): Promise<Harness> {
   const dir = mkdtempSync(path.join(tmpdir(), 'e2e-run-code-fallback-'));
   const signal = new AbortController().signal;
   const config = resolveConfig(
-    { targets: [{ name: 'desktop', engine, app: { bundleId: 'com.apple.TextEdit' } }], cache: 'off' },
+    {
+      targets: [{ name: 'desktop', engine, app: { bundleId: 'com.apple.TextEdit' } }],
+      cache: 'off',
+      ...(options?.secrets === undefined ? {} : { secrets: options.secrets }),
+    },
     { projectRoot: dir, env: {} },
   );
   const target = config.targets[0]!;
@@ -267,7 +327,8 @@ async function openHarness(engine: ReturnType<typeof createStartupWindowEngine>[
     return { text: textOf(result), failed: result.isError === true };
   };
 
-  const invokeRunCode = (code: string): Promise<{ readonly text: string; readonly failed: boolean }> => callTool('run_code', { code });
+  const invokeRunCode = (code: string, timeout?: number): Promise<{ readonly text: string; readonly failed: boolean }> =>
+    callTool('run_code', timeout === undefined ? { code } : { code, timeout });
 
   const testLines = async (): Promise<string> => (await callTool('test_lines')).text;
 
@@ -410,5 +471,145 @@ return await screen.isClosed();
 `);
     expect(reopened.failed, reopened.text).toBe(false);
     expect(reopened.text).toContain('Returned: true');
+  });
+
+  it('never replays an ACTION_MAY_HAVE_COMMITTED mutation onto a surviving second window', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode } = await openHarness(fake.engine);
+
+    fake.addWindow('Second', 'Save', false);
+    fake.setFailCloseKeyAsCommitted(true);
+    const result = await runCode("await screen.keyboard.press('ControlOrMeta+w');");
+    expect(result.failed).toBe(true);
+    expect(result.text).toContain('ACTION_FAILED');
+    // Only the first window closed; the second window stayed open and received no duplicate key press.
+    expect(fake.open.map((win) => win.title)).toEqual(['Second']);
+    expect(fake.keyboardEvents.filter((event) => event.value === 'ControlOrMeta+w')).toHaveLength(1);
+  });
+
+  it('surfaces pending engine errors instead of swallowing them during fallback', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode } = await openHarness(fake.engine);
+
+    fake.replaceStartupWithDocument('Untitled');
+    fake.emit({ type: 'error', error: new TestError('ACTION_FAILED', 'route handler failed') });
+    const result = await runCode("await screen.keyboard.type('should not type');");
+    expect(result.failed).toBe(true);
+    expect(result.text).toContain('route handler failed');
+    expect(fake.open[0]?.text).toBe('');
+  });
+
+  it('does not dispatch input past the action timeout when listing windows spends the budget', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode } = await openHarness(fake.engine);
+
+    fake.replaceStartupWithDocument('Untitled');
+    fake.setListDelayMs(120);
+    const result = await runCode("await screen.keyboard.type('late');", 60);
+    expect(result.failed).toBe(true);
+    expect(fake.open[0]?.text).toBe('');
+    expect(fake.keyboardEvents.filter((event) => event.method === 'type')).toHaveLength(0);
+  });
+
+  it('shares recording ownership and teardown cleanup with the underlying session', async () => {
+    const fake = createStartupWindowEngine();
+    const { attempt, runCode } = await openHarness(fake.engine);
+
+    const started = await runCode("await screen.startRecording({ name: 'clip' });");
+    expect(started.failed, started.text).toBe(false);
+    // The real client sees the running span and enforces one-recorder mutual exclusion.
+    await expect(attempt.client.screen.startRecording({ name: 'dup' })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+      message: expect.stringMatching(/already running/),
+    });
+    expect(fake.videoEvents).toEqual(['start']);
+
+    // Closing the underlying session finalizes the span that run_code started.
+    await attempt.close();
+    expect(fake.videoEvents).toEqual(['start', 'stop']);
+  });
+
+  it('shares the session secret ledger for storage propagation and withdraws provider secrets on close', async () => {
+    const otp = 'synthetic-otp-918273';
+    const fake = createStartupWindowEngine();
+    const first = await openHarness(fake.engine, { secrets: { otp: () => otp } });
+
+    // Triggering the client's lazy extension still invokes handle.extend() only once across client and run_code.
+    expect(first.attempt.client.context.platform).toBe('macos');
+    expect(fake.extendCalls()).toBe(1);
+
+    // Fill a provider secret on the original client, capture storage via run_code, close the source, and verify redaction after restore.
+    await first.attempt.client.screen.getByRole('textbox', 'Document').fill(secretHandles.get('otp'));
+    let capturedBlob: Blob | undefined;
+    const captureSession = runCodeSession(first.attempt).attempt(undefined);
+    capturedBlob = await (captureSession.client.context as { readonly storage: { get(): Promise<Blob> } }).storage.get();
+    expect(capturedBlob).toBeInstanceOf(Blob);
+    expect(fake.extendCalls()).toBe(1);
+    await first.cleanup();
+
+    const restored = await openHarness(createStartupWindowEngine().engine);
+    await restored.attempt.client.context.storage.set(capturedBlob);
+    expect(restored.attempt.redact(`code=${otp}`)).toBe('code=<secret:otp>');
+    await restored.cleanup();
+
+    // Also resolve a provider secret directly in run_code and verify its shared redaction withdraws when the session closes.
+    const otp2 = 'synthetic-run-code-secret-774411';
+    const second = await openHarness(createStartupWindowEngine().engine, { secrets: { otp2: () => otp2 } });
+    const filled = await second.runCode("await screen.getByRole('textbox', 'Document').fill(secrets.get('otp2'));");
+    expect(filled.failed, filled.text).toBe(false);
+    expect(second.attempt.redact(`code=${otp2}`)).toBe('code=<secret:otp2>');
+    await second.cleanup();
+    // After the session closes, a fresh session's ledger does not inherit the withdrawn shared secret.
+    const third = await openHarness(createStartupWindowEngine().engine);
+    expect(third.attempt.redact(`code=${otp2}`)).toBe(`code=${otp2}`);
+    expect(processSecrets.redact(`code=${otp2}`)).toBe('code=<secret:otp2>');
+  });
+
+  it('routes screen.logs and screen.errors to the active open window after the first screen closes', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode } = await openHarness(fake.engine);
+
+    const firstId = fake.open[0]!.id;
+    fake.emit({ type: 'console', level: 'info', text: 'first-log', screenId: firstId, firstScreen: true });
+    fake.emit({ type: 'pageError', error: { name: 'Error', message: 'first-err', stack: '' }, screenId: firstId, firstScreen: true });
+
+    const doc = fake.replaceStartupWithDocument('Untitled');
+    fake.emit({ type: 'console', level: 'info', text: 'second-log', screenId: doc.id, firstScreen: false });
+    fake.emit({ type: 'pageError', error: { name: 'Error', message: 'second-err', stack: '' }, screenId: doc.id, firstScreen: false });
+
+    const result = await runCode(`
+const logs = (await screen.logs.snapshot()).map((entry) => entry.text);
+const errors = (await screen.errors.snapshot()).map((entry) => entry.message);
+const streamed = [];
+const stop = screen.logs.subscribe((entry) => streamed.push(entry.text));
+await new Promise((resolve) => setTimeout(resolve, 20));
+stop();
+return { logs, errors, streamed };
+`);
+    expect(result.failed, result.text).toBe(false);
+    expect(result.text).toContain('Returned: {"logs":["second-log"],"errors":["second-err"],"streamed":["second-log"]}');
+  });
+
+  it('annotates callback-triggered fallbacks and fallback status polls in test_lines', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode, testLines } = await openHarness(fake.engine);
+
+    fake.replaceStartupWithDocument('Untitled');
+    const result = await runCode(`
+await expect.poll(() => screen.title()).toBe('Untitled');
+await expect.poll(() => screen.isClosed()).toBe(false);
+const next = await context.waitForScreen(async () => {
+  await screen.keyboard.press('ControlOrMeta+n');
+});
+return await next.title();
+`);
+    expect(result.failed, result.text).toBe(false);
+    expect(result.text).toContain('Returned: "Untitled"');
+
+    const drafted = await testLines();
+    const fallbackNote = ' // the first screen closed; in a test take the new screen with context.waitForScreen() or context.screens()';
+    expect(drafted).toContain(`await expect.poll(() => screen.title()).toBe('Untitled'); // the function brings none of the variables run_code declared: declare the ones it uses${fallbackNote}`);
+    expect(drafted).toContain(`await expect.poll(() => screen.isClosed()).toBe(false); // the function brings none of the variables run_code declared: declare the ones it uses${fallbackNote}`);
+    expect(drafted).toContain(`const waitForScreen1 = await context.waitForScreen(async () => {\n  await screen.keyboard.press('ControlOrMeta+n');\n}); // the function brings none of the variables run_code declared: declare the ones it uses${fallbackNote}`);
   });
 });
