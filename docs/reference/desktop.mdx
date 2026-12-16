@@ -372,9 +372,10 @@ await screen.keyboard.type('hello');
   `screen.keyboard.type()`.
 - It makes that screen's window the app's key window first.
 - `type` sends keystrokes to the focused control (including read-only text
-  areas such as Terminal.app) or directly to the window when no control reports
-  focus; it does not clear first. With `replace: true`, the focused control
-  must be an editable text field.
+  areas such as Terminal.app, or non-text controls as commands) or directly to
+  the window when no control reports focus; it does not clear first. The
+  agent's untargeted `type` tool with `replace: true` still requires a focused
+  editable text field.
 - [Keys](#keys) lists the keys `press` takes and where a key lands.
 
 | Throws | When |
@@ -383,7 +384,7 @@ await screen.keyboard.type('hello');
 | `APP_NOT_OPEN` | `press` or `type`: the app is not running, as after `app.close()`. Launch it with `app.open()`. Also a `press` or `type` whose context closed before the keys went to the driver; nothing was sent. |
 | `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window or (on macOS) the shortcut's menu item is disabled while the app is in the background, or (on Windows) a dialog keeps the window disabled past the timeout. On macOS, also a [Copy, Cut, or Paste in the background](#keys) with no text selected, nothing copied, or a password field, or a background edit whose focused field moved to another window of the app. Nothing was sent. |
 | `INVALID_ARGUMENT` | `type`: `text` is not a string. |
-| `ACTION_FAILED` | `type`: the app runs with no window, the window is not the app's key window (without `physicalInput`), the focused control is disabled or belongs to a status item, the text holds a NUL character, or (with `replace: true`) no editable text field has keyboard focus. Nothing was sent. |
+| `ACTION_FAILED` | `type`: the app runs with no window, the window is not the app's key window (without `physicalInput`), the focused control is disabled or belongs to a status item, the text holds a NUL character, or (for the agent's untargeted `type` with `replace: true`) no editable text field has keyboard focus. Nothing was sent. |
 
 <a id="closeapp" />
 
@@ -514,8 +515,9 @@ real pointer. Keys and typing then use the real keyboard.
 ### Keys
 
 `press` and typing send keys only to the focused control in the app's key
-window. Without `physicalInput`, a window made active with `activate()` that
-is not the key window gets none.
+window, or directly to the key window when no control reports focus. Without
+`physicalInput`, a window made active with `activate()` that is not the key
+window gets none.
 
 - `press` supports named keys, letters, digits, and
   ``, . / ; ' [ ] \ - = ` ``. `Insert` has no key on a Mac keyboard, so
