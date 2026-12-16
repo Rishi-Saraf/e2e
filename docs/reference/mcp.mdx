@@ -305,7 +305,11 @@ Test lines: 2, 1 failed.
   `run_code` has no `launch` binding.
 - A call waits, matches, and fails as it does in a test, and a
   function you pass, such as a `context.route` handler, is called like a
-  test's.
+  test's. One exception: while the first screen is open, `screen` stays pinned
+  to it (even if a popup takes focus), but if the first screen closes while
+  another window remains open, `run_code`'s `screen` falls back to the active
+  open window so startup-dialog replacements stay usable. `e2e run` tests keep
+  `screen` pinned to the first screen.
 - `return` a JSON value to get it back. `console.log` lines come back too.
 - A line that fails throws the error a test gets, with its `code`. Uncaught,
   it stops the code and the result is an error result. The app stays where
@@ -333,7 +337,9 @@ Test lines: 2, 1 failed.
   resolves with, such as a new tab, gets a `const` line that names it. A
   line that passes a function the server calls, such as a route handler, is
   drafted with the function's text and a comment: declare the variables it
-  uses in the test. A passing `expect(value)` leaves no line.
+  uses in the test. A non-read line that relied on `screen` falling back after
+  the first screen closed gets a comment pointing to `context.waitForScreen()`
+  or `context.screens()` for deterministic test files. A passing `expect(value)` leaves no line.
 - Each action or matcher on `screen`, `screen.navigate()`, and
   `screen.back()` waits `timeout` by default. A `timeout` in a line's own
   options replaces it. Without `timeout`, each waits 5000 ms,
