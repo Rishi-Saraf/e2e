@@ -97,8 +97,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const { screen, locator, attemptDir } = options;
   const lines = new SessionTestLines({
     query: locateQuery,
-    // Best-effort test-line probes must not loop retrying stale reads (such as a stalled desktop snapshot) before the action runs.
-    resolve: (expression) => locator.readAllNow(expression, undefined, undefined, { retry: false }),
+    resolve: (expression, probe) => locator.readAllNow(expression, undefined, undefined, probe),
     redact: options.redaction.redact,
     // The point tools read their points off the screenshot the presenter last sent.
     pointOf: (x, y) => {

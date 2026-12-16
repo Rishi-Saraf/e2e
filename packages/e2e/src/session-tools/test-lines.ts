@@ -89,7 +89,7 @@ export interface TestLineOptions {
   /** Builds a query's expression and `screen.*` code, as `locate` does (`locateQuery`). */
   readonly query: (query: LineQuery) => Located;
   /** Every node an expression matches on the live screen now, without waiting (`LocatorEngine.readAllNow`). */
-  readonly resolve: (expression: LocatorExpression) => Promise<readonly SemanticNode[]>;
+  readonly resolve: (expression: LocatorExpression, options?: { readonly retry?: boolean }) => Promise<readonly SemanticNode[]>;
   /** The attempt's secret ledger, for what a read node says before it goes into a line. */
   readonly redact: (text: string) => string;
   /**
@@ -146,6 +146,8 @@ interface Screen {
   readonly nodes: ReadonlyMap<string, ScreenEntry>;
   /** The same nodes in the shape the relocation rule reads (`refound`). */
   readonly redacted: ReadonlyMap<string, RedactedNode>;
+  /** Whether the observation that produced this screen was truncated. */
+  readonly truncated: boolean;
 }
 
 /** What one locator matched: how many nodes, and which of them is the target. */
@@ -307,7 +309,7 @@ export class SessionTestLines {
     }
     if (this.screen !== undefined) this.earlier.push(this.screen);
     if (this.earlier.length > MAX_EARLIER_SCREENS) this.earlier.shift();
-    this.screen = indexScreen(observation.tree);
+    this.screen = indexScreen(observation.tree, observation.truncated);
   }
 
   /**
@@ -662,7 +664,8 @@ export class SessionTestLines {
    * certain.
    */
   private async probe(expression: LocatorExpression, listed: Listed, within: ExecutorNode): Promise<Probe> {
-    const nodes = await this.options.resolve(expression);
+    // On a truncated observation, run one live probe without retrying stale reads so stalled desktop snapshots do not block the action.
+    const nodes = await this.options.resolve(expression, this.screen?.truncated === true ? { retry: false } : undefined);
     const matches = nodes.slice(0, MAX_READ_MATCHES);
     const count = nodes.length;
     const target = listed.node;
@@ -850,7 +853,7 @@ function pointCode(point: ViewportPoint): string {
 }
 
 /** Indexes an observation's tree by id, each node with its parent's id. */
-function indexScreen(root: ExecutorNode): Screen {
+function indexScreen(root: ExecutorNode, truncated: boolean): Screen {
   const nodes = new Map<string, ScreenEntry>();
   const redacted = new Map<string, RedactedNode>();
   const walk = (node: ExecutorNode, parent: string | undefined): void => {
@@ -859,7 +862,7 @@ function indexScreen(root: ExecutorNode): Screen {
     for (const child of node.children ?? []) walk(child, node.id);
   };
   walk(root, undefined);
-  return { root, nodes, redacted };
+  return { root, nodes, redacted, truncated };
 }
 
 /**

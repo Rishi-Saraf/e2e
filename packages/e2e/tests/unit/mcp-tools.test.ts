@@ -178,18 +178,22 @@ describe('invokeTool', () => {
     await expect(invokeTool('observe', failing, {}, extra)).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
   });
 
-  it('probes test lines with retry: false so stale reads do not block session actions', async () => {
+  it('probes test lines with retry: false on truncated observations and keeps default retries on whole observations', async () => {
     const { context } = fakeExecutorContext();
     const readAllNow = vi.fn(async () => [{ ref: { id: 'n2', revision: 'r1' }, role: 'button', name: 'Save', rect: { x: 0, y: 0, width: 80, height: 30 } }]);
-    const observed = {
-      revision: 'r1',
-      text: '#root document "Page"\n  #n2 button "Save"',
-      truncated: true,
-      viewport: { width: 800, height: 600 },
-      tree: { id: 'root', role: 'document', name: 'Page', children: [{ id: 'n2', role: 'button', name: 'Save', rect: { x: 0, y: 0, width: 80, height: 30 } }] },
-    };
+    let truncated = true;
     const catalog = createSessionCatalog({
-      context: { ...context, observe: async () => observed, actions: { ...context.actions, tap: async () => undefined } },
+      context: {
+        ...context,
+        observe: async () => ({
+          revision: 'r1',
+          text: '#root document "Page"\n  #n2 button "Save"',
+          truncated,
+          viewport: { width: 800, height: 600 },
+          tree: { id: 'root', role: 'document', name: 'Page', children: [{ id: 'n2', role: 'button', name: 'Save', rect: { x: 0, y: 0, width: 80, height: 30 } }] },
+        }),
+        actions: { ...context.actions, tap: async () => undefined },
+      },
       screen: new ScreenPresenter(),
       locator: { readAllNow } as never,
       session: {} as never,
@@ -201,7 +205,12 @@ describe('invokeTool', () => {
     });
     await catalog.context.observe();
     await invokeTool('tap', catalog.tools['tap']!, { target: 'n2' }, extra);
-    expect(readAllNow).toHaveBeenCalledWith(expect.anything(), undefined, undefined, { retry: false });
+    expect(readAllNow).toHaveBeenLastCalledWith(expect.anything(), undefined, undefined, { retry: false });
+
+    truncated = false;
+    await catalog.context.observe();
+    await invokeTool('tap', catalog.tools['tap']!, { target: 'n2' }, extra);
+    expect(readAllNow).toHaveBeenLastCalledWith(expect.anything(), undefined, undefined, undefined);
   });
 
   it('refuses a tool without an execute function', async () => {
