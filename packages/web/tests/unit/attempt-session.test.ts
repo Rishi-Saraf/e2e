@@ -679,4 +679,22 @@ describe('AttemptSession', () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it('brings an already-active tab to the front when showTab asks for foreground', async () => {
+    const current = remote('current');
+    const bringToFront = vi.fn(async () => undefined);
+    const initial = target('initial');
+    Object.assign(initial.page, { bringToFront });
+    current.pages.push(initial.page);
+    vi.mocked(connectCdp).mockResolvedValue(current.browser);
+    const owner = session();
+    await owner.start(new AbortController().signal);
+    await owner.ensurePage();
+    const active = owner.shownTab()!;
+    await owner.showTab(active);
+    expect(bringToFront).not.toHaveBeenCalled();
+    await owner.showTab(active, { foreground: true });
+    expect(bringToFront).toHaveBeenCalledTimes(1);
+    await owner.close(cleanup());
+  });
 });

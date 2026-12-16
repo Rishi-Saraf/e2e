@@ -68,9 +68,9 @@ export function screensOf(surface: PlaywrightSurface): Required<EngineScreens> {
         activeId: listed[tabs.findIndex((tab) => session.shownTab() === tab)]?.id,
       };
     }),
-    focus: ({ id }, call) => surface.guard(call, 'screen', () => {
+    focus: ({ id, foreground }, call) => surface.guard(call, 'screen', () => {
       const session = surface.requireSession();
-      return session.showTab(session.target(id).tab);
+      return session.showTab(session.target(id).tab, { foreground: foreground === true });
     }),
     close: ({ id }, call) => surface.guard(call, 'screen', () => {
       const session = surface.requireSession();

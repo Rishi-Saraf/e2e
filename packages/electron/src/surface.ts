@@ -562,11 +562,15 @@ export class ElectronSurface {
     return this.screenWindow(screen);
   }
 
-  /** `screen.activate()`: reads and acts in the window from now on. */
-  async activateWindow(window: AppWindow, operation: EngineCall): Promise<void> {
+  /** `screen.activate()`: reads and acts in the window from now on; with `foreground`, also brings the app and window to the front. */
+  async activateWindow(window: AppWindow, operation: EngineCall, options?: { readonly foreground?: boolean }): Promise<void> {
     await withBudget(operation, 'activate window', async (budget) => {
       // Commit the active window only if the step still has time after raising it.
       budget.check();
+      if (options?.foreground === true) {
+        await this.app.focusApp(window.page);
+        budget.check();
+      }
       await window.page.bringToFront().catch(() => undefined);
       budget.check();
       this.windowList.activate(window);

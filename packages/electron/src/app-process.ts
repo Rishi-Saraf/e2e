@@ -631,6 +631,26 @@ export class AppProcess {
     return source === undefined ? undefined : /^window:(\d+):/.exec(source)?.[1];
   }
 
+  /** Brings the app and the page's window to the front of the OS desktop when the main process inspector is available. */
+  async focusApp(page: PageTarget): Promise<void> {
+    const app = this.app;
+    if (app === undefined) throw this.notRunning();
+    const main = await answerWithin(app.main, ANSWER_MS);
+    if (main === undefined) return;
+    await main
+      .evaluate(({ app: electronApp, BrowserWindow, webContents }, targetId) => {
+        electronApp.focus({ steal: true });
+        const contents = webContents.fromDevToolsTargetId(targetId);
+        const win = contents === undefined || contents.isDestroyed() ? null : BrowserWindow.fromWebContents(contents);
+        if (win !== null && !win.isDestroyed()) {
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+        }
+      }, page.targetId)
+      .catch(() => undefined);
+  }
+
   /** Closes one window, past any `beforeunload` guard, and resolves once it is gone. */
   async closeWindow(page: PageTarget): Promise<void> {
     const app = this.app;

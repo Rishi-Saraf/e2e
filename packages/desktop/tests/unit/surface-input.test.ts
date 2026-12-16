@@ -666,7 +666,7 @@ describe('DesktopSurface: typing', () => {
     });
     await expect(surface.pressKey('ControlOrMeta+b', operation())).rejects.toMatchObject({
       code: 'NOT_ACTIONABLE',
-      message: expect.stringMatching(/menu item "Edit › Bold" is disabled while the app is in the background.*activate the window.*desktop\(\{ physicalInput: true \}\)/),
+      message: expect.stringMatching(/menu item "Edit › Bold" is disabled while the app is in the background.*call activate in an e2e mcp session.*desktop\(\{ physicalInput: true \}\)/),
     });
   });
 

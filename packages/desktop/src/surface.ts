@@ -1430,7 +1430,7 @@ export class DesktopSurface {
           : '';
         const item = menuItem === '' ? "the shortcut's menu item" : `the shortcut's menu item "${menuItem}"`;
         throw notActionable(
-          `${label}: ${item} is disabled while the app is in the background, so the key would do nothing; nothing was sent. Bring the app to the front (activate the window, or open it headed / with desktop({ physicalInput: true })) and press again`,
+          `${label}: ${item} is disabled while the app is in the background, so the key would do nothing; nothing was sent. Bring the app to the front (call activate in an e2e mcp session, or run headed / with desktop({ physicalInput: true })) and press again`,
         );
       }
       throw translate(cause, label, true);

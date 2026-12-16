@@ -1,12 +1,13 @@
 import { EventEmitter } from 'node:events';
 import { FIRST_SCREEN, type EngineCall } from '@e2e-dev/core/engine';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createKeyboard } from '../../src/input-members.ts';
 import type { PageTarget } from '../../src/page.ts';
 import { inDocument } from '../../src/locate.ts';
 import type { ElectronSurface } from '../../src/surface.ts';
 import { closedScreen, nodeId, screenId, Windows, type AppWindow } from '../../src/windows.ts';
 import { testSteps } from './helpers/steps.ts';
+import { call as surfaceCall, testSurface } from './helpers/surface.ts';
 
 /** The part of a page target the registry reads: its URL, whether it closed, and its close event. */
 class FakePage extends EventEmitter {
@@ -261,6 +262,26 @@ describe('screen.keyboard.type', () => {
     await keyboard.type('héllo');
     await keyboard.type('héllo', { delay: 0 });
     expect(budgets).toEqual([60_000, 5_000, 5_000]);
+  });
+});
+
+describe('ElectronSurface.activateWindow', () => {
+  it('calls app.focusApp only when foreground is requested', async () => {
+    const surface = testSurface();
+    const focusApp = vi.fn(async () => undefined);
+    const bringToFront = vi.fn(async () => undefined);
+    const page = Object.assign(new FakePage(), { bringToFront }) as unknown as PageTarget;
+    const window = (surface as unknown as { windowList: Windows }).windowList.add(page)!;
+    (surface as unknown as { app: { focusApp: typeof focusApp } }).app.focusApp = focusApp;
+
+    await surface.activateWindow(window, surfaceCall());
+    expect(focusApp).not.toHaveBeenCalled();
+    expect(bringToFront).toHaveBeenCalledTimes(1);
+
+    await surface.activateWindow(window, surfaceCall(), { foreground: true });
+    expect(focusApp).toHaveBeenCalledTimes(1);
+    expect(focusApp).toHaveBeenCalledWith(page);
+    expect(bringToFront).toHaveBeenCalledTimes(2);
   });
 });
 
