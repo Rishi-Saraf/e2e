@@ -608,6 +608,16 @@ describe('HandleSession.captureState', () => {
     const session = await openOver({ storage: { get: async () => ({ data: new StuckBlob(['cookies']) }), set: noop } });
     await expect(session.captureState!({ ...OP, timeoutMs: 20 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
+
+  it('times out a screenshot blob whose read never settles', async () => {
+    class StuckBlob extends Blob {
+      override arrayBuffer(): Promise<ArrayBuffer> {
+        return new Promise(() => undefined);
+      }
+    }
+    const session = await openOver({ observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }), artifacts: { screenshot: async () => new StuckBlob(['png'], { type: 'image/png' }) } });
+    await expect(session.artifacts.screenshot!('stuck', { ...OP, timeoutMs: 20 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+  });
 });
 
 describe('HandleSession onEvent', () => {

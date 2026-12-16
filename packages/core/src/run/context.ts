@@ -7,7 +7,7 @@ import { asEngineError, ConfigurationError, TestError, translateEngineError } fr
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
-import { POLL_INTERVAL_MS, sleep } from '../internal/time.ts';
+import { abortError, cancelledError, POLL_INTERVAL_MS, sleep } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { createScreen, type ScreenContext } from '../locator/screen.ts';
 import type { ActionOptions, Agent, App, Keyboard, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
@@ -298,6 +298,11 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
         let wanted: (each: EngineScreen) => boolean;
         if (typeof what === 'function') {
           const before = new Set((await windows.list(engine.operationWithin(deadline))).screens.map((each) => each.id));
+          // A listing that answered at the deadline leaves no time to watch for the screen, so the trigger must not act.
+          if (engine.signal.aborted) throw abortError(engine.signal, cancelledError);
+          if (deadline.remaining() <= 0) {
+            throw new TestError('ACTION_FAILED', 'context.waitForScreen: ran out of time listing the open screens before the trigger ran');
+          }
           await what();
           wanted = (each) => !before.has(each.id);
         } else {

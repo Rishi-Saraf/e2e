@@ -334,6 +334,33 @@ describe('context.waitForScreen', () => {
     expect(Date.now() - startedMs).toBeLessThan(1_000);
   });
 
+  it('never runs the trigger, nor matches a screen, once a listing that ignores its signal outlives the timeout', async () => {
+    const lateList = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return { screens: [{ id: 'main', title: 'Main' }, { id: 'settings', title: 'Settings' }], primaryId: 'main', activeId: 'main' };
+    };
+    const engine = defineEngine({
+      name: 'toy',
+      version: '1.0.0',
+      platform: 'toy',
+      start: startWith({
+        observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+        screens: { list: lateList, focus: async () => undefined, close: async () => undefined },
+      }),
+    });
+    const { fixtures } = await attemptFixtures(engine);
+    const context = fixtures.context as WindowContext;
+    let triggered = false;
+    expect(await failure(() => context.waitForScreen(async () => { triggered = true; }, { timeout: 60 }))).toBeInstanceOf(Error);
+    expect(await failure(() => context.waitForScreen({ title: 'Settings' }, { timeout: 60 }))).toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('no screen with title "Settings" was open in time'),
+    });
+    // Past when the late listings answer.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(triggered).toBe(false);
+  });
+
   it('closes a screen once when close() runs twice at the same time', async () => {
     const { context, windows } = await windowed();
     windows.add('Popup');

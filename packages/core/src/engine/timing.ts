@@ -37,28 +37,34 @@ export async function raceAbort<T>(work: Promise<T> | (() => Promise<T>), signal
 /** How long a call whose signal aborted still waits for its engine to settle on its own. */
 const SETTLE_GRACE_MS = 500;
 
+/** How `settleCall` waits once the call's signal aborts. */
+export interface SettleOptions {
+  /** Never dispatches work whose signal already aborted, and stops waiting the moment it aborts, with no grace. */
+  readonly strict?: boolean;
+  /** Maps the abort that ended the wait, for work dispatched before it, such as a mutation that may have reached the app. */
+  readonly hung?: (aborted: Error) => Error;
+}
+
 /**
  * Dispatches `work` and waits for it to settle. Once `signal` aborts, the
  * work gets `SETTLE_GRACE_MS` to settle with its own outcome, such as
  * `ACTION_MAY_HAVE_COMMITTED` or a partial result, before the wait ends with
- * `hung` applied to what `callAborted` names. A cancellation the work throws
- * after the abort stands for the abort, as in `raceAbort`.
+ * `hung` applied to what `callAborted` names. A strict call gets no grace and
+ * is never dispatched once aborted. A cancellation the work throws after the
+ * abort stands for the abort, as in `raceAbort`.
  */
-export async function settleCall<T>(
-  work: () => Promise<T>,
-  signal: AbortSignal,
-  label: string,
-  hung: (aborted: EngineError) => Error = (aborted) => aborted,
-): Promise<T> {
+export async function settleCall<T>(work: () => Promise<T>, signal: AbortSignal, label: string, { strict = false, hung = (aborted) => aborted }: SettleOptions = {}): Promise<T> {
+  // A strict call fails as `raceAbort` does: a runner error the signal carries stands for itself.
+  const aborted = strict ? () => abortError(signal, () => callAborted(signal, label)) : () => callAborted(signal, label);
+  if (strict && signal.aborted) throw aborted();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let listener: (() => void) | undefined;
   try {
     const started = work();
     const abandoned = new Promise<never>((_, reject) => {
+      const giveUp = () => reject(hung(aborted()));
       // Not unref'd: a standalone program awaiting a hung engine may have no other active handles.
-      const expire = () => {
-        timer = setTimeout(() => reject(hung(callAborted(signal, label))), SETTLE_GRACE_MS);
-      };
+      const expire = strict ? giveUp : () => (timer = setTimeout(giveUp, SETTLE_GRACE_MS));
       if (signal.aborted) expire();
       else {
         listener = expire;
@@ -67,7 +73,7 @@ export async function settleCall<T>(
     });
     return await Promise.race([started, abandoned]);
   } catch (cause) {
-    throw abortedCause(cause, signal, () => callAborted(signal, label));
+    throw abortedCause(cause, signal, aborted);
   } finally {
     clearTimeout(timer);
     if (listener !== undefined) signal.removeEventListener('abort', listener);

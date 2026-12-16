@@ -24,7 +24,7 @@ import {
 } from '../internal/errors.ts';
 import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
-import { pollDelay, sleep, withAbort } from '../internal/time.ts';
+import { abortError, pollDelay, sleep } from '../internal/time.ts';
 import { pixelsProvenMasked, registerProviderKeys } from '../run/secrecy.ts';
 import { screenPixels } from './screen-pixels.ts';
 import type {
@@ -275,8 +275,14 @@ interface GuardOptions<R> {
   readonly steps?: boolean;
   /** Materializes the result inside the call's budget. */
   readonly read?: (result: R) => Promise<R>;
-  /** Whether the call can send input, so an engine abandoned past its budget may have reached the app. */
+  /** Whether the call can send input or change app state, so an engine abandoned past its budget may have reached the app. */
   readonly mutates?: boolean;
+  /**
+   * Whether the call is never dispatched once aborted and stops waiting the
+   * moment its signal aborts, with no settle grace: a late answer would act
+   * on a wait that already gave up.
+   */
+  readonly bound?: boolean;
   /** Sees each engine call as it starts, which outlives a caller that stopped waiting. */
   readonly track?: (work: Promise<unknown>) => void;
 }
@@ -348,8 +354,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    * Read each operation once and call it on its original receiver. A getter
    * may return a different method on a second read, or none at all.
    * Bound the signal to the operation budget and normalize engine failures.
-   * An engine that ignores its aborted signal past the settle grace is
-   * abandoned; a mutation it abandons may have reached the app.
+   * An engine that ignores its aborted signal past the settle grace, or a
+   * bound call at once, is abandoned; a mutation it abandons may have
+   * reached the app.
    * Steps throw a pending error first. Diagnostic calls and cleanup leave it.
    */
   const guard =
@@ -357,7 +364,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       what: string,
       receiver: (current: EngineSessionHandle) => Owner | undefined,
       member: (owner: Owner) => ((...args: [...A, EngineCall]) => Promise<R>) | undefined,
-      { steps = true, read, mutates = false, track }: GuardOptions<R> = {},
+      { steps = true, read, mutates = false, bound = false, track }: GuardOptions<R> = {},
     ) =>
     async (operation: SessionCall, ...args: A): Promise<R> => {
       const owner = receiver(requireHandle());
@@ -377,7 +384,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
           track?.(started);
           return started;
         };
-        return await settleCall(work, call.signal, what, mutates ? (aborted) => translateCallFailure(aborted, what, true) : undefined);
+        return await settleCall(work, call.signal, what, { strict: bound, ...(mutates ? { hung: (aborted: Error) => translateCallFailure(aborted, what, true) } : {}) });
       } catch (cause) {
         if (step) pending.throwOver(cause, operation.signal);
         return normalize(cause, what);
@@ -416,39 +423,61 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   const onHandle = (current: EngineSessionHandle) => current;
-  const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list);
-  const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus);
-  /** Engine closes still running, even ones whose caller stopped waiting. */
-  const screenCloses = new Set<Promise<unknown>>();
+  const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list, { bound: true });
+  const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus, { mutates: true });
+  /**
+   * The `closeTab` queue. Closes take turns, so each lists the open tabs after
+   * the one before it closed its own: two closes at once never both see a
+   * second tab and leave none open. A turn also waits for engine closes still
+   * running, even ones whose caller stopped waiting. A waiter that gives up
+   * leaves the line, so a close that never settles holds no waiter.
+   */
+  const closeWaiters: (() => void)[] = [];
+  let closeTurnHeld = false;
+  let enginesClosing = 0;
+  const nextCloseTurn = (): void => {
+    if (closeTurnHeld || enginesClosing > 0) return;
+    closeWaiters.shift()?.();
+  };
   const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close, {
+    mutates: true,
     track: (closing) => {
-      screenCloses.add(closing);
-      const drop = () => screenCloses.delete(closing);
-      closing.then(drop, drop);
+      enginesClosing += 1;
+      const settled = () => {
+        enginesClosing -= 1;
+        nextCloseTurn();
+      };
+      closing.then(settled, settled);
     },
   });
-  const openScreenRaw = guard('opening a screen', (h) => h.screens, (screens) => screens.open);
-  const screenTitle = guard('screen title', (h) => h.screens, (screens) => screens.title);
+  const openScreenRaw = guard('opening a screen', (h) => h.screens, (screens) => screens.open, { mutates: true });
+  const screenTitle = guard('screen title', (h) => h.screens, (screens) => screens.title, { bound: true });
   const locateRaw = guard('locators (screen)', onHandle, (h) => h.locate);
   const observeRaw = guard('observation', onHandle, (h) => h.observe);
   const viewportIntersectionRaw = guard('viewport geometry (toBeInViewport)', onHandle, (h) => h.measureViewportIntersection);
   const performRaw = guard('actions', onHandle, (h) => h.perform, { mutates: true });
   const performAtRaw = guard('point actions', onHandle, (h) => h.performAt, { mutates: true });
-  const screenshotRaw = guard('screenshots', (h) => h.artifacts, (artifacts) => artifacts.screenshot);
-  const navigateRaw = guard('navigation', onHandle, (h) => h.navigate);
+  // Read into memory inside the call too: a Blob whose read stalls would otherwise hold the screenshot past its budget.
+  const screenshotRaw = guard('screenshots', (h) => h.artifacts, (artifacts) => artifacts.screenshot, {
+    read: async (png) => {
+      if (!(png instanceof Blob) || png.size === 0) throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} answered a screenshot with something other than a non-empty PNG Blob`, { retryable: false });
+      return new Blob([await png.arrayBuffer()], { type: png.type });
+    },
+  });
+  const navigateRaw = guard('navigation', onHandle, (h) => h.navigate, { mutates: true });
   // Read into memory inside the call: a Blob backed by the engine's file would fail to read once the handle is disposed.
   const storageGetRaw = guard('storage read', (h) => h.storage, (storage) => storage.get, {
     read: (state) => inMemory(checkStorage(state, engine.name)),
   });
-  const storageSetRaw = guard('storage restore', (h) => h.storage, (storage) => storage.set);
+  const storageSetRaw = guard('storage restore', (h) => h.storage, (storage) => storage.set, { mutates: true });
   const typeRaw = guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.type, { mutates: true });
   const pressRaw = guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.press, { mutates: true });
   const startVideoRaw = guard('video recording', (h) => h.artifacts, (artifacts) => artifacts.startVideo);
   // Never a step: a pending failure never costs the recording (`throwPending`).
   const stopVideoRaw = guard('video recording', (h) => h.artifacts, (artifacts) => artifacts.stopVideo, { steps: false });
   const flushRaw = guard('flushing background handlers', onHandle, (h) => h.flush, { steps: false });
-  const infoRaw = guard('handle facts', onHandle, (h) => h.info, { steps: false });
-  const resizeRaw = guard('viewport resizing', onHandle, (h) => h.resize);
+  const infoRaw = guard('handle facts', onHandle, (h) => h.info, { steps: false, bound: true });
+  const resizeRaw = guard('viewport resizing', onHandle, (h) => h.resize, { mutates: true });
 
   /**
    * Merges what the handle's `info` reports into `environment`, best effort.
@@ -468,45 +497,63 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     return checkScreen(screen);
   };
 
-  /**
-   * The end of the `closeTab` queue. Closes take turns, so each lists the open
-   * tabs after the one before it closed its own: two closes at once never both
-   * see a second tab and leave none open.
-   */
-  let tabCloses: Promise<void> = Promise.resolve();
+  /** Waits for the `closeTab` turn and returns what hands it on; past the call's budget the wait fails as the engine call it never made would have. */
+  const takeCloseTurn = async (operation: EngineCall): Promise<() => void> => {
+    const { call, done } = engineCall(operation);
+    const { signal } = call;
+    const aborted = () => abortError(signal, () => (signal.reason instanceof EngineError ? signal.reason : new EngineError('CANCELLED', 'closing a tab cancelled', { retryable: false })));
+    let listener: (() => void) | undefined;
+    try {
+      if (signal.aborted) throw aborted();
+      await new Promise<void>((resolve, reject) => {
+        const waiter = () => {
+          closeTurnHeld = true;
+          resolve();
+        };
+        listener = () => {
+          const at = closeWaiters.indexOf(waiter);
+          if (at !== -1) closeWaiters.splice(at, 1);
+          reject(aborted());
+        };
+        signal.addEventListener('abort', listener, { once: true });
+        closeWaiters.push(waiter);
+        nextCloseTurn();
+      });
+    } finally {
+      if (listener !== undefined) signal.removeEventListener('abort', listener);
+      done();
+    }
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      closeTurnHeld = false;
+      nextCloseTurn();
+    };
+  };
   const closeTab = async (index: number, operation: EngineCall): Promise<void> => {
     const startedMs = Date.now();
-    const ahead = tabCloses;
-    const turn = (async () => {
-      const { call, done } = engineCall(operation);
-      try {
-        // Past its budget the queued close times out, as the engine call it never made would have.
-        // Wait for closes the engine is still running too, even ones whose caller gave up on them.
-        const { signal } = call;
-        await withAbort(ahead.then(() => Promise.allSettled(screenCloses)), signal, () => (signal.reason instanceof EngineError ? signal.reason : new EngineError('CANCELLED', 'closing a tab cancelled', { retryable: false })));
-      } finally {
-        done();
-      }
+    const handOn = await takeCloseTurn(operation);
+    try {
       const { screens: listed } = await listScreensRaw(leftSince(operation, startedMs));
       if (listed.length <= 1) throw new TestError('ACTION_FAILED', 'the last open tab cannot be closed');
       const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
       if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} are open`);
       await closeScreenRaw(leftSince(operation, startedMs), { id: checkScreen(screen).id });
       memories.delete(screen.id);
-    })();
-    // A close that gave up in the queue still holds the next one behind those ahead of it.
-    tabCloses = Promise.allSettled([ahead, turn]).then(() => undefined);
-    await turn;
+    } finally {
+      handOn();
+    }
   };
 
   const app: SessionApp = {
     get hasOpen() {
       return handle?.openApp !== undefined;
     },
-    open: guard('opening the app', onHandle, (h) => h.openApp),
-    close: guard('closing the app', onHandle, (h) => h.closeApp),
+    open: guard('opening the app', onHandle, (h) => h.openApp, { bound: true, mutates: true }),
+    close: guard('closing the app', onHandle, (h) => h.closeApp, { mutates: true }),
     navigate: (url, operation, extra) => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra }),
-    back: guard('back navigation', onHandle, (h) => h.back),
+    back: guard('back navigation', onHandle, (h) => h.back, { mutates: true }),
     resize: (size, operation) => resizeRaw(operation, size),
     async switchTab(index, operation) {
       const startedMs = Date.now();
@@ -514,7 +561,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       await focusScreenRaw(leftSince(operation, startedMs), { id });
     },
     closeTab,
-    reset: guard('app state reset', onHandle, (h) => h.reset),
+    reset: guard('app state reset', onHandle, (h) => h.reset, { mutates: true }),
   };
 
   let screenshots = 0;
@@ -547,7 +594,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const startVideo = (operation: SessionCall): Promise<void> => startVideoRaw(operation);
   const screenshot = async (label: string | undefined, operation: SessionCall, screenshotOptions?: EngineScreenshotOptions): Promise<string> => {
     const png = await screenshotRaw(operation, screenshotOptions ?? {});
-    if (!(png instanceof Blob) || png.size === 0) throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} answered a screenshot with something other than a non-empty PNG Blob`, { retryable: false });
     const bytes = new Uint8Array(await png.arrayBuffer());
     screenshots += 1;
     const named = label === undefined || options.redact === undefined ? label : options.redact(label);
@@ -898,7 +944,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       get hasUrl() {
         return handle?.screens?.url !== undefined;
       },
-      url: guard('screen URL', (h) => h.screens, (screens) => screens.url),
+      url: guard('screen URL', (h) => h.screens, (screens) => screens.url, { bound: true }),
       async title(operation) {
         if (handle?.screens?.title !== undefined) return screenTitle(operation);
         const listed = await listWindows(operation);
@@ -915,7 +961,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         requireKey(key);
         return pressRaw(operation, { key });
       },
-      dismiss: guard('keyboard dismissal', (h) => h.keyboard, (keyboard) => keyboard.dismiss),
+      dismiss: guard('keyboard dismissal', (h) => h.keyboard, (keyboard) => keyboard.dismiss, { mutates: true }),
     },
     async settle(operation, settlement) {
       let flushed: { readonly failure: unknown } | undefined;
