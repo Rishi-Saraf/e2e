@@ -257,9 +257,11 @@ export class ActionDispatcher {
   /**
    * Keyboard input to whatever holds focus. No node is resolved, so no
    * descriptor is recorded: the trace keeps the value and replays it as
-   * given after the actions that gave the field focus. An engine that finds
-   * nothing editable focused refuses (`NOT_ACTIONABLE`), which reaches the
-   * executor as an ordinary failed action to read and work around.
+   * given after the actions that gave the field focus. An engine refuses
+   * (`NOT_ACTIONABLE`) when nothing can accept the keys (for example, no
+   * editable field on the web, or `replace: true` without an editable field on
+   * desktop), which reaches the executor as an ordinary failed action to read
+   * and work around.
    */
   private typeText(value: string, replace: boolean): Promise<void> {
     if (typeof value !== 'string') {

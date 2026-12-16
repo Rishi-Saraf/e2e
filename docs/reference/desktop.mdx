@@ -372,10 +372,9 @@ await screen.keyboard.type('hello');
   `screen.keyboard.type()`.
 - It makes that screen's window the app's key window first.
 - `type` sends keystrokes to the focused control (including read-only text
-  areas such as Terminal.app, or non-text controls as commands) or directly to
-  the window when no control reports focus; it does not clear first. The
-  agent's untargeted `type` tool with `replace: true` still requires a focused
-  editable text field.
+  areas such as Terminal.app) or directly to the window when no control reports
+  focus; it does not clear first. The agent's untargeted `type` tool with
+  `replace: true` still requires a focused editable text field.
 - [Keys](#keys) lists the keys `press` takes and where a key lands.
 
 | Throws | When |

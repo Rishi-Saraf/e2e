@@ -437,7 +437,7 @@ the harness tapped first, or the model said the field already has it.
 
 | Throws | When |
 | --- | --- |
-| `NOT_ACTIONABLE` | `type` when nothing that accepts text has focus. |
+| `NOT_ACTIONABLE` | `type` when nothing that accepts the keys has focus (for example, no editable field on the web, or on desktop a disabled control, status item, windowless app, or `replace: true` without an editable field). |
 | `UNSUPPORTED_CAPABILITY` | `press` with a key the surface cannot deliver. |
 
 ### Lifecycle
