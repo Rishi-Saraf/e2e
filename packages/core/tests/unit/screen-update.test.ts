@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
+import { describeAction } from '../../src/agent/actions.ts';
 import type { ActionContext, ExecutorObservation } from '../../src/agent/executor.ts';
 import { grammarTools } from '../../src/agent/primitives.ts';
 import { reportsScreenChange, ScreenPresenter, screenKindForPlatform } from '../../src/agent/screen-update.ts';
+import type { Engine, EngineRuntime, EngineSessionHandle } from '../../src/engine/index.ts';
+import { createHandleSession } from '../../src/engine/session.ts';
 
 function screen(revision: string, lines: readonly string[], extra: Partial<ExecutorObservation> = {}): ExecutorObservation {
   return {
@@ -93,7 +96,9 @@ describe('ScreenPresenter with window terminology', () => {
     };
     const tools = grammarTools(context);
     expect(tools['switch_tab']?.description).toContain('Show another open window.');
+    expect(tools['switch_tab']?.description).not.toContain('stays in the background');
     expect(tools['close_tab']?.description).toContain('Close an open window, numbered as switch_tab counts them.');
+    expect(tools['close_tab']?.description).toContain("app's focused window");
     const switched = await tools['switch_tab']!.execute!({ tab: 2 }, { toolCallId: 's1', messages: [], context: undefined });
     const switchedText = typeof switched === 'string' ? switched : switched.text;
     expect(switchedText).toContain('Switched to window 2.');
@@ -101,5 +106,57 @@ describe('ScreenPresenter with window terminology', () => {
     const closed = await tools['close_tab']!.execute!({ tab: 2 }, { toolCallId: 'c1', messages: [], context: undefined });
     const closedText = typeof closed === 'string' ? closed : closed.text;
     expect(closedText).toContain('Closed window 2.');
+
+    // Electron uses window wording with background-opening and opener-return semantics; web keeps tab wording.
+    const electronTools = grammarTools({ ...context, target: { ...context.target, name: 'electron', platform: 'electron' } });
+    expect(electronTools['switch_tab']?.description).toContain('A window the app opens stays in the background');
+    expect(electronTools['close_tab']?.description).toContain('window that opened it');
+    const webTools = grammarTools({ ...context, target: { ...context.target, name: 'web', platform: 'web' } });
+    expect(webTools['switch_tab']?.description).toContain('Show another open tab.');
+    expect(webTools['close_tab']?.description).toContain('Close an open tab');
+  });
+
+  it('uses platform screen terminology in session switch/close errors and action summaries', async () => {
+    const redaction = { redact: (text: string) => text, redactCut: (text: string) => text };
+    expect(describeAction({ name: 'switchTab', tab: 1 }, redaction, 'window').summary).toBe('switch to window 2');
+    expect(describeAction({ name: 'closeTab', tab: 0 }, redaction, 'window').summary).toBe('close window 1');
+    expect(describeAction({ name: 'switchTab', tab: 1 }, redaction, 'tab').summary).toBe('switch to tab 2');
+
+    const openSession = async (platform: Engine['platform'], count: number) => {
+      const screens = Array.from({ length: count }, (_, idx) => ({ id: `w-${String(idx + 1)}`, title: `W${String(idx + 1)}` }));
+      const handle: EngineSessionHandle = {
+        observe: async () => ({ root: { ref: { id: 'root', revision: '' }, role: 'window' }, viewport: { width: 800, height: 600 } }),
+        screens: {
+          list: async () => ({ screens, primaryId: screens[0]?.id, activeId: screens[0]?.id }),
+          focus: async () => undefined,
+          close: async () => undefined,
+        },
+        dispose: async () => undefined,
+      };
+      const engine: Engine = {
+        name: `test-${platform}`,
+        version: '0.0.0',
+        platform,
+      };
+      const runtime: EngineRuntime = { launch: async () => handle, dispose: async () => undefined };
+      const adapter = createHandleSession({ engine, targetName: platform, artifactsDir: '/tmp' });
+      const signal = new AbortController().signal;
+      await adapter.open(runtime, { signal });
+      return { session: adapter.session, call: { signal, timeoutMs: 5_000, origin: 'agent' as const } };
+    };
+
+    const mac = await openSession('macos', 1);
+    await expect(mac.session.app.switchTab(1, mac.call)).rejects.toThrow('there is no window 2: 1 is open');
+    await expect(mac.session.app.closeTab(0, mac.call)).rejects.toThrow('the last open window cannot be closed');
+    const macTwo = await openSession('macos', 2);
+    await expect(macTwo.session.app.closeTab(2, macTwo.call)).rejects.toThrow('there is no window 3: 2 are open');
+
+    const electron = await openSession('electron', 1);
+    await expect(electron.session.app.switchTab(1, electron.call)).rejects.toThrow('there is no window 2: 1 is open');
+    await expect(electron.session.app.closeTab(0, electron.call)).rejects.toThrow('the last open window cannot be closed');
+
+    const web = await openSession('web', 1);
+    await expect(web.session.app.switchTab(1, web.call)).rejects.toThrow('there is no tab 2: 1 is open');
+    await expect(web.session.app.closeTab(0, web.call)).rejects.toThrow('the last open tab cannot be closed');
   });
 });

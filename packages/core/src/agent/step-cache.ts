@@ -24,6 +24,7 @@ import { targetLabel, type ActionTrace, type DerivedReason, type RecordedModel, 
 import { readTraceEntry } from '../cache/trace-read.ts';
 import { sleep } from '../internal/time.ts';
 import type { StepCacheInfo } from '../run/steps.ts';
+import type { ScreenKind } from '../internal/screen-kind.ts';
 import type { JsonValue } from '../types.ts';
 import type { RecordableAction } from './actions.ts';
 import { ActionHookError, AgentError, isAgentError, isModelUnreachable } from './error.ts';
@@ -72,6 +73,8 @@ export interface StepCacheOptions {
   readonly maxActions: number;
   /** The recorder marks the step complete after the recording is staged. */
   readonly step: Readonly<TraceStep>;
+  /** Screen terminology for recorded `switchTab`/`closeTab` summaries (`tab` or `window`). */
+  readonly screenKind?: ScreenKind;
 }
 
 /**
@@ -232,6 +235,7 @@ export class StepTraceSession {
         ...this.redaction,
         maxActions: options.maxActions,
         templates: options.templates,
+        ...(options.screenKind === undefined ? {} : { screenKind: options.screenKind }),
       });
     }
   }

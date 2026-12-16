@@ -26,7 +26,10 @@ import type { ToolResultPart } from 'ai';
 import type { ExecutorObservation, ExecutorPixels } from './executor.ts';
 import { interactiveNodeCount, pixelDigest } from './observation.ts';
 import { foldListing } from './screen-fold.ts';
+import { screenKindForPlatform, type ScreenKind } from '../internal/screen-kind.ts';
 import type { VisionDegradation } from '../run/steps.ts';
+
+export { screenKindForPlatform, type ScreenKind };
 
 /** A diff past this many lines goes out as the full screen instead. */
 const MAX_DIFF_LINES = 60;
@@ -127,20 +130,6 @@ const SCREEN_SHOWN = ['The screen shows tab ', 'The screen shows window '] as co
 const LOCATION_CHANGED = 'The location changed to ';
 const CURRENT_SCREEN = 'Current screen (';
 const NO_TREE = 'semantic capture unavailable';
-
-/** How the presenter names an open screen in prose: a browser `tab` or a desktop `window`. */
-export type ScreenKind = 'tab' | 'window';
-
-/** Platforms whose multi-screen surfaces are application windows rather than browser tabs. */
-const WINDOW_PLATFORMS: ReadonlySet<string> = new Set(['macos', 'windows', 'linux', 'electron', 'desktop']);
-
-/**
- * Returns `'window'` for desktop and Electron targets and `'tab'` otherwise,
- * so screen headers and multi-screen notices match the target's surface.
- */
-export function screenKindForPlatform(platform: string | undefined): ScreenKind {
-  return platform !== undefined && WINDOW_PLATFORMS.has(platform.toLowerCase()) ? 'window' : 'tab';
-}
 
 /**
  * True when a tool result's first line, which this module writes, reports a

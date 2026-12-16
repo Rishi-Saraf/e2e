@@ -23,6 +23,7 @@ import {
   type TracePosition,
 } from '../cache/trace.ts';
 import { sanitizeText } from '../internal/errors.ts';
+import type { ScreenKind } from '../internal/screen-kind.ts';
 import type { KeyModifier } from '../engine/contract.ts';
 import { bound, collapseText } from '../internal/text.ts';
 import type { ActionDetails, ActionEvent, ScrollDirection } from '../types.ts';
@@ -292,7 +293,7 @@ export function actionEvent(action: RecordableAction, fields: ActionEventFields)
  * nodes pass the ledger again as it is now: a secret resolved after the
  * capture (inside the action itself) masks what the capture still shows.
  */
-export function describeAction(action: RecordableAction, redaction: NodeRedaction): DescribedAction {
+export function describeAction(action: RecordableAction, redaction: NodeRedaction, screenKind: ScreenKind = 'tab'): DescribedAction {
   const [targetNode, targetPlace] =
     'node' in action ? [action.node, action] : 'point' in action ? [action.under, action] : 'from' in action ? [action.from.under, action.from] : [];
   const [destinationNode, destinationPlace] =
@@ -341,9 +342,9 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
       case 'resize':
         return `resize the viewport to ${String(action.size.width)}x${String(action.size.height)}`;
       case 'switchTab':
-        return `switch to tab ${String(action.tab + 1)}`;
+        return `switch to ${screenKind} ${String(action.tab + 1)}`;
       case 'closeTab':
-        return `close tab ${String(action.tab + 1)}`;
+        return `close ${screenKind} ${String(action.tab + 1)}`;
       case 'typeText':
         return `type ${safe(action.value)} into the focused field${action.replace ? ', replacing its value' : ''}`;
       case 'pressKey':

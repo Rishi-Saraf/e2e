@@ -41,6 +41,7 @@ import {
 } from './trace.ts';
 import { readRecordedModel } from './trace-fields.ts';
 import { sha256Hex } from '../internal/ids.ts';
+import type { ScreenKind } from '../internal/screen-kind.ts';
 import { toolOutputDigest, type ParamTemplate } from './template.ts';
 import { bound, boundIsAmbiguous } from '../internal/text.ts';
 
@@ -55,6 +56,8 @@ export interface TraceRecorderOptions {
   readonly maxActions?: number;
   /** The step's `unique()` values, which a tool's output digest holds as placeholders (`toolOutputDigest`). */
   readonly templates?: readonly ParamTemplate[];
+  /** Screen terminology for recorded `switchTab`/`closeTab` summaries (`tab` or `window`). */
+  readonly screenKind?: ScreenKind;
 }
 
 /** A read-only project-tool call that returned, its input and output already checked to be plain, secret-free JSON. */
@@ -71,11 +74,13 @@ export class TraceRecorder {
   private readonly redactCut: (text: string) => string;
   private readonly maxActions: number;
   private readonly templates: readonly ParamTemplate[];
+  private readonly screenKind: ScreenKind;
 
   constructor(options: TraceRecorderOptions) {
     this.redact = options.redact;
     this.redactCut = options.redactCut;
     this.templates = options.templates ?? [];
+    this.screenKind = options.screenKind ?? 'tab';
     this.maxActions = Math.min(options.maxActions ?? MAX_TRACE_ACTIONS, MAX_TRACE_ACTIONS);
   }
 
@@ -103,7 +108,7 @@ export class TraceRecorder {
   /** Records one committed grammar action. */
   record(action: RecordableAction): void {
     if (!this.endsAtGap) {
-      const described = describeAction(action, { redact: this.redact, redactCut: this.redactCut });
+      const described = describeAction(action, { redact: this.redact, redactCut: this.redactCut }, this.screenKind);
       if (described.regrouped === true) this.truncated = true;
       this.push(this.toRecorded(action, described));
     }

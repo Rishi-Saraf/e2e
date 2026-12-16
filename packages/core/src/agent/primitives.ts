@@ -24,6 +24,7 @@ import { isRuntimeHardStop, BLOCKABLE_CODES, type ActionContext, type PointDragR
 import { cacheTokenFields, readCost } from './model/sdk.ts';
 import { markWaitingTool } from './loop-guards.ts';
 import { OperationQueue } from '../internal/operation-queue.ts';
+import { isNativeDesktopPlatform } from '../internal/screen-kind.ts';
 import { imagePointToViewport, POINT_VERBS } from './point-tap.ts';
 import { SAMPLE_NAMES, SAMPLE_PREFIX } from './sample-files.ts';
 import { ScreenPresenter, screenKindForPlatform, type ScreenOutput, type ScreenUpdateOptions } from './screen-update.ts';
@@ -633,18 +634,21 @@ export function grammarTools(
     });
   }
   const screenKind = screenKindForPlatform(context.target.platform);
+  const nativeDesktop = isNativeDesktopPlatform(context.target.platform);
   if (verbs.has('switchTab')) {
     tools['switch_tab'] = screenTool({
-      description:
-        `Show another open ${screenKind}. When more than one ${screenKind} is open, the screen header says which ${screenKind} you are on and how many there are, numbered from 1 in the order they opened. A ${screenKind} the app opens stays in the background until you switch to it.`,
+      description: nativeDesktop
+        ? 'Show another open window. When more than one window is open, the screen header says which window you are on and how many there are, numbered from 1 in the order they opened. Use this when the window you need is not already on screen.'
+        : `Show another open ${screenKind}. When more than one ${screenKind} is open, the screen header says which ${screenKind} you are on and how many there are, numbered from 1 in the order they opened. A ${screenKind} the app opens stays in the background until you switch to it.`,
       inputSchema: z.object({ tab: z.number().int().min(1).describe(`The ${screenKind} number, from 1 in the order the ${screenKind}s opened.`) }),
       execute: ({ tab }) => acting({ done: `Switched to ${screenKind} ${String(tab)}.`, attempt: `switch_tab ${String(tab)}` }, () => context.actions.switchTab(tab)),
     });
   }
   if (verbs.has('closeTab')) {
     tools['close_tab'] = screenTool({
-      description:
-        `Close an open ${screenKind}, numbered as switch_tab counts them. Closing the ${screenKind} on screen shows the ${screenKind} that opened it, else the ${screenKind} shown before it. The last open ${screenKind} cannot be closed.`,
+      description: nativeDesktop
+        ? 'Close an open window, numbered as switch_tab counts them. Closing the window on screen shows the app\'s focused window. The last open window cannot be closed.'
+        : `Close an open ${screenKind}, numbered as switch_tab counts them. Closing the ${screenKind} on screen shows the ${screenKind} that opened it, else the ${screenKind} shown before it. The last open ${screenKind} cannot be closed.`,
       inputSchema: z.object({ tab: z.number().int().min(1).describe(`The ${screenKind} number, from 1 in the order the ${screenKind}s opened.`) }),
       execute: ({ tab }) => acting({ done: `Closed ${screenKind} ${String(tab)}.`, attempt: `close_tab ${String(tab)}` }, () => context.actions.closeTab(tab)),
     });
