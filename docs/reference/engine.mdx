@@ -243,7 +243,6 @@ export interface EngineCall {
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
   readonly origin: 'test' | 'agent';
-  readonly background?: true;
   readonly screenId?: string;
 }
 
@@ -1509,8 +1508,8 @@ export interface EngineScreen {
 
 export interface EngineScreenList {
   readonly screens: readonly EngineScreen[];
-  readonly primaryId?: string;
-  readonly activeId?: string;
+  readonly primaryId?: string | undefined;
+  readonly activeId?: string | undefined;
 }
 
 export interface EngineScreenTarget {
