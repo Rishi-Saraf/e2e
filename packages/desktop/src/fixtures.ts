@@ -19,7 +19,8 @@ export interface DesktopMenuItem {
    * `screen.keyboard.press(shortcut)` presses. Absent for an item with none,
    * and for a key the engine cannot press: `+`, shifted punctuation such as `?`,
    * a character this Mac's keyboard layout has no unshifted key for, a shortcut
-   * that needs the Fn key, and one that quits, logs out, or force-quits, such as `Meta+Q`.
+   * that needs the Fn key, and one the engine refuses to press (such as
+   * `Meta+Q`, `Alt+Meta+Escape`, or `Shift+Meta+Backspace`).
    */
   readonly shortcut?: string;
   /** The items of its submenu; absent for an item that runs something. */

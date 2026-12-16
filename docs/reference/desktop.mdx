@@ -415,8 +415,8 @@ const items = await app.menu.items();
   an item with no label (a separator or an icon-only item) are not. `shortcut`
   is absent for a key the engine cannot press: `+`, shifted punctuation such as
   `?`, a character this Mac's keyboard layout has no unshifted key for (the
-  digits on AZERTY), a shortcut that needs the Fn key, and one that quits,
-  logs out, or force-quits, such as `Meta+Q`.
+  digits on AZERTY), a shortcut that needs the Fn key, and one the engine
+  refuses to press (such as `Meta+Q`; see [Keys](#keys)).
 - `checked` is `true` when the item shows any mark (a check, a dot, or a
   dash), including macOS's marks on windows in the Window menu.
 - `click(path)` names the item by its labels from the menu bar down: a
