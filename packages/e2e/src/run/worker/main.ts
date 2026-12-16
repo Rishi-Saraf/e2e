@@ -50,10 +50,8 @@ const FLUSH_GRACE_MS = 2_000;
 /**
  * Hands one message to the channel at once; resolves once the channel has
  * taken it and every message before it (or is gone). The channel keeps the
- * order. Waiting for the previous message's ack would take an event-loop
- * turn: a `pair-start` sent right before a body that exits the process, or an
- * `attempt-deadline` sent right before one that blocks the loop, would never
- * leave.
+ * order. Enqueue immediately so an attempt deadline can leave even if
+ * the body blocks the event loop. Callers can await delivery when needed.
  */
 function send(message: ChildProcessOutbound): Promise<void> {
   const taken = new Promise<void>((resolve) => {
@@ -262,13 +260,14 @@ async function bootstrap(
 /** Attaches worker IPC/lifecycle handlers and replays any events buffered while the module loaded. */
 export function startWorkerProcess(bufferedMessages: readonly ChildProcessInbound[]): void {
   let worker: TargetWorker | undefined;
-  let crashed = false;
+  let crashing: Promise<void> | undefined;
+  const isCrashed = (): boolean => crashing !== undefined;
   const fatal = (cause: unknown): void => {
-    if (crashed) return exitAfterFlush(1);
-    crashed = true;
-    send({ type: 'fatal', error: serializeError(classifyError(cause)) });
-    if (worker === undefined) return exitAfterFlush(1);
-    worker.handle({ type: 'terminate' });
+    if (isCrashed()) return exitAfterFlush(1);
+    // Disposal can block the event loop. Let the parent arm its kill timer first.
+    const sent = send({ type: 'fatal', error: serializeError(classifyError(cause)) });
+    crashing = Promise.race([sent, disconnected]).then(() => worker?.handle({ type: 'terminate' }));
+    if (worker === undefined) exitAfterFlush(1);
   };
 
   // Code an attached session runs on a held test is not the test: what it throws outside its call fails that call, not the attempt.
@@ -311,8 +310,8 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
       const emit = (outbound: WorkerToMain): void | Promise<void> => {
         // Once the runner is gone, a missing send callback must not hold up engine disposal.
         if (outbound.type === 'cleanup-error') return Promise.race([send(outbound), disconnected]);
-        // The scheduler settles the interrupted unit as a crash. Shutdown still reports run errors.
-        if (crashed && outbound.type !== 'shutdown-done') return;
+        // A test may finish while fatal is queued. Hold later starts until terminate aborts the unit.
+        if (crashing !== undefined && outbound.type !== 'shutdown-done') return crashing;
         // Output written without a final newline is still held; it leaves
         // before the message that starts the next pair (a serial member's
         // line must not land on the member after it), ends the test, the
@@ -325,6 +324,8 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
         ) {
           flushOutput();
         }
+        // User code can exit immediately. Recovery must know which work already started.
+        if (outbound.type === 'pair-start' || outbound.type === 'serial-attempt-start') return send(outbound);
         if (outbound.type !== 'unit-done' && outbound.type !== 'shutdown-done') {
           send(outbound);
           return;
@@ -338,7 +339,7 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
         });
       };
       worker = new TargetWorker(
-        { emit, fatal, isCrashed: () => crashed, finished: () => exitAfterFlush(crashed ? 1 : 0) },
+        { emit, fatal, isCrashed, finished: () => exitAfterFlush(isCrashed() ? 1 : 0) },
         () => bootstrap(message.bootstrap, debug, aiTrace),
       );
       worker.start();
@@ -358,7 +359,7 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
       return;
     }
 
-    if (crashed && message.type === 'run-unit') return;
+    if (isCrashed() && message.type === 'run-unit') return;
     worker?.handle(message);
   };
 

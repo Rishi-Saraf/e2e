@@ -129,7 +129,7 @@ export class TargetWorker {
           onSerialAttempt: (groupId, attempt) => this.host.emit({ type: 'serial-attempt', groupId, attempt }),
           onPairStart: (pair) => {
             this.inFlight = { testId: pair.test.id, agent: pair.agent, repeat: pair.repeat };
-            this.host.emit({
+            return this.host.emit({
               type: 'pair-start',
               testId: pair.test.id,
               agent: pair.agent,

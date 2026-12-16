@@ -72,7 +72,7 @@ export interface SerialHost {
   ): Promise<AttemptRecord>;
   emit(result: ResultRecord): void;
   /** Announces one member about to execute; the previous member is done by then. */
-  pairStarted(pair: TestTargetPair): void;
+  pairStarted(pair: TestTargetPair): void | Promise<void>;
   /**
    * Announces the finished group before its members' results go out. Member
    * results carry no attempts of their own, so a consumer reads each member's
@@ -80,7 +80,7 @@ export interface SerialHost {
    */
   emitSerialGroup(group: SerialGroupRecord): void;
   /** Announces an attempt before the worker runs user code. */
-  serialAttemptStarted(groupId: string, attempt: SerialAttemptStart): void;
+  serialAttemptStarted(groupId: string, attempt: SerialAttemptStart): void | Promise<void>;
   /**
    * Streams one member that finished in the group attempt running now, so a
    * worker that dies before the group ends does not take it along.
@@ -377,7 +377,7 @@ async function runSerialAttempt(
     trace: recordings.trace,
     cleanup: 'complete',
   };
-  host.serialAttemptStarted(groupId, { id: attemptId, index: attemptIndex, startedAt });
+  await host.serialAttemptStarted(groupId, { id: attemptId, index: attemptIndex, startedAt });
   /** Records one member and streams it, so a worker that dies later in the attempt does not take it along. */
   const finishMember = (member: SerialMemberRecord): void => {
     memberRecords.push(member);
@@ -386,6 +386,7 @@ async function runSerialAttempt(
 
   let realm: Realm;
   try {
+    host.interruptSignal.throwIfAborted();
     realm = await host.realms.create(file);
   } catch (cause) {
     endBeforeMembers(record, members, serializeError(classifyError(cause), { phase: 'collection' }), host.interruptSignal);
@@ -449,7 +450,12 @@ async function runSerialAttempt(
       finishMember(skippedMember(attemptId, memberIndex, member.test.id, skipRemaining));
       continue;
     }
-    host.pairStarted(member);
+    await host.pairStarted(member);
+    if (host.interruptSignal.aborted) {
+      skipRemaining = interruptedMemberSkip(host.interruptSignal);
+      finishMember(skippedMember(attemptId, memberIndex, member.test.id, skipRemaining));
+      continue;
+    }
     const memberAttempt = await host.runAttempt(member, registered, realm, attemptIndex, {
       kind: 'serial',
       shared,

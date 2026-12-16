@@ -572,10 +572,14 @@ test('fails once', { retries: 1 }, async () => {
     120_000,
   );
 
-  it('does not repeat a serial beforeAll when the worker exits before the first member', async () => {
+  it('does not repeat a serial beforeAll when the worker exits with queued output', async () => {
     const file = `import { appendFileSync } from 'node:fs';
 import { test } from 'e2e';
 
+test.describe('previous scope', () => {
+  test('passes', async () => {});
+  test.afterAll(() => { process.stdout.write('x'.repeat(4 * 1024 * 1024) + '\\n'); });
+});
 test.describe('wizard', { serial: true, retries: 0 }, () => {
   test.beforeAll(() => {
     appendFileSync('hook', 'started');
@@ -592,6 +596,7 @@ test('independent', async () => {});
     );
     try {
       expect(readFileSync(path.join(project.dir, 'hook'), 'utf8')).toBe('started');
+      expect(resultByTitle(outcome, 'first').status).toBe('failed');
       expect(outcome.report.run.serialGroups).toMatchObject([{
         status: 'failed',
         attempts: [{ error: { code: 'WORKER_CRASH' }, members: [
@@ -600,6 +605,34 @@ test('independent', async () => {});
         ] }],
       }]);
       expect(resultByTitle(outcome, 'second').skip?.cause).toBe('serial-predecessor-failed');
+      expect(resultByTitle(outcome, 'independent').status).toBe('passed');
+      assertValidReport(outcome.report);
+    } finally {
+      project.cleanup();
+    }
+  }, 15_000);
+
+  it('does not repeat an ordinary test when the worker exits with queued output', async () => {
+    const file = `import { appendFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+test.describe('previous scope', () => {
+  test('passes', async () => {});
+  test.afterAll(() => { process.stdout.write('x'.repeat(4 * 1024 * 1024) + '\\n'); });
+});
+test('crashes', { retries: 0 }, async () => {
+  appendFileSync('body', 'started');
+  process.exit(7);
+});
+test('independent', async () => {});
+`;
+    const { outcome, project } = await runProjectWithConfigFile(
+      { 'tests/ordinary-crash.e2e.ts': file },
+      { configSource: workerFakeConfigSource(1) },
+    );
+    try {
+      expect(readFileSync(path.join(project.dir, 'body'), 'utf8')).toBe('started');
+      expect(resultByTitle(outcome, 'crashes').attempts[0]?.error?.code).toBe('WORKER_CRASH');
       expect(resultByTitle(outcome, 'independent').status).toBe('passed');
       assertValidReport(outcome.report);
     } finally {
@@ -1153,6 +1186,44 @@ test('runs after both', async ({ app }) => {
     120_000,
   );
 
+  it('delivers a fatal behind queued output before synchronous disposal blocks the worker', async () => {
+    const configSource = `import { appendFileSync } from 'node:fs';
+import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+
+const { engine } = createFakeEngine({
+  onDispose() {
+    appendFileSync('cleanup', 'started');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4_000);
+    appendFileSync('cleanup', 'finished');
+  },
+});
+export default { workers: 1, cleanupTimeout: 250, targets: [{ name: 'fake', engine, app: FAKE_APP }] };
+`;
+    const file = `import { test } from 'e2e';
+
+test('crashes', async ({ app }) => {
+  await app.open();
+  setImmediate(() => {
+    process.stdout.write('x'.repeat(4 * 1024 * 1024) + '\\n');
+    throw new Error('uncaught');
+  });
+  await new Promise(() => {});
+});
+`;
+    const { outcome, project } = await runProjectWithConfigFile(
+      { 'tests/fatal.e2e.ts': file },
+      { configSource },
+    );
+    try {
+      expect(outcome.report.run.errors).toMatchObject([{ code: 'ERROR', message: 'uncaught' }]);
+      expect(readFileSync(path.join(project.dir, 'cleanup'), 'utf8')).toBe('started');
+      expect(resultByTitle(outcome, 'crashes').attempts[0]?.error?.code).toBe('WORKER_CRASH');
+      assertValidReport(outcome.report);
+    } finally {
+      project.cleanup();
+    }
+  }, 15_000);
+
   it('reports earlier teardown errors once when a fatal interrupts a unit during slow disposal', async () => {
     const configSource = `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
@@ -1227,19 +1298,22 @@ test('crashes', async () => {
   }, 15_000);
 
   it(
-    'records a worker fatal once, without a WORKER_EXIT for the kill it asked for',
+    'records a fatal once and leaves the next test for the replacement while the notification drains',
     async () => {
-      const file = `import { test } from 'e2e';
+      const file = `import { appendFileSync } from 'node:fs';
+import { test } from 'e2e';
 
 test('throws off the stack', async ({ app }) => {
   await app.open();
-  setTimeout(() => {
+  await new Promise((resolve) => setImmediate(() => {
+    process.stdout.write('x'.repeat(4 * 1024 * 1024) + '\\n');
+    resolve();
     throw new Error('boom-uncaught');
-  });
-  await new Promise(() => {});
+  }));
 });
 
 test('runs after the fatal', async ({ app }) => {
+  appendFileSync('body', 'started');
   await app.open();
 });
 `;
@@ -1255,6 +1329,7 @@ test('runs after the fatal', async ({ app }) => {
       expect(crashed.status).toBe('failed');
       expect(crashed.attempts[0]?.error?.code).toBe('WORKER_CRASH');
       expect(resultByTitle(outcome, 'runs after the fatal').status).toBe('passed');
+      expect(readFileSync(path.join(project.dir, 'body'), 'utf8')).toBe('started');
       expect(outcome.exitCode).toBe(3);
       project.cleanup();
     },

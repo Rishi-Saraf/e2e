@@ -68,13 +68,13 @@ export interface ExecutionEvents {
   /** One finished attempt of an ordinary or setup pair, ahead of the pair's result. */
   onAttempt?(pair: TestTargetPair, attempt: AttemptRecord): void;
   /** A serial attempt begins before its realm, launch and suite hooks. */
-  onSerialAttemptStart?(groupId: string, attempt: SerialAttemptStart): void;
+  onSerialAttemptStart?(groupId: string, attempt: SerialAttemptStart): void | Promise<void>;
   /** One member that finished in a serial group attempt, ahead of the group. */
   onSerialMember?(groupId: string, member: SerialMemberRecord): void;
   /** One finished serial group attempt, ahead of the group. */
   onSerialAttempt?(groupId: string, attempt: SerialAttemptRecord): void;
   /** Fires before a runnable pair starts; a serial unit announces each member as it begins. */
-  onPairStart?(pair: TestTargetPair): void;
+  onPairStart?(pair: TestTargetPair): void | Promise<void>;
   /** Live step progress of one running attempt, for reporters. */
   onProgress?(pair: TestTargetPair, progress: StepProgress): void;
   /**
@@ -331,8 +331,8 @@ export class TargetExecutor implements SerialHost {
   }
 
   /** Announces one pair about to execute (SerialHost). */
-  pairStarted(pair: TestTargetPair): void {
-    this.options.events?.onPairStart?.(pair);
+  pairStarted(pair: TestTargetPair): void | Promise<void> {
+    return this.options.events?.onPairStart?.(pair);
   }
 
   /** Emits one finished serial group, ahead of its members' results (SerialHost). */
@@ -341,8 +341,8 @@ export class TargetExecutor implements SerialHost {
   }
 
   /** Announces a serial attempt before any member starts. */
-  serialAttemptStarted(groupId: string, attempt: SerialAttemptStart): void {
-    this.options.events?.onSerialAttemptStart?.(groupId, attempt);
+  serialAttemptStarted(groupId: string, attempt: SerialAttemptStart): void | Promise<void> {
+    return this.options.events?.onSerialAttemptStart?.(groupId, attempt);
   }
 
   /** Streams one member finished in a serial group attempt (SerialHost). */
@@ -435,7 +435,7 @@ export class TargetExecutor implements SerialHost {
         if (group.status !== 'passed') failed = true;
         continue;
       }
-      this.pairStarted(pair);
+      await this.pairStarted(pair);
       realm = await this.runOrdinaryPair(pair, file, realm);
       // A pair leaves no realm when an attempt of it failed.
       if (realm === null) failed = true;
@@ -521,7 +521,7 @@ export class TargetExecutor implements SerialHost {
   /** Runs one setup pair to completion, persisting staged sessions on success. */
   async runSetupUnit(pair: TestTargetPair, freshRegistration?: ModuleRegistration): Promise<void> {
     await preloadVitestExpectIfNeeded();
-    this.pairStarted(pair);
+    await this.pairStarted(pair);
     const file: FileRef = { file: pair.test.file, absolutePath: path.resolve(this.config.projectRoot, pair.test.file) };
     const attempts: AttemptRecord[] = [];
     let hookFailure: SerializedError | undefined;
