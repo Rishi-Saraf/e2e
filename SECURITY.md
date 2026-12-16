@@ -113,7 +113,9 @@ where root and most containers cannot start it, `web({ chromiumSandbox: true })`
 turns it on.
 
 Child frames off the site of the target's `url`, its registrable domain, are
-dropped from observations. The browser engine's `headers` and `basicAuth`
+dropped from the browser engines' observations. The desktop engine reads a
+window whole, an Electron app's or a Chromium browser's pages with their
+frames from every site included (`docs/reference/security.mdx`). The browser engine's `headers` and `basicAuth`
 are scoped tighter, to the exact origin of `url` plus the origins
 `credentialOrigins` lists. `headers` stay on a request's redirects to any
 origin, and WebKit answers a basic-auth challenge from any origin when an

@@ -170,9 +170,9 @@ blank or `srcdoc` are read, including a blank frame the page wrote into
 check applies to the document the engine read and to the frame's URL after
 the read, so a frame that moves to another file during the read stays out.
 
-The desktop engine reads a window whole and has no site check: from
-`@e2e-dev/desktop` 0.2.0, in an Electron app or a Chromium browser, a page's
-frames from other sites are in its observations. It has no scheme rule
+The desktop engine reads a window whole and has no site check: in an
+Electron app or a Chromium browser, a page's frames from other sites are in
+its observations. It has no scheme rule
 either: a browser's address bar is a native text field, so the agent can type
 any URL into it, a `file:` URL included, and read the page it opens.
 
@@ -364,11 +364,11 @@ Redaction matches strings. These pass through:
   the screenshot,
 - a screenshot, including one sent to the model: it masks secure fields
   only, so a value the app shows elsewhere is in the image,
-- on the desktop engine, from `@e2e-dev/desktop` 0.2.0, a password field
-  of a page in an Electron app or a Chromium browser that the page hides
-  from accessibility, for example under `aria-hidden`. Chromium leaves it
-  out of the tree the engine reads, so a screenshot doesn't mask it. The
-  browser shows only dots for it, so the image shows the value's length,
+- on the desktop engine, a password field of a page in an Electron app or a
+  Chromium browser that the page hides from accessibility, for example
+  under `aria-hidden`. Chromium leaves it out of the tree the engine reads,
+  so a screenshot doesn't mask it. The browser shows only dots for it, so
+  the image shows the value's length,
 - on the desktop engine, a password field in a page or frame whose renderer
   is still busy, in a second `WebContentsView` of an Electron window, or in
   a frame of an app older than Chromium 151 or Electron 44. It isn't in the
