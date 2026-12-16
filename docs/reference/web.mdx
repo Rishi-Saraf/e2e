@@ -286,6 +286,10 @@ How recovery runs:
   within that operation's timeout and abort signal. The resolver must return
   the existing browser's endpoint.
 - Background checks for closed tabs never start CDP recovery.
+- Use matching web and core builds. If CDP disconnects during a listing,
+  older web builds can omit a live tab. Pairing an older web build with
+  newer core can lose extension state unless you keep a reference to the
+  screen.
 - A missing active tab or a different context fails the attempt. A matching
   URL does not select a replacement tab. Another tab of the attempt that is
   gone is dropped.
@@ -1459,6 +1463,10 @@ the active tab as it is, unless it closes that tab.
 [`context.screens()`](/reference/context#screens) lists the open tabs, and
 [`context.newScreen(url?)`](/reference/context#newscreen) opens one, blank
 or at `url`.
+
+If the local browser closes while `context.screens()` is reading open tabs,
+the call fails with `ENGINE_FAILURE`. If the local browser is already closed,
+`context.screens()` returns `[]`.
 
 The agent acts on the active tab. A tab the app opens stays in the
 background. Call `await popup.activate()` to bring it to the front.

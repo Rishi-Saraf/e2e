@@ -41,6 +41,51 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
 
   const open = (timeout?: number) => launch(web(), { app: { url }, cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
 
+  it.each(['clear', 'restore', 'failed restore'])('lists the current tabs while storage %s prepares a replacement context', async (change) => {
+    await using context = await open();
+    await context.app.open();
+    const saved = await context.storage.get();
+    const popup = await context.newScreen();
+    const [first] = await context.screens();
+    const browser = surfaceOf(context)!.context().browser()!;
+    const create = browser.newContext.bind(browser);
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const resume = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(browser, 'newContext').mockImplementationOnce(async (options) => {
+      entered();
+      await resume;
+      if (change === 'failed restore') throw new Error('context creation failed');
+      return create(options);
+    });
+    const cleared = change === 'clear';
+    const replacing = cleared ? context.storage.clear() : context.storage.set(saved);
+    try {
+      await Promise.race([started, replacing]);
+      expect(spy).toHaveBeenCalledOnce();
+      const listing = context.screens();
+      await expect(listing).resolves.toHaveLength(cleared ? 0 : 2);
+      if (!cleared) {
+        const listed = await listing;
+        expect(listed[0]).toBe(first);
+        expect(listed[1]).toBe(popup);
+      }
+      expect(await context.screen.isClosed()).toBe(cleared);
+      expect(await popup.isClosed()).toBe(cleared);
+    } finally {
+      release();
+      spy.mockRestore();
+      if (change === 'failed restore') await expect(replacing).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+      else await replacing;
+    }
+    const after = await context.screens();
+    if (change === 'failed restore') {
+      expect(after[0]).toBe(first);
+      expect(after[1]).toBe(popup);
+    } else expect(after).toEqual([]);
+  });
+
   it('treats screens as closed when the local browser closed before the listing', async () => {
     await using context = await open(TIMEOUT_MS);
     await context.app.open();

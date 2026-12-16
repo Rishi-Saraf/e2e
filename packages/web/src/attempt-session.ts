@@ -141,6 +141,13 @@ export class AttemptSession {
     return this.state.binding;
   }
 
+  /** Storage replacement keeps the browser. Its previous tabs stay readable until restore commits, or disappear when reset starts. */
+  listingConnection(): Pick<SessionBinding, 'browser' | 'identity'> {
+    const state = this.state;
+    if (state.kind === 'pending' && this.options.persistent === undefined && state.binding !== undefined) return state.binding;
+    return this.current();
+  }
+
   /** Invalidates every asynchronous read and every tab's references at a connection transition, or when the attempt's page opens or restarts. */
   private invalidate(): void {
     this.generation = {};

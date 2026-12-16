@@ -41,7 +41,7 @@ async function titleOf(page: Page, operation: EngineCall): Promise<string> {
 function listScreens(surface: PlaywrightSurface, call: EngineCall, bound: 'deadline' | 'cleanup'): Promise<EngineScreenList> {
   return surface.guard(call, 'screens', async (current) => {
     const session = surface.requireSession();
-    const { browser, identity } = session.current();
+    const { browser, identity } = session.listingConnection();
     const tabs = session.openTabs().filter((tab) => session.isOpen(tab));
     const listed = await Promise.all(tabs.map(async (tab) => {
       const { page } = tab;

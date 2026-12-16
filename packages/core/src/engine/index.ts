@@ -797,7 +797,10 @@ export interface EngineScreenTarget {
  * open screen is `ACTION_FAILED`.
  */
 export interface EngineScreens {
-  /** The open screens, in the order they opened. */
+  /**
+   * List open screens in opening order. Omitting a screen can release its
+   * extension state. Reject the call if a disconnect interrupts the listing.
+   */
   list(call: EngineCall): Promise<EngineScreenList>;
   /**
    * An optional background listing to release closed screens. It can overlap
