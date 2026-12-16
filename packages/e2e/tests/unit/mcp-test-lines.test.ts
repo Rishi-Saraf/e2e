@@ -84,6 +84,7 @@ async function harness(options: {
   readonly verbs?: readonly ExecutorVerb[];
   readonly platform?: string;
   readonly appBase?: { readonly href: string; readonly origin: string };
+  readonly isPrimary?: () => Promise<boolean | undefined>;
 }): Promise<Harness> {
   let root: Fake = { id: 'root', role: 'document', name: 'Page', y: 0, children: options.screen };
   const base = fakeExecutorContext({
@@ -117,6 +118,7 @@ async function harness(options: {
       resolves += 1;
       return (options.matches[describeExpression(expression)] ?? []).map(read);
     },
+    ...(options.isPrimary === undefined ? {} : { isPrimary: options.isPrimary }),
     redact: (text) => text.replaceAll('sk-live-0000', '<secret:apiKey>'),
     pointOf: (x, y) => {
       const shot = presenter.latestScreenshot;
@@ -748,5 +750,17 @@ describe('SessionTestLines', () => {
     expect(resolutions).toBe(0);
     void watched.model;
     expect(resolutions).toBe(1);
+  });
+
+  it('refers to a screen rather than a tab when the observation has no tabs', async () => {
+    const button: Fake = { id: 'n1', role: 'button', name: 'Save', y: 100 };
+    const h = await harness({
+      screen: [button],
+      matches: { 'getByRole("button", name: "Save")': [button] },
+      isPrimary: async () => false,
+    });
+    const note = noteOf(await h.run('tap', { target: 'n1' }));
+    expect(note).toBe("No test line: it ran on another screen, not the test's pinned screen. Find the screen with context.screens().");
+    expect(note).not.toContain('tab');
   });
 });

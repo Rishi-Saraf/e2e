@@ -99,12 +99,12 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const lines = new SessionTestLines({
     query: locateQuery,
     resolve: (expression) => locator.readAllNow(expression),
-    isPrimary: async (action) => {
+    isPrimary: async () => {
       const { windows } = options.session;
       if (!windows.addressable) return undefined;
       const { screens, activeId, primaryId } = await windows.list(diagnosticCall(locator.operation()));
-      // A successful navigation with no open screens creates the first one.
-      if (action === 'navigate' && screens.length === 0) return true;
+      // A windowless desktop app or a navigation with no open screens targets the pinned screen; failed actions on closed web tabs already emit no line.
+      if (screens.length === 0) return true;
       return primaryId !== undefined && primaryId === activeId;
     },
     redact: options.redaction.redact,
