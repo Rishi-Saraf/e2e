@@ -298,6 +298,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const pendingWindows = new Map<Set<string>, number>();
   let issuedWindowCall = 0;
   let latestListing = 0;
+  let restartListing: AbortController | undefined;
   let primary: string | undefined;
   /** The session holds a stable identity for each open screen. */
   const screenMemory = (key: string, firstListing = issuedWindowCall + 1, started = issuedWindowCall): ScreenMemory => {
@@ -327,6 +328,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
 
   /** A restart can expose new windows before navigation completes. Only retire calls from the previous app. */
   const forgetWindows = (through = issuedWindowCall): void => {
+    restartListing?.abort();
     for (const [call, started] of pendingWindows) {
       if (started <= through) pendingWindows.delete(call);
     }
@@ -518,8 +520,15 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const previous = typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true
         ? issuedWindowCall
         : undefined;
+      const startedMs = Date.now();
       await openApp(operation, openOptions);
-      if (previous !== undefined) forgetWindows(previous);
+      if (previous === undefined) return;
+      forgetWindows(previous);
+      if (issuedWindowCall !== previous && !ended) {
+        // A queued restart can expose both old tabs and replacements while navigation is pending.
+        restartListing = new AbortController();
+        reconcileRestart(operation, startedMs);
+      }
     },
     async close(operation) {
       await closeApp(operation);
@@ -749,6 +758,15 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     }
   };
 
+  /** Recheck overlapping discoveries without delaying a successful restart or consuming the next step's error. */
+  const reconcileRestart = (operation: EngineCall, startedMs: number): void => {
+    const timeoutMs = operation.timeoutMs - (Date.now() - startedMs);
+    if (timeoutMs <= 0 || !restartListing || restartListing.signal.aborted || operation.signal.aborted) return;
+    const signal = AbortSignal.any([operation.signal, restartListing.signal]);
+    // If the engine cannot list windows now, the next successful listing still reconciles them.
+    void readWindows({ ...operation, signal, timeoutMs, diagnostic: true }).catch(() => undefined);
+  };
+
   /** A retry reads a fresh set of windows, so it needs its own place in the listing order. */
   const listWindows = (operation: SessionCall): Promise<EngineScreenList> => retryListing(readWindows, operation);
 
@@ -942,8 +960,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       async open(operation) {
         const closed = new Set<string>();
         pendingWindows.set(closed, ++issuedWindowCall);
+        const atOpen = restartListing;
+        const startedMs = Date.now();
         try {
-          return windowOf(await openScreenRaw(operation), closed);
+          const opened = windowOf(await openScreenRaw(operation), closed);
+          // The engine may have acknowledged an old tab after the restart's listing finished.
+          if (atOpen !== restartListing && pendingWindows.has(closed)) reconcileRestart(operation, startedMs);
+          return opened;
         } finally {
           pendingWindows.delete(closed);
         }
@@ -1002,6 +1025,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     close(operation) {
       // Latched before a handle exists too: an open that settles after the close disposes what it opened.
       ended = true;
+      restartListing?.abort();
       closing ??= disposeHandle(operation);
       return closing;
     },

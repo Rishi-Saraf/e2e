@@ -386,6 +386,170 @@ it.each(['listing', 'open'])('retires a pre-restart %s that returns during repla
   expect(old.deref()).toBeUndefined();
 });
 
+it('releases windows first listed while a restart is queued behind navigation', async () => {
+  const queued = gate();
+  const proceed = gate();
+  let replaced = false;
+  const fake = createFakeEngine({
+    screens: {},
+    navigation: true,
+    async onNavigate() {
+      queued.open();
+      await proceed.promise;
+      replaced = true;
+    },
+  });
+  const windows = fake.screens!;
+  windows.add('Previous');
+  windows.relist((open) => replaced ? open.filter((screen) => screen.title !== 'Previous') : open);
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' as const };
+  const restart = session.app.open(operation, { restart: true });
+  await queued.promise;
+  const [previous] = (await context.screens({ title: 'Previous' })).map((screen) => new WeakRef(screen));
+  proceed.open();
+  await restart;
+  await collect();
+  expect(previous!.deref()).toBeUndefined();
+});
+
+it('uses no extra listing for a restart without concurrent screen calls', async () => {
+  const fake = createFakeEngine({ screens: {}, navigation: true });
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  await context.screens();
+  const count = () => fake.operations.filter((call) => call.method === 'screens.list').length;
+  const before = count();
+  await session.app.open({ signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' }, { restart: true });
+  expect(count()).toBe(before);
+});
+
+it('finishes a restart while the follow-up listing is stalled and cancels it on disposal', async () => {
+  const navigating = gate();
+  const resume = gate();
+  const fake = createFakeEngine({
+    screens: {},
+    navigation: true,
+    async onNavigate() {
+      navigating.open();
+      await resume.promise;
+    },
+  });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  const unblock = gate();
+  let pending: AbortSignal | undefined;
+  let slow = false;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        if (slow) {
+          pending = call.signal;
+          await unblock.promise;
+        }
+        return hooks.list(call);
+      },
+    };
+  };
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' as const };
+  const restart = session.app.open(operation, { restart: true });
+  await navigating.promise;
+  await (fixtures.context as TestWindowContext).screens();
+  slow = true;
+  resume.open();
+  try {
+    expect(await Promise.race([restart.then(() => 'done'), setImmediate('waiting')])).toBe('done');
+    expect(pending?.aborted).toBe(false);
+    await session.close(operation);
+    expect(pending?.aborted).toBe(true);
+  } finally {
+    unblock.open();
+    await restart;
+  }
+});
+
+it.each(['closed', 'open'])('tracks whether the window is %s when newScreen settles after the restart', async (state) => {
+  const queued = gate();
+  const proceed = gate();
+  const opened = gate();
+  const deliver = gate();
+  const fake = createFakeEngine({
+    screens: { open: true },
+    navigation: true,
+    async onNavigate() {
+      queued.open();
+      await proceed.promise;
+    },
+  });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async open(call) {
+        const result = await hooks.open!(call);
+        if (state === 'closed') await hooks.close({ id: result.id }, call);
+        opened.open();
+        await deliver.promise;
+        return result;
+      },
+    };
+  };
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext & { newScreen(): Promise<WindowScreen> };
+  /** Release the promise holding the result before collecting. */
+  const race = async () => {
+    const restart = session.app.open({ signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' }, { restart: true });
+    await queued.promise;
+    const pending = context.newScreen();
+    await opened.promise;
+    proceed.open();
+    await restart;
+    await setImmediate();
+    deliver.open();
+    return new WeakRef(await pending);
+  };
+  const ref = await race();
+  await collect();
+  if (state === 'closed') expect(ref.deref()).toBeUndefined();
+  else expect(ref.deref()).toBe((await context.screens())[1]);
+});
+
+it('keeps the restart result and the replacement screen when the follow-up listing fails', async () => {
+  const navigating = gate();
+  const resume = gate();
+  const fake = createFakeEngine({
+    screens: {},
+    navigation: true,
+    async onNavigate() {
+      navigating.open();
+      await resume.promise;
+    },
+  });
+  const windows = fake.screens!;
+  let listings = 0;
+  windows.relist((open) => {
+    if (++listings === 2) throw new EngineError('ENGINE_FAILURE', 'window server unavailable', { retryable: false });
+    return open;
+  });
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  const restart = session.app.open({ signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' }, { restart: true });
+  await navigating.promise;
+  windows.add('Replacement');
+  const [ref] = (await context.screens({ title: 'Replacement' })).map((screen) => new WeakRef(screen));
+  resume.open();
+  await restart;
+  await collect();
+  expect(listings).toBe(2);
+  expect(ref!.deref()).toBe((await context.screens({ title: 'Replacement' }))[0]);
+});
+
 it('keeps a replacement screen listed while a restart finishes navigating', async () => {
   const navigating = gate();
   const resume = gate();
