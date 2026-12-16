@@ -348,16 +348,20 @@ it('keeps a window the caller holds across an unreadable desktop listing', async
   expect((await context.screens())[1]).toBe(document);
 });
 
-it.each(['app.open', 'screen.navigate'])('releases a pre-reset popup delivered while %s reopens the app', async (method) => {
+it.each(['app.open', 'screen.navigate', 'overlapping reopen failures'])('releases a pre-reset popup delivered during %s', async (method) => {
   const captured = gate();
   const deliver = gate();
   const opening = gate();
   const finish = gate();
+  const navigating = gate();
+  const failNavigation = gate();
+  const overlap = method === 'overlapping reopen failures';
   let id = 'old';
   const reopen = async () => {
     id = 'new';
     opening.open();
     await finish.promise;
+    if (overlap) throw new EngineError('UNSUPPORTED_CAPABILITY', 'cannot reopen', { retryable: false });
   };
   const engine = defineEngine({
     name: 'reader',
@@ -367,7 +371,12 @@ it.each(['app.open', 'screen.navigate'])('releases a pre-reset popup delivered w
       observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
       reset: async () => { id = ''; },
       openApp: reopen,
-      navigate: reopen,
+      navigate: async () => {
+        if (!overlap) return reopen();
+        navigating.open();
+        await failNavigation.promise;
+        throw new EngineError('ENGINE_FAILURE', 'navigation failed', { retryable: false });
+      },
       screens: {
         async list() {
           const screens = id === '' ? [] : [{ id, title: id }];
@@ -386,12 +395,23 @@ it.each(['app.open', 'screen.navigate'])('releases a pre-reset popup delivered w
   const listing = context.screens({ title: 'old' }).then(([popup]) => new WeakRef(popup!));
   await captured.promise;
   await context.storage.clear();
-  const pending = method === 'app.open' ? context.app.open() : context.screen.navigate('https://example.test');
+  const navigate = () => context.screen.navigate('https://example.test');
+  const pending = method === 'screen.navigate' ? navigate() : context.app.open();
   await opening.promise;
   deliver.open();
   const popup = await listing;
-  finish.open();
-  await pending;
+  if (overlap) {
+    // The second operation sees no pending listing. It still needs to confirm the old discovery.
+    const second = navigate();
+    await navigating.promise;
+    finish.open();
+    await expect(pending).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    failNavigation.open();
+    await expect(second).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+  } else {
+    finish.open();
+    await pending;
+  }
   await collect();
   expect(popup.deref()).toBeUndefined();
   expect(await context.screens({ title: 'new' })).toHaveLength(1);

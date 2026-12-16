@@ -138,7 +138,8 @@ export class WindowStore {
     const completed = this.completedOpens;
     // An overlapping open may expose its new windows before the close replies.
     const previous = change === 'open' ? [] : [...this.memories.keys()];
-    const known = previous.some((id) => id !== ACTIVE_SCREEN && id !== FIRST_SCREEN);
+    // A listing can settle during an earlier open that is later refused.
+    const known = this.unconfirmed.size > 0 || previous.some((id) => id !== ACTIVE_SCREEN && id !== FIRST_SCREEN);
     if (change !== 'close') this.opening++;
     let refused = false;
     const inFlight = this.pending.size !== 0;
