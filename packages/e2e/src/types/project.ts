@@ -32,10 +32,12 @@ export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
    * Added to the inherited set, with `{port}` expanded in values. An `env`
    * function is called after services start and before any app commands start.
    * The call happens one time per run in `e2e run` and `e2e explore`, and one
-   * time per session in `e2e mcp`. The function
+   * time per session in `e2e mcp`. Targets that share the function but see
+   * different services (from `needs`) each get their own call. The function
    * still runs when `reuseExisting` is set and a process is already running.
    * The running process doesn't get the returned variables, and a notice is
-   * printed. The function receives the same `services` object tests get. The
+   * printed. The function receives the same `services` object the target's
+   * tests get. The
    * returned variables are validated the same way as an `env` object. Targets
    * with the same command and the same variables share one process.
    */
@@ -134,6 +136,12 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   engine: Engine;
   /** The app under test: what it is, where it is served, and the command that starts it. */
   app?: TargetApp<Services>;
+  /**
+   * Names of configured services the target requires. A service with
+   * `autoStart: false` starts only when a target that runs tests lists it
+   * here, and only the targets that list it see its value.
+   */
+  needs?: readonly string[];
   /**
    * Which attempts on this target keep a trace, in place of the config's
    * `trace`; `--trace` and a test's own `trace` win over it.

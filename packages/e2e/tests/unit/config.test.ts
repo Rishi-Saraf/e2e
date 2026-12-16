@@ -1808,4 +1808,93 @@ describe('services', () => {
 
     expect(resolve({ services: { email: undefined, alpha: service } }).services).toEqual([['alpha', service]]);
   });
+
+  it('keeps autoStart on a service', () => {
+    const service = {
+      autoStart: false,
+      async *start() {
+        yield {};
+      },
+    };
+
+    expect(resolve({ services: { email: service } }).services).toEqual([['email', service]]);
+  });
+
+  it('refuses an autoStart that is not a boolean', () => {
+    const service = {
+      autoStart: 'no',
+      async *start() {
+        yield {};
+      },
+    };
+
+    expect(() => resolve(invalid({ services: { email: service } }))).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'services.email.autoStart must be a boolean, got "no"' }),
+    );
+  });
+});
+
+describe('target needs', () => {
+  const service = {
+    autoStart: false,
+    async *start() {
+      yield {};
+    },
+  };
+
+  it('keeps the services a target needs, in the order it lists them, and an empty list for a target that lists none', () => {
+    const config = resolve({
+      services: { email: service, payments: service },
+      targets: [
+        { name: 'web', engine: stubEngine('web'), needs: ['payments', 'email'] },
+        { name: 'ios', engine: stubEngine('ios') },
+        { name: 'android', engine: stubEngine('android'), needs: [] },
+      ],
+    });
+
+    expect(config.targets.map((target) => target.needs)).toEqual([['payments', 'email'], [], []]);
+  });
+
+  it('accepts a service that starts on its own', () => {
+    const always = {
+      async *start() {
+        yield {};
+      },
+    };
+
+    expect(resolve({ services: { email: always }, targets: [{ ...WEB, needs: ['email'] }] }).targets[0]?.needs).toEqual(['email']);
+  });
+
+  it.each([
+    { needs: 'email', message: 'target "web" needs must be an array of service names, like needs: [\'email\'], got "email"' },
+    { needs: [''], message: 'target "web" needs[0] must be a non-empty service name, got ""' },
+    { needs: ['email', 3], message: 'target "web" needs[1] must be a non-empty service name, got 3' },
+    { needs: ['email', 'email'], message: 'target "web" needs lists service "email" twice' },
+    { needs: ['emial'], message: 'target "web" needs service "emial", which services doesn\'t define; did you mean "email"?' },
+    { needs: ['sms'], message: 'target "web" needs service "sms", which services doesn\'t define' },
+    { needs: ['disabled'], message: 'target "web" needs service "disabled", but services.disabled is undefined, so it starts nothing' },
+  ])('refuses needs $needs', ({ needs, message }) => {
+    expect(() => resolve(invalid({ services: { email: service, disabled: undefined }, targets: [{ ...WEB, needs }] }))).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message }),
+    );
+  });
+
+  it('refuses needs in a config without services, naming the target by its index before it has a name', () => {
+    expect(() => resolve({ targets: [{ engine: stubEngine('web'), needs: ['email'] }] })).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'target "web" needs service "email", which services doesn\'t define' }),
+    );
+    expect(() => resolve(invalid({ targets: [{ engine: stubEngine('web'), needs: [1] }] }))).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'targets[0] needs[0] must be a non-empty service name, got 1' }),
+    );
+  });
+
+  it('keeps the config digest, and with it the replay cache, when a target lists needs', () => {
+    const always = {
+      async *start() {
+        yield {};
+      },
+    };
+
+    expect(resolve({ services: { email: always }, targets: [{ ...WEB, needs: ['email'] }] }).configDigest).toBe(resolve({ services: { email: always } }).configDigest);
+  });
 });

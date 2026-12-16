@@ -590,7 +590,8 @@ function computeConfigDigest(
   // A test filter decides what runs before any worker starts and never
   // changes what a test does, so adding one leaves the replays valid, like
   // a reporter. A service is a dependency the app uses at runtime, so it
-  // isn't included in the digest either. `telemetry` decides only what the
+  // isn't included in the digest either, nor is a target's `needs`, which
+  // only decides which services start. `telemetry` decides only what the
   // CLI sends about the run.
   // `targets` digest by declaration below and never enter the clone: an
   // engine handle holds live functions, and `app.basicAuth` may hold a

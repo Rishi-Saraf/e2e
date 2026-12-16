@@ -76,6 +76,7 @@ function makeTarget(name: string, index: number): ResolvedTarget {
       appIdentity: undefined,
       declared: {},
     },
+    needs: [],
     trace: { mode: 'off', source: 'default' },
     video: { mode: 'off', source: 'default' },
     fullyParallel: false,

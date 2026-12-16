@@ -154,11 +154,13 @@ export class SessionHost {
   /** Sessions share app commands and keep their services until an abandoned app start has stopped. */
   private readonly apps = new SharedProcesses({ waitForAbandonedStart: true });
   /**
-   * Sessions on the same config file share its services, keyed by the file's
-   * absolute path. The first session starts them, and the last one to close
-   * stops them.
+   * Sessions on the same config file share each of its services, keyed by
+   * the file's absolute path and the service's name. The first session that
+   * needs a service starts it, and the last one holding it stops it. An open
+   * cancelled while a service starts waits for that service to stop, so the
+   * services it already holds stop after it, in reverse order.
    */
-  private readonly services = new SharedProcesses<RunServices>();
+  private readonly services = new SharedProcesses<RunServices>({ waitForAbandonedStart: true });
   /** Aborts every open still running once the server shuts down, so none leaves a process behind. */
   private readonly shutdown = new AbortController();
 

@@ -584,8 +584,10 @@ writes your package manager's command: `npx e2e mcp`, `pnpm exec e2e mcp`,
   in a terminal with `EBADDEVENGINES`, the project's `devEngines` pins
   another package manager. Register that manager's command, such as
   `pnpm exec e2e mcp`.
-- **Services.** The first session on a config file starts its
-  [services](/services), and the last one to close stops them.
+- **Services.** The first session on a config file that sees a
+  [service](/services) starts it, and the last of those sessions to close
+  stops it. An app command that read a service keeps it running until the
+  command stops.
 
 The server is also listed in the
 [MCP Registry](https://registry.modelcontextprotocol.io) as
