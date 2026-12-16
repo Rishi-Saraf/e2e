@@ -1,37 +1,14 @@
 /** One CLI invocation talks to one host. Only open may start a host. */
-import { fork } from 'node:child_process';
 import { z } from 'zod';
-import type { DiscoveredConfig } from '../config/load.ts';
 import { isSocketListening, waitForSocketClaim } from '../internal/local-socket.ts';
 import { ConfigurationError, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { exchange } from './session-channel.ts';
 import { allAddresses, lookup, projectAddress, type SessionAddress } from './session-endpoint.ts';
-import { SESSION_STARTUP_MS, SessionReply, type SessionInfo, type SessionRequest } from './session-wire.ts';
+import { launch } from './session-launch.ts';
+import type { SessionInfo, SessionReply, SessionRequest } from './session-wire.ts';
 
 const version = packageVersion(import.meta.url, '../../package.json', '0.0.0');
-
-/** Wait for the exclusive socket claim. No project input or secrets travel in the process arguments. */
-async function launch(project: DiscoveredConfig, maxSessions: number | undefined, signal: AbortSignal): Promise<SessionReply> {
-  signal.throwIfAborted();
-  const child = fork(new URL('./session-server.js', import.meta.url), [], {
-    cwd: project.projectRoot, detached: true, windowsHide: true, stdio: 'ignore', execArgv: [],
-  });
-  const startup = AbortSignal.any([signal, AbortSignal.timeout(SESSION_STARTUP_MS)]);
-  try {
-    const reply = await new Promise<unknown>((resolve, reject) => {
-      startup.addEventListener('abort', () => reject(new InfrastructureError('SESSION_CLOSED', 'the session host did not start')), { once: true });
-      child.once('message', resolve);
-      child.once('error', reject);
-      child.once('exit', () => reject(new InfrastructureError('SESSION_CLOSED', 'the session host exited before it could start')));
-      child.send({ project, maxSessions });
-    });
-    return SessionReply.parse(reply);
-  } finally {
-    child.channel?.unref?.();
-    child.unref();
-  }
-}
 
 /** Never replay a tool when the previous host may already have acted. */
 async function ask(at: SessionAddress, request: SessionRequest, signal: AbortSignal, scanning = false): Promise<SessionReply | undefined> {
@@ -99,7 +76,7 @@ async function open(request: Extract<SessionRequest, { action: 'open' }>, config
   const address = projectAddress(config);
   const reply = await ask(address, request, signal);
   if (reply !== undefined) return reply;
-  const boot = await launch(address.project, request.maxSessions, signal);
+  const boot = await launch(address, request.maxSessions, signal);
   if (!boot.ok && boot.code !== 'RUNNER_BUSY') return boot;
   const opened = await ask(address, request, signal);
   if (opened !== undefined) return opened;

@@ -1,7 +1,7 @@
 /** Separate CLI invocations share an app, never a test-side client or an MCP connection. */
 import { execFile, fork, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -502,6 +502,26 @@ test('draft', async ({ screen }) => {
     }
   });
 
+  it('returns startup failures without leaving a reply file or taking over an old lock', async () => {
+    const project = createProject({ 'e2e.config.ts': KIOSK });
+    const { projectAddress } = await import('../../src/cli/session-endpoint.ts');
+    const address = projectAddress(path.join(project.dir, 'e2e.config.ts'));
+    const dir = path.dirname(address.file);
+    try {
+      writeFileSync(address.lock, 'earlier launch');
+      utimesSync(address.lock, 1, 1);
+      const failed = JSON.parse(command(project.dir, ['open', '--json'], 2));
+      expect(failed).toMatchObject({ code: 'RUNNER_BUSY', text: expect.stringContaining(address.lock) });
+      expect(readFileSync(address.lock, 'utf8')).toBe('earlier launch');
+      expect(readdirSync(dir)).toEqual([path.basename(address.lock)]);
+      rmSync(address.lock);
+      expect(JSON.parse(command(project.dir, ['open', '--json']))).toMatchObject({ ok: true, target: 'desk' });
+      expect(readdirSync(dir).some((file) => file.startsWith('start-'))).toBe(false);
+    } finally {
+      try { command(project.dir, ['close-all']); } finally { project.cleanup(); }
+    }
+  });
+
   it('keeps the selected config and target in the rerun command for a failed test', () => {
     const config = KIOSK.replace('targets: [', "targets: [{ name: 'other', app: FAKE_APP, engine: createFakeEngine({ platform: 'kiosk' }).engine }, ");
     const configPath = "Sam's $checkout.config.ts";
@@ -530,6 +550,7 @@ test('draft', async ({ screen }) => {
       });
       expect(replay.error, replay.stdout + replay.stderr).toBeUndefined();
       expect(replay.status, replay.stderr).toBe(0);
+      expect(replay.stderr).toBe('');
       expect(replay.stdout).toContain('draft failed');
       expect(JSON.parse(command(project.dir, ['list', ...flags, '--json'])).sessions).toMatchObject([{ name: 'draft', headed: true }]);
       expect(command(project.dir, ['snapshot', ...flags, '-s', 'draft'])).toContain('Start order');

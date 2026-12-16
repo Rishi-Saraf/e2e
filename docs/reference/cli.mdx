@@ -693,9 +693,10 @@ Run `lines` to print the test steps the session could reproduce.
   using that registry. A name works only inside the project and config.
   `list --all` and lookups by id skip unresponsive hosts. Run `list` in the
   project to diagnose its host.
-- On Windows, `e2e session` uses Windows PowerShell to create a private
-  session directory and verify that only the current user can access the
-  directory and its session records.
+- On Windows, `e2e session` uses Windows PowerShell to start the session host with
+  its own input and output handles. PowerShell also creates a private
+  session directory and checks that only the current user can access
+  the directory and its session records.
 - The host runs in the project root, even when you open a session from a
   subdirectory. The first open sets the environment and `--max-sessions` limit.
   That limit takes 1 to 16 and defaults to 4. Bun supports only one session

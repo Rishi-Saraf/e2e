@@ -91,9 +91,10 @@ the same OS account can control the live app, including through `run-code`
 and `call run_code`. The first open sets the host's environment until all
 sessions close. Call `type_secret` by name to keep secret values out of
 shell history. Screenshots mask secure fields only.
-On Windows, `e2e session` uses Windows PowerShell to create a private
-session directory and verify that only the current user can access the
-directory and its session records.
+On Windows, `e2e session` uses Windows PowerShell to start the session host with
+its own input and output handles. PowerShell also creates a private
+session directory and checks that only the current user can access
+the directory and its session records.
 
 `e2e-web session` runs Playwright commands with the user's permissions,
 outside e2e's navigation, file, and secret policies. Protect the browser

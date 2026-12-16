@@ -47,10 +47,15 @@ if ($directory -and ($rule.InheritanceFlags -ne $inherit -or $rule.PropagationFl
 exit 0
 `;
 
+/** Always use the system copy, even when the project has its own powershell.exe. */
+export function windowsPowerShell(): { shell: string; root: string } {
+  const root = envValue(process.env, 'SystemRoot') ?? 'C:\\Windows';
+  return { root, shell: path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') };
+}
+
 /** Fail closed when the system cannot prove the current account has exclusive access. */
 export function privateWindowsPath(item: string, kind: 'directory' | 'create-file' | 'file'): boolean {
-  const root = envValue(process.env, 'SystemRoot') ?? 'C:\\Windows';
-  const shell = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const { root, shell } = windowsPowerShell();
   const result = spawnSync(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', VERIFY], {
     env: { SystemRoot: root, E2E_SESSION_ITEM: item, E2E_SESSION_KIND: kind },
     stdio: 'ignore', windowsHide: true, timeout: 10_000,
