@@ -117,7 +117,7 @@ export interface ProjectedScreen {
   readonly truncationReasons?: readonly TruncationReason[];
   /** A long list in the window lists only some of its items: the rest lie out of view, so the read still holds everything the window shows. */
   readonly elided: boolean;
-  /** The read was cut short by its deadline, a stall, or the node budget (`complete: false`, `truncated`), which the next read may not be; a tree cut only at its depth limit is cut the same way every time. */
+  /** The read was cut short by its deadline, a stall, or the node budget (`complete: false`, `truncated`), as opposed to a depth or subtree cut alone (`pixelsFor` and non-locator checks distinguish these). */
   readonly cutShort: boolean;
   /** The window as it was read, before the app's status items joined it: a screenshot is of the window alone, so only its own read says whether it can be masked. */
   readonly windowRead?: ProjectedScreen;

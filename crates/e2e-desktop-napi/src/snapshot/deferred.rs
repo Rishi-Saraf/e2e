@@ -37,6 +37,7 @@ struct Mark {
     complete: bool,
     timed_out: bool,
     truncated: bool,
+    subtree_cut: bool,
     lost: usize,
 }
 
@@ -126,6 +127,7 @@ impl Walk {
             complete: self.complete,
             timed_out: self.timed_out,
             truncated: self.truncated,
+            subtree_cut: self.subtree_cut,
             lost: self.lost,
         }
     }
@@ -143,6 +145,7 @@ impl Walk {
         self.complete = mark.complete;
         self.timed_out = mark.timed_out;
         self.truncated = mark.truncated;
+        self.subtree_cut = mark.subtree_cut;
         self.lost = mark.lost;
     }
 }
@@ -194,5 +197,25 @@ mod tests {
         let mut nothing_late = vec!["row 0"];
         merge(&mut nothing_late, &[0], Vec::new());
         assert_eq!(nothing_late, ["row 0"]);
+    }
+
+    #[test]
+    fn restore_reverts_subtree_cut_alongside_other_cut_flags() {
+        let request = super::super::Request {
+            pid: 0,
+            max_depth: 24,
+            interactive: false,
+            offscreen_items: true,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        };
+        let mut walk = super::Walk::focused_on(&request, crate::refs::Home::Window(1), None, false);
+        let mark = walk.mark();
+        walk.subtree_cut = true;
+        walk.lose();
+        assert!(walk.cut_since(&mark));
+        walk.restore(mark);
+        assert!(!walk.subtree_cut);
+        assert!(walk.complete);
+        assert_eq!(walk.holes(), 0);
     }
 }
