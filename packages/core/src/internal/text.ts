@@ -54,17 +54,147 @@ function normalizeForMatch(text: string): string {
   return hasNonAscii(collapsed) ? collapsed.normalize('NFC') : collapsed;
 }
 
+/** Characters that act as RegExp syntax outside character classes and escapes. */
+const REGEXP_SYNTAX_CHARS = new Set(['^', '$', '.', '*', '+', '?', '(', ')', '{', '}', '|', '/']);
+
+/** Whether `ch` can start a RegExp quantifier after an atom. */
+function isQuantifierStart(ch: string | undefined): boolean {
+  return ch === '?' || ch === '*' || ch === '+' || ch === '{';
+}
+
+/** Length of an escape sequence starting at `source[index]` (`\\`). */
+function escapeSequenceLength(source: string, index: number, unicodeMode: boolean): number {
+  const next = source[index + 1];
+  if (next === undefined) return 1;
+  if (next === 'x') {
+    return /^[0-9a-fA-F]{2}/.test(source.slice(index + 2, index + 4)) ? 4 : 2;
+  }
+  if (next === 'u') {
+    if (source[index + 2] === '{') {
+      const close = source.indexOf('}', index + 3);
+      return close === -1 ? 2 : close - index + 1;
+    }
+    return /^[0-9a-fA-F]{4}/.test(source.slice(index + 2, index + 6)) ? 6 : 2;
+  }
+  if (next === 'c') {
+    return /^[A-Za-z]/.test(source[index + 2] ?? '') ? 3 : 2;
+  }
+  if (next === 'p' || next === 'P' || next === 'q') {
+    if (source[index + 2] === '{') {
+      const close = source.indexOf('}', index + 3);
+      return close === -1 ? 2 : close - index + 1;
+    }
+    return 2;
+  }
+  if (next === 'k' && source[index + 2] === '<') {
+    const close = source.indexOf('>', index + 3);
+    return close === -1 ? 2 : close - index + 1;
+  }
+  if (unicodeMode && index + 2 < source.length) {
+    const lead = source.charCodeAt(index + 1);
+    const trail = source.charCodeAt(index + 2);
+    if (lead >= 0xd800 && lead <= 0xdbff && trail >= 0xdc00 && trail <= 0xdfff) return 3;
+  }
+  return 2;
+}
+
+/** Length of a `(?...)` group header starting at `source[index]`, or 0 if not one. */
+function groupHeaderLength(source: string, index: number): number {
+  if (source[index] !== '(' || source[index + 1] !== '?') return 0;
+  const third = source[index + 2];
+  if (third === '<') {
+    const fourth = source[index + 3];
+    if (fourth === '=' || fourth === '!') return 4;
+    const close = source.indexOf('>', index + 3);
+    return close === -1 ? 2 : close - index + 1;
+  }
+  if (third === '=' || third === '!' || third === ':') return 3;
+  // ES2025 modifier group header such as `(?i:...)` or `(?im-s:...)`.
+  let end = index + 2;
+  while (end < source.length && /[a-zA-Z-]/.test(source[end]!)) end += 1;
+  if (source[end] === ':') return end - index + 1;
+  return 2;
+}
+
 /**
- * Normalizes literal non-ASCII characters in a regexp source to NFC without
- * modifying escape sequences (so an escape such as `\s` followed by a combining
- * mark stays intact).
+ * Normalizes safe literal non-ASCII runs in a regexp source to NFC without
+ * touching escapes, character classes, group headers, or atoms followed by
+ * quantifiers.
  */
-function normalizeRegexpSource(source: string): string {
+function normalizeRegexpSource(source: string, flags: string): string {
   if (!hasNonAscii(source)) return source;
-  return source.replace(
-    /\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|u\{[^}]*\}|c[A-Za-z]|p\{[^}]*\}|P\{[^}]*\}|k<[^>]*>|[\s\S])|[^\\]+/g,
-    (part) => (part.startsWith('\\') ? part : part.normalize('NFC')),
-  );
+  const vMode = flags.includes('v');
+  const unicodeMode = vMode || flags.includes('u');
+  let out = '';
+  let index = 0;
+  let charClassDepth = 0;
+
+  while (index < source.length) {
+    const ch = source[index]!;
+    if (charClassDepth > 0) {
+      if (ch === '\\') {
+        const len = index + 1 < source.length ? 2 : 1;
+        out += source.slice(index, index + len);
+        index += len;
+        continue;
+      }
+      if (vMode && ch === '[') charClassDepth += 1;
+      else if (ch === ']') charClassDepth -= 1;
+      out += ch;
+      index += 1;
+      continue;
+    }
+
+    if (ch === '[') {
+      charClassDepth = 1;
+      out += ch;
+      index += 1;
+      continue;
+    }
+    if (ch === '\\') {
+      const len = escapeSequenceLength(source, index, unicodeMode);
+      out += source.slice(index, index + len);
+      index += len;
+      continue;
+    }
+    const headerLen = groupHeaderLength(source, index);
+    if (headerLen > 0) {
+      out += source.slice(index, index + headerLen);
+      index += headerLen;
+      continue;
+    }
+    if (REGEXP_SYNTAX_CHARS.has(ch)) {
+      out += ch;
+      index += 1;
+      continue;
+    }
+
+    const start = index;
+    while (index < source.length) {
+      const next = source[index]!;
+      if (next === '\\' || next === '[' || REGEXP_SYNTAX_CHARS.has(next)) break;
+      index += 1;
+    }
+    const chunk = source.slice(start, index);
+    if (!hasNonAscii(chunk)) {
+      out += chunk;
+      continue;
+    }
+    if (isQuantifierStart(source[index])) {
+      let split = chunk.length - 1;
+      if (unicodeMode && split > 0) {
+        const lead = chunk.charCodeAt(split - 1);
+        const trail = chunk.charCodeAt(split);
+        if (lead >= 0xd800 && lead <= 0xdbff && trail >= 0xdc00 && trail <= 0xdfff) split -= 1;
+      }
+      const prefix = chunk.slice(0, split);
+      out += (hasNonAscii(prefix) ? prefix.normalize('NFC') : prefix) + chunk.slice(split);
+    } else {
+      out += chunk.normalize('NFC');
+    }
+  }
+
+  return out;
 }
 
 /**
@@ -108,8 +238,10 @@ export function normalizeRegexpFlags(flags: string): string {
 export interface TextComparison {
   /** `contains` accepts the expected string anywhere in the actual one; a regexp is tested the same way in both modes. */
   readonly mode: 'equals' | 'contains';
-  /** Whether both sides are whitespace- and Unicode-NFC-normalized first. `false` compares the raw strings, as a form control's value is. */
+  /** Whether both sides are whitespace-normalized first (and Unicode-NFC-normalized unless `normalizeUnicode` is `false`). `false` compares the raw strings, as a form control's value is. */
   readonly normalize: boolean;
+  /** Whether normalized matching also composes Unicode to NFC (defaults to `true` when `normalize` is `true`). */
+  readonly normalizeUnicode?: boolean | undefined;
   /** Compares a string pattern case-insensitively. A RegExp reads case from its flags; `withIgnoreCase` sets them. */
   readonly ignoreCase?: boolean | undefined;
 }
@@ -140,15 +272,29 @@ export function compileTextMatcher(
   pattern: TextPattern,
   comparison: TextComparison = DEFAULT_MATCH_COMPARISON,
 ): (actual: string) => boolean {
-  const read = comparison.normalize ? normalizeForMatch : (text: string): string => text;
+  const normalizeUnicode = comparison.normalize && comparison.normalizeUnicode !== false;
+  const read = !comparison.normalize
+    ? (text: string): string => text
+    : normalizeUnicode
+      ? normalizeForMatch
+      : normalizeText;
   if (pattern.kind === 'regexp') {
-    const source = comparison.normalize ? normalizeRegexpSource(pattern.source) : pattern.source;
-    const { flags } = pattern;
+    const { source, flags } = pattern;
+    const normalizedSource = normalizeUnicode ? normalizeRegexpSource(source, flags) : source;
     // An invalid pattern only fails when a candidate is tested.
-    let test: ((input: string) => boolean) | undefined;
+    let rawTest: ((input: string) => boolean) | undefined;
+    let normalizedTest: ((input: string) => boolean) | undefined;
     return (actual) => {
-      test ??= compilePattern(source, flags);
-      return test(read(actual));
+      rawTest ??= compilePattern(source, flags);
+      if (!comparison.normalize) return rawTest(actual);
+      const collapsed = normalizeText(actual);
+      if (rawTest(collapsed)) return true;
+      if (!normalizeUnicode) return false;
+      const nfc = hasNonAscii(collapsed) ? collapsed.normalize('NFC') : collapsed;
+      if (nfc !== collapsed && rawTest(nfc)) return true;
+      if (normalizedSource === source) return false;
+      normalizedTest ??= compilePattern(normalizedSource, flags);
+      return normalizedTest(nfc);
     };
   }
   if (!pattern.exact) {

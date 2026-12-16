@@ -100,6 +100,46 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     const escaped = compileTextMatcher(toTextPattern(new RegExp('^a\\s\u0301b$')));
     expect(escaped('a \u0301b')).toBe(true);
     expect(escaped('aśb')).toBe(false);
+
+    // Quantifiers, character classes, lookaheads, and named capture backreferences stay intact.
+    const combiningAcute = '\u0301';
+    const optionalCombining = compileTextMatcher(toTextPattern(new RegExp(`^Cafe${combiningAcute}?$`, 'u')));
+    expect(optionalCombining('Cafe')).toBe(true);
+    expect(optionalCombining(`Cafe${combiningAcute}`)).toBe(true);
+    expect(optionalCombining('Caf')).toBe(false);
+
+    const rangeClass = compileTextMatcher(toTextPattern(new RegExp(`^[a-z${combiningAcute}]+$`, 'u')));
+    expect(rangeClass('£')).toBe(false);
+    expect(rangeClass(`cafe${combiningAcute}`)).toBe(true);
+
+    const negatedClass = compileTextMatcher(toTextPattern(new RegExp(`^[^e${combiningAcute}]+$`, 'u')));
+    expect(negatedClass('e')).toBe(false);
+    expect(negatedClass('abc')).toBe(true);
+
+    const lookaheadCombining = compileTextMatcher(toTextPattern(new RegExp('^(?=\u0338).$', 'u')));
+    expect(lookaheadCombining('\u0338')).toBe(true);
+    expect(lookaheadCombining('a')).toBe(false);
+
+    const namedBackref = compileTextMatcher(toTextPattern(new RegExp(`^(?<cafe${combiningAcute}>.)\\k<cafe${combiningAcute}>$`, 'u')));
+    expect(namedBackref('aa')).toBe(true);
+    expect(namedBackref('ab')).toBe(false);
+
+    // Escaped decomposed forms still match NFD candidates without falsely matching NFC text.
+    expect(compileTextMatcher(toTextPattern(new RegExp('^cafe\\u0301$', 'u')))('cafe\u0301')).toBe(true);
+    expect(compileTextMatcher(toTextPattern(new RegExp('^cafe\\p{M}$', 'u')))('cafe\u0301')).toBe(true);
+    expect(compileTextMatcher(toTextPattern(new RegExp('^cafe\\p{M}$', 'u')))('café')).toBe(false);
+    expect(compileTextMatcher(toTextPattern(new RegExp('^[\\u1100-\\u11ff]+$', 'u')))('무제'.normalize('NFD'))).toBe(true);
+    expect(compileTextMatcher(toTextPattern(new RegExp('^[\\u1100-\\u11ff]+$', 'u')))('무제')).toBe(false);
+    expect(compileTextMatcher(toTextPattern(new RegExp('^100\\u2126$', 'u')))('100\u2126')).toBe(true);
+    expect(compileTextMatcher(toTextPattern(/^[^가-힣]+$/))('한글')).toBe(false);
+  });
+
+  it('supports whitespace-only normalization without Unicode NFC folding when normalizeUnicode is false', () => {
+    const wsOnly = { mode: 'equals', normalize: true, normalizeUnicode: false } as const;
+    expect(compareText('  /a  b  ', toTextPattern('/a b'), wsOnly)).toBe(true);
+    expect(compareText('/cafe\u0301', toTextPattern('/café'), wsOnly)).toBe(false);
+    expect(compareText('/cafe\u0301', toTextPattern(/^\/café$/), wsOnly)).toBe(false);
+    expect(compareText('/cafe\u0301', toTextPattern('/cafe\u0301'), wsOnly)).toBe(true);
   });
 
   it('resolves all locator query kinds and filters against macOS NFD and NBSP trees', async () => {
