@@ -34,12 +34,27 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 - For a popup, pass the action that opens it to `context.waitForScreen(trigger, { timeout })`. The timeout covers the trigger and the search for the screen. The trigger can keep running after the wait fails.
 - **List mutations target the second item shown:** when testing edit, toggle, or delete on a list, arrange two items (`A`, then `B`), act on the **second item shown** (never the first), and assert the first item is unchanged.
 - **Every test runs alone, twice:** never depend on state left by an earlier test. Own shared server data and cleanup in a `test.extend` fixture (`try`/`finally`), never at the end of a test body, and prefer `test.setup` sessions and API calls (`request`) for fast setup and teardown.
+- **Desktop windows:** use `title` with `context.screens()` and `context.waitForScreen()`. Desktop windows have no URL, so a `url` filter never matches.
 - For multiple users, request the `launch` fixture and call `await launch({ name: 'reviewer' })`. The runner disposes clients at teardown. Use `reviewer.dispose()` to release one early. Pick a unique name per test, even after disposal. Names are case-insensitive. Both `default` and `video` are reserved. Use `overrides` for per-client settings. To restore a saved `session`, list it in `sessions` on the test. Launching on another `target` requires a target without `app.command` and excludes saved sessions. See `reference/context.mdx`. Interactive MCP `run_code` has no `launch` fixture.
 - **No secrets in test code:** declare passwords/tokens under `credentials` or `secrets` in `e2e.config.ts` and pass `credentials.user(name).password` or `secrets.get(name)` only to `.fill()` or `agent.act` `params`.
 - **Locators are strict and lazy:** actions and `expect` auto-wait; `count()` and `isVisible()` read immediately; multiple matches fail with `LOCATOR_AMBIGUOUS` (narrow with `.filter({ hasText })` or scope to a container).
 - **Migrating an existing suite:** read `node_modules/e2e/docs/migrate/<runner>.mdx` first, keep the old runner installed and green alongside e2e, port one slice at a time, and prove both suites pass.
 - **Bug bashes (`e2e explore`):** read `node_modules/e2e/docs/explore.mdx`, plan short charters per area/persona, fan out `npx e2e explore`, and confirm each bug with a failing repro test tagged `bugbash`.
 - **Fast debug loop and MCP:** rerun only the failing test with `npx e2e run tests/<file>.e2e.ts:<line> --action-timeout 5000 --retries 0` (keeping the replay cache on), and read `.e2e/results/<test>/trace.md` first; never edit `.e2e/`. Once green, drop `--action-timeout` and run the full suite (plus once with `--no-cache` for `agent.*`). Over `e2e mcp`, `open_session {engine: "@e2e-dev/web", app: {url}}` works without a config and `open_session {test: "tests/x.e2e.ts:12"}` stops on a failing screen. Report e2e bugs with `npx e2e feedback --type bug -m "<summary>" --repro "<steps>" --dry-run` and drop `--dry-run` only after the user agrees.
+
+## Choose test cases
+
+Before writing tests, list the cases each requirement needs. Give each behavior its own test and setup.
+
+- **Inputs:** try each allowed limit and the first value outside it. Where relevant, try empty, whitespace-only, zero, negative and fractional values.
+- **Uniqueness:** try a duplicate of a record the test just created, even if the app also has seeded records.
+- **Row actions:** repeat each action with each filter, search or sort active. Hide or move an earlier row, act on the second visible row and check which records changed. For filters, also cover groups where all, some or no rows match.
+- **Totals:** use at least three counted items with different values and one excluded item. Check the exact result.
+- **Rejections:** check the error and that the protected state stayed unchanged. In a separate test, retry with valid input immediately after rejection and verify success.
+- **State changes:** test the reverse action from its own starting state. Reload to check persistence. After sign-out, revisit a protected page.
+- **Fixed sets:** check the full set and exercise each member that has its own behavior.
+
+Before finishing, match each planned case to an assertion that would fail if the app broke that behavior.
 
 ## Example
 

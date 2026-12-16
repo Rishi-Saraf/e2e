@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { pollScopesBrand } from '../internal/brands.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
 
-/** Core observes cancellation. The caller owns the async scope and decides when it ends. */
+/** The caller controls the phase. A nested screen trigger can have its own timeout. */
 export interface OperationScope {
   readonly scope: { readonly over: boolean; readonly endSignal?: AbortSignal } | undefined;
   readonly triggerTimeout?: AbortSignal;

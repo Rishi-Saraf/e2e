@@ -188,8 +188,8 @@ const [receipt] = await context.screens({ title: /^Receipt/ });
 
 - `title` picks screens by title: a string matches the whole title, and a
   `RegExp` is tested against it.
-- `url` picks them by URL the same way. A desktop window has no URL and
-  matches none.
+- `url` matches the URL the same way. A desktop window has no URL, so even
+  `{ url: /.*/ }` matches none. Use `title` to find a desktop window.
 - The same screen is the same object for the whole test, so `===` compares
   two results.
 
@@ -215,8 +215,10 @@ const settings = await context.waitForScreen(
   keeps waiting after the trigger returned.
 - The timeout covers the trigger and the search for a new screen. If the
   wait times out while the trigger is still running, the trigger can continue
-  and its calls keep their own timeouts. When a test exits the phase that started the wait, the runner
-  cancels any running trigger actions.
+  and its calls keep their own timeouts. When a test exits the phase that
+  started the wait, the runner cancels any running trigger actions.
+- A held step or `screen.pause()` can stop the test clock while the wait
+  timeout keeps running.
 - By default the wait and `tap` use the same action timeout,
   and the wait starts first. To see the tap's error, give it a shorter timeout
   than the wait. For example, use `pay.tap({ timeout: 3_000 })` inside a
@@ -230,6 +232,7 @@ For a screen the app opens on its own, pass a
 [matcher](#screens) instead of a trigger. It resolves with the first open
 screen that matches, including a screen that was already open. Both forms
 ignore listings that arrive after the timeout.
+On desktop, a matcher with `url` always times out, even if `title` matches.
 
 ```ts
 const updates = await context.waitForScreen({ title: 'Updates' });
@@ -239,7 +242,7 @@ const docs = await context.waitForScreen({ url: /\/docs\// });
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | The first argument is neither a function nor a matcher with a `title` or a `url`, or an option other than `timeout`. |
-| `ACTION_FAILED` | The trigger didn't finish in time, or the wait didn't find a new or matching screen in time. For a matcher the message lists the open titles. |
+| `ACTION_FAILED` | The wait timed out before the initial listing or trigger finished, or before finding a new or matching screen. For a matcher the message lists the open titles. |
 
 #### `newScreen`
 

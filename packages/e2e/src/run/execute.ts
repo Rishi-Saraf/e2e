@@ -16,8 +16,8 @@ import { storedRecordingsFor, type StoredRecordings } from '@e2e-dev/core/lib/ca
 import { inLoadOf } from '../collect/collect-file.ts';
 import type { ModuleRegistration, RegisteredTest } from '../collect/registry.ts';
 import { consumedSessions, pairRecordings, type TestTargetPair } from '../collect/select.ts';
-import type { ArtifactStore } from '@e2e-dev/core/lib/types';
-import { createAttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import type { ArtifactStore } from '../types/artifacts.ts';
+import { createAttemptArtifacts } from './artifacts.ts';
 import { attemptSegments, resultSegment } from './result-paths.ts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { AttemptTimeout } from './attempt-timeout.ts';
