@@ -52,6 +52,9 @@ pub struct WindowInfo {
     /// element. A sheet that replaced it has another.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sheet_id: Option<String>,
+    /// Window server id of the parent window when this element is attached to another listed window (such as a modal sheet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     /// The app's main window (`AXMain`), which an app in the background still names while none has focus.
     pub is_main: bool,
     pub visible: bool,
@@ -213,7 +216,8 @@ pub fn list(pid: i32) -> Outcome<Vec<WindowInfo>> {
             continue;
         };
         let entry = server.iter().find(|window| window.id == id);
-        let values = element.attributes(&["AXTitle", "AXMinimized", "AXPosition", "AXSize", "AXSubrole", "AXMain"]).unwrap_or_else(|_| vec![None; 6]);
+        let values =
+            element.attributes(&["AXTitle", "AXMinimized", "AXPosition", "AXSize", "AXSubrole", "AXMain", "AXParent"]).unwrap_or_else(|_| vec![None; 7]);
         let title = values[0].as_ref().and_then(|value| value.text().map(str::to_owned));
         let minimized = values[1].as_ref().and_then(|value| value.boolean()).unwrap_or(false);
         let subrole = values[4].as_ref().and_then(|value| value.text());
@@ -223,6 +227,11 @@ pub fn list(pid: i32) -> Outcome<Vec<WindowInfo>> {
             (Some(ax::Value::Point(x, y)), Some(ax::Value::Size(width, height))) => Some(Rect { x: *x, y: *y, width: *width, height: *height }),
             _ => None,
         };
+        let parent_id = values[6]
+            .as_ref()
+            .and_then(|value| value.element())
+            .and_then(|parent| accessible.iter().find(|(other, other_id)| *other_id != Some(id) && other == parent).and_then(|(_, other_id)| *other_id))
+            .map(|parent_id| parent_id.to_string());
         let holds = match &focused {
             Some(focused) => crate::actions::holds(focused, element, "list windows")?,
             None => false,
@@ -234,6 +243,7 @@ pub fn list(pid: i32) -> Outcome<Vec<WindowInfo>> {
             is_focused: holds,
             sheet_focused: holds && focused.as_ref() != Some(element),
             sheet_id: focused.as_ref().filter(|focused| holds && *focused != element).map(Element::sheet_key),
+            parent_id,
             is_main: values[5].as_ref().and_then(|value| value.boolean()).unwrap_or(false),
             visible: entry.is_some_and(|window| window.onscreen),
             accessible: true,
@@ -261,6 +271,7 @@ pub fn list(pid: i32) -> Outcome<Vec<WindowInfo>> {
             is_focused: false,
             sheet_focused: false,
             sheet_id: None,
+            parent_id: None,
             is_main: false,
             visible: window.onscreen,
             accessible: false,
@@ -439,6 +450,7 @@ mod tests {
             is_focused: false,
             sheet_focused: false,
             sheet_id: None,
+            parent_id: None,
             is_main: false,
             visible,
             accessible,

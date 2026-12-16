@@ -372,6 +372,77 @@ describe('DesktopSurface: screens', () => {
     const untitledBoundsSheet: Window = { id: '207', title: '저장' };
     app.open = [{ ...MAIN, sheet_focused: true, sheet_id: 'ax-deadbeef' }, untitledBoundsSheet];
     expect((await surface.observe(operation(), undefined)).screens).toBeUndefined();
+    // An independent window with the same title but contradictory bounds is never hidden by the title fallback.
+    const sameTitleDoc: Window = { id: '208', title: '저장', bounds: { x: 120, y: 110, width: 800, height: 550 } };
+    app.open = [{ ...MAIN, sheet_focused: true, sheet_id: 'ax-deadbeef' }, inlinedSheet, sameTitleDoc];
+    expect((await surface.observe(operation(), undefined)).screens).toEqual({ count: 2, active: 0 });
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '208']);
+    // Even with only an independent overlapping same-title window and no separate sheet entry, contradictory bounds keep it listed.
+    app.open = [{ ...MAIN, sheet_focused: true, sheet_id: 'ax-deadbeef' }, sameTitleDoc];
+    expect((await surface.observe(operation(), undefined)).screens).toEqual({ count: 2, active: 0 });
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '208']);
+  });
+
+  it('keeps an attached sheet excluded when focus moves to another window and lists a detached window once it moves or takes focus independently', async () => {
+    const { surface, fake, app, scenario } = await launched([MAIN, PANEL]);
+    const withPopover = (windowId: string): Answer => ({
+      ok: true,
+      data: {
+        snapshot_id: 's-popover',
+        window: { id: windowId, title: windowId === '101' ? 'Main' : 'Popover' },
+        tree: {
+          role: 'window',
+          name: windowId === '101' ? 'Main' : 'Popover',
+          bounds: { x: 100, y: 100, width: 400, height: 300 },
+          children:
+            windowId === '101'
+              ? [
+                  {
+                    ref_id: '@s-popover:e1',
+                    role: 'popover',
+                    name: 'Options',
+                    bounds: { x: 140, y: 120, width: 220, height: 180 },
+                    children: [{ ref_id: '@s-popover:e2', role: 'button', name: 'Apply', bounds: { x: 160, y: 150, width: 60, height: 24 }, available_actions: ['Click'] }],
+                  },
+                ]
+              : [{ ref_id: '@s-popover:e3', role: 'button', name: 'Apply', bounds: { x: 720, y: 130, width: 60, height: 24 }, available_actions: ['Click'] }],
+        },
+      },
+    });
+    fake.rescript({
+      ...scenario,
+      snapshot: [(_fake, args) => withPopover((args[0] as { windowId: string }).windowId)],
+    });
+
+    // Attached sheet stays excluded when focus moves from MAIN to PANEL and back, without flickering.
+    const sheet: Window = { id: '205', title: 'Save', is_focused: true, bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    app.open = [sheet, { ...MAIN, sheet_focused: true, sheet_id: '205' }, PANEL];
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
+    app.open = [{ ...sheet, is_focused: false }, { ...MAIN, is_focused: false }, { ...PANEL, is_focused: true }];
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
+    app.open = [sheet, { ...MAIN, sheet_focused: true, sheet_id: '205' }, PANEL];
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
+
+    // An inlined popover observed inside MAIN is excluded while inlined, then listed and active again once it detaches and takes focus independently.
+    const popover: Window = { id: '209', title: 'Options', bounds: { x: 140, y: 120, width: 220, height: 180 } };
+    app.open = [MAIN, PANEL, popover];
+    expect((await surface.observe(operation(), undefined)).screens).toEqual({ count: 2, active: 0 });
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
+    const detached: Window = { id: '209', title: 'Options', is_focused: true, bounds: { x: 700, y: 100, width: 220, height: 180 } };
+    app.open = [{ ...MAIN, is_focused: false }, PANEL, detached];
+    const afterDetach = await surface.screens(operation());
+    expect(afterDetach.screens.map((screen) => screen.id)).toEqual(['101', '102', '209']);
+    expect(afterDetach.activeId).toBe('209');
+    expect((await surface.observe(operation(), undefined)).screens).toEqual({ count: 3, active: 2 });
+  });
+
+  it('excludes a sheet identified by parent_id before any observation and keeps a same-title independent window listed', async () => {
+    const { surface, app } = await launched([MAIN]);
+    const sheet: Window = { id: '205', title: 'Save', parent_id: '101', bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    const doc: Window = { id: '206', title: 'Save', bounds: { x: 120, y: 110, width: 800, height: 550 } };
+    app.open = [{ ...MAIN, is_focused: false }, sheet, doc];
+    // Before any observe(), parent_id already excludes the sheet while keeping the independent Save window.
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '206']);
   });
 
   it('places the observed window by the listing that found it when a window closes while its pixels are captured', async () => {

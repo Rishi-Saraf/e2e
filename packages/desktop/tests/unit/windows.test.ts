@@ -116,7 +116,7 @@ describe('OpenWindows', () => {
     expect(open.firstId).toBe('102');
   });
 
-  it('leaves out an attached sheet whose id another readable window names as its focused sheet', () => {
+  it('leaves out an attached sheet whose id another readable window names as its focused sheet or via parent_id', () => {
     const { open } = openWindows();
     const withSheet: RawWindow = { ...MAIN, sheet_focused: true, sheet_id: '205' };
     const sheet: RawWindow = { id: '205', title: 'Save', is_focused: true };
@@ -127,6 +127,13 @@ describe('OpenWindows', () => {
     // A genuine second window beside the sheet stays listed.
     open.see([sheet, withSheet, PANEL]);
     expect(open.inOrder([sheet, withSheet, PANEL]).map(({ id }) => id)).toEqual(['101', '102']);
+    // When sheet_id is an AX hash and the sheet appears before its parent in AXWindows, byPreference still prefers the parent holding sheet_focused.
+    const hashParent: RawWindow = { ...MAIN, is_focused: true, sheet_focused: true, sheet_id: 'ax-deadbeef' };
+    const hashSheet: RawWindow = { id: '206', title: 'Save', is_focused: true };
+    expect(byPreference([hashSheet, hashParent]).map(({ id }) => id)[0]).toBe('101');
+    // parent_id excludes an attached sheet even when unfocused.
+    const attachedByParent: RawWindow = { id: '207', title: 'Save', parent_id: '101' };
+    expect(open.inOrder([{ ...MAIN, is_focused: false }, attachedByParent, { ...PANEL, is_focused: true }]).map(({ id }) => id)).toEqual(['101', '102']);
   });
 });
 

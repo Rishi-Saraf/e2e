@@ -84,6 +84,8 @@ export interface RawWindow {
   readonly sheet_focused?: boolean;
   /** A key naming that sheet: its window server id, else one for its accessibility element. */
   readonly sheet_id?: string;
+  /** Window server id of the parent window when this element is attached to another listed window (such as a modal sheet). */
+  readonly parent_id?: string;
   /** The app's main window, which an app in the background still names while none has focus. */
   readonly is_main?: boolean;
   /** On screen now: false for a minimized window, or one on another Space. */
