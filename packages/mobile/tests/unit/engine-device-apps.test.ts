@@ -1368,5 +1368,22 @@ describe('context apps and settings', () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(h2.fake.methods()).not.toContain('sessions.close');
     });
+
+    it('closes a device-only recovered session on app.close() and suppresses further recovery on the handle', async () => {
+      const h = harness({ device: 'iPhone 16e' });
+      statefulSession(h);
+      await h.start();
+      await h.open();
+      const device = contextFor(h);
+
+      await device.setOrientation('portrait');
+      const beforeClose = h.fake.calls.length;
+      await h.handle.closeApp!(operation());
+      expect(h.fake.calls.slice(beforeClose).map((call) => call.method)).toEqual(['sessions.close']);
+
+      const afterClose = h.fake.calls.length;
+      await expect(device.setOrientation('landscape-left')).rejects.toMatchObject({ code: 'INVALID_STATE' });
+      expect(h.fake.calls.slice(afterClose).map((call) => call.method)).toEqual(['command.orientation']);
+    });
   });
 });

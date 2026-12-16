@@ -1364,10 +1364,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** Only terminate a pinned app launched by this handle. */
   closeApp(signal: AbortSignal): Promise<void> {
     return this.lifecycle(signal, async () => {
+      if (this.openingDeviceSession !== undefined) {
+        await raceAbort(this.openingDeviceSession.catch(() => undefined), signal, 'app.close');
+      }
       const app = this.pinnedApp;
       if (app === undefined || !this.handle?.launched.has(app)) {
-        if (this.handle?.session === undefined) return;
-        // A link may have opened a session on another app. Leave that process running.
+        if (this.handle?.session === undefined && this.handle?.deviceOnlySession !== true) return;
+        // A link or device-only recovery may have opened a session without launching the pinned app. Leave other app processes running.
         await this.appCommand('app.close', (client) => client.sessions.close(), signal);
         this.forgetRemovedApp(undefined, undefined, true);
         if (this.handle !== undefined) {
