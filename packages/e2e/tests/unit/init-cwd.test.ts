@@ -68,6 +68,31 @@ describe('resolveInitBaseDir', () => {
     ).toBe(pkgDir);
   });
 
+  it('stays in cwd when inherited npm_package_json points to a different directory than cwd', () => {
+    const pkgJson = path.join(pkgDir, 'package.json');
+    const rootJson = path.join(root, 'package.json');
+    writeFileSync(pkgJson, '{}');
+    writeFileSync(rootJson, '{}');
+
+    // Direct npm exec shifted from subDir into pkgDir: npm_package_json matches <cwd>/package.json.
+    expect(
+      resolveInitBaseDir(pkgDir, {
+        npm_command: 'exec',
+        npm_package_json: pkgJson,
+        INIT_CWD: subDir,
+      }),
+    ).toBe(subDir);
+
+    // Descendant shell moved up to root (or invoked pnpm exec from root) while inheriting npx env from pkgDir.
+    expect(
+      resolveInitBaseDir(root, {
+        npm_command: 'exec',
+        npm_package_json: pkgJson,
+        INIT_CWD: subDir,
+      }),
+    ).toBe(root);
+  });
+
   it('stays in cwd when INIT_CWD is missing, empty, relative, missing on disk, or a file', () => {
     const file = path.join(pkgDir, 'notes.txt');
     writeFileSync(file, 'hello');

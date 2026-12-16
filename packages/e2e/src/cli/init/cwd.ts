@@ -30,6 +30,15 @@ export function resolveInitBaseDir(cwd: string, env: NodeJS.ProcessEnv = process
     return cwd;
   }
   const canonicalCwd = canonicalizePath(cwd);
+  // `npm_command=exec` and `INIT_CWD` are inherited by child shells; when npm set `npm_package_json`, require it to match `<cwd>/package.json`.
+  const npmPackageJson = env['npm_package_json'];
+  if (
+    npmPackageJson !== undefined &&
+    npmPackageJson !== '' &&
+    (!path.isAbsolute(npmPackageJson) || canonicalizePath(npmPackageJson) !== canonicalizePath(path.join(canonicalCwd, 'package.json')))
+  ) {
+    return cwd;
+  }
   const canonicalInit = canonicalizePath(initCwd);
   const relative = path.relative(canonicalCwd, canonicalInit);
   if (
