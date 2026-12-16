@@ -4,7 +4,7 @@ import { userEnginesDir } from './default-engine.ts';
 import { connectHeldTest } from './step-attachment.ts';
 import { SessionHost, type SessionHostOptions } from './session.ts';
 
-interface ProjectHostOptions extends Pick<SessionHostOptions, 'env' | 'headed' | 'log' | 'maxSessions' | 'onSessionEnd' | 'withholdOutput' | 'terminalOpening'> {
+interface ProjectHostOptions extends Pick<SessionHostOptions, 'env' | 'headed' | 'log' | 'maxSessions' | 'onSessionEnd' | 'onAutoClose' | 'withholdOutput' | 'terminalOpening'> {
   readonly cwd: string;
   readonly version: string;
   readonly configPath?: string | undefined;

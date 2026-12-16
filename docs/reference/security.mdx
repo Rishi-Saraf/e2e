@@ -525,7 +525,10 @@ shell history. Screenshots mask secure fields only.
 On Windows, `e2e session` uses Windows PowerShell to start the session host with
 its own input and output handles. PowerShell also creates a private
 session directory and checks that only the current user can access
-the directory and its session records.
+the directory and its session records. Use a local `LOCALAPPDATA` path without
+junctions or other reparse points. PowerShell checks every parent folder from
+the drive root and rejects the path if another unprivileged user can replace
+any parent folder.
 
 `e2e-web session` runs Playwright commands with the user's permissions,
 outside e2e's navigation, file, and secret policies. Protect the browser

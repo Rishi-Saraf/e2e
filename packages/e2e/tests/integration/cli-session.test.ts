@@ -476,6 +476,50 @@ test('early', () => {});`,
     }
   });
 
+  it.each(['close-all', 'automatic'])('keeps idle cleanup reachable after list until %s shutdown', async (mode) => {
+    const project = createProject({
+      'e2e.config.ts': `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { existsSync, writeFileSync } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
+// Shorten only the session's idle timer. No client remains connected to keep the host alive.
+const later = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...args) => later(fn, ms === 30 * 60 * 1000 ? 100 : ms, ...args);
+const engine = createFakeEngine({
+  platform: 'kiosk',
+  onDispose: async () => {
+    writeFileSync('closing', '');
+    while (!existsSync('released')) await wait(25);
+    throw Error('idle disposal failed');
+  },
+}).engine;
+export default { cleanupTimeout: 45000, targets: [{ name: 'desk', engine, app: FAKE_APP }] };`,
+    });
+    const { projectAddress } = await import('../../src/cli/session-endpoint.ts');
+    const { file } = projectAddress(path.join(project.dir, 'e2e.config.ts'));
+    const release = (): void => writeFileSync(path.join(project.dir, 'released'), '');
+    try {
+      command(project.dir, ['open', '--max-sessions', '1']);
+      await expect.poll(() => existsSync(path.join(project.dir, 'closing')), { timeout: 15_000 }).toBe(true);
+      expect(JSON.parse(command(project.dir, ['list', '--json'])).sessions).toEqual([]);
+      expect(existsSync(file)).toBe(true);
+      if (mode === 'close-all') {
+        const drain = promisify(execFile)(process.execPath, [CLI, 'session', 'close-all', '--json'], {
+          cwd: project.dir, timeout: 45_000,
+        }).catch((error: unknown) => error);
+        // The slot stays occupied until disposal. Wait for the host to refuse all new opens.
+        await expect.poll(() => command(project.dir, ['open'], 2), { timeout: 15_000 }).toContain('shutting down');
+        release();
+        expect(await drain).toMatchObject({ code: 3, stdout: expect.stringContaining('idle disposal failed') });
+      } else {
+        release();
+      }
+      await expect.poll(() => existsSync(file), { timeout: 15_000 }).toBe(false);
+    } finally {
+      release();
+      try { command(project.dir, ['close-all']); } finally { project.cleanup(); }
+    }
+  });
+
   it('continues from a test selected in an explicit config and runs its teardown on close', () => {
     const project = createProject({
       'browser.config.ts': CONFIG, 'page.html': PAGE,
@@ -934,6 +978,36 @@ export default () => createFakeEngine({
     if (!win) chmodSync(dir, 0o755);
     expect(command(root, ['list', '--all'], 2)).toContain('POLICY_DENIED');
     expect(command(root, ['list'], 2)).toContain('POLICY_DENIED');
+  });
+
+  it.runIf(process.platform === 'win32')('refuses replaceable Windows ancestors even when the session directory is private', () => {
+    const root = process.env['LOCALAPPDATA']!;
+    const parent = path.join(root, 'e2e');
+    const dir = path.join(parent, 'sessions');
+    // Use a synthetic SID and an empty registry. No real account gets access to a session.
+    const grant = (folder: string, rights: string): void => {
+      const acl = spawnSync('icacls.exe', [folder, '/grant:r', `*S-1-5-21-1-2-3-12345:${rights}`], { encoding: 'utf8' });
+      expect(acl.status, acl.stdout + acl.stderr).toBe(0);
+    };
+    command(root, ['list']);
+    grant(parent, 'RX');
+    command(root, ['list']);
+    grant(parent, '(DC)');
+    expect(command(root, ['list'], 2)).toContain('POLICY_DENIED');
+    grant(parent, 'RX');
+    command(root, ['list']);
+    grant(root, '(DC)');
+    expect(command(root, ['list', '--all'], 2)).toContain('POLICY_DENIED');
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it.runIf(process.platform === 'win32')('refuses a junction above the Windows session directory before creating anything there', () => {
+    const root = process.env['LOCALAPPDATA']!;
+    const elsewhere = path.join(root, 'elsewhere');
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, path.join(root, 'e2e'), 'junction');
+    expect(command(root, ['list'], 2)).toContain('POLICY_DENIED');
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 
   it('refuses an exposed record and distinguishes a broken host from an absent one', async () => {

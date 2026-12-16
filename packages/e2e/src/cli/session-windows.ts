@@ -18,6 +18,30 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $full = [Security.AccessControl.FileSystemRights]::FullControl
 $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
 $directory = $env:E2E_SESSION_KIND -eq 'directory'
+$idType = [Security.Principal.SecurityIdentifier]
+# A private leaf can still be replaced through a parent that grants delete-child.
+# Trust the account, SYSTEM, Administrators and TrustedInstaller on system directories.
+$trusted = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+# Include GENERIC_ALL and GENERIC_WRITE even when Windows has not mapped them.
+$unsafe = [int][Security.AccessControl.FileSystemRights]'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership, WriteAttributes, WriteExtendedAttributes' -bor 0x50000000
+function Assert-SessionParent([IO.DirectoryInfo]$dir) {
+  if ($null -ne $dir.Parent) {
+    Assert-SessionParent $dir.Parent
+  } elseif ($dir.FullName -notmatch '^[a-z]:\\$' -or [IO.DriveInfo]::new($dir.FullName).DriveType -eq 'Network') {
+    exit 2
+  }
+  if ($directory -and !$dir.Exists) {
+    [void][IO.Directory]::CreateDirectory($dir.FullName, $private)
+  }
+  if ([IO.File]::GetAttributes($dir.FullName) -band [IO.FileAttributes]::ReparsePoint) { exit 2 }
+  $acl = [IO.Directory]::GetAccessControl($dir.FullName)
+  $rules = $acl.GetAccessRules($true, $true, $idType)
+  if ($trusted -notcontains $acl.GetOwner($idType).Value -or !$rules.Count) { exit 2 }
+  foreach ($rule in $rules) {
+    if ($rule.AccessControlType -ne 'Allow' -or ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+    if ($trusted -notcontains $rule.IdentityReference.Value -and ([int]$rule.FileSystemRights -band $unsafe)) { exit 2 }
+  }
+}
 if ($directory -or $env:E2E_SESSION_KIND -eq 'create-file') {
   if ($directory) {
     $private = [Security.AccessControl.DirectorySecurity]::new()
@@ -28,12 +52,12 @@ if ($directory -or $env:E2E_SESSION_KIND -eq 'create-file') {
   }
   $private.SetOwner($sid)
   $private.SetAccessRuleProtection($true, $false)
-  if ($directory) {
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($item))
-    [void][IO.Directory]::CreateDirectory($item, $private)
-  } else {
-    [IO.FileStream]::new($item, 'CreateNew', $full, 'None', 4096, 'None', $private).Dispose()
-  }
+}
+Assert-SessionParent ([IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($item)))
+if ($directory) {
+  [void][IO.Directory]::CreateDirectory($item, $private)
+} elseif ($env:E2E_SESSION_KIND -eq 'create-file') {
+  [IO.FileStream]::new($item, 'CreateNew', $full, 'None', 4096, 'None', $private).Dispose()
 }
 if ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
 if ($directory) {
@@ -42,7 +66,6 @@ if ($directory) {
   $acl = [IO.File]::GetAccessControl($item)
 }
 if (!$acl.AreAccessRulesProtected) { exit 1 }
-$idType = [Security.Principal.SecurityIdentifier]
 $rules = $acl.GetAccessRules($true, $true, $idType)
 if ($acl.GetOwner($idType) -ne $sid -or $rules.Count -ne 1) { exit 1 }
 $rule = $rules[0]
@@ -99,6 +122,9 @@ export function privateWindowsPath(item: string, kind: 'directory' | 'create-fil
   });
   if (result.error) {
     throw new ConfigurationError('POLICY_DENIED', 'Windows PowerShell could not start or timed out. Check that this account can run powershell.exe to verify session permissions.');
+  }
+  if (result.status === 2) {
+    throw new ConfigurationError('POLICY_DENIED', 'Unsafe parent of the Windows session directory. Use a local LOCALAPPDATA path without links or folders another user can replace.');
   }
   return result.status === 0;
 }

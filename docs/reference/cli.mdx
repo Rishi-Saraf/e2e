@@ -696,7 +696,10 @@ Run `lines` to print the test steps the session could reproduce.
 - On Windows, `e2e session` uses Windows PowerShell to start the session host with
   its own input and output handles. PowerShell also creates a private
   session directory and checks that only the current user can access
-  the directory and its session records.
+  the directory and its session records. Use a local `LOCALAPPDATA` path
+  without junctions or other reparse points. PowerShell checks every parent
+  folder from the drive root and rejects the path if another unprivileged user
+  can replace any parent folder.
 - The host runs in the project root, even when you open a session from a
   subdirectory. The first open sets the environment and `--max-sessions` limit.
   That limit takes 1 to 16 and defaults to 4. Bun supports only one session
@@ -711,7 +714,9 @@ Run `lines` to print the test steps the session could reproduce.
   `close-all` waits for cleanup, including any `open` commands it cancels, and
   returns the highest applicable [exit code](/reference/errors). It cannot
   report failures from a host that already exited. Standalone sessions expire
-  after 30 minutes idle or 4 hours total.
+  after 30 minutes idle or 4 hours total. `list` hides closing sessions. When
+  an idle session is still closing, `close-all` waits for that session and
+  reports any cleanup failure.
 - Run `tools [tool]` to inspect the [catalog](/reference/mcp#the-catalog) or
   view one tool's arguments. Run `call <tool> [json]` to invoke a built-in or
   project tool, such as

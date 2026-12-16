@@ -172,6 +172,8 @@ export interface SessionHostOptions {
   readonly maxSessions?: number | undefined;
   /** Told once per `open_session`, when its session closes or its open fails. */
   readonly onSessionEnd?: ((summary: McpSessionSummary) => void) | undefined;
+  /** Called after a session that closed without a client request has released its slot. */
+  readonly onAutoClose?: (() => void) | undefined;
 }
 
 /** Owns the live sessions, up to the server's limit, and the fixed MCP tools that drive them. */
@@ -205,8 +207,9 @@ export class SessionHost {
     return this.terminal ? 'e2e session open' : 'open_session';
   }
 
+  /** The host must remain reachable while callers can still join a pending close. */
   get isOpen(): boolean {
-    return this.sessions.hasLive;
+    return this.sessions.hasEntries;
   }
 
   private get maxSessions(): number {
@@ -681,7 +684,9 @@ export class SessionHost {
   private endOnItsOwn(live: Session, why: string, endedBy: SessionEndedBy): void {
     if (this.sessions.stateOf(live.id) !== 'live') return;
     this.log('warning', `session ${live.id} ended: ${why}`);
-    this.close(why, live.id, endedBy).catch((cause: unknown) => this.log('error', `closing session ${live.id} failed: ${errorMessage(cause)}`));
+    void this.close(why, live.id, endedBy)
+      .catch((cause: unknown) => this.log('error', `closing session ${live.id} failed: ${errorMessage(cause)}`))
+      .finally(this.options.onAutoClose);
   }
 
   /** A recorder writing to `<output>/videos/<session>/`, when the engine records video. */

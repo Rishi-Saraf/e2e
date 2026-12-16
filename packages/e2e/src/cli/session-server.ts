@@ -47,7 +47,7 @@ async function serve(project: DiscoveredConfig, limit: number, startupDir?: stri
       'Use e2e session snapshot to see node ids and e2e session tools to list actions.',
       kind === 'attached' ? 'Use e2e session close to detach. The test stays paused.' : 'Use e2e session close when finished.',
     ].join('\n'),
-    onSessionEnd: () => queueMicrotask(finishIfEmpty),
+    onAutoClose: finishIfEmpty,
   });
   const commands = new SessionCommands(host, limit);
   const server = net.createServer((socket) => {

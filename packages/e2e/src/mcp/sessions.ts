@@ -65,6 +65,11 @@ export class SessionRegistry<S extends NamedSession> {
     return this.liveCount > 0;
   }
 
+  /** An opening or closing session still owns its slot until its cleanup settles. */
+  get hasEntries(): boolean {
+    return this.entries.size > 0;
+  }
+
   /** When nothing is live, an unnamed close can still join a single pending teardown. */
   pendingClose(): Promise<SessionClosure> | undefined {
     const closing = [...this.entries.values()].flatMap(({ phase }) => phase.phase === 'closing' ? [phase] : []);
