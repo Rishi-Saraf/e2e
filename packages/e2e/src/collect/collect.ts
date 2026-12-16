@@ -256,26 +256,41 @@ export function deriveTestIds(file: string, tests: readonly RegisteredTest[]): s
 
 /**
  * Derives each outermost serial group's stable source ID in `file`. A serial
- * title path used by a single group — or by sibling groups with overlapping
- * scopes, which share one serial unit — keeps its plain ID. Distinct outermost
- * serial groups with the same title path that have disjoint `platforms` or
- * `targets` get deterministic scope-suffixed serial IDs.
+ * title path used by a single group — or by sibling groups whose member tests
+ * have overlapping effective scopes, which share one serial unit — keeps its
+ * plain ID. Distinct outermost serial groups with the same title path whose
+ * member tests all have disjoint `platforms` or `targets` get deterministic
+ * scope-suffixed serial IDs.
  */
 function deriveSerialIds(
   file: string,
+  tests: readonly RegisteredTest[],
   serialRoots: readonly (GroupNode | undefined)[],
 ): ReadonlyMap<GroupNode, string> {
-  const byBaseId = new Map<string, { readonly group: GroupNode; readonly scope: TargetScope }[]>();
-  const seen = new Set<GroupNode>();
-  for (const root of serialRoots) {
-    if (root === undefined || seen.has(root)) continue;
-    seen.add(root);
-    const baseId = serialSourceId(file, root);
-    const scope = resolveTargetScope(groupChain(root).map((group) => group.options));
-    const bucket = byBaseId.get(baseId);
-    if (bucket === undefined) byBaseId.set(baseId, [{ group: root, scope }]);
-    else bucket.push({ group: root, scope });
+  const scopesByRoot = new Map<GroupNode, TargetScope[]>();
+  for (let index = 0; index < serialRoots.length; index += 1) {
+    const root = serialRoots[index];
+    if (root === undefined) continue;
+    const registered = tests[index]!;
+    const scope = resolveTargetScope([
+      ...groupChain(registered.group).map((group) => group.options),
+      registered.options,
+    ]);
+    const list = scopesByRoot.get(root);
+    if (list === undefined) scopesByRoot.set(root, [scope]);
+    else list.push(scope);
   }
+
+  const byBaseId = new Map<string, { readonly group: GroupNode; readonly scopes: readonly TargetScope[] }[]>();
+  for (const [root, scopes] of scopesByRoot) {
+    const baseId = serialSourceId(file, root);
+    const bucket = byBaseId.get(baseId);
+    if (bucket === undefined) byBaseId.set(baseId, [{ group: root, scopes }]);
+    else bucket.push({ group: root, scopes });
+  }
+
+  const rootScopesDisjoint = (a: readonly TargetScope[], b: readonly TargetScope[]): boolean =>
+    a.every((scopeA) => b.every((scopeB) => scopesDisjoint(scopeA, scopeB)));
 
   const resolved = new Map<GroupNode, string>();
   for (const [baseId, bucket] of byBaseId) {
@@ -299,7 +314,7 @@ function deriveSerialIds(
         component.push(entry);
         for (let other = 0; other < bucket.length; other += 1) {
           if (visited.has(other)) continue;
-          if (!scopesDisjoint(entry.scope, bucket[other]!.scope)) {
+          if (!rootScopesDisjoint(entry.scopes, bucket[other]!.scopes)) {
             visited.add(other);
             queue.push(other);
           }
@@ -312,7 +327,7 @@ function deriveSerialIds(
       continue;
     }
     for (const component of components) {
-      const id = `${baseId}::#${scopeDisambiguator(component.map((entry) => entry.scope))}`;
+      const id = `${baseId}::#${scopeDisambiguator(component.flatMap((entry) => entry.scopes))}`;
       for (const entry of component) resolved.set(entry.group, id);
     }
   }
@@ -338,7 +353,7 @@ function toCollectedTests(
 ): CollectedTest[] {
   const ids = deriveTestIds(file, registration.tests);
   const serialRoots = registration.tests.map((registered) => outermostSerialGroup(registered.group));
-  const serialIds = deriveSerialIds(file, serialRoots);
+  const serialIds = deriveSerialIds(file, registration.tests, serialRoots);
   const placementOf = parallelPlacements(registration, (group) => serialIds.get(group) ?? serialSourceId(file, group));
   const isSelected = registration.tests.map(
     (registered) =>
