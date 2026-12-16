@@ -365,7 +365,7 @@ describe('expect.poll', () => {
       const scope = new PollScope('the test body');
       let reads = 0;
       try {
-        const work = runInPollScope(scope, () => e2eExpect.poll(() => {
+        const work = runInPollScope(scope, () => e2eExpect.poll<string>(() => {
           if (++reads === 1) return 'running';
           return steps.run('locator', 'locator.waitFor', 'button', async () => {
             throw new TestError('ACTION_FAILED', 'operation timed out');
