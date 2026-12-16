@@ -1398,5 +1398,29 @@ describe('context apps and settings', () => {
       await expect(contextFor(h).setOrientation('landscape-left')).rejects.toMatchObject({ code: 'INVALID_STATE' });
       expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['command.orientation']);
     });
+
+    it('preserves deviceOnlySession across handle reuse so foregroundApp() still fails with INVALID_STATE and app.close() closes the session', async () => {
+      const h = harness({ device: 'iPhone 16e' });
+      statefulSession(h);
+      h.fake.respond('command.appState', () => {
+        throw new AppError('COMMAND_FAILED', 'No foreground app is tracked for this iOS session');
+      });
+      await h.start();
+      await h.open();
+      // First handle opens a device-only session and closes without launching an app.
+      await contextFor(h).setOrientation('portrait');
+      await h.handle.dispose(cleanup());
+
+      // Second handle on the same worker inherits the still-open device-only session.
+      await h.open();
+      const device = contextFor(h);
+      const beforeFg = h.fake.calls.length;
+      await expect(device.foregroundApp()).rejects.toMatchObject({ code: 'INVALID_STATE' });
+      expect(h.fake.calls.slice(beforeFg).map((call) => call.method)).toEqual([]);
+
+      const beforeClose = h.fake.calls.length;
+      await h.handle.closeApp!(operation());
+      expect(h.fake.calls.slice(beforeClose).map((call) => call.method)).toEqual(['sessions.close']);
+    });
   });
 });

@@ -301,8 +301,6 @@ interface OpenHandle {
   session: { readonly id: string | undefined } | undefined;
   /** True after `app.close()` explicitly ended the session on this handle, until a later launch opens one again. */
   appClosed: boolean;
-  /** True when a device command opened a device-only session without launching any app yet. */
-  deviceOnlySession: boolean;
 }
 
 /** One recording of the device: agent-device's screen recording, or the device provider's own. */
@@ -566,6 +564,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private readonly inflight = new Set<Promise<unknown>>();
   /** In-flight device-only session open shared by concurrent device commands before `app.open()`. */
   private openingDeviceSession: Promise<void> | undefined;
+  /** True while the driver holds a device-only session (no app launched yet), persisting across handle reuse until an app opens or the session closes. */
+  private deviceOnlySession = false;
 
   /** The settle wait every action carries: quiet window from the `settle` option, or nothing when it is `false`. */
   readonly settleOptions: SettleOptions;
@@ -660,7 +660,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * fail with `COMMAND_FAILED` for an identity-free session).
    */
   async foregroundApp(signal: AbortSignal): Promise<Awaited<ReturnType<AgentDeviceClient['command']['appState']>>> {
-    if (this.handle?.deviceOnlySession === true && this.handle.session === undefined) {
+    if (this.deviceOnlySession && this.handle?.session === undefined) {
       throw invalidState('context.foregroundApp failed: no app is open in this session; call app.open() first');
     }
     return this.command('context.foregroundApp', (client) => client.command.appState({}), signal);
@@ -717,11 +717,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         let pending = this.openingDeviceSession;
         if (pending === undefined) {
           const client = this.requireClient();
-          const openedHandle = this.handle;
           const opening = client.apps.open({ ...this.selection(), snapshot: false }).then(
             () => {
-              if (openedHandle !== undefined && this.handle === openedHandle && openedHandle.session === undefined) {
-                openedHandle.deviceOnlySession = true;
+              if (this.client === client && this.handle?.session === undefined) {
+                this.deviceOnlySession = true;
               }
             },
             (cause: unknown) => {
@@ -875,6 +874,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (recording?.kind === 'screen') {
       await this.command('reset video recording', (client) => client.sessions.close(), options.signal);
       if (this.recording === recording) this.recording = undefined;
+      this.deviceOnlySession = false;
       this.screenReplaced();
     } else if (recording?.kind === 'lease') {
       await this.stopLeaseRecording(recording, options.signal);
@@ -889,7 +889,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       launched: new Map(),
       session: undefined,
       appClosed: false,
-      deviceOnlySession: false,
     };
     this.generation = new Map();
     this.located.clear();
@@ -1138,6 +1137,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const keepSession = restoreFailure === undefined && reuseSignal !== undefined && !reuseSignal.aborted && this.device?.leaseId !== undefined && recording?.kind !== 'screen';
     this.client = undefined;
     this.openingDeviceSession = undefined;
+    this.deviceOnlySession = false;
     this.bound = undefined;
     this.driving = undefined;
     this.handle = undefined;
@@ -1337,7 +1337,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const id = bundle ?? (target === undefined ? undefined : launched.get(target) ?? target);
     handle.session = { id };
     handle.appClosed = false;
-    handle.deviceOnlySession = false;
+    this.deviceOnlySession = false;
     if (id === undefined || target === undefined) return;
     launched.set(id, id);
     launched.set(target, id);
@@ -1375,22 +1375,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       const app = this.pinnedApp;
       if (app === undefined || !this.handle?.launched.has(app)) {
-        if (this.handle?.session === undefined && this.handle?.deviceOnlySession !== true) return;
+        if (this.handle?.session === undefined && !this.deviceOnlySession) return;
         // A link or device-only recovery may have opened a session without launching the pinned app. Leave other app processes running.
         await this.appCommand('app.close', (client) => client.sessions.close(), signal);
         this.forgetRemovedApp(undefined, undefined, true);
-        if (this.handle !== undefined) {
-          this.handle.appClosed = true;
-          this.handle.deviceOnlySession = false;
-        }
+        this.deviceOnlySession = false;
+        if (this.handle !== undefined) this.handle.appClosed = true;
         return;
       }
       await this.appCommand('app.close', (client) => client.apps.close({ ...this.selection(), app }), signal);
       this.forgetRemovedApp(app, app, true);
-      if (this.handle !== undefined) {
-        this.handle.appClosed = true;
-        this.handle.deviceOnlySession = false;
-      }
+      this.deviceOnlySession = false;
+      if (this.handle !== undefined) this.handle.appClosed = true;
     });
   }
 
