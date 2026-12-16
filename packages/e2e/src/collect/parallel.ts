@@ -105,7 +105,7 @@ function groupsAround(group: GroupNode | undefined): GroupNode[] {
 /** The placement of each test of one registration, from the groups around the test, outermost first. */
 export function parallelPlacements(
   registration: ModuleRegistration,
-  serialKeyOf: (group: GroupNode) => string = (group) => JSON.stringify(groupsAround(group).map((node) => node.title)),
+  serialKeyOf: (group: GroupNode) => string,
 ): (groups: readonly GroupNode[]) => ParallelPlacement {
   const hooked = new Set(
     registration.hooks.filter((hook) => hook.kind === 'beforeAll' || hook.kind === 'afterAll').map((hook) => hook.group),

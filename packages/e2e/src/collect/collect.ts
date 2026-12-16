@@ -354,7 +354,7 @@ function toCollectedTests(
   const ids = deriveTestIds(file, registration.tests);
   const serialRoots = registration.tests.map((registered) => outermostSerialGroup(registered.group));
   const serialIds = deriveSerialIds(file, registration.tests, serialRoots);
-  const placementOf = parallelPlacements(registration, (group) => serialIds.get(group) ?? serialSourceId(file, group));
+  const placementOf = parallelPlacements(registration, (group) => serialIds.get(group)!);
   const isSelected = registration.tests.map(
     (registered) =>
       selected &&
