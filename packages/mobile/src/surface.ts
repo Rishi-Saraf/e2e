@@ -907,21 +907,28 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let sensorOrientation: Awaited<ReturnType<typeof prepareAndroidOrientation>>['sensorOrientation'];
     let fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
 
-    if (canProbeLocalAdb && this.fixedToUserRotationToRestore === undefined) {
-      const prepared = await prepareAndroidOrientation(serial, orientation, this.adbShell, signal, (pending) => {
-        const tracked = pending.then((previousMode) => {
-          this.fixedToUserRotationToRestore ??= { serial, mode: previousMode };
-        });
-        this.orientationModeChanges.add(tracked);
-        const settled = (): void => {
-          this.orientationModeChanges.delete(tracked);
-        };
-        tracked.then(settled, settled);
+    if (canProbeLocalAdb) {
+      const prepared = await prepareAndroidOrientation(serial, orientation, this.adbShell, signal, {
+        alreadyManaged: this.fixedToUserRotationToRestore !== undefined,
+        trackEnable: (pending) => {
+          const tracked = pending.then((previousMode) => {
+            this.fixedToUserRotationToRestore ??= { serial, mode: previousMode };
+          });
+          this.orientationModeChanges.add(tracked);
+          const settled = (): void => {
+            this.orientationModeChanges.delete(tracked);
+          };
+          tracked.then(settled, settled);
+        },
       });
       sensorOrientation = prepared.sensorOrientation;
       fixedToUserRotationActive = prepared.fixedToUserRotationActive;
       if (prepared.previousMode !== undefined) {
         this.fixedToUserRotationToRestore ??= { serial, mode: prepared.previousMode };
+      } else if (prepared.ineligibleActivity && this.fixedToUserRotationToRestore !== undefined) {
+        // The foreground activity no longer follows the sensor for this orientation: put back the prior mode so axis-locked activities stay unchanged.
+        await this.restoreFixedToUserRotation(signal);
+        fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
       }
     }
 
@@ -941,24 +948,39 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /**
    * Puts back the Android `wm fixed-to-user-rotation` mode this surface
-   * changed during `context.setOrientation`. Best-effort: a failure keeps
-   * `fixedToUserRotationToRestore` set so the next `open()` or `dispose()`
-   * retries it without failing unrelated cleanup.
+   * changed during `context.setOrientation`. Close-time and open-time calls
+   * are best-effort (leaving `fixedToUserRotationToRestore` set to retry);
+   * `strict: true` (used on final worker disposal) surfaces failures so a
+   * device left with a leaked setting is reported.
    */
-  private async restoreFixedToUserRotation(signal: AbortSignal): Promise<void> {
+  private async restoreFixedToUserRotation(signal: AbortSignal, strict = false): Promise<void> {
     if (this.orientationModeChanges.size > 0) {
       try {
         await raceAbort(Promise.allSettled(this.orientationModeChanges), signal, 'settling a fixed-to-user-rotation change');
-      } catch {
+      } catch (cause) {
+        if (strict) throw cause;
         return;
       }
     }
     const restore = this.fixedToUserRotationToRestore;
-    if (restore === undefined || this.adbShell === undefined || signal.aborted) return;
+    if (restore === undefined || this.adbShell === undefined) return;
+    if (signal.aborted) {
+      if (strict) {
+        throw new EngineError('CANCELLED', 'restoring Android fixed-to-user-rotation was cancelled', { retryable: false });
+      }
+      return;
+    }
     try {
       await restoreFixedToUserRotation(restore.serial, restore.mode, this.adbShell, signal);
       if (this.fixedToUserRotationToRestore === restore) this.fixedToUserRotationToRestore = undefined;
-    } catch {
+    } catch (cause) {
+      if (strict) {
+        throw new EngineError(
+          'ENGINE_FAILURE',
+          `failed to restore Android wm fixed-to-user-rotation to ${restore.mode}: ${cause instanceof Error ? cause.message : String(cause)}`,
+          { retryable: false, cause },
+        );
+      }
       // Best-effort: kept so the next `open()` or `dispose()` retries it.
     }
   }
@@ -1132,7 +1154,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         });
       }
       if (hasOrientationRestore) {
-        await this.restoreFixedToUserRotation(half);
+        await this.restoreFixedToUserRotation(half, true).catch((cause: unknown) => {
+          restoreFailure ??= { cause };
+        });
       }
     }
     const client = this.client;

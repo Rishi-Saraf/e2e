@@ -14,6 +14,8 @@
  */
 
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { EngineError } from '@e2e-dev/core/engine';
 import type { DeviceOrientation } from './device.ts';
@@ -60,11 +62,32 @@ interface PreparedAndroidOrientation {
   readonly previousMode: FixedToUserRotationMode | undefined;
   /** Whether `wm fixed-to-user-rotation` is active (already active or enabled by this call). */
   readonly fixedToUserRotationActive: boolean;
+  /** True when `dumpsys window displays` succeeded and confirmed the foreground activity does not qualify. */
+  readonly ineligibleActivity: boolean;
+}
+
+/**
+ * Locates `adb` under `ANDROID_SDK_ROOT` or `ANDROID_HOME` when set and
+ * present on disk, falling back to `adb` on `PATH`.
+ */
+export function resolveAdbBinary(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const binary = platform === 'win32' ? 'adb.exe' : 'adb';
+  const pathImpl = platform === 'win32' ? path.win32 : path;
+  for (const key of ['ANDROID_SDK_ROOT', 'ANDROID_HOME'] as const) {
+    const root = env[key]?.trim();
+    if (root === undefined || root === '') continue;
+    const candidate = pathImpl.join(root, 'platform-tools', binary);
+    if (existsSync(candidate)) return candidate;
+  }
+  return 'adb';
 }
 
 /** Runs `adb -s <serial> shell ...args` directly via `execFile` without invoking a host shell. */
 export async function runAdbShell(serial: string, args: readonly string[], signal: AbortSignal): Promise<string> {
-  const { stdout } = await execFileAsync('adb', ['-s', serial, 'shell', ...args], {
+  const { stdout } = await execFileAsync(resolveAdbBinary(), ['-s', serial, 'shell', ...args], {
     signal,
     timeout: ADB_SHELL_TIMEOUT_MS,
     encoding: 'utf8',
@@ -120,32 +143,41 @@ export async function prepareAndroidOrientation(
   orientation: DeviceOrientation,
   adbShell: AdbShellRunner,
   signal: AbortSignal,
-  trackEnable?: (pending: Promise<FixedToUserRotationMode>) => void,
+  options: {
+    readonly alreadyManaged?: boolean;
+    readonly trackEnable?: (pending: Promise<FixedToUserRotationMode>) => void;
+  } = {},
 ): Promise<PreparedAndroidOrientation> {
+  const managed = options.alreadyManaged === true;
   let state: DisplayRotationState;
   try {
     state = parseDisplayRotation(await adbShell(serial, ['dumpsys', 'window', 'displays'], signal));
   } catch {
-    return { sensorOrientation: undefined, previousMode: undefined, fixedToUserRotationActive: false };
+    return { sensorOrientation: undefined, previousMode: undefined, fixedToUserRotationActive: managed, ineligibleActivity: false };
   }
   const sensorOrientation = sensorOrientationFor(state.lastOrientation, orientation);
   if (sensorOrientation === undefined) {
-    return { sensorOrientation: undefined, previousMode: undefined, fixedToUserRotationActive: state.fixedToUserRotation === true };
+    return {
+      sensorOrientation: undefined,
+      previousMode: undefined,
+      fixedToUserRotationActive: state.fixedToUserRotation === true || managed,
+      ineligibleActivity: true,
+    };
   }
-  if (state.fixedToUserRotation === true) {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true };
+  if (managed || state.fixedToUserRotation === true) {
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: false };
   }
   let currentMode: FixedToUserRotationMode | undefined;
   try {
     currentMode = parseFixedToUserRotationMode(await adbShell(serial, ['wm', 'fixed-to-user-rotation'], signal));
   } catch {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false };
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false, ineligibleActivity: false };
   }
   if (currentMode === undefined) {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false };
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false, ineligibleActivity: false };
   }
   if (currentMode === 'enabled') {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true };
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: false };
   }
   try {
     const enabling = (async (): Promise<FixedToUserRotationMode> => {
@@ -153,11 +185,11 @@ export async function prepareAndroidOrientation(
       if (reportsShellError(output)) throw new Error(output.trim());
       return currentMode;
     })();
-    trackEnable?.(enabling);
+    options.trackEnable?.(enabling);
     await enabling;
-    return { sensorOrientation, previousMode: currentMode, fixedToUserRotationActive: true };
+    return { sensorOrientation, previousMode: currentMode, fixedToUserRotationActive: true, ineligibleActivity: false };
   } catch {
-    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false };
+    return { sensorOrientation, previousMode: undefined, fixedToUserRotationActive: false, ineligibleActivity: false };
   }
 }
 

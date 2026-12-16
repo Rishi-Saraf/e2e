@@ -1,9 +1,12 @@
 /** Android sensor-driven `context.setOrientation` handling: `wm fixed-to-user-rotation` toggle, restore, and error enrichment. */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import type { DeviceOrientation } from '../../src/device.ts';
-import type { AdbShellRunner, FixedToUserRotationMode } from '../../src/orientation.ts';
+import { resolveAdbBinary, type AdbShellRunner, type FixedToUserRotationMode } from '../../src/orientation.ts';
 import { cleanup, harness, openHandle, recordedExtensions } from '../helpers/harness.ts';
 
 const SERIAL = 'emulator-5554';
@@ -93,13 +96,15 @@ describe('Android sensor-driven setOrientation', () => {
     ]);
     expect(adb.calls.every((call) => call.serial === SERIAL)).toBe(true);
 
-    // Second orientation call in the same handle must NOT re-probe or re-enable.
-    await contextFor(h).setOrientation('portrait');
+    // Second qualifying orientation call in the same handle checks dumpsys again without re-enabling wm.
+    const secondOrientation: DeviceOrientation = lastOrientation === 6 ? 'landscape-right' : 'portrait';
+    await contextFor(h).setOrientation(secondOrientation);
     expect(timeline).toEqual([
       'adb:dumpsys window displays',
       'adb:wm fixed-to-user-rotation',
       'adb:wm fixed-to-user-rotation enabled',
       'client:command.orientation',
+      'adb:dumpsys window displays',
       'client:command.orientation',
     ]);
 
@@ -352,5 +357,93 @@ describe('Android sensor-driven setOrientation', () => {
     const failure = await contextFor(h).setOrientation('landscape-left').catch((error: unknown) => error);
     expect(failure).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect((failure as Error).message).not.toContain('wm fixed-to-user-rotation');
+  });
+
+  it('restores wm fixed-to-user-rotation mid-handle when the foreground activity changes to a locked orientation', async () => {
+    let currentOrientation = 10;
+    const timeline: string[] = [];
+    const adb = scriptedAdb((_serial, args) => {
+      timeline.push(`adb:${args.join(' ')}`);
+      if (args[0] === 'dumpsys') return dumpsysDisplays(currentOrientation, false);
+      if (args.length === 2 && args[0] === 'wm') return 'default\n';
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    h.fake.respond('command.orientation', () => {
+      timeline.push('client:command.orientation');
+      return {};
+    });
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    // App navigates to a portrait-locked activity (1): prior mode is restored before rotating.
+    currentOrientation = 1;
+    await contextFor(h).setOrientation('landscape-right');
+    expect(timeline).toEqual([
+      'adb:dumpsys window displays',
+      'adb:wm fixed-to-user-rotation',
+      'adb:wm fixed-to-user-rotation enabled',
+      'client:command.orientation',
+      'adb:dumpsys window displays',
+      'adb:wm fixed-to-user-rotation default',
+      'client:command.orientation',
+    ]);
+
+    // Returning to fullSensor re-enables and restores on handle close.
+    currentOrientation = 10;
+    await contextFor(h).setOrientation('landscape-left');
+    await h.handle.dispose(cleanup());
+    expect(timeline.slice(7)).toEqual([
+      'adb:dumpsys window displays',
+      'adb:wm fixed-to-user-rotation',
+      'adb:wm fixed-to-user-rotation enabled',
+      'client:command.orientation',
+      'adb:wm fixed-to-user-rotation default',
+    ]);
+  });
+
+  it('reports a failed final wm fixed-to-user-rotation restore on worker dispose() after closing the session', async () => {
+    const adb = scriptedAdb((_serial, args) => {
+      if (args[0] === 'dumpsys') return dumpsysDisplays(10, false);
+      if (args.length === 2 && args[0] === 'wm') return 'default\n';
+      if (args[2] === 'default') throw new Error('adb disconnected');
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    // Handle close stays best-effort and keeps the pending restore.
+    await expect(h.handle.dispose(cleanup())).resolves.toBeUndefined();
+    // Final worker dispose closes the session and surfaces the restore failure.
+    await expect(h.worker.dispose({ ...cleanup(), timeoutMs: 5_000 })).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('failed to restore Android wm fixed-to-user-rotation to default: adb disconnected'),
+    });
+    expect(h.fake.methods()).toContain('sessions.close');
+  });
+
+  it('resolves adb from ANDROID_SDK_ROOT or ANDROID_HOME before falling back to PATH', () => {
+    const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'e2e-adb-resolve-'));
+    try {
+      const sdkRoot = path.join(tempRoot, 'sdk-root');
+      const androidHome = path.join(tempRoot, 'android-home');
+      mkdirSync(path.join(sdkRoot, 'platform-tools'), { recursive: true });
+      mkdirSync(path.join(androidHome, 'platform-tools'), { recursive: true });
+      const binary = process.platform === 'win32' ? 'adb.exe' : 'adb';
+      const sdkAdb = path.join(sdkRoot, 'platform-tools', binary);
+      const homeAdb = path.join(androidHome, 'platform-tools', binary);
+      writeFileSync(sdkAdb, '');
+      writeFileSync(homeAdb, '');
+
+      expect(resolveAdbBinary({ ANDROID_SDK_ROOT: sdkRoot, ANDROID_HOME: androidHome })).toBe(sdkAdb);
+      expect(resolveAdbBinary({ ANDROID_SDK_ROOT: path.join(tempRoot, 'missing'), ANDROID_HOME: androidHome })).toBe(homeAdb);
+      expect(resolveAdbBinary({ ANDROID_SDK_ROOT: path.join(tempRoot, 'missing'), ANDROID_HOME: '' })).toBe('adb');
+      expect(resolveAdbBinary({})).toBe('adb');
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 });
