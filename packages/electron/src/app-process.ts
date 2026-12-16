@@ -238,10 +238,22 @@ export class AppProcess {
     }
   }
 
-  /** Kills the running app, and one a quit is ending, at once and outside the lifecycle queue: for a dispose whose time ran out. */
-  kill(): void {
-    this.app?.process.killNow();
-    this.stopping?.process.killNow();
+  /**
+   * Kills the running app, and one a quit is ending, at once and outside the
+   * lifecycle queue: for a dispose whose time ran out. Settles once every
+   * app killed, by this or before, has exited. Never rejects.
+   */
+  kill(): Promise<void> {
+    const exits: Promise<unknown>[] = this.exiting === undefined ? [] : [this.exiting];
+    for (const app of [this.app, this.stopping]) {
+      if (app === undefined) continue;
+      app.process.killNow();
+      if (app.process.ended === undefined) exits.push(app.process.exited);
+    }
+    return Promise.all(exits).then(
+      () => undefined,
+      () => undefined,
+    );
   }
 
   /**

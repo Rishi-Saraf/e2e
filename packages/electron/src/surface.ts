@@ -178,6 +178,7 @@ export class ElectronSurface {
   private async end({ signal, timeoutMs }: EngineDisposeOptions): Promise<void> {
     let deadline = new Deadline(Number.POSITIVE_INFINITY);
     let bounded = signal;
+    let exited: Promise<void> = Promise.resolve();
     try {
       const limitMs = disposeLimitMs(timeoutMs);
       if (limitMs !== undefined) {
@@ -193,25 +194,30 @@ export class ElectronSurface {
         if (!bounded.aborted) throw cause;
       } finally {
         // A launch or quit that held the queue past the dispose's time leaves its app for this kill.
-        this.app.kill();
+        exited = this.app.kill();
       }
     } finally {
-      await this.release(deadline, bounded);
+      await this.release(deadline, bounded, exited);
     }
   }
 
   /**
    * Removes the handle's directories and releases it, waiting for the
    * removal until `deadline` or `signal`: past them it goes on unwaited for.
+   * A removal that fails is tried once more after `exited`, unwaited for.
    * Throws why the removal failed, when it failed in time.
    */
-  private async release(deadline: Deadline, signal: AbortSignal): Promise<void> {
+  private async release(deadline: Deadline, signal: AbortSignal, exited: Promise<void>): Promise<void> {
     // Retried: Chromium's helper processes can still be closing their files in it.
     const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
-    const removal = Promise.all([rm(this.userDataDir, options), this.scratchDir === undefined ? undefined : rm(this.scratchDir, options)]).then(
-      () => undefined,
-      (cause: unknown) => cause ?? new Error('the handle\'s files could not be removed'),
-    );
+    const remove = (): Promise<unknown> =>
+      Promise.all([rm(this.userDataDir, options), this.scratchDir === undefined ? undefined : rm(this.scratchDir, options)]).then(
+        () => undefined,
+        (cause: unknown) => cause ?? new Error('the handle\'s files could not be removed'),
+      );
+    const removal = remove();
+    // A killed app can hold its files locked until it exits, past the retries (Windows' taskkill alone takes seconds).
+    void removal.then((failed) => (failed === undefined ? undefined : exited.then(remove)));
     const failure = await answerWithin(removal, deadline.remaining(), signal);
     this.setup.released?.();
     if (failure !== undefined) throw failure;

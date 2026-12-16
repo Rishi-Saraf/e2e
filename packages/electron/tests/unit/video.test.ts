@@ -8,6 +8,8 @@ import { Recorder } from '../../src/video.ts';
 /** A call the test answers when it chooses. */
 interface Held {
   readonly answer: () => void;
+  /** Settles once the call was sent. */
+  readonly sent: Promise<void>;
 }
 
 /**
@@ -25,7 +27,7 @@ class FakePage {
   readonly generation = 0;
   readonly sent: string[] = [];
   listeners = 0;
-  private readonly holds = new Map<string, Held[]>();
+  private readonly holds = new Map<string, { answer: () => void; onSent: () => void }[]>();
 
   readonly session = {
     send: (method: string): Promise<unknown> => {
@@ -33,8 +35,9 @@ class FakePage {
       const answer = method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { clientWidth: 100, clientHeight: 100 } } : method === 'Page.captureScreenshot' ? { data: 'AAAA' } : {};
       const held = this.holds.get(method)?.shift();
       if (held === undefined) return Promise.resolve(answer);
+      held.onSent();
       return new Promise((resolve) => {
-        (held as { answer: () => void }).answer = () => resolve(answer);
+        held.answer = () => resolve(answer);
       });
     },
     on: (): (() => void) => {
@@ -49,9 +52,13 @@ class FakePage {
 
   /** Holds the next call of `method` until the returned `answer` is called. */
   hold(method: string): Held {
-    const held: { answer: () => void } = { answer: () => undefined };
+    let onSent = (): void => undefined;
+    const sent = new Promise<void>((resolve) => {
+      onSent = resolve;
+    });
+    const held = { answer: (): void => undefined, onSent };
     this.holds.set(method, [...(this.holds.get(method) ?? []), held]);
-    return { answer: () => held.answer() };
+    return { answer: () => held.answer(), sent };
   }
 
   isClosed(): boolean {
@@ -106,11 +113,14 @@ describe.skipIf(process.platform === 'win32')('Recorder', () => {
     const layout = page.hold('Page.getLayoutMetrics');
     const recorder = new Recorder(encoder, directory, path.join('videos', 'video.webm'), () => true);
     recorder.follow(page.asTarget());
+    await layout.sent;
     // A dispose that stops waiting for the abandon removes the directory before the window answers.
     const abandoning = recorder.abandon();
     await wait(50);
     layout.answer();
     await abandoning;
+    await wait(50);
+    expect(page.sent).toContain('Page.getLayoutMetrics');
     expect(existsSync(path.join(directory, 'videos'))).toBe(false);
     expect(page.sent).not.toContain('Page.startScreencast');
   });

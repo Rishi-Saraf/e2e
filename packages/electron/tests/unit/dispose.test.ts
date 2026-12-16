@@ -4,15 +4,29 @@ import type { AppProcess } from '../../src/app-process.ts';
 import type { ElectronSurface } from '../../src/surface.ts';
 import { testSurface } from './helpers/surface.ts';
 
-const removal = vi.hoisted(() => ({ stuck: false }));
+const removal = vi.hoisted(() => ({ stuck: false, locked: false, failed: 0 }));
+
+/** A removal of locked files: it fails once its retries, which take this long, run out. */
+const LOCKED_RETRIES_MS = 300;
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, rm: (...args: Parameters<typeof actual.rm>) => (removal.stuck ? new Promise<never>(() => undefined) : actual.rm(...args)) };
+  const rm = async (...args: Parameters<typeof actual.rm>): Promise<void> => {
+    if (removal.stuck) return new Promise<never>(() => undefined);
+    if (removal.locked) {
+      await new Promise((resolve) => setTimeout(resolve, LOCKED_RETRIES_MS));
+      removal.failed += 1;
+      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    }
+    return actual.rm(...args);
+  };
+  return { ...actual, rm };
 });
 
 afterEach(() => {
   removal.stuck = false;
+  removal.locked = false;
+  removal.failed = 0;
 });
 
 const never = new Promise<never>(() => undefined);
@@ -24,14 +38,18 @@ function stuckApp(): { readonly killNow: ReturnType<typeof vi.fn>; readonly eval
   return { killNow, evaluate };
 }
 
-/** A surface running `app`, as a launch would have left it. */
-function runningSurface(app: ReturnType<typeof stuckApp>, released?: () => void): { readonly surface: ElectronSurface; readonly process: AppProcess } {
+/** A surface running `app`, as a launch would have left it, whose process exits when `exited` settles. */
+function runningSurface(
+  app: ReturnType<typeof stuckApp>,
+  released?: () => void,
+  exited: Promise<unknown> = never,
+): { readonly surface: ElectronSurface; readonly process: AppProcess } {
   const surface = testSurface(released === undefined ? {} : { released });
   const process = Reflect.get(surface, 'app') as AppProcess;
   Object.assign(process, {
     app: {
       main: Promise.resolve({ evaluate: app.evaluate }),
-      process: { ended: undefined, exited: never, killNow: app.killNow, browser: { root: { send: () => never } } },
+      process: { ended: undefined, exited, killNow: app.killNow, browser: { root: { send: () => never } } },
     },
   });
   return { surface, process };
@@ -112,6 +130,31 @@ describe('dispose within its time', () => {
     expect(tookMs).toBeGreaterThanOrEqual(150);
     expect(tookMs).toBeLessThan(800);
     expect(released).toHaveBeenCalledOnce();
+  });
+
+  it('removes the files a killed app held locked past the removal\'s retries once it exits, after dispose returned', async () => {
+    removal.locked = true;
+    const app = stuckApp();
+    let exit = (): void => undefined;
+    const exited = new Promise<void>((resolve) => {
+      exit = resolve;
+    });
+    // The kill takes longer than the removal's retries, and the files stay locked until the app exits.
+    app.killNow.mockImplementation(() => {
+      setTimeout(() => {
+        removal.locked = false;
+        exit();
+      }, LOCKED_RETRIES_MS * 2);
+    });
+    const { surface } = runningSurface(app, undefined, exited);
+    const directory = surface.dataDirectory();
+    const tookMs = await timed(surface.dispose({ signal: new AbortController().signal, timeoutMs: 100 }));
+    expect(tookMs).toBeLessThan(LOCKED_RETRIES_MS);
+    expect(app.killNow).toHaveBeenCalled();
+    await vi.waitFor(() => expect(removal.failed).toBe(1));
+    expect(existsSync(directory)).toBe(true);
+    await vi.waitFor(() => expect(existsSync(directory)).toBe(false), { timeout: LOCKED_RETRIES_MS * 4 });
+    expect(removal.failed).toBe(1);
   });
 
   it('waits for the handle\'s files to be removed while time is left', async () => {
