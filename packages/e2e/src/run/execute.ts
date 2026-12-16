@@ -435,7 +435,6 @@ export class TargetExecutor implements SerialHost {
         if (group.status !== 'passed') failed = true;
         continue;
       }
-      await this.pairStarted(pair);
       realm = await this.runOrdinaryPair(pair, file, realm);
       // A pair leaves no realm when an attempt of it failed.
       if (realm === null) failed = true;
@@ -468,6 +467,12 @@ export class TargetExecutor implements SerialHost {
     });
   }
 
+  /** A test-started listener can interrupt the run, so announce the pair inside the first attempt. */
+  private async startAttempt(pair: TestTargetPair, index: number): Promise<void> {
+    if (index === 0) await this.pairStarted(pair);
+    this.options.events?.onAttemptStart?.(pair, index);
+  }
+
   // --- ordinary tests ---
 
   private async runOrdinaryPair(
@@ -483,7 +488,7 @@ export class TargetExecutor implements SerialHost {
       pair.options.retries + 1,
       this.interruptSignal,
       async (attemptIndex) => {
-        this.options.events?.onAttemptStart?.(pair, attemptIndex);
+        await this.startAttempt(pair, attemptIndex);
         if (realm === null) realm = await this.realms.create(file);
         const registered = findRegistered(realm, pair.test);
         if (registered === undefined) {
@@ -492,7 +497,7 @@ export class TargetExecutor implements SerialHost {
           );
           return undefined;
         }
-        hookFailure = await this.realms.enterScopes(realm, registered);
+        if (!this.interruptSignal.aborted) hookFailure = await this.realms.enterScopes(realm, registered);
         if (hookFailure !== undefined) return undefined;
         const attempt = await this.runAttempt(pair, registered, realm, attemptIndex, {
           kind: 'ordinary',
@@ -521,7 +526,10 @@ export class TargetExecutor implements SerialHost {
   /** Runs one setup pair to completion, persisting staged sessions on success. */
   async runSetupUnit(pair: TestTargetPair, freshRegistration?: ModuleRegistration): Promise<void> {
     await preloadVitestExpectIfNeeded();
-    await this.pairStarted(pair);
+    if (this.interruptSignal.aborted) {
+      this.emit(unstartedResult(pair, interruptedSkip(this.interruptSignal)));
+      return;
+    }
     const file: FileRef = { file: pair.test.file, absolutePath: path.resolve(this.config.projectRoot, pair.test.file) };
     const attempts: AttemptRecord[] = [];
     let hookFailure: SerializedError | undefined;
@@ -530,7 +538,7 @@ export class TargetExecutor implements SerialHost {
       pair.options.retries + 1,
       this.interruptSignal,
       async (attemptIndex) => {
-        this.options.events?.onAttemptStart?.(pair, attemptIndex);
+        await this.startAttempt(pair, attemptIndex);
         const realm =
           attemptIndex === 0 && freshRegistration !== undefined
             ? this.realms.adopt(freshRegistration, file)
@@ -540,7 +548,7 @@ export class TargetExecutor implements SerialHost {
           this.recordDisappeared(`setup ${pair.test.id} disappeared on re-import`);
           return undefined;
         }
-        hookFailure = await this.realms.enterScopes(realm, registered);
+        if (!this.interruptSignal.aborted) hookFailure = await this.realms.enterScopes(realm, registered);
         if (hookFailure !== undefined) {
           await this.realms.leave(realm);
           return undefined;
@@ -809,7 +817,9 @@ export class TargetExecutor implements SerialHost {
       recordFailure(cause, phase);
     };
 
+    const interrupted = () => new E2EError('interrupted', 'INTERRUPTED', interruptedInPhase(this.interruptSignal, phase));
     try {
+      if (this.interruptSignal.aborted) throw interrupted();
       if (inMemory === undefined && this.config.cache.mode !== 'off') {
         contextRecordings = new ContextRecordings({
           cache: this.config.cache,
@@ -1074,11 +1084,7 @@ export class TargetExecutor implements SerialHost {
       // down with the worker process; the attempt records the interrupt and
       // moves to cleanup.
       const work = this.options.isolated
-        ? withAbort(
-            runInPollScope(bodyPolls, mainWork),
-            this.interruptSignal,
-            () => new E2EError('interrupted', 'INTERRUPTED', interruptedInPhase(this.interruptSignal, phase)),
-          )
+        ? withAbort(runInPollScope(bodyPolls, mainWork), this.interruptSignal, interrupted)
         : runInPollScope(bodyPolls, mainWork);
       const body = Promise.race([
         work,

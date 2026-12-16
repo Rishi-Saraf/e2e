@@ -1305,6 +1305,7 @@ test('sleeps until interrupted', async () => {
       });
       expect(outcome.exitCode).toBe(130);
       expect(outcome.report.run.summary).toMatchObject({ failed: 0, interrupted: 1 });
+      expect(outcome.results[0]?.attempts).toMatchObject([{ index: 0, status: 'interrupted' }]);
       expect(readFileSync(path.join(output, 'summary.md'), 'utf8')).toMatch(/^### ⏹️ e2e: 1 interrupted\n/u);
       expect(readFileSync(path.join(output, 'junit.xml'), 'utf8')).toContain('<skipped message="interrupted: ');
       // The interrupted test's page is this run's own: it shows where the test stopped.
@@ -1315,6 +1316,43 @@ test('sleeps until interrupted', async () => {
     },
     120_000,
   );
+
+  it.each([
+    {
+      kind: 'setup',
+      tests: `test.beforeAll(mark);
+test.setup('stop', { sessions: ['admin'] }, mark);
+test('consumer', { session: 'admin' }, async () => {});`,
+    },
+    {
+      kind: 'ordinary',
+      tests: `test('warm up', async () => {});
+test('stop', mark);
+test('queued', async () => {});`,
+    },
+  ])('interrupts an in-process $kind test at test-started before its hooks or body run', async ({ tests }) => {
+    const controller = new AbortController();
+    const { outcome, project } = await runProject({
+      'tests/interrupt.e2e.ts': `import { writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+const mark = () => writeFileSync(new URL('./ran', import.meta.url), '');
+${tests}
+`,
+    }, {
+      runOptions: {
+        interruptSignal: controller.signal,
+        onEvent: (event) => {
+          if (event.type === 'test-started' && event.title === 'stop') controller.abort();
+        },
+      },
+    });
+    expect(outcome.exitCode).toBe(130);
+    expect(resultByTitle(outcome, 'stop').attempts).toMatchObject([{ index: 0, status: 'interrupted' }]);
+    expect(outcome.report.run.summary).toMatchObject({ failed: 0, interrupted: 1, skipped: 1 });
+    expect(existsSync(path.join(project.dir, 'tests', 'ran'))).toBe(false);
+    assertValidReport(outcome.report);
+    project.cleanup();
+  });
 
   it(
     'a run-level model failure reports every queued test it never started, and --last-failed runs them next',
