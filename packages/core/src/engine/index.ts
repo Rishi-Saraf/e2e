@@ -799,6 +799,12 @@ export interface EngineScreenTarget {
 export interface EngineScreens {
   /** The open screens, in the order they opened. */
   list(call: EngineCall): Promise<EngineScreenList>;
+  /**
+   * An optional background listing to release closed screens. It can overlap
+   * the next operation and be cancelled at any time. Never start connection
+   * recovery here. Without it, cleanup waits for the next successful listing.
+   */
+  listForCleanup?(call: EngineCall): Promise<EngineScreenList>;
   /** Makes a screen the focused one and brings it to the front. */
   focus(options: EngineScreenTarget, call: EngineCall): Promise<void>;
   /** Closes a screen; the engine focuses another when it was focused. */

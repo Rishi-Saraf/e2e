@@ -76,6 +76,9 @@ export function createFakeScreens(options: {
       answer = next;
     },
     hooksFor: (handle) => ({
+      listForCleanup(call) {
+        return this.list(call);
+      },
       async list(call) {
         options.record('screens.list', handle, call);
         const listed = answer(list());

@@ -64,11 +64,6 @@ export interface EngineCall {
    */
   readonly origin: 'test' | 'agent';
   /**
-   * A background `screens.list` to release closed screens. It may be cancelled
-   * at any time. Reject it if listing would start connection recovery.
-   */
-  readonly background?: true;
-  /**
    * The screen the call reads or acts on: an id `EngineScreens.list` gave,
    * or `FIRST_SCREEN`. Omitted, the call goes to the focused screen. Only an
    * engine that declares `screens` receives one. Naming a screen never makes

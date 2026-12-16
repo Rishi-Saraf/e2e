@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { launch, prepare } from '@e2e-dev/core';
 import { surfaceOf, web } from '../../src/engine.ts';
 
@@ -40,6 +40,27 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
   });
 
   const open = (timeout?: number) => launch(web(), { app: { url }, cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
+
+  it.each(['tab', 'browser'])('distinguishes a closed tab from a lost browser when the %s closes during listing', async (closed) => {
+    await using context = await open(TIMEOUT_MS);
+    await context.app.open();
+    const [primary] = await context.screens();
+    await context.newScreen();
+    const page = surfaceOf(context)!.context().pages()[1]!;
+    const title = page.title.bind(page);
+    vi.spyOn(page, 'title').mockImplementationOnce(async () => {
+      if (closed === 'tab') await page.close();
+      else await page.context().browser()!.close();
+      return title();
+    });
+    if (closed === 'browser') {
+      await expect(context.screens()).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    } else {
+      const listed = await context.screens();
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toBe(primary);
+    }
+  });
 
   it('shares a browser while keeping viewport, locale and time zone local to each launch', async () => {
     const defaults = { locale: 'en-US', timezoneId: 'UTC', viewport: { width: 1024, height: 768 } };

@@ -517,6 +517,7 @@ it.each(['close', 'reset', 'restore'])('checks the whole session after %s queues
       reset: close,
       storage: { get: async () => ({ data: new Blob(['state']) }), set: close },
       screens: {
+        listForCleanup(call) { return this.list(call); },
         async list(call) {
           // Web rejects a listing addressed to a screen after the last tab closes.
           if (closed && call.screenId !== undefined) throw new Error('no page open');
@@ -540,6 +541,32 @@ it.each(['close', 'reset', 'restore'])('checks the whole session after %s queues
   await Promise.all([moving, done]);
   await collect();
   expect(popup.deref()).toBeUndefined();
+});
+
+it('waits for a requested listing when an older engine has no cleanup method', async () => {
+  const fake = createFakeEngine({ screens: {}, navigation: true });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    delete hooks.listForCleanup;
+    return hooks;
+  };
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  const listings = () => fake.operations.filter((call) => call.method === 'screens.list').length;
+  windows.add('Popup');
+  const discarded = await context.screens({ title: 'Popup' }).then(([screen]) => new WeakRef(screen!));
+  windows.relist((open) => open.slice(0, 1));
+  const before = listings();
+  await session.app.open({ signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' }, { restart: true });
+  expect(listings()).toBe(before);
+  await collect();
+  expect(discarded.deref()).toBeDefined();
+  await expect(context.screens()).resolves.toHaveLength(1);
+  await collect();
+  expect(discarded.deref()).toBeUndefined();
+  expect(listings()).toBe(before + 1);
 });
 
 it('confirms known windows on restart and preserves extensions when the engine reattaches', async () => {
@@ -578,18 +605,19 @@ it('finishes a restart while the follow-up listing is stalled and cancels it on 
   const hooksFor = windows.hooksFor;
   const unblock = gate();
   let pending: AbortSignal | undefined;
-  const background: (boolean | undefined)[] = [];
-  let slow = false;
+  const reads: string[] = [];
   windows.hooksFor = (handle) => {
     const hooks = hooksFor(handle);
     return {
       ...hooks,
-      async list(call) {
-        background.push(call.background);
-        if (slow) {
-          pending = call.signal;
-          await unblock.promise;
-        }
+      list(call) {
+        reads.push('list');
+        return hooks.list(call);
+      },
+      async listForCleanup(call) {
+        reads.push('cleanup');
+        pending = call.signal;
+        await unblock.promise;
         return hooks.list(call);
       },
     };
@@ -599,12 +627,11 @@ it('finishes a restart while the follow-up listing is stalled and cancels it on 
   const restart = session.app.open(operation, { restart: true });
   await navigating.promise;
   await (fixtures.context as TestWindowContext).screens();
-  slow = true;
   resume.open();
   try {
     expect(await Promise.race([restart.then(() => 'done'), setImmediate('waiting')])).toBe('done');
     expect(pending?.aborted).toBe(false);
-    expect(background).toEqual([undefined, true]);
+    expect(reads).toEqual(['list', 'cleanup']);
     await session.close(operation);
     expect(pending?.aborted).toBe(true);
   } finally {
@@ -1220,6 +1247,7 @@ it.each([
       observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
       extend: () => ({ screen: () => ({ serial: ++builds }) }),
       screens: {
+        listForCleanup(call) { return this.list(call); },
         async list() {
           started.open();
           await resume.promise;

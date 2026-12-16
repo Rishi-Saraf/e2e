@@ -255,7 +255,6 @@ export function isTimeoutReason(reason: unknown): boolean;
 | `signal` | Aborts when the call's budget runs out, and when the attempt, or the hook running the call, is cancelled. On a timeout its `reason` is an `OPERATION_TIMEOUT` `EngineError`, which `isTimeoutReason` recognizes from any copy of the contract. Tell the two apart, and still throw `ACTION_MAY_HAVE_COMMITTED` when input was already dispatched. |
 | `timeoutMs` | The budget left when the call starts, as a hint for APIs that take a millisecond timeout. A waiting call's last locate or read can get more than its deadline leaves: as long as the slowest one it has seen. Always finite, at most 2147483647 ms. |
 | `origin` | `'test'` for a test's own deterministic step, `'agent'` for the agent acting on a screen it observed. A deterministic step verifies its outcome with `expect`, so an engine may act as soon as the target holds still. An agent reads the screen right after acting, so an engine may wait for the transition to end first. |
-| `background` | `true` only for background `screens.list` calls. Reject the read if listing would start connection recovery. |
 | `screenId` | The [screen](#screens) the call reads or acts on: an id `screens.list` gave, or `FIRST_SCREEN`. Omitted, the call goes to the focused screen. Only a handle that declares `screens` receives one. |
 
 ```ts
@@ -1520,6 +1519,7 @@ export interface EngineScreenTarget {
 
 export interface EngineScreens {
   list(call: EngineCall): Promise<EngineScreenList>;
+  listForCleanup?(call: EngineCall): Promise<EngineScreenList>;
   focus(options: EngineScreenTarget, call: EngineCall): Promise<void>;
   close(options: EngineScreenTarget, call: EngineCall): Promise<void>;
   open?(call: EngineCall): Promise<EngineScreen>;
@@ -1531,6 +1531,7 @@ export interface EngineScreens {
 | Hook | Does |
 | --- | --- |
 | `list` | Returns the open screens in the order they opened. Return `{ screens: [] }` before launch. For a named read such as `screen.title()`, check that the app is running. |
+| `listForCleanup` | Optional. Returns the same listing in the background. Never start connection recovery for this call. |
 | `focus({ id })` | Makes a screen the focused one, and brings it to the front where the platform has a front. |
 | `close({ id })` | Closes a screen. The engine focuses another when it was the focused one. |
 | `url` | Reads the selected screen's URL. Implement it to provide `screen.url()` and [browser matchers](#expectations). |
@@ -1552,10 +1553,11 @@ export interface EngineScreens {
   The screen `open` returns is never the first.
 - The harness retries `list` while it throws a retryable error and the
   call's budget lasts, such as when a window closes under the read.
-- To confirm which screens remain open, the harness can call `screens.list`
-  with `background: true`, the remaining timeout and no `screenId`. The read
-  can overlap the next call or be cancelled. A failed read leaves cleanup
-  for a later listing.
+- The harness uses `listForCleanup` to check which screens remain open
+  after a restart, overlapping calls or a failed operation. It receives the
+  remaining timeout and no `screenId`. This background read can overlap the
+  next call, and e2e can cancel it at any time. If an engine omits it or the
+  call fails, cleanup waits for a later listing.
 
 | Throws | When |
 | --- | --- |

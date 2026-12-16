@@ -23,8 +23,9 @@ const PLAYWRIGHT_TIMEOUT_LEAD_MS = 250;
  * keeps its own steps and their budgets, so the operation is not cut under
  * it, and only cancellation ends the wait. A lifecycle mutation has an
  * outer deadline and retains its queue turn until the driver answers.
+ * A cleanup read has a deadline but no budget for connection recovery.
  */
-export type OperationBound = 'deadline' | 'test-code' | 'mutation';
+export type OperationBound = 'deadline' | 'test-code' | 'mutation' | 'cleanup';
 
 /**
  * Bounds one operation by its budget: a call still pending at the deadline

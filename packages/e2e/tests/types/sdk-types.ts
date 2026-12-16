@@ -84,6 +84,7 @@ import type {
   EngineExtension,
   EngineObserveOptions,
   EngineLaunchOptions,
+  EngineScreens,
   EngineSessionHandle,
   EngineSnapshot,
   EngineStepFactory,
@@ -249,6 +250,12 @@ disposeOptions.timeoutMs satisfies number | undefined;
 ({ name: 'toy', version: '1.0.0', platform: 'web', start: toyStart, async endAttempt() {} }) satisfies ToyEngine;
 // Every operation is a member of the handle open returns, and takes its call last.
 ({ back: async (call: EngineCall) => void call.timeoutMs, dispose: async () => {} }) satisfies EngineSessionHandle;
+// Only engines that can list without starting recovery opt into background cleanup.
+declare const foregroundScreens: Pick<EngineScreens, 'list' | 'focus' | 'close'>;
+foregroundScreens satisfies EngineScreens;
+({ ...foregroundScreens, listForCleanup: (call) => foregroundScreens.list(call) }) satisfies EngineScreens;
+// @ts-expect-error a cleanup listing must return the same shape as a foreground one
+({ ...foregroundScreens, listForCleanup: async () => [] }) satisfies EngineScreens;
 // @ts-expect-error CSS inspection is outside the engine contract
 'readStyle' satisfies keyof EngineSessionHandle;
 // @ts-expect-error an operation is the handle's, never the engine's

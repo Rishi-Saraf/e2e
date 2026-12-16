@@ -1,7 +1,9 @@
 /** Real CDP transport drops preserve only the dedicated persistent context, never a replacement. */
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { Session } from 'node:inspector/promises';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { chromium, type Page } from 'playwright-core';
 import { launch } from '@e2e-dev/core';
@@ -467,6 +469,63 @@ describe('CDP session recovery', () => {
       await Promise.all(hosts.map(closeRemoteChrome));
     }
   }, 60_000);
+
+  it.each(['foreground', 'background', 'replaced'])('keeps a live tab when the transport drops during a %s listing', async (route) => {
+    const remote = await host();
+    const reconnectEndpoint = vi.fn(() => remote.endpoint);
+    const engine = web({ connect: { cdpEndpoint: () => remote.endpoint, reconnectEndpoint } });
+    await using context = await launch(engine, { app: { url: `${app.url}/login` } });
+    await context.app.open();
+    const surface = surfaceOf(context)!;
+    const page = surface.page();
+    await page.evaluate(() => { document.title = 'Before'; });
+    const state = new WeakMap<object, number>();
+    await context.screens().then(([screen]) => { state.set(screen!, 42); });
+
+    let finish!: () => void;
+    const read = new Promise<void>((resolve) => { finish = resolve; });
+    const title = page.title.bind(page);
+    vi.spyOn(page, 'title').mockImplementationOnce(async () => {
+      try {
+        const value = await title();
+        await page.context().browser()!.close();
+        if (route === 'replaced') {
+          // Let a different caller reconnect before the stale title arrives.
+          await context.screen.title();
+          await surface.page().evaluate(() => { document.title = 'After'; });
+          return value;
+        }
+        return await title();
+      } finally {
+        finish();
+      }
+    });
+    if (route === 'background') {
+      const open = vi.spyOn(PlaywrightSurface.prototype, 'openApp').mockRejectedValueOnce(new Error('restart refused'));
+      try {
+        await expect(context.app.open({ restart: true })).rejects.toThrow(/restart refused/);
+        await read;
+      } finally {
+        open.mockRestore();
+      }
+    } else {
+      await expect(context.screens({ title: route === 'replaced' ? 'After' : 'Before' })).resolves.toHaveLength(1);
+    }
+
+    // Drop the calling job's references before the next discovery can restore the tab.
+    await setImmediate();
+    const inspector = new Session();
+    inspector.connect();
+    try {
+      await inspector.post('HeapProfiler.collectGarbage');
+    } finally {
+      inspector.disconnect();
+    }
+    if (route === 'background') expect(reconnectEndpoint).not.toHaveBeenCalled();
+    const [current] = await context.screens();
+    expect(state.get(current!)).toBe(42);
+    expect(reconnectEndpoint).toHaveBeenCalledTimes(1);
+  });
 
   it.each(['refused reset', 'restart'])('leaves recovery to the next operation after a %s', async (route) => {
     const remote = await host();

@@ -367,7 +367,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
 
   const onHandle = (current: EngineSessionHandle) => current;
   const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list, { bound: true });
-  const windows = new WindowStore(listScreensRaw, checkScreen);
+  const listForCleanup = guard('background screen listing', (h) => h.screens, (screens) => screens.listForCleanup, { bound: true });
+  const windows = new WindowStore(listScreensRaw, listForCleanup, checkScreen);
   const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus);
   const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close);
   /** A close by index and one by id retire the same physical window. */

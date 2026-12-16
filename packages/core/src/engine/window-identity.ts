@@ -35,6 +35,7 @@ type ReadScreens = (operation: SessionCall) => Promise<EngineScreenList>;
 /** One handle owns each live window's identity, alongside its viewport and locator refs. */
 export class WindowStore {
   private readonly readScreens: ReadScreens;
+  private readonly listForCleanup: ReadScreens;
   private readonly checkScreen: (screen: EngineScreen) => EngineScreen;
   private readonly memories = new Map<string, ScreenMemory>();
   // Each in-flight call remembers just the closes it could have missed.
@@ -50,8 +51,9 @@ export class WindowStore {
   private primary: string | undefined;
   private refresh: AbortController | undefined;
 
-  constructor(readScreens: ReadScreens, checkScreen: (screen: EngineScreen) => EngineScreen) {
+  constructor(readScreens: ReadScreens, listForCleanup: ReadScreens, checkScreen: (screen: EngineScreen) => EngineScreen) {
     this.readScreens = readScreens;
+    this.listForCleanup = listForCleanup;
     this.checkScreen = checkScreen;
   }
 
@@ -235,7 +237,7 @@ export class WindowStore {
     const sequence = ++this.issued;
     // Like isClosed(), this must work even after the last tab has closed.
     const { screenId: _screen, ...unbound } = operation;
-    void this.readScreens({ ...unbound, signal, timeoutMs, diagnostic: true, background: true }).then(({ screens }) => {
+    void this.listForCleanup({ ...unbound, signal, timeoutMs, diagnostic: true }).then(({ screens }) => {
       if (!signal.aborted && sequence > this.latest) this.retireMissing(sequence, screens);
     }).catch(() => undefined);
   }
