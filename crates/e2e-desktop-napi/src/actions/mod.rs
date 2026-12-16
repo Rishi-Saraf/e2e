@@ -568,6 +568,11 @@ pub fn act(reference: &str, action: Action, input_id: Option<u32>, deadline: Ins
 
 fn run(reference: &str, action: Action, deadline: Instant) -> Outcome<()> {
     let entry = resolve(reference)?;
+    if let Home::Window(window_id) = entry.home
+        && matches!(action, Action::Click | Action::DoubleClick | Action::RightClick | Action::Select(_))
+    {
+        windows::record_window_action(entry.pid, window_id);
+    }
     let element = &entry.element;
     match action {
         Action::Click => click(&entry, deadline),

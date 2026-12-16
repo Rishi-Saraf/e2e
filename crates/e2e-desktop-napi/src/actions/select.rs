@@ -175,16 +175,6 @@ pub(super) fn current_menu(button: &Element) -> Result<Option<Element>, AXError>
     Ok(None)
 }
 
-/// The open menu of a pop-up button, once it shows.
-pub(super) fn open_menu(button: &Element, deadline: Instant) -> Option<Element> {
-    let mut menu = None;
-    until(deadline, || {
-        menu = current_menu(button).ok().flatten();
-        menu.is_some()
-    });
-    menu
-}
-
 /// How long each way of closing a menu nothing was chosen from waits for it, past the action's deadline too: an open
 /// menu covers the window.
 pub(super) const MENU_CLOSE_WAIT: Duration = Duration::from_millis(500);
@@ -266,9 +256,34 @@ pub(super) fn combo_missing_message(wanted: &str, available: &[String], editable
     if editable { format!("{base}; use fill() to enter a custom value") } else { base }
 }
 
+/// The open menu of a pop-up button, either as an `AXMenu` child of `entry.element` or as a newly opened detached
+/// popup menu owned by `entry`'s window.
+fn opened_popup_menu(entry: &Entry, before: usize) -> Option<Element> {
+    if let Some(menu) = current_menu(&entry.element).ok().flatten() {
+        return Some(menu);
+    }
+    if let Home::Window(window_id) = entry.home
+        && windows::open_menus(entry.pid) > before
+    {
+        return crate::snapshot::open_popup_menu(entry.pid, window_id);
+    }
+    None
+}
+
+/// Waits until `entry`'s pop-up menu shows (as a child `AXMenu` or a detached popup menu on its window).
+fn wait_popup_menu(entry: &Entry, before: usize, deadline: Instant) -> Option<Element> {
+    let mut menu = None;
+    until(deadline, || {
+        menu = opened_popup_menu(entry, before);
+        menu.is_some()
+    });
+    menu
+}
+
 /// Opens a pop-up button's menu via `AXPress` (falling back to `AXShowMenu` if offered and `AXPress` opened no menu)
 /// or directly via `AXShowMenu` when `AXPress` is absent.
-fn open_popup(element: &Element, deadline: Instant) -> Outcome<Element> {
+fn open_popup(entry: &Entry, deadline: Instant) -> Outcome<Element> {
+    let element = &entry.element;
     let names = action_names(element, "open the list")?;
     let primary = if names.iter().any(|name| name == "AXPress") {
         "AXPress"
@@ -278,17 +293,18 @@ fn open_popup(element: &Element, deadline: Instant) -> Outcome<Element> {
         "AXPress"
     };
     let has_fallback = primary != "AXShowMenu" && names.iter().any(|name| name == "AXShowMenu");
+    let before = windows::open_menus(entry.pid);
     perform(element, primary, "open the list")?;
     let first_wait = if has_fallback { deadline.min(Instant::now() + menu_clicks::MENU_FALLBACK_WAIT) } else { deadline };
-    if let Some(menu) = open_menu(element, first_wait) {
+    if let Some(menu) = wait_popup_menu(entry, before, first_wait) {
         return Ok(menu);
     }
     if has_fallback && go("open the list").is_ok() {
-        if let Some(menu) = current_menu(element).ok().flatten() {
+        if let Some(menu) = opened_popup_menu(entry, before) {
             return Ok(menu);
         }
         if perform(element, "AXShowMenu", "open the list").is_ok()
-            && let Some(menu) = open_menu(element, deadline)
+            && let Some(menu) = wait_popup_menu(entry, before, deadline)
         {
             return Ok(menu);
         }
@@ -542,7 +558,7 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         } else {
             // A menu still closing (the last select's) would take the press.
             until(deadline, || windows::open_menus(entry.pid) == 0);
-            open_popup(element, deadline)?
+            open_popup(entry, deadline)?
         };
         // Until the item is pressed nothing is chosen: a failure closes the menu again, and says when it stayed open,
         // since an open menu covers the window for the next action.

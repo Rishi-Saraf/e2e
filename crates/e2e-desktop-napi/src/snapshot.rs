@@ -1077,6 +1077,7 @@ fn expand_rect(rect: Rect, margin: f64) -> Rect {
 fn detached_menu_belongs_to_window(
     target_id: u32,
     explicit_owner: Option<u32>,
+    action_owner: Option<u32>,
     active_owner: Option<u32>,
     bounds: Option<Rect>,
     regular_windows: &[(u32, Rect)],
@@ -1084,37 +1085,27 @@ fn detached_menu_belongs_to_window(
     if let Some(owner) = explicit_owner {
         return owner == target_id;
     }
+    if let Some(owner) = action_owner {
+        return owner == target_id;
+    }
     if let Some(menu_rect) = bounds {
-        let intersecting: Vec<(u32, f64)> = regular_windows
+        // Keep every window that intersects or borders the popup so an active owning window whose popup spills into a
+        // neighboring window is never discarded in favor of the neighbor.
+        let nearby: Vec<u32> = regular_windows
             .iter()
-            .filter_map(|(wid, rect)| {
-                let area = intersection_area(menu_rect, *rect);
-                (area > 0.0).then_some((*wid, area))
-            })
+            .filter_map(|(wid, rect)| (intersection_area(menu_rect, expand_rect(*rect, MENU_ANCHOR_MARGIN)) > 0.0).then_some(*wid))
             .collect();
-        let candidates: Vec<(u32, f64)> = if !intersecting.is_empty() {
-            intersecting
-        } else {
-            regular_windows
-                .iter()
-                .filter_map(|(wid, rect)| {
-                    let area = intersection_area(menu_rect, expand_rect(*rect, MENU_ANCHOR_MARGIN));
-                    (area > 0.0).then_some((*wid, area))
-                })
-                .collect()
-        };
-        if candidates.len() == 1 {
-            return candidates[0].0 == target_id;
+        if nearby.len() == 1 {
+            return nearby[0] == target_id;
         }
-        if candidates.len() > 1 {
+        if nearby.len() > 1 {
             if let Some(active) = active_owner
-                && candidates.iter().any(|(wid, _)| *wid == active)
+                && nearby.contains(&active)
             {
                 return active == target_id;
             }
-            if let Some((best, _)) = candidates.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
-                return best == target_id;
-            }
+            // Ambiguous overlapping or adjacent windows with no explicit, action, or active owner: leave unresolved.
+            return false;
         }
     }
     if let Some(active) = active_owner {
@@ -1150,6 +1141,7 @@ fn detached_open_menus(
 ) -> Vec<Element> {
     let app = Element::application(pid);
     let menu_ids: Vec<u32> = menu_windows.iter().map(|win| win.id).collect();
+    let menu_owners = windows::resolve_menu_owners(pid, &menu_ids);
     let active_owner = active_regular_window_id(&app, &menu_ids);
     let mut all_regular = regular_windows.to_vec();
     if let Some(bounds) = window_bounds
@@ -1159,7 +1151,7 @@ fn detached_open_menus(
     }
 
     let mut found: Vec<(Element, Option<Rect>)> = Vec::new();
-    let consider = |found: &mut Vec<(Element, Option<Rect>)>, candidate: Element, hint_bounds: Option<Rect>| {
+    let consider = |found: &mut Vec<(Element, Option<Rect>)>, candidate: Element, hint_menu_id: Option<u32>, hint_bounds: Option<Rect>| {
         if found.iter().any(|(existing, _)| existing == &candidate) || is_menu_bar_menu(&candidate) {
             return;
         }
@@ -1168,7 +1160,18 @@ fn detached_open_menus(
         }
         let explicit_owner = explicit_menu_owner(&candidate, &menu_ids);
         let bounds = menu_bounds(&candidate, hint_bounds);
-        if detached_menu_belongs_to_window(target_id, explicit_owner, active_owner, bounds, &all_regular) {
+        let action_owner = hint_menu_id
+            .and_then(|id| menu_owners.get(&id).copied())
+            .or_else(|| {
+                bounds.and_then(|rect| {
+                    menu_windows
+                        .iter()
+                        .find(|mw| mw.bounds.is_some_and(|mw_rect| intersection_area(rect, mw_rect) > 0.0))
+                        .and_then(|mw| menu_owners.get(&mw.id).copied())
+                })
+            })
+            .or_else(|| (menu_windows.len() == 1).then(|| menu_owners.get(&menu_windows[0].id).copied()).flatten());
+        if detached_menu_belongs_to_window(target_id, explicit_owner, action_owner, active_owner, bounds, &all_regular) {
             found.push((candidate, bounds));
         }
     };
@@ -1176,7 +1179,7 @@ fn detached_open_menus(
     if let Ok(children) = app.elements("AXChildren", 64) {
         for child in children {
             if child.text("AXRole").as_deref() == Some("AXMenu") {
-                consider(&mut found, child, None);
+                consider(&mut found, child, None, None);
             }
         }
     }
@@ -1185,7 +1188,7 @@ fn detached_open_menus(
         for _ in 0..16 {
             let Some(current) = cursor else { break };
             if current.text("AXRole").as_deref() == Some("AXMenu") {
-                consider(&mut found, current, None);
+                consider(&mut found, current, None, None);
                 break;
             }
             cursor = current.element("AXParent");
@@ -1202,13 +1205,13 @@ fn detached_open_menus(
                 continue;
             };
             if candidate.text("AXRole").as_deref() == Some("AXMenu") {
-                consider(&mut found, candidate, menu_win.bounds);
+                consider(&mut found, candidate, Some(menu_win.id), menu_win.bounds);
                 continue;
             }
             if let Ok(children) = candidate.elements("AXChildren", 16) {
                 for child in children {
                     if child.text("AXRole").as_deref() == Some("AXMenu") {
-                        consider(&mut found, child, menu_win.bounds);
+                        consider(&mut found, child, Some(menu_win.id), menu_win.bounds);
                     }
                 }
             }
@@ -1230,12 +1233,24 @@ fn detached_open_menus(
             if let Ok(Some(hit)) = app.element_at(cx, cy)
                 && let Some(menu) = enclosing_menu(hit)
             {
-                consider(&mut found, menu, Some(bounds));
+                consider(&mut found, menu, Some(menu_win.id), Some(bounds));
                 break;
             }
         }
     }
     found.into_iter().map(|(menu, _)| menu).collect()
+}
+
+/// The first detached on-screen popup `AXMenu` owned by `window_id` of `pid`, if any.
+pub(crate) fn open_popup_menu(pid: i32, window_id: u32) -> Option<Element> {
+    let (menu_windows, regular_windows) = windows::menu_windows_and_regular(pid);
+    if menu_windows.is_empty() {
+        return None;
+    }
+    let window = windows::find(pid, window_id).ok()?;
+    let window_bounds = window.frame().map(|(x, y, width, height)| Rect { x, y, width, height });
+    let focused = Element::application(pid).element("AXFocusedUIElement");
+    detached_open_menus(pid, window_id, &window, window_bounds, focused.as_ref(), &menu_windows, &regular_windows).into_iter().next()
 }
 
 /// Reads window `id` of a process.
@@ -1260,7 +1275,7 @@ pub fn snapshot(request: Request, id: u32) -> Outcome<RawSnapshot> {
         .node(&window, 1, true, window_bounds)
         .map(|mut tree| {
             // Some AppKit/SwiftUI toolbar popup menus attach outside AXWindow's own AXChildren while open on screen.
-            if !has_menu(&tree) && !walk.out_of_time() {
+            if request.max_depth > 1 && !has_menu(&tree) && !walk.out_of_time() {
                 let (menu_windows, regular_windows) = windows::menu_windows_and_regular(request.pid);
                 if !menu_windows.is_empty() {
                     let focused = walk.focused.clone();
@@ -1481,33 +1496,45 @@ mod tests {
         let win_b = Rect { x: 500.0, y: 100.0, width: 320.0, height: 240.0 };
         let regular = [(1, win_a), (2, win_b)];
 
-        // Explicit owner window wins regardless of bounds or active window.
+        // Explicit owner window wins regardless of action owner, bounds, or active window.
         let over_b = Rect { x: 540.0, y: 140.0, width: 120.0, height: 80.0 };
-        assert!(detached_menu_belongs_to_window(1, Some(1), Some(2), Some(over_b), &regular));
-        assert!(!detached_menu_belongs_to_window(2, Some(1), Some(2), Some(over_b), &regular));
+        assert!(detached_menu_belongs_to_window(1, Some(1), Some(2), Some(2), Some(over_b), &regular));
+        assert!(!detached_menu_belongs_to_window(2, Some(1), Some(2), Some(2), Some(over_b), &regular));
+
+        // Driver action owner wins over overlapping geometry and key window (non-key window clicked while overlapping).
+        let overlapping = [(1, win_a), (2, Rect { x: 150.0, y: 120.0, width: 320.0, height: 240.0 })];
+        let over_a = Rect { x: 120.0, y: 140.0, width: 180.0, height: 120.0 };
+        assert!(!detached_menu_belongs_to_window(1, None, Some(2), Some(1), Some(over_a), &overlapping));
+        assert!(detached_menu_belongs_to_window(2, None, Some(2), Some(1), Some(over_a), &overlapping));
+
+        // Adjacent neighbor: popup anchored at active Window A's right edge spilling over Window B stays with Window A.
+        let neighbor_b = Rect { x: 421.0, y: 100.0, width: 320.0, height: 240.0 };
+        let spilling = Rect { x: 420.0, y: 150.0, width: 160.0, height: 100.0 };
+        assert!(detached_menu_belongs_to_window(1, None, None, Some(1), Some(spilling), &[(1, win_a), (2, neighbor_b)]));
+        assert!(!detached_menu_belongs_to_window(2, None, None, Some(1), Some(spilling), &[(1, win_a), (2, neighbor_b)]));
 
         // Detached popup positioned over Window A belongs only to Window A, not unrelated Window B.
-        let over_a = Rect { x: 120.0, y: 140.0, width: 180.0, height: 120.0 };
-        assert!(detached_menu_belongs_to_window(1, None, Some(1), Some(over_a), &regular));
-        assert!(!detached_menu_belongs_to_window(2, None, Some(1), Some(over_a), &regular));
+        assert!(detached_menu_belongs_to_window(1, None, None, Some(1), Some(over_a), &regular));
+        assert!(!detached_menu_belongs_to_window(2, None, None, Some(1), Some(over_a), &regular));
 
-        // Background click in Window B while Window A is main: menu over Window B belongs to Window B.
-        assert!(!detached_menu_belongs_to_window(1, None, Some(1), Some(over_b), &regular));
-        assert!(detached_menu_belongs_to_window(2, None, Some(1), Some(over_b), &regular));
+        // Background click in Window B while Window A is main: menu over disjoint Window B belongs to Window B.
+        assert!(!detached_menu_belongs_to_window(1, None, None, Some(1), Some(over_b), &regular));
+        assert!(detached_menu_belongs_to_window(2, None, None, Some(1), Some(over_b), &regular));
 
-        // Overlapping windows break ties with active window.
-        let overlapping = [(1, win_a), (2, Rect { x: 150.0, y: 120.0, width: 320.0, height: 240.0 })];
-        assert!(detached_menu_belongs_to_window(1, None, Some(1), Some(over_a), &overlapping));
-        assert!(!detached_menu_belongs_to_window(2, None, Some(1), Some(over_a), &overlapping));
+        // Overlapping windows break ties with active window; with no active/action/explicit owner, leave unresolved.
+        assert!(detached_menu_belongs_to_window(1, None, None, Some(1), Some(over_a), &overlapping));
+        assert!(!detached_menu_belongs_to_window(2, None, None, Some(1), Some(over_a), &overlapping));
+        assert!(!detached_menu_belongs_to_window(1, None, None, None, Some(over_a), &overlapping));
+        assert!(!detached_menu_belongs_to_window(2, None, None, None, Some(over_a), &overlapping));
 
         // Detached panel outside all windows uses active owner, and never leaks when neither is attributable.
         let elsewhere = Rect { x: 950.0, y: 500.0, width: 150.0, height: 90.0 };
-        assert!(detached_menu_belongs_to_window(1, None, Some(1), Some(elsewhere), &regular));
-        assert!(!detached_menu_belongs_to_window(2, None, Some(1), Some(elsewhere), &regular));
-        assert!(!detached_menu_belongs_to_window(1, None, None, Some(elsewhere), &regular));
-        assert!(!detached_menu_belongs_to_window(2, None, None, Some(elsewhere), &regular));
+        assert!(detached_menu_belongs_to_window(1, None, None, Some(1), Some(elsewhere), &regular));
+        assert!(!detached_menu_belongs_to_window(2, None, None, Some(1), Some(elsewhere), &regular));
+        assert!(!detached_menu_belongs_to_window(1, None, None, None, Some(elsewhere), &regular));
+        assert!(!detached_menu_belongs_to_window(2, None, None, None, Some(elsewhere), &regular));
 
         // Single-window app with no active window still attributes to that only window.
-        assert!(detached_menu_belongs_to_window(1, None, None, Some(elsewhere), &[(1, win_a)]));
+        assert!(detached_menu_belongs_to_window(1, None, None, None, Some(elsewhere), &[(1, win_a)]));
     }
 }
