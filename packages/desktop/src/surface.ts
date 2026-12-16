@@ -42,7 +42,7 @@ import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './laun
 import { desktopApp, launchArgumentList, type DesktopApp } from './app.ts';
 import type { WindowsRead } from './launch-report.ts';
 import { QUIT, STATUS_ITEMS_UNREAD, windowReadable } from './launch-wait.ts';
-import { ancestors, bounded, holds, pressable, sameNode, sameRects, wholeInReadWithItemsOutOfView } from './node-checks.ts';
+import { ancestors, bounded, holds, pressable, sameNode, sameRects, takesPress, wholeInReadWithItemsOutOfView } from './node-checks.ts';
 import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type ProjectOptions, type ProjectedScreen, type RawSnapshot, type Rect } from './nodes.ts';
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
 import { describeCapture, windowPng } from './png.ts';
@@ -1245,6 +1245,7 @@ export class DesktopSurface {
         candidate.id !== freshSource.id &&
         (!around.has(candidate.id) || (source.ref === undefined && pressable(candidate))) &&
         candidate.ref !== undefined &&
+        takesPress(candidate) &&
         candidate.states?.hidden !== true &&
         candidate.rect !== undefined &&
         holds(candidate.rect, fromCenter),
@@ -1261,7 +1262,8 @@ export class DesktopSurface {
     const toCenter = { x: toRect.x + toRect.width / 2, y: toRect.y + toRect.height / 2 };
     this.points.taken(where, { id: source.windowId, sheet: targetRead?.sheet ?? sourceRead?.sheet });
     const liveSourceRef = source.ref === undefined ? undefined : (freshSource.ref ?? source.ref);
-    await this.dragAt(fromCenter, toCenter, operation, liveSourceRef === undefined, liveSourceRef);
+    const liveTargetRef = target.ref === undefined ? undefined : (freshTarget.ref ?? target.ref);
+    await this.dragAt(fromCenter, toCenter, operation, liveSourceRef === undefined, liveSourceRef, liveTargetRef);
   }
 
   /** Physical pointer input at a point in the window: only with `physicalInput`, and only then declared. */
@@ -1339,7 +1341,7 @@ export class DesktopSurface {
   }
 
   /** Physical pointer drag between two viewport points in the window. */
-  private async dragAt(from: ViewportPoint, to: ViewportPoint, operation: EngineCall, content: boolean, sourceRef?: string): Promise<void> {
+  private async dragAt(from: ViewportPoint, to: ViewportPoint, operation: EngineCall, content: boolean, sourceRef?: string, targetRef?: string): Promise<void> {
     const { pid, windowId, bounds, sheetNow } = await this.resolvePointWindow([from, to], 'drag', operation);
     const inputId = this.requireDriver().inputId();
     const target = this.pointerTarget(pid, windowId, sheetNow, content);
@@ -1354,6 +1356,7 @@ export class DesktopSurface {
           timeoutMs,
           target,
           ...(sourceRef === undefined ? {} : { sourceRef }),
+          ...(targetRef === undefined ? {} : { targetRef }),
         }),
       {
         label: 'dragTo',

@@ -98,14 +98,14 @@ pub(super) fn aim_at(element: &Element, x: f64, y: f64) -> Result<Aim, AXError> 
 
 /// Whether the pointer may go where `aim` says it lands: `clicks` refuses a control inside the element, which a hover
 /// does not press. A hit test the app did not answer is a stall, never a covering element.
-pub(super) fn aimed(aim: Result<Aim, AXError>, clicks: bool, when: &str) -> Outcome<()> {
+pub(super) fn aimed(aim: Result<Aim, AXError>, clicks: bool, when: &str, what: &str) -> Outcome<()> {
     match aim {
         Ok(Aim::Target) => Ok(()),
         Ok(Aim::Control) if !clicks => Ok(()),
         Ok(Aim::Control) => {
-            Err(Failure::refused(codes::ACTION_FAILED, format!("{when}, a control inside this element is under the pointer, so the click would press it")))
+            Err(Failure::refused(codes::ACTION_FAILED, format!("{when}, a control inside this element is under the pointer, so the {what} would press it")))
         }
-        Ok(Aim::Other) => Err(Failure::refused(codes::ACTION_FAILED, format!("{when}, another element is under the pointer, so no click was sent there"))),
+        Ok(Aim::Other) => Err(Failure::refused(codes::ACTION_FAILED, format!("{when}, another element is under the pointer, so no {what} was sent there"))),
         Err(error) => Err(unread(error, "find the element under the pointer")),
     }
 }
@@ -117,7 +117,7 @@ pub(super) fn physical(entry: &Entry, action: Pointer) -> Outcome<()> {
     raise(entry.pid, &window)?;
     let (x, y) = center(&entry.element)?;
     let clicks = matches!(action, Pointer::Click { .. });
-    aimed(aim_at(&entry.element, x, y), clicks, "before the move")?;
+    aimed(aim_at(&entry.element, x, y), clicks, "before the move", "click")?;
     // Raising the window and the hit test can take a second on a slow app: the caller may have given up meanwhile. The
     // pointer's move can reveal a control over the element (a row's inline button): the first click checks the point
     // again. A double-click's second click follows at once, as part of the same gesture.
@@ -133,14 +133,14 @@ pub(super) fn drag_on(entry: &Entry, target_entry: &Entry) -> Outcome<()> {
     raise(entry.pid, &source_window)?;
     let from = center(&entry.element)?;
     let to = center(&target_entry.element)?;
-    aimed(aim_at(&entry.element, from.0, from.1), true, "before the move")?;
-    aimed(aim_at(&target_entry.element, to.0, to.1), false, "before the move")?;
+    aimed(aim_at(&entry.element, from.0, from.1), true, "before the move", "drag")?;
+    aimed(aim_at(&target_entry.element, to.0, to.1), false, "before the move", "drag")?;
     input::drag(from, to, None, &|phase| match phase {
         crate::drag::DragPhase::Move => go("drag"),
         crate::drag::DragPhase::Down => {
             go("drag")?;
-            aimed(aim_at(&entry.element, from.0, from.1), true, "after the move")?;
-            aimed(aim_at(&target_entry.element, to.0, to.1), false, "after the move")?;
+            aimed(aim_at(&entry.element, from.0, from.1), true, "after the move", "drag")?;
+            aimed(aim_at(&target_entry.element, to.0, to.1), false, "after the move", "drag")?;
             go("drag")
         }
         crate::drag::DragPhase::Step(_) => go("drag"),
@@ -151,7 +151,7 @@ pub(super) fn drag_on(entry: &Entry, target_entry: &Entry) -> Outcome<()> {
 /// wants it after that check, which waits on the app.
 pub(super) fn still_aimed(aim: impl FnOnce() -> Result<Aim, AXError>) -> Outcome<()> {
     go("pointer")?;
-    aimed(aim(), true, "after the move")?;
+    aimed(aim(), true, "after the move", "click")?;
     go("pointer")
 }
 
@@ -165,22 +165,22 @@ pub enum Sheet {
     Unnamed,
 }
 
-/// Whether a click at a point taken in a window may go: the app is frontmost, the window holds its focus, and the sheet
-/// on it (`now`) is the one that was there when the point was taken (`then`): none opened, none closed, and none took
-/// another's place. A sheet with no key is never known to be the same one.
-pub(super) fn takes_point(frontmost: bool, holds: bool, now: &Sheet, then: &Sheet) -> Outcome<()> {
+/// Whether a pointer action (`what`: `"click"` or `"drag"`) at a point taken in a window may go: the app is frontmost,
+/// the window holds its focus, and the sheet on it (`now`) is the one that was there when the point was taken (`then`):
+/// none opened, none closed, and none took another's place. A sheet with no key is never known to be the same one.
+pub(super) fn takes_point(frontmost: bool, holds: bool, now: &Sheet, then: &Sheet, what: &str) -> Outcome<()> {
     if !frontmost {
-        return Err(Failure::refused(codes::ACTION_FAILED, "another app came forward over the window the point was taken in, so no click was sent"));
+        return Err(Failure::refused(codes::ACTION_FAILED, format!("another app came forward over the window the point was taken in, so no {what} was sent")));
     }
     if !holds {
-        return Err(Failure::refused(codes::ACTION_FAILED, "another window took focus from the one the point was taken in, so no click was sent"));
+        return Err(Failure::refused(codes::ACTION_FAILED, format!("another window took focus from the one the point was taken in, so no {what} was sent")));
     }
     let message = match (now, then) {
         (Sheet::None, Sheet::None) => return Ok(()),
-        (_, Sheet::None) => "a sheet opened over the window the point was taken in, so no click was sent",
-        (Sheet::None, _) => "the sheet the point was taken on closed, so no click was sent to what was under it",
+        (_, Sheet::None) => format!("a sheet opened over the window the point was taken in, so no {what} was sent"),
+        (Sheet::None, _) => format!("the sheet the point was taken on closed, so no {what} was sent to what was under it"),
         (Sheet::Key(now), Sheet::Key(then)) if now == then => return Ok(()),
-        _ => "another sheet took the place of the one the point was taken on, or it cannot be told apart from one, so no click was sent",
+        _ => format!("another sheet took the place of the one the point was taken on, or it cannot be told apart from one, so no {what} was sent"),
     };
     Err(Failure::refused(codes::ACTION_FAILED, message))
 }
@@ -197,7 +197,7 @@ pub struct PointTarget {
 
 /// `takes_point` for a window of `pid`, read now, and the point on top of that window, not of another app's or
 /// window's over it. A read the app did not answer in time is a stall.
-pub(super) fn window_takes_point(target: &PointTarget, x: f64, y: f64) -> Outcome<()> {
+pub(super) fn window_takes_point(target: &PointTarget, x: f64, y: f64, what: &str) -> Outcome<()> {
     let PointTarget { pid, window: id, ref sheet, content } = *target;
     let window = windows::find(pid, id)?;
     let app = Element::application(pid);
@@ -215,8 +215,8 @@ pub(super) fn window_takes_point(target: &PointTarget, x: f64, y: f64) -> Outcom
         None => Sheet::None,
         Some(on) => Sheet::Key(on.sheet_key()),
     };
-    takes_point(frontmost, holds, &now, sheet)?;
-    point_lands(aim_at(&window, x, y), content)
+    takes_point(frontmost, holds, &now, sheet, what)?;
+    point_lands(aim_at(&window, x, y), content, what)
 }
 
 /// For a hover: the point is on the window it was taken in, not on another app's or window's over it, which the move
@@ -230,18 +230,19 @@ pub(super) fn window_on_point(target: &PointTarget, x: f64, y: f64) -> Outcome<(
     }
 }
 
-/// Whether a click at a point may go where the hit test (relative to the window) says it lands. A tap at a point names
-/// no element, so any control of the window may be there, unless the point was taken on `content`, a node that takes
-/// no click of its own: a control there now (one coming forward revealed) would take the click.
-pub(super) fn point_lands(aim: Result<Aim, AXError>, content: bool) -> Outcome<()> {
+/// Whether a pointer action (`what`: `"click"` or `"drag"`) at a point may go where the hit test (relative to the
+/// window) says it lands. A tap at a point names no element, so any control of the window may be there, unless the point
+/// was taken on `content`, a node that takes no click of its own: a control there now (one coming forward revealed)
+/// would take the click.
+pub(super) fn point_lands(aim: Result<Aim, AXError>, content: bool, what: &str) -> Outcome<()> {
     match aim {
         Ok(Aim::Target) => Ok(()),
         Ok(Aim::Control) if !content => Ok(()),
         Ok(Aim::Control) => Err(Failure::refused(
             codes::ACTION_FAILED,
-            "a control is under the pointer at the node the point was taken on (over it, or one it is in), so no click was sent",
+            format!("a control is under the pointer at the node the point was taken on (over it, or one it is in), so no {what} was sent"),
         )),
-        Ok(Aim::Other) => Err(Failure::refused(codes::ACTION_FAILED, "another window or app is on top at the point, so no click was sent")),
+        Ok(Aim::Other) => Err(Failure::refused(codes::ACTION_FAILED, format!("another window or app is on top at the point, so no {what} was sent"))),
         Err(error) => Err(unread(error, "find the element under the pointer")),
     }
 }
@@ -265,7 +266,7 @@ pub fn pointer_at(x: f64, y: f64, kind: &str, input_id: Option<u32>, deadline: I
         if let Some(target) = target.as_ref() {
             go("pointer")?;
             match action {
-                Pointer::Click { .. } => window_takes_point(target, x, y)?,
+                Pointer::Click { .. } => window_takes_point(target, x, y, "click")?,
                 Pointer::Move => window_on_point(target, x, y)?,
             }
         }
@@ -275,7 +276,7 @@ pub fn pointer_at(x: f64, y: f64, kind: &str, input_id: Option<u32>, deadline: I
                 // A sheet or window that opened during the move would take the click: the first one checks, and the
                 // caller once more after that check, which waits on the app.
                 Some(target) if click == 1 => {
-                    window_takes_point(target, x, y)?;
+                    window_takes_point(target, x, y, "click")?;
                     go("pointer")
                 }
                 _ => Ok(()),
@@ -286,8 +287,9 @@ pub fn pointer_at(x: f64, y: f64, kind: &str, input_id: Option<u32>, deadline: I
 
 /// Physical pointer drag from `from` to `to` on screen, sent only while `input_id` is not cancelled and `deadline`
 /// has not passed. With `target`, the drag starts only while that window still takes input at `from` and shows at
-/// `to`. With `source_ref`, the start point must also land on that element rather than a child or covering control.
-/// If cancelled or timed out mid-drag, `input::drag` always releases the left mouse button before returning.
+/// `to`. With `source_ref` or `target_ref`, the respective endpoint must also land on that element rather than a
+/// covering control. If cancelled or timed out mid-drag, `input::drag` always releases the left mouse button before returning.
+#[expect(clippy::too_many_arguments, reason = "endpoints, step count, cancellation, target window, and optional source/target refs")]
 pub fn drag_at(
     from: (f64, f64),
     to: (f64, f64),
@@ -296,35 +298,44 @@ pub fn drag_at(
     deadline: Instant,
     target: Option<PointTarget>,
     source_ref: Option<&str>,
+    target_ref: Option<&str>,
 ) -> Outcome<()> {
     crate::drag::validate_points(from, to)?;
     guarded(input_id, deadline, || {
         let source_entry = source_ref.map(resolve).transpose()?;
+        let target_entry = target_ref.map(resolve).transpose()?;
         if let Some(source_entry) = source_entry.as_ref() {
             enabled(&source_entry.element, deadline, "drag")?;
         }
-        if target.is_some() || source_entry.is_some() {
+        let has_checks = target.is_some() || source_entry.is_some() || target_entry.is_some();
+        if has_checks {
             go("drag")?;
         }
         if let Some(target) = target.as_ref() {
-            window_takes_point(target, from.0, from.1)?;
+            window_takes_point(target, from.0, from.1, "drag")?;
             window_on_point(target, to.0, to.1)?;
         }
         if let Some(source_entry) = source_entry.as_ref() {
-            aimed(aim_at(&source_entry.element, from.0, from.1), true, "before the move")?;
+            aimed(aim_at(&source_entry.element, from.0, from.1), true, "before the move", "drag")?;
+        }
+        if let Some(target_entry) = target_entry.as_ref() {
+            aimed(aim_at(&target_entry.element, to.0, to.1), false, "before the move", "drag")?;
         }
         input::drag(from, to, steps, &|phase| match phase {
             crate::drag::DragPhase::Move => go("drag"),
             crate::drag::DragPhase::Down => {
                 go("drag")?;
                 if let Some(target) = target.as_ref() {
-                    window_takes_point(target, from.0, from.1)?;
+                    window_takes_point(target, from.0, from.1, "drag")?;
                     window_on_point(target, to.0, to.1)?;
                 }
                 if let Some(source_entry) = source_entry.as_ref() {
-                    aimed(aim_at(&source_entry.element, from.0, from.1), true, "after the move")?;
+                    aimed(aim_at(&source_entry.element, from.0, from.1), true, "after the move", "drag")?;
                 }
-                if target.is_some() || source_entry.is_some() {
+                if let Some(target_entry) = target_entry.as_ref() {
+                    aimed(aim_at(&target_entry.element, to.0, to.1), false, "after the move", "drag")?;
+                }
+                if has_checks {
                     go("drag")?;
                 }
                 Ok(())

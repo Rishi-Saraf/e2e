@@ -41,8 +41,9 @@ struct DragChecks<'a> {
 }
 
 /// Physical pointer drag between two points on screen. With `target`, the window the points were taken in is brought
-/// forward first, and no drag starts once another window covers either point. With `source_ref`, the start point must
-/// also land on that control rather than an inner pressable child or a covering element.
+/// forward first, and no drag starts once another window covers either point. With `source_ref` or `target_ref`, the
+/// respective endpoint must also land on that control rather than an inner pressable child or a covering element.
+#[expect(clippy::too_many_arguments, reason = "endpoints, step count, cancellation, target window, and optional source/target refs")]
 pub fn drag_at(
     from: (f64, f64),
     to: (f64, f64),
@@ -51,11 +52,14 @@ pub fn drag_at(
     deadline: Instant,
     target: Option<PointTarget>,
     source_ref: Option<&str>,
+    target_ref: Option<&str>,
 ) -> Outcome<()> {
     crate::drag::validate_points(from, to)?;
     let guard = Guard::new(input_id, deadline);
     let source_entry = source_ref.map(resolve).transpose()?;
+    let target_entry = target_ref.map(resolve).transpose()?;
     if let Some(source_entry) = source_entry.as_ref() {
+        guard.needs_input(HWND(source_entry.host as _), codes::STALE_REF);
         require_enabled(&source_entry.element, "drag")?;
     }
     let window_target = match target {
@@ -70,12 +74,12 @@ pub fn drag_at(
         }
         None => None,
     };
-    let target_ref = window_target.as_ref().map(|(target, hwnd)| (target, *hwnd));
+    let target_ref_pair = window_target.as_ref().map(|(target, hwnd)| (target, *hwnd));
     let checks = DragChecks {
-        source_target: target_ref,
+        source_target: target_ref_pair,
         source_element: source_entry.as_ref().map(|entry| &entry.element),
-        dest_target: target_ref,
-        dest_element: None,
+        dest_target: target_ref_pair,
+        dest_element: target_entry.as_ref().map(|entry| &entry.element),
     };
     drag_points_guarded(from, to, steps, &guard, &checks)
 }

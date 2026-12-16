@@ -979,9 +979,9 @@ mod tests {
     #[test]
     fn sends_no_drag_once_the_call_was_cancelled_or_ran_out_of_time() {
         crate::runs::cancel_input(1_000_055);
-        let cancelled = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_055), later(), None, None).expect_err("cancelled before move");
+        let cancelled = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_055), later(), None, None, None).expect_err("cancelled before move");
         assert_eq!((cancelled.code, cancelled.delivery), (crate::failure::codes::TIMEOUT, crate::failure::Delivery::NotDelivered));
-        let late = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_056), Instant::now(), None, None).expect_err("out of time before move");
+        let late = super::drag_at((10.0, 20.0), (50.0, 60.0), Some(3), Some(1_000_056), Instant::now(), None, None, None).expect_err("out of time before move");
         assert_eq!((late.code, late.delivery), (crate::failure::codes::TIMEOUT, crate::failure::Delivery::NotDelivered));
     }
 
@@ -1047,22 +1047,22 @@ mod tests {
     #[test]
     fn takes_a_control_at_a_point_unless_the_point_is_on_a_node_with_no_click_of_its_own() {
         use super::{Aim, point_lands};
-        assert!(point_lands(Ok(Aim::Control), false).is_ok());
-        assert!(point_lands(Ok(Aim::Target), true).is_ok());
-        let revealed = point_lands(Ok(Aim::Control), true).expect_err("a control came over the node");
+        assert!(point_lands(Ok(Aim::Control), false, "click").is_ok());
+        assert!(point_lands(Ok(Aim::Target), true, "click").is_ok());
+        let revealed = point_lands(Ok(Aim::Control), true, "click").expect_err("a control came over the node");
         assert_eq!((revealed.code, revealed.delivery), (crate::failure::codes::ACTION_FAILED, crate::failure::Delivery::NotDelivered));
-        assert!(point_lands(Ok(Aim::Other), false).is_err());
-        assert_eq!(point_lands(Err(crate::ax::AX_CANNOT_COMPLETE), false).expect_err("a stall").code, crate::failure::codes::APP_UNRESPONSIVE);
+        assert!(point_lands(Ok(Aim::Other), false, "click").is_err());
+        assert_eq!(point_lands(Err(crate::ax::AX_CANNOT_COMPLETE), false, "click").expect_err("a stall").code, crate::failure::codes::APP_UNRESPONSIVE);
     }
 
     #[test]
     fn sends_a_coordinate_click_only_while_its_window_takes_it() {
         use super::{Sheet, takes_point};
         let key = |text: &str| Sheet::Key(text.to_owned());
-        assert!(takes_point(true, true, &Sheet::None, &Sheet::None).is_ok());
+        assert!(takes_point(true, true, &Sheet::None, &Sheet::None, "click").is_ok());
         // A sheet that held the focus when the point was taken is where the point was taken, by window id or element.
-        assert!(takes_point(true, true, &key("7"), &key("7")).is_ok());
-        assert!(takes_point(true, true, &key("ax-1f"), &key("ax-1f")).is_ok());
+        assert!(takes_point(true, true, &key("7"), &key("7"), "click").is_ok());
+        assert!(takes_point(true, true, &key("ax-1f"), &key("ax-1f"), "click").is_ok());
         for (frontmost, holds, now, then) in [
             (false, true, Sheet::None, Sheet::None),
             (true, false, Sheet::None, Sheet::None),
@@ -1073,7 +1073,7 @@ mod tests {
             // A sheet the caller could name no key for is never known to be the same one.
             (true, true, key("7"), Sheet::Unnamed),
         ] {
-            let refused = takes_point(frontmost, holds, &now, &then).expect_err("another window, sheet, or app would take the click");
+            let refused = takes_point(frontmost, holds, &now, &then, "click").expect_err("another window, sheet, or app would take the click");
             assert_eq!((refused.code, refused.delivery), (crate::failure::codes::ACTION_FAILED, crate::failure::Delivery::NotDelivered));
         }
     }
@@ -1112,9 +1112,11 @@ mod tests {
         }
         assert_eq!(walk(vec![Ok((false, "AXStaticText")), Err(crate::ax::AX_CANNOT_COMPLETE)]), Err(crate::ax::AX_CANNOT_COMPLETE));
         // A click refuses the control, a hover does not; a stall is a retryable stall, not a covering element.
-        assert_eq!(aimed(Ok(Aim::Control), true, "after the move").expect_err("the click would press the button").code, codes::ACTION_FAILED);
-        assert!(aimed(Ok(Aim::Control), false, "before the move").is_ok());
-        let stall = aimed(Err(crate::ax::AX_CANNOT_COMPLETE), true, "after the move").expect_err("the app did not answer");
+        assert_eq!(aimed(Ok(Aim::Control), true, "after the move", "click").expect_err("the click would press the button").code, codes::ACTION_FAILED);
+        assert!(aimed(Ok(Aim::Control), false, "before the move", "click").is_ok());
+        let drag_control = aimed(Ok(Aim::Control), true, "after the move", "drag").expect_err("the drag would press the button");
+        assert!(drag_control.message.contains("the drag would press it"), "unexpected message: {}", drag_control.message);
+        let stall = aimed(Err(crate::ax::AX_CANNOT_COMPLETE), true, "after the move", "click").expect_err("the app did not answer");
         assert_eq!((stall.code, stall.delivery), (codes::APP_UNRESPONSIVE, crate::failure::Delivery::NotDelivered));
     }
 

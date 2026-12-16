@@ -55,6 +55,8 @@ export interface DragOptions {
   target?: PointerTarget
   /** The drag source's ref, when dragging from a control onto a point or a node without a ref. */
   sourceRef?: string
+  /** The drop target's ref, when dragging onto a control from a point or a node without a ref. */
+  targetRef?: string
 }
 
 /** Brings a window and its app forward. `inputId` names it, so `cancelInput` stops it before it changes the focus. */

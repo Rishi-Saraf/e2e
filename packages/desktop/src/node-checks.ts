@@ -21,9 +21,20 @@ export function sameNode(candidate: NodeBinding, binding: NodeBinding): boolean 
 /** Roles whose `Click` may be a selection (`AXSelected`), not a press of their own. */
 const SELECTED_BY_CLICK = new Set(['row', 'cell', 'treeitem', 'option', 'tab']);
 
+/** Semantic roles whose controls take a pointer press of their own, matching native hit-testing. */
+const PRESSABLE_ROLES = new Set(['button', 'checkbox', 'switch', 'radio', 'combobox', 'link', 'slider', 'spinbutton', 'textbox', 'searchbox', 'menuitem']);
+
 /** Whether a node takes a press of its own, as the driver's hit test judges an element under the pointer. */
 export function pressable(binding: NodeBinding): boolean {
   return binding.actions.includes('Click') && !SELECTED_BY_CLICK.has(binding.role ?? '');
+}
+
+/**
+ * Whether a node takes a pointer press of its own (by its `Click` action or an interactive control role).
+ * Non-pressable content such as a static text label that only carries a ref for `ScrollTo` returns false.
+ */
+export function takesPress(binding: NodeBinding): boolean {
+  return pressable(binding) || (binding.role !== undefined && PRESSABLE_ROLES.has(binding.role));
 }
 
 /** The ids of the nodes above the node `id` in a tree, from the root down; none when the tree does not hold it. */

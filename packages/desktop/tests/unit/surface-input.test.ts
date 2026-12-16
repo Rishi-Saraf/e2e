@@ -1018,7 +1018,15 @@ describe('DesktopSurface: drag', () => {
       name: 'Board',
       bounds: { x: 0, y: 0, width: 300, height: 200 },
       children: [
-        { role: 'row', name: 'Task 1', ref_id: '@s:e1', available_actions: ['Select'], bounds: { x: 10, y: 10, width: 80, height: 40 } },
+        {
+          role: 'row',
+          name: 'Task 1',
+          ref_id: '@s:e1',
+          available_actions: ['Select'],
+          bounds: { x: 10, y: 10, width: 80, height: 40 },
+          // A scroll-only static label carries a ref for ScrollTo but takes no press of its own.
+          children: [{ role: 'statictext', value: 'Task 1', ref_id: '@s:e2', available_actions: ['ScrollTo'], bounds: { x: 20, y: 20, width: 60, height: 20 } }],
+        },
         { role: 'group', name: 'Done', bounds: { x: 150, y: 10, width: 80, height: 40 } },
       ],
     });
@@ -1035,6 +1043,29 @@ describe('DesktopSurface: drag', () => {
       target: { pid: open.fake.pid, windowId: 'w-mine', sheet: false },
     });
     expect((last(open.fake, 'drag') as { target?: { content?: boolean } }).target?.content).toBeUndefined();
+
+    // Dragging a ref-less source onto a referenced target forwards targetRef so the driver verifies the drop target element.
+    const reflessToRef = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        { role: 'statictext', value: 'Card A', bounds: { x: 10, y: 10, width: 60, height: 20 } },
+        { role: 'row', name: 'Done Row', ref_id: '@s:e9', available_actions: ['Select'], bounds: { x: 150, y: 10, width: 80, height: 40 } },
+      ],
+    });
+    const reverse = await launched({ snapshot: [reflessToRef], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [plainCard, refRow] = (await reverse.surface.observe(operation(), undefined)).root.children!;
+    await reverse.surface.perform(plainCard!.ref, { kind: 'dragTo', target: refRow!.ref }, operation());
+    expect(inputs(reverse.fake)).toEqual(['focusWindow', 'drag']);
+    expect(last(reverse.fake, 'drag')).toMatchObject({
+      fromX: 40,
+      fromY: 20,
+      toX: 190,
+      toY: 30,
+      targetRef: '@s:e9',
+      target: { pid: reverse.fake.pid, windowId: 'w-mine', sheet: false, content: true },
+    });
+    expect((last(reverse.fake, 'drag') as { sourceRef?: string }).sourceRef).toBeUndefined();
   });
 
   it('drags between two viewport points in the raised window, validates bounds, and cancels on abort', async () => {

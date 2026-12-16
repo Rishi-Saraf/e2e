@@ -538,6 +538,8 @@ pub struct DragOptions {
     pub target: Option<PointerTarget>,
     /// The drag source's ref, when dragging from a control onto a point or a node without a ref.
     pub source_ref: Option<String>,
+    /// The drop target's ref, when dragging onto a control from a point or a node without a ref.
+    pub target_ref: Option<String>,
 }
 
 /// Physical pointer drag from `(fromX, fromY)` to `(toX, toY)` on screen. `inputId` names it, so `cancelInput` stops
@@ -556,6 +558,7 @@ pub async fn drag(options: DragOptions) -> Value {
             deadline,
             target,
             options.source_ref.as_deref(),
+            options.target_ref.as_deref(),
         )?;
         Ok(serde_json::json!({}))
     })
