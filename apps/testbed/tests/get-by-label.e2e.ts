@@ -76,6 +76,32 @@ test.describe('getByLabel', { platforms: ['web'] }, () => {
     await expect(screen.getByLabel('Billing address')).toHaveAttribute('id', 'address');
   });
 
+  test('reads referenced label text without image alternatives', async ({ screen }) => {
+    await screen.navigate(content(`
+      <button id="avatar" aria-label="Open account"><img src="data:," alt="Avatar"></button>
+      <div id="account" role="menu" aria-labelledby="avatar"></div>
+      <button id="edit" aria-label="Avatar">Edit</button>
+      <img id="logo" src="data:," alt="Acme"><nav id="site" aria-labelledby="logo"></nav>
+    `));
+    await expect(screen.getByLabel('Avatar')).toHaveAttribute('id', 'edit');
+    await expect(screen.getByLabel(/^Avatar$/)).toHaveAttribute('id', 'edit');
+    await expect(screen.getByRole('menu', 'Open account')).toHaveAttribute('id', 'account');
+    await expect(screen.getByLabel('Acme')).toHaveAttribute('id', 'site');
+  });
+
+  test('reads a wrapping label without the control it labels', async ({ screen }) => {
+    await screen.navigate(content(`
+      <label><input id="weekly" type="checkbox" aria-labelledby="caption"><span id="caption">Weekly</span> emails</label>
+      <label>User name <input id="user" aria-label="Account"></label>
+      <label>Volume <button id="mute">Mute</button></label>
+    `));
+    await expect(screen.getByLabel('Weekly emails')).toHaveAttribute('id', 'weekly');
+    await expect(screen.getByLabel('Weekly')).toHaveAttribute('id', 'weekly');
+    await expect(screen.getByLabel('User name')).toHaveAttribute('id', 'user');
+    await expect(screen.getByLabel('Account')).toHaveAttribute('id', 'user');
+    await expect(screen.getByLabel('Volume Mute')).toHaveAttribute('id', 'mute');
+  });
+
   test('skips a button named by its own text', async ({ screen }) => {
     await screen.navigate(content(`<button>Contacts</button><div role="tab" aria-label="Contacts">C</div>`));
     await expect(screen.getByLabel('Contacts')).toHaveCount(1);
