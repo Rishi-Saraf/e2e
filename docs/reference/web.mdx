@@ -1996,6 +1996,26 @@ fresh viewport screenshot.
 - Failed masking, cancellation, and hard engine errors still stop the
   observation.
 
+## chromiumEngine
+
+Creates a local Chromium `WebEngine` that drives the browser over the Chrome
+DevTools Protocol instead of Playwright, implementing the same `context`,
+`screen`, and fixture surface as `web()`.
+
+```ts
+import { chromiumEngine } from '@e2e-dev/web';
+
+export default {
+  targets: [{ engine: chromiumEngine(), app: { url: 'http://localhost:3000' } }],
+};
+```
+
+- Supports local Chromium launches (`browser: 'chromium'` or omitted). Passing
+  `'firefox'`, `'webkit'`, a `BrowserProvider`, or `connect` throws
+  `INVALID_CONFIG`.
+- [`surfaceOf(context)`](#surfaceof) returns `undefined` on a `chromiumEngine()`
+  context because there is no Playwright `Page` or `BrowserContext` behind it.
+
 ## surfaceOf
 
 Returns the live Playwright surface bound to a `web()` context, whether
@@ -2037,7 +2057,7 @@ The package exports these types for typing config helpers and fixtures:
 `CookieFilter`, `Dialog`, `DialogHandler`, `WebContext`, `WebContextMembers`, `WebKeyboard`, `WebMouse`, `WebMcp`, `WebMcpTool`, `WebTypeOptions`,
 `WebMetadata`, `WebScreen`, and `WebScreenMembers`.
 
-The runtime exports are `web`, [`surfaceOf`](#surfaceof), and `test`,
+The runtime exports are `web`, [`chromiumEngine`](#chromiumengine), [`surfaceOf`](#surfaceof), and `test`,
 `describe`, `beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed
 with `context` and `screen` as
 [`WebContext` and `WebScreen`](/reference/context#types).
