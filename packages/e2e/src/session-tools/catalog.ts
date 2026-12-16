@@ -97,6 +97,8 @@ export interface CatalogOptions {
 /** Builds the session's catalog from the step context and the target. */
 export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const { screen, locator, attemptDir } = options;
+  // A capture or an action can update the presenter without sending its image to the terminal.
+  let savedImage: ScreenPresenter['latestScreenshot'];
   const lines = new SessionTestLines({
     query: locateQuery,
     terminal: options.terminal,
@@ -105,6 +107,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     // The point tools read their points off the screenshot the presenter last sent.
     pointOf: (x, y) => {
       const shot = screen.latestScreenshot;
+      if (options.terminal && shot !== savedImage) return undefined;
       return shot === undefined ? undefined : imagePointToViewport({ x, y }, shot.pixels, shot.viewport);
     },
     appBase: options.appBase,
@@ -125,7 +128,9 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     ...(attemptDir === undefined ? {} : { saveScreenshot: (file: string) => saveScreenshot(options, attemptDir, file) }),
   });
   if (options.terminal && attemptDir !== undefined && verbs['screenshot'] !== undefined) {
-    verbs['screenshot'] = terminalScreenshot(options, attemptDir, verbs['screenshot']);
+    verbs['screenshot'] = terminalScreenshot(options, attemptDir, verbs['screenshot'], (shot) => {
+      savedImage = shot;
+    });
   }
   const recording = options.recorder === undefined ? {} : recordingTools(options.recorder);
   const builtIn: ToolSet = {
@@ -169,14 +174,22 @@ function screenshotPath(options: Pick<CatalogOptions, 'projectRoot' | 'redaction
 }
 
 /** Save the exact masked observation the point tools and test lines use, without taking a second capture. */
-function terminalScreenshot(options: CatalogOptions, attemptDir: string, tool: ToolSet[string]): ToolSet[string] {
+function terminalScreenshot(
+  options: CatalogOptions,
+  attemptDir: string,
+  tool: ToolSet[string],
+  setImage: (image: ScreenPresenter['latestScreenshot']) => void,
+): ToolSet[string] {
   const capture = tool.execute!;
   return {
     ...tool,
     description: 'Save a masked screenshot in the project with the same pixel coordinates as tap_at and other point tools when available.',
     execute: async (input: { path?: string }, extra: Parameters<typeof capture>[1]) => {
+      setImage(undefined);
+      if (input.path === undefined) throw new ConfigurationError('INVALID_ARGUMENT', 'a terminal screenshot needs a path');
+      // Refuse a denied path before capture. Check it again just before writing since links may have changed.
+      screenshotPath(options, input.path);
       const shown = await capture({}, extra);
-      if (input.path === undefined) return shown;
       if (!isScreenOutput(shown)) {
         // File apps allow masked artifacts but withhold pixels from the point tools.
         if (options.screen.latestScreenshot !== undefined) {
@@ -188,6 +201,7 @@ function terminalScreenshot(options: CatalogOptions, attemptDir: string, tool: T
       const destination = screenshotPath(options, input.path);
       mkdirSync(path.dirname(destination), { recursive: true });
       writeFileSync(destination, shown.pixels.data);
+      setImage(options.screen.latestScreenshot);
       return `${shown.text}\nSaved to ${destination}`;
     },
   } as ToolSet[string];

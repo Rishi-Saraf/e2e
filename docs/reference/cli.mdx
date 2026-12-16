@@ -698,6 +698,10 @@ Run `lines` to print the test steps the session could reproduce.
   `e2e session call locate '{"role":"button","name":"Save"}'`. Repeat
   `--file field=path` to read UTF-8 arguments from files in your shell's working
   directory. For secrets, call `type_secret` by name.
+  When a project tool returns text and images, `call` prints the text and
+  notes that images were omitted. When the result contains only images, the
+  tool has already run and `call` exits with `UNSUPPORTED_CAPABILITY`.
+  Use `e2e mcp` to see the images.
 - Run `e2e session --help` to see shortcuts. Pass `--submit` with `fill` or
   `type` to press Enter afterwards. The `type` and `press` shortcuts use the
   keyboard. If your engine needs a node id, use `fill n3 "Buy milk"` or
@@ -707,11 +711,12 @@ Run `lines` to print the test steps the session could reproduce.
   A bare `screenshot` picks a filename. The PNG matches the image that
   `tap_at` and the other point tools use. It may be smaller than the app
   window. Measure pixels from the top left and take a new screenshot after
-  the screen changes. If the session reports no point image, as it does for
+  the screen changes. If a save fails, take a new screenshot before you
+  use point tools. If the session reports no point image, as it does for
   a `file:` app, use node ids from `snapshot`. To save a screenshot when
   attached to an older runner, restart the test with this version of e2e.
-- `run-code` takes
-  JavaScript or `--filename <file>`. Only run trusted code. It has the
+- `video-start` records everything on the screen and does not mask any content.
+- `run-code` takes JavaScript or `--filename <file>`. Only run trusted code. It has the
   [same access as a test](/reference/mcp#run_code). The runner can mask
   only secrets it knows. Values from a secret provider can appear in
   output before the provider returns them.

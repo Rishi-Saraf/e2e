@@ -57,7 +57,7 @@ export function registerSessionCommand(program: Command, parseLimit: (value: str
   add('tab-select <number>', 'show a tab numbered from 1');
   add('tab-close <number>', 'close a tab numbered from 1');
   add('screenshot [path]', 'save a masked screenshot inside the project').option('--filename <path>', 'screenshot path');
-  add('video-start [name]', 'start recording the app');
+  add('video-start [name]', 'start recording the app without masking any content');
   add('video-stop', 'finish recording');
   add('run-code [code]', 'run trusted JavaScript against the test fixtures').option('--filename <file>', 'read the code from a file');
   add('lines', 'print the test lines collected so far');

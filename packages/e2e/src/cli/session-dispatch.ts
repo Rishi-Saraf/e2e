@@ -65,9 +65,19 @@ export class SessionCommands {
       const result = await this.host.call(session, tool, args, { signal }, (code, category) => {
         failure = { code: redactError(code), exitCode: exitCodeForCategory(category) };
       });
+      const text: string[] = [];
+      let hasImage = false;
       for (const part of result.content) {
-        if (part.type === 'text') output.push(redactError(part.text));
+        if (part.type === 'text') text.push(redactError(part.text));
+        else hasImage = true;
       }
+      if (hasImage) {
+        if (!text.some((part) => part.trim()) && failure === undefined && !result.isError) {
+          throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'the tool ran and returned only images. Use e2e mcp to receive images.');
+        }
+        text.push('The terminal omitted image content.');
+      }
+      output.push(...text);
       if (failure !== undefined || result.isError) {
         return { ok: false, text: output.join('\n'), ...(failure ?? { code: 'ERROR', exitCode: 1 }) };
       }

@@ -1,7 +1,7 @@
 /** Separate CLI invocations share an app, never a test-side client or an MCP connection. */
 import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -147,6 +147,14 @@ describe('e2e session', { timeout: 120_000 }, () => {
     try {
       await run('open');
       await run('resize', '1280', '720');
+      const lines = await run('lines');
+      mkdirSync(path.join(project.dir, 'folder.png'));
+      for (const invalid of ['.hidden.png', 'folder.png']) {
+        await expect(run('screenshot', invalid)).rejects.toThrow();
+        await expect(run('call', 'tap_at', '{"x":360,"y":180}')).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('no point image') });
+        expect(await run('snapshot')).toContain('button "First"');
+        expect(await run('lines')).toBe(lines);
+      }
       await run('screenshot', 'screen.png');
       const png = readFileSync(path.join(project.dir, 'screen.png'));
       const x = 600 * png.readUInt32BE(16) / 1280;
@@ -155,11 +163,45 @@ describe('e2e session', { timeout: 120_000 }, () => {
       expect(await run('snapshot')).toContain('button "Selected"');
       expect(await run('lines')).toContain('tapAt({ x: 600, y: 300 })');
       expect(await run('tools', 'screenshot')).not.toContain('full-resolution');
+      // The new observation after a resize was never saved for the caller.
+      await run('resize', '768', '540');
+      await expect(run('call', 'tap_at', JSON.stringify({ x, y }))).rejects.toMatchObject({ code: 2 });
     } finally {
       try { await run('close-all'); } finally {
         server.close();
         project.cleanup();
       }
+    }
+  });
+
+  it('reports image-only tool results and keeps captions in text and JSON output', () => {
+    const project = createProject({
+      'e2e.config.ts': `import { defineTool } from 'e2e/agent';
+import { z } from 'zod';
+const image = { type: 'file', data: { type: 'data', data: 'QUJD' }, mediaType: 'image/png' };
+const preview = defineTool({
+  description: 'Preview the order.',
+  inputSchema: z.object({ caption: z.boolean() }),
+  execute: async () => true,
+  toModelOutput: ({ input }) => ({ type: 'content', value: input.caption ? [{ type: 'text', text: 'Order ready' }, image] : [image] }),
+}, { mutates: false });
+${KIOSK.replace('targets:', 'agents: { default: { tools: { preview } } }, targets:')}`,
+    });
+    try {
+      command(project.dir, ['open']);
+      for (const json of [false, true]) {
+        const call = (caption: boolean) => command(project.dir, ['call', 'preview', JSON.stringify({ caption }), ...(json ? ['--json'] : [])], caption ? 0 : 2);
+        const only = call(false);
+        expect(only).toContain('UNSUPPORTED_CAPABILITY');
+        expect(only).toContain('image');
+        if (json) expect(JSON.parse(only)).toMatchObject({ ok: false, code: 'UNSUPPORTED_CAPABILITY' });
+        const mixed = call(true);
+        expect(mixed).toContain('Order ready');
+        expect(mixed).toContain('image');
+        expect(mixed).not.toContain('QUJD');
+      }
+    } finally {
+      try { command(project.dir, ['close-all']); } finally { project.cleanup(); }
     }
   });
 
