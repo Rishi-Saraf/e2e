@@ -834,12 +834,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       },
       list: listWindows,
       focus: (id, operation) => focusScreenRaw(operation, { id }),
-      async close(id, operation) {
-        const physical = windows.physical(id);
-        await closeScreenRaw(operation, { id });
-        if (physical !== undefined) windows.forget(physical);
-        if (id === FIRST_SCREEN) windows.forget(FIRST_SCREEN);
-      },
+      close: (id, operation) => windows.close(id, operation, () => closeScreenRaw(operation, { id })),
       open: (operation) => windows.open(operation, () => openScreenRaw(operation)),
       get hasUrl() {
         return handle?.screens?.url !== undefined;

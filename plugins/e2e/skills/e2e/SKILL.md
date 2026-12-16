@@ -18,7 +18,7 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 | --- | --- |
 | Install, config, targets, services, models | `quickstart.mdx`, `reference/config.mdx`, `models.mdx`, `services.mdx` |
 | Test structure, hooks, fixtures, auth sessions | `reference/test.mdx`, `fixtures.mdx`, `authentication.mdx` |
-| Locators, actions, assertions, context, API tests | `reference/screen.mdx`, `reference/expect.mdx`, `reference/context.mdx`, `reference/request.mdx`, `api-testing.mdx` |
+| Locators, actions, assertions, context, screen lifetime, API tests | `reference/screen.mdx`, `reference/expect.mdx`, `reference/context.mdx`, `reference/request.mdx`, `api-testing.mdx` |
 | Agent steps, budgets, replay cache, executors | `agent-steps.mdx`, `reference/agent.mdx`, `cache.mdx`, `agents.mdx` |
 | CLI flags, CI, reporters, filtering | `reference/cli.mdx`, `ci.mdx`, `reference/reporters.mdx` |
 | Debugging failures & error codes | `debugging.mdx`, `reference/errors.mdx` |
@@ -29,7 +29,6 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 
 - **No unsolicited setup:** ask before adding e2e if not requested, naming any existing runner. Inspect `e2e.config.ts`, `package.json`, and existing tests/fixtures first and reuse them.
 - **Open the app first:** nothing launches automatically. Start every UI test with `await app.open()` (or `await screen.navigate('/path')`). Any `screen.*` call before that fails with `APP_NOT_OPEN`.
-- **Closed screens:** In long-lived contexts, drop references to definitely closed screens. On desktop, keep a reference to an open window to preserve extension state when the window is temporarily unreadable.
 - **Prefer `agent.act` when an agent is configured:** when `e2e.config.ts` configures a model or executor on `agents.default` (or a named agent), write normal user flows (forms, CRUD mutations, navigation, auth) with `agent.act`, pass dynamic values in `params` (wrapped in `unique()` for run-unique values), and end with a verifying `expect(...)` locator matcher or `agent.assert` so the replay cache records the step. Reserve `screen.*` actions for low-level mechanics (keyboard shortcuts, drag offsets, empty submits), `test.setup`/fixture login helpers, or model-less configs.
 - **Structure (arrange -> act -> assert):** one top-level `describe` per feature, one behavior per test, and every `expect` / `agent.assert` at the end with no actions after them. For mid-test readiness, use `await locator.waitFor()` - never `expect` mid-test and never sleep.
 - **List mutations target the second item shown:** when testing edit, toggle, or delete on a list, arrange two items (`A`, then `B`), act on the **second item shown** (never the first), and assert the first item is unchanged.

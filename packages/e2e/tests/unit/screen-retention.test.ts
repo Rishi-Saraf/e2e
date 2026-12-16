@@ -641,6 +641,70 @@ it('keeps a replacement screen listed while a restart finishes navigating', asyn
   expect(ref!.deref()).toBe((await context.screens({ title: 'Replacement' }))[0]);
 });
 
+it.each(['before', 'after'])('releases a pinned screen listed %s its close during restart', async (order) => {
+  const navigating = gate();
+  const resume = gate();
+  const listed = gate();
+  const deliver = gate();
+  const checked = gate();
+  const confirm = gate();
+  const fake = createFakeEngine({
+    screens: {},
+    navigation: true,
+    async onNavigate() {
+      navigating.open();
+      await resume.promise;
+    },
+  });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  let reads = 0;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        const snapshot = await hooks.list(call);
+        // The user listing and close's status check see the new primary, but both reply after restart.
+        if (++reads === 1) {
+          listed.open();
+          await deliver.promise;
+        } else if (reads === 2) {
+          checked.open();
+          await confirm.promise;
+        }
+        return snapshot;
+      },
+    };
+  };
+  const { fixtures, session } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  const restart = session.app.open({ signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' }, { restart: true });
+  await navigating.promise;
+  const listing = context.screens().then(([screen]) => new WeakRef(screen!));
+  await listed.promise;
+  const closing = context.screen.close();
+  await checked.promise;
+  resume.open();
+  await restart;
+  if (order === 'before') {
+    deliver.open();
+    await listing;
+    await setImmediate();
+  }
+  confirm.open();
+  await closing;
+  deliver.open();
+  const ref = await listing;
+  await collect();
+  expect(ref.deref()).toBeUndefined();
+
+  windows.add('Next');
+  const next = await context.screens().then(([screen]) => new WeakRef(screen!));
+  await collect();
+  expect(next.deref()).toBe((await context.screens())[0]);
+});
+
 it('preserves window roles supplied by getters when checking and closing the pinned screen', async () => {
   const fake = createFakeEngine({ screens: {} });
   const windows = fake.screens!;

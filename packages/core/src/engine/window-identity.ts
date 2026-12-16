@@ -72,8 +72,16 @@ export class WindowStore {
   }
 
   /** A close through the pinned alias closes the physical window too. */
-  physical(id: string): string | undefined {
-    return id === FIRST_SCREEN ? this.primary : id;
+  async close(id: string, operation: EngineCall, run: () => Promise<void>): Promise<void> {
+    const primary = this.primary;
+    const startedMs = Date.now();
+    await run();
+    this.forget(id);
+    if (id !== FIRST_SCREEN) return;
+    // A restart can finish between the close's status read and its reply.
+    // Only a stable primary identifies the closed window without a fresh read.
+    if (primary !== undefined && primary === this.primary) this.forget(primary);
+    else this.reconcile(operation, startedMs);
   }
 
   /** A delayed listing or open cannot undo an acknowledged close. */
