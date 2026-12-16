@@ -146,6 +146,8 @@ export class WindowStore {
     const startedMs = Date.now();
     try {
       await run();
+      // A pre-reset read can deliver the old popup or its replacement while the app reopens.
+      if (change === 'open' && this.unconfirmed.size > 0) this.reconcile(operation, startedMs);
     } catch (error) {
       // A refused capability such as a persistent browser's storage reset leaves the app untouched.
       refused = (isE2EError(error) ? error.code : asEngineError(error)?.code) === 'UNSUPPORTED_CAPABILITY';

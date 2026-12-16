@@ -348,6 +348,55 @@ it('keeps a window the caller holds across an unreadable desktop listing', async
   expect((await context.screens())[1]).toBe(document);
 });
 
+it.each(['app.open', 'screen.navigate'])('releases a pre-reset popup delivered while %s reopens the app', async (method) => {
+  const captured = gate();
+  const deliver = gate();
+  const opening = gate();
+  const finish = gate();
+  let id = 'old';
+  const reopen = async () => {
+    id = 'new';
+    opening.open();
+    await finish.promise;
+  };
+  const engine = defineEngine({
+    name: 'reader',
+    platform: 'reader',
+    version: '1.0.0',
+    start: startWith({
+      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      reset: async () => { id = ''; },
+      openApp: reopen,
+      navigate: reopen,
+      screens: {
+        async list() {
+          const screens = id === '' ? [] : [{ id, title: id }];
+          captured.open();
+          await deliver.promise;
+          return { screens };
+        },
+        listForCleanup(call) { return this.list(call); },
+        focus: async () => undefined,
+        close: async () => undefined,
+      },
+    }),
+  });
+  const { fixtures } = await attemptFixtures(engine);
+  const context = fixtures.context as TestWindowContext;
+  const listing = context.screens({ title: 'old' }).then(([popup]) => new WeakRef(popup!));
+  await captured.promise;
+  await context.storage.clear();
+  const pending = method === 'app.open' ? context.app.open() : context.screen.navigate('https://example.test');
+  await opening.promise;
+  deliver.open();
+  const popup = await listing;
+  finish.open();
+  await pending;
+  await collect();
+  expect(popup.deref()).toBeUndefined();
+  expect(await context.screens({ title: 'new' })).toHaveLength(1);
+});
+
 it.each(['unsupported', 'restart', 'navigation', 'navigation still pending'])('keeps a reset authoritative over a delayed listing after a refused reopen (%s)', async (route) => {
   const captured = gate();
   const deliver = gate();
