@@ -10,6 +10,7 @@ import type { FactoryRef } from './default-engine.ts';
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const BEFORE_CALL = /[A-Za-z0-9_$.]/;
+const WORD_CHAR = /[A-Za-z0-9]/;
 
 interface Cursor {
   readonly text: string;
@@ -18,8 +19,8 @@ interface Cursor {
 
 /**
  * Replaces `<factory>({ ... })` config-syntax hints in `text` with the
- * matching `open_session` JSON object for `ref`. Leaves unrelated text and
- * unparseable expressions unchanged.
+ * matching `open_session` JSON object for `ref`. Leaves quoted strings,
+ * unrelated text, and unparseable expressions unchanged.
  */
 export function formatEngineOptionHints(
   text: string,
@@ -28,23 +29,60 @@ export function formatEngineOptionHints(
 ): string {
   const names = factoryNames(ref, engineName);
   if (names.length === 0) return text;
-  const pattern = new RegExp(`(${names.map(escapeRegExp).join('|')})\\(\\s*(?=\\{)`, 'g');
+  const pattern = new RegExp(`(?:${names.map(escapeRegExp).join('|')})\\(\\s*(?=\\{)`, 'y');
   let out = '';
   let last = 0;
-  for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
-    const start = match.index;
-    if (start > 0 && BEFORE_CALL.test(text[start - 1]!)) continue;
-    const cursor: Cursor = { text, index: start + match[0].length };
-    const optionsJson = parseObject(cursor, false);
-    if (optionsJson === undefined) continue;
-    skipSpace(cursor);
-    if (cursor.text[cursor.index] !== ')') continue;
-    cursor.index += 1;
-    out += text.slice(last, start) + renderHint(ref, optionsJson);
-    last = cursor.index;
-    pattern.lastIndex = cursor.index;
+  let index = 0;
+  while (index < text.length) {
+    const quotedEnd = quotedSpanEnd(text, index);
+    if (quotedEnd !== undefined) {
+      index = quotedEnd;
+      continue;
+    }
+    if (index === 0 || !BEFORE_CALL.test(text[index - 1]!)) {
+      pattern.lastIndex = index;
+      const match = pattern.exec(text);
+      if (match !== null) {
+        const cursor: Cursor = { text, index: index + match[0].length };
+        const optionsJson = parseObject(cursor, false);
+        if (optionsJson !== undefined) {
+          skipSpace(cursor);
+          if (cursor.text[cursor.index] === ')') {
+            cursor.index += 1;
+            out += text.slice(last, index) + renderHint(ref, optionsJson);
+            last = cursor.index;
+            index = cursor.index;
+            continue;
+          }
+        }
+      }
+    }
+    index += 1;
   }
   return last === 0 ? text : out + text.slice(last);
+}
+
+/**
+ * Returns the exclusive end index of a quoted literal starting at `start`, or
+ * `undefined` when `start` does not open a closed quoted span (ignoring
+ * apostrophes preceded by a word character, such as `shortcut's`).
+ */
+function quotedSpanEnd(text: string, start: number): number | undefined {
+  const quote = text[start];
+  if (quote !== '"' && quote !== "'") return undefined;
+  if (quote === "'" && start > 0 && WORD_CHAR.test(text[start - 1]!)) return undefined;
+  let index = start + 1;
+  while (index < text.length) {
+    const ch = text[index]!;
+    index += 1;
+    if (ch === '\\') {
+      if (index >= text.length) return undefined;
+      index += 1;
+      continue;
+    }
+    if (ch === quote) return index;
+  }
+  return undefined;
 }
 
 /**

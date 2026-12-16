@@ -77,6 +77,32 @@ describe('formatEngineOptionHints', () => {
     expect(formatEngineOptionHints("desktop({ label: 'a\\u{20}b' })", desktop, 'desktop')).toBe("desktop({ label: 'a\\u{20}b' })");
   });
 
+  it('leaves quoted locator text and echoed option values untouched while translating genuine hints', () => {
+    expect(
+      formatEngineOptionHints('LOCATOR_NOT_FOUND: getByText("web({ webMcp: true })") matched 0 nodes', { package: '@e2e-dev/web' }, 'web'),
+    ).toBe('LOCATOR_NOT_FOUND: getByText("web({ webMcp: true })") matched 0 nodes');
+
+    expect(
+      formatEngineOptionHints(
+        'desktop({ snapshot }) must be \'full\' or \'interactive\', got "desktop({ attach: true })"',
+        desktop,
+        'desktop',
+      ),
+    ).toBe(
+      '{"engine": {"package": "@e2e-dev/desktop", "options": {"snapshot": "<value>"}}} must be \'full\' or \'interactive\', got "desktop({ attach: true })"',
+    );
+
+    expect(
+      formatEngineOptionHints(
+        'the shortcut\'s menu item "Edit › Bold" is disabled; open with desktop({ physicalInput: true })',
+        desktop,
+        'desktop',
+      ),
+    ).toBe(
+      'the shortcut\'s menu item "Edit › Bold" is disabled; open with {"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}',
+    );
+  });
+
   it('decodes standard string escapes and scientific numbers faithfully into valid JSON', () => {
     const escaped = formatEngineOptionHints(
       'kiosk({ workspace: "D:\\\\Apps\\u0020and\\u0020Tools", waitMs: 1e3 })',

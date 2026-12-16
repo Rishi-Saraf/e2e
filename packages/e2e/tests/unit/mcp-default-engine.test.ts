@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadEngine } from '../../src/mcp/default-engine.ts';
+import { loadEngineConfig } from '../../src/mcp/config.ts';
 
 const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
 
@@ -51,6 +52,20 @@ describe('loadEngine', () => {
     await expect(loadEngine({ package: 'kiosk-engine' }, lookup)).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
       message: expect.stringContaining('Start with {"engine": {"package": "kiosk-engine", "options": {"reuse": true}}}'),
+    });
+  });
+
+  it('translates validate() option hints for a re-exported engine using engine.name and the caller package', async () => {
+    install(
+      lookup.cwd,
+      'dual-engine',
+      "export default function wrapped() { return { name: 'web', version: '1.0.0', platform: 'web', validate() { throw new Error('web({ credentialOrigins }) requires web({ headers })'); } }; }\n",
+    );
+    await expect(
+      loadEngineConfig({ cwd: lookup.cwd, enginesDir: lookup.enginesDir, env: {} }, { package: 'dual-engine', app: { url: 'http://127.0.0.1:3000' } }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringContaining('{"engine": {"package": "dual-engine", "options": {"credentialOrigins": "<value>"}}} requires {"engine": {"package": "dual-engine", "options": {"headers": "<value>"}}}'),
     });
   });
 

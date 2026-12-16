@@ -6,6 +6,7 @@ import { resolveConfig, type ResolvedRunConfig } from '../config/resolve-run.ts'
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import type { TargetApp } from '../types/project.ts';
 import { loadEngine, type EngineLookup, type FactoryRef } from './default-engine.ts';
+import { translateEngineOptionHints } from './option-hints.ts';
 
 export interface ProjectOptions {
   readonly cwd: string;
@@ -56,10 +57,14 @@ export async function loadEngineConfig(
     );
   }
   const engine = await loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir });
-  return resolveConfig(
-    { targets: [{ engine, ...(session.app === undefined ? {} : { app: session.app as TargetApp }) }] },
-    { projectRoot: path.resolve(options.cwd), env: options.env },
-  );
+  try {
+    return resolveConfig(
+      { targets: [{ engine, ...(session.app === undefined ? {} : { app: session.app as TargetApp }) }] },
+      { projectRoot: path.resolve(options.cwd), env: options.env },
+    );
+  } catch (cause) {
+    throw translateEngineOptionHints(cause, session, engine.name);
+  }
 }
 
 /**
