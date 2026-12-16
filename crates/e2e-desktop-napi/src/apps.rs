@@ -48,14 +48,27 @@ fn strip_app_suffix(text: &str) -> &str {
     if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app") { &text[..text.len() - 4] } else { text }
 }
 
-/// Normalizes a display name for case-insensitive, NFC-aware comparison.
+/// Applies Unicode case folding (`ß` -> `ss`, final sigma `ς` -> `σ`) after lowercasing.
+fn case_fold(text: &str) -> String {
+    let lower = text.to_lowercase();
+    if !lower.contains(['ß', 'ς']) {
+        return lower;
+    }
+    lower.replace('ß', "ss").replace('ς', "σ")
+}
+
+/// Normalizes a display name for case-insensitive, NFC-aware, whitespace-folded comparison
+/// (folding typographic spaces such as `U+00A0` NBSP into ordinary ASCII spaces).
 fn normalize_name_key(text: &str) -> String {
-    strip_app_suffix(nfc(text).trim()).trim().to_lowercase()
+    let composed = nfc(text);
+    let stripped = strip_app_suffix(composed.trim());
+    let folded_ws: String = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    case_fold(&folded_ws)
 }
 
 /// Normalizes a bundle identifier for case-insensitive comparison.
 fn normalize_id_key(text: &str) -> String {
-    nfc(text).trim().to_lowercase()
+    case_fold(nfc(text).trim())
 }
 
 /// Standard macOS folders where installed `.app` bundles live, in priority order.
@@ -81,13 +94,16 @@ fn is_app_bundle_name(name: &str) -> bool {
     bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app")
 }
 
-/// Collects `.app` bundle paths from `roots` in folder-priority order, scanning top-level
-/// bundles before one level of non-hidden vendor subdirectories, sorted deterministically
-/// within each directory.
+/// Collects `.app` bundle paths from `roots` in two phases:
+/// 1. All top-level bundles across every root in folder-priority order, so a vendor subfolder
+///    under `/Applications` never shadows a standard top-level app in `/System/Applications`.
+/// 2. One level of non-hidden vendor subdirectories and `Contents/Applications` inside
+///    top-level app bundles (such as Xcode's Instruments and Accessibility Inspector).
 fn collect_bundle_paths_in(roots: &[PathBuf]) -> Vec<PathBuf> {
     let root_set: HashSet<PathBuf> = roots.iter().cloned().collect();
     let mut bundles = Vec::new();
     let mut seen_paths = HashSet::new();
+    let mut nested_dirs: Vec<PathBuf> = Vec::new();
 
     let mut push_bundle = |path: PathBuf| {
         if path.join("Contents/Info.plist").exists() && seen_paths.insert(path.clone()) {
@@ -95,6 +111,7 @@ fn collect_bundle_paths_in(roots: &[PathBuf]) -> Vec<PathBuf> {
         }
     };
 
+    // Phase 1: top-level bundles in every root.
     for folder in roots {
         let Ok(entries) = std::fs::read_dir(folder) else { continue };
         let mut top_level = Vec::new();
@@ -114,27 +131,36 @@ fn collect_bundle_paths_in(roots: &[PathBuf]) -> Vec<PathBuf> {
         }
         top_level.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
         for (_, path) in top_level {
+            let bundled_apps = path.join("Contents/Applications");
+            if bundled_apps.is_dir() {
+                nested_dirs.push(bundled_apps);
+            }
             push_bundle(path);
         }
 
-        // Scan one level deep inside vendor subfolders (never recursing into `.app` bundles).
         subdirs.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
         for (_, subdir) in subdirs {
-            let Ok(children) = std::fs::read_dir(&subdir) else { continue };
-            let mut nested = Vec::new();
-            for child in children.flatten() {
-                let name = child.file_name();
-                let name_str = name.to_string_lossy();
-                if is_app_bundle_name(&name_str) {
-                    nested.push((name_str.to_lowercase(), child.path()));
-                }
-            }
-            nested.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-            for (_, path) in nested {
-                push_bundle(path);
-            }
+            nested_dirs.push(subdir);
         }
     }
+
+    // Phase 2: vendor subfolders and `Contents/Applications` inside top-level bundles.
+    for subdir in nested_dirs {
+        let Ok(children) = std::fs::read_dir(&subdir) else { continue };
+        let mut nested = Vec::new();
+        for child in children.flatten() {
+            let name = child.file_name();
+            let name_str = name.to_string_lossy();
+            if is_app_bundle_name(&name_str) {
+                nested.push((name_str.to_lowercase(), child.path()));
+            }
+        }
+        nested.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        for (_, path) in nested {
+            push_bundle(path);
+        }
+    }
+
     bundles
 }
 
@@ -160,7 +186,7 @@ fn push_alias(aliases: &mut Vec<String>, candidate: &str) {
     if trimmed.is_empty() {
         return;
     }
-    let key = trimmed.to_lowercase();
+    let key = normalize_name_key(trimmed);
     if !aliases.iter().any(|existing| normalize_name_key(existing) == key) {
         aliases.push(trimmed.to_owned());
     }
@@ -305,14 +331,12 @@ fn read_bundle_entry(path: &Path, file_manager: &NSFileManager, preferred_langua
     let file_stem_key = file_stem.as_deref().map(normalize_name_key);
     let localized_fs_display = fs_display.as_ref().filter(|display| file_stem_key.as_deref() != Some(normalize_name_key(display).as_str()));
 
-    // Prefer user-locale localized name when it differs from canonical name (fixes CLI processes like `node`
-    // where `displayNameAtPath:` falls back to English despite `NSLocale.preferredLanguages` being non-English).
+    // Select the authoritative host-locale display name first, then report it only when it differs
+    // from the canonical name so a matching CFBundleDisplayName never falls back to a short CFBundleName.
     let canonical_key = normalize_name_key(&canonical_name);
-    let localized_name = [pref_loc_display.as_ref(), pref_loc_name.as_ref(), localized_fs_display, bundle_loc_display.as_ref(), bundle_loc_name.as_ref()]
-        .into_iter()
-        .flatten()
-        .find(|candidate| normalize_name_key(candidate) != canonical_key)
-        .cloned();
+    let preferred_localized =
+        pref_loc_display.as_ref().or(pref_loc_name.as_ref()).or(localized_fs_display).or(bundle_loc_display.as_ref()).or(bundle_loc_name.as_ref());
+    let localized_name = preferred_localized.filter(|candidate| normalize_name_key(candidate) != canonical_key).cloned();
 
     let mut aliases = Vec::new();
     push_alias(&mut aliases, &canonical_name);
@@ -326,6 +350,39 @@ fn read_bundle_entry(path: &Path, file_manager: &NSFileManager, preferred_langua
     }
 
     Some(AppEntry { app: DiscoveredApp { bundle_id, name: canonical_name, localized_name, app_path, running: false }, aliases })
+}
+
+/// Whether a running `Accessory` (menu bar / `LSUIElement`) app lives at a standalone `.app`
+/// bundle outside macOS system/framework helper locations, so user and project-built menu-bar
+/// apps appear in discovery without pulling in system background daemons or nested login items.
+fn is_standalone_running_accessory(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+        return false;
+    };
+    if !is_app_bundle_name(name) || !path.join("Contents/Info.plist").exists() {
+        return false;
+    }
+    let path_str = path.to_string_lossy();
+    for prefix in ["/System/Library/", "/usr/", "/Library/Apple/", "/Library/PrivateFrameworks/", "/Library/Application Support/"] {
+        if path_str.starts_with(prefix) {
+            return false;
+        }
+    }
+    for ancestor in path.parent().into_iter().flat_map(Path::ancestors) {
+        let Some(component) = ancestor.file_name().and_then(|value| value.to_str()) else { continue };
+        let lower = component.to_lowercase();
+        if lower.ends_with(".app")
+            || lower.ends_with(".framework")
+            || lower.ends_with(".xpc")
+            || lower.ends_with(".appex")
+            || lower.ends_with(".plugin")
+            || lower.ends_with(".bundle")
+            || matches!(lower.as_str(), "loginitems" | "xpcservices" | "helpers" | "plugins" | "frameworks")
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Enumerates live macOS GUI applications freshly via `proc_listallpids` and
@@ -414,29 +471,22 @@ fn discover_entries_in(roots: &[PathBuf], deduplicate_by_id: bool, include_runni
                 continue;
             }
 
-            // Only add non-standard running apps that have a Dock presence (`Regular`), avoiding noisy background Accessory agents.
-            if policy != NSApplicationActivationPolicy::Regular {
-                continue;
-            }
             let Some(bundle_path) = running_app.bundleURL().and_then(|url| url.path()).map(|path| PathBuf::from(path.to_string())) else {
                 continue;
             };
-            let mut entry = read_bundle_entry(&bundle_path, &file_manager, &preferred_languages, &preferred_locale_keys).unwrap_or_else(|| {
-                let fallback_name =
-                    running_localized.clone().or_else(|| bundle_path.file_stem().map(|stem| nfc(&stem.to_string_lossy()))).unwrap_or_else(|| bundle_id.clone());
-                let mut aliases = Vec::new();
-                push_alias(&mut aliases, &fallback_name);
-                AppEntry {
-                    app: DiscoveredApp {
-                        bundle_id: bundle_id.clone(),
-                        name: fallback_name,
-                        localized_name: None,
-                        app_path: bundle_path.to_string_lossy().into_owned(),
-                        running: true,
-                    },
-                    aliases,
-                }
-            });
+            // Include running Regular apps with an existing bundle and standalone Accessory
+            // menu-bar apps (e.g. project builds), skipping deleted bundles and system agents.
+            let allowed = match policy {
+                NSApplicationActivationPolicy::Regular => bundle_path.join("Contents/Info.plist").exists(),
+                NSApplicationActivationPolicy::Accessory => is_standalone_running_accessory(&bundle_path),
+                _ => false,
+            };
+            if !allowed {
+                continue;
+            }
+            let Some(mut entry) = read_bundle_entry(&bundle_path, &file_manager, &preferred_languages, &preferred_locale_keys) else {
+                continue;
+            };
             entry.app.running = true;
             if let Some(ref localized) = running_localized {
                 push_alias(&mut entry.aliases, localized);
@@ -504,7 +554,7 @@ fn all_locale_names_of(bundle_path: &Path) -> Vec<String> {
         if trimmed.is_empty() {
             return;
         }
-        let key = trimmed.to_lowercase();
+        let key = normalize_name_key(trimmed);
         if seen.insert(key) {
             names.push(trimmed.to_owned());
         }
@@ -550,7 +600,7 @@ fn all_locale_names_of(bundle_path: &Path) -> Vec<String> {
 }
 
 /// Resolves an installed macOS app inside `roots` by bundle ID, exact `.app` filename,
-/// canonical or localized display name, and (when `use_workspace` is true) LaunchServices.
+/// LaunchServices, and canonical or localized display name.
 fn resolve_installed_in(target: &str, roots: &[PathBuf], use_workspace: bool) -> Outcome<Retained<NSURL>> {
     let normalized = nfc(target);
     let trimmed = normalized.trim();
@@ -567,8 +617,9 @@ fn resolve_installed_in(target: &str, roots: &[PathBuf], use_workspace: bool) ->
         return Ok(url);
     }
 
-    // 2. Exact `.app` filename lookup in folder-priority order before metadata aliases
-    // or bundle-ID deduplication, so side-by-side and renamed builds stay directly addressable.
+    // 2. Exact `.app` filename lookup across standard roots (top-level before vendor subfolders)
+    // before metadata aliases or bundle-ID deduplication, so side-by-side and renamed builds stay
+    // directly addressable and preserve folder priority.
     let wanted = normalize_name_key(trimmed);
     if !wanted.is_empty() {
         for bundle_path in collect_bundle_paths_in(roots) {
@@ -578,19 +629,24 @@ fn resolve_installed_in(target: &str, roots: &[PathBuf], use_workspace: bool) ->
         }
     }
 
-    // 3. Tiered metadata match (bundle ID -> canonical name -> host localized name -> aliases).
-    let mut entries = discover_entries_in(roots, false, use_workspace);
-    if let Some(entry) = match_entry(trimmed, &entries) {
-        return Ok(NSURL::fileURLWithPath(&NSString::from_str(&entry.app.app_path)));
-    }
-
-    // 4. LaunchServices name lookup catches apps outside standard folders (e.g., project builds).
-    // Deprecated for `URLForApplicationWithBundleIdentifier`, which takes no name.
+    // 3. LaunchServices name lookup catches exact-named apps outside standard folders (such as
+    // Finder in CoreServices, Xcode's Instruments, or project builds) before metadata aliases
+    // or running-app entries can shadow them. Deprecated for `URLForApplicationWithBundleIdentifier`,
+    // which takes no name.
     if let Some(ref ws) = workspace {
         #[allow(deprecated)]
-        if let Some(path) = ws.fullPathForApplication(&NSString::from_str(trimmed)) {
+        if let Some(path) = ws.fullPathForApplication(&NSString::from_str(trimmed))
+            && Path::new(&path.to_string()).join("Contents/Info.plist").exists()
+        {
             return Ok(NSURL::fileURLWithPath(&path));
         }
+    }
+
+    // 4. Tiered metadata match (bundle ID -> canonical name -> host localized name -> aliases).
+    let mut entries = discover_entries_in(roots, false, use_workspace);
+    entries.retain(|entry| Path::new(&entry.app.app_path).join("Contents/Info.plist").exists());
+    if let Some(entry) = match_entry(trimmed, &entries) {
+        return Ok(NSURL::fileURLWithPath(&NSString::from_str(&entry.app.app_path)));
     }
 
     // 5. Fallback: match localized names from any locale table inside discovered bundles
@@ -659,7 +715,7 @@ fn levenshtein(left: &[char], right: &[char]) -> usize {
     prev[right.len()]
 }
 
-/// Scores how closely `candidate` matches `query` (both already normalized and lowercased).
+/// Scores how closely `candidate` matches `query` (both already normalized and case-folded).
 /// Returns `(tier, distance)` where lower is better, or `None` when not a close match.
 fn match_score(query: &str, query_chars: &[char], candidate: &str) -> Option<(u8, usize)> {
     if query.is_empty() || candidate.is_empty() {
@@ -669,13 +725,13 @@ fn match_score(query: &str, query_chars: &[char], candidate: &str) -> Option<(u8
     if candidate.starts_with(query) {
         return Some((1, cand_chars.len().saturating_sub(query_chars.len())));
     }
-    if cand_chars.len() >= 2 && query.starts_with(candidate) {
+    if cand_chars.len() >= 2 && cand_chars.len() * 2 >= query_chars.len() && query.starts_with(candidate) {
         return Some((2, query_chars.len().saturating_sub(cand_chars.len())));
     }
     if candidate.contains(query) {
         return Some((3, cand_chars.len().saturating_sub(query_chars.len())));
     }
-    if cand_chars.len() >= 2 && query.contains(candidate) {
+    if cand_chars.len() >= 2 && cand_chars.len() * 2 >= query_chars.len() && query.contains(candidate) {
         return Some((3, query_chars.len().saturating_sub(cand_chars.len())));
     }
     if query_chars.len() < 2 || cand_chars.len() < 2 {
@@ -772,8 +828,8 @@ fn suggest_apps<'a>(target: &str, entries: &'a [AppEntry], limit: usize) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::{
-        AppEntry, DiscoveredApp, discover_entries_in, list_apps, match_entry, nfc, not_found_message, resolve_installed, resolve_installed_in,
-        strip_app_suffix, suggest_apps,
+        AppEntry, DiscoveredApp, discover_entries_in, is_standalone_running_accessory, list_apps, match_entry, nfc, not_found_message, resolve_installed,
+        resolve_installed_in, strip_app_suffix, suggest_apps,
     };
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -825,6 +881,13 @@ mod tests {
         bundle
     }
 
+    fn write_lproj_strings(bundle: &Path, locale: &str, display_name: &str, bundle_name: &str) {
+        let lproj = bundle.join("Contents/Resources").join(format!("{locale}.lproj"));
+        std::fs::create_dir_all(&lproj).unwrap();
+        let strings = format!("\"CFBundleDisplayName\" = \"{display_name}\";\n\"CFBundleName\" = \"{bundle_name}\";\n");
+        std::fs::write(lproj.join("InfoPlist.strings"), strings).unwrap();
+    }
+
     #[test]
     fn normalizes_nfd_korean_and_strips_app_suffix() {
         // NFD Hangul Jamo for "계산기" -> NFC "계산기".
@@ -836,11 +899,13 @@ mod tests {
     }
 
     #[test]
-    fn matches_bundle_id_english_name_and_localized_name_across_nfc_and_nfd() {
+    fn matches_bundle_id_english_name_localized_nbsp_and_unicode_case_folding() {
         let entries = vec![
             entry("com.apple.calculator", "Calculator", Some("계산기"), false),
             entry("com.apple.systempreferences", "System Settings", Some("시스템 설정"), true),
-            entry("com.apple.Notes", "Notes", Some("메모"), false),
+            entry("com.apple.Notes", "Notes", Some("Σημειώσεις"), false),
+            entry("com.apple.findmy", "Find My", Some("나의\u{00A0}찾기"), false),
+            entry("dev.example.strasse", "Straße Test", None, false),
         ];
 
         assert_eq!(match_entry("com.apple.calculator", &entries).unwrap().app.bundle_id, "com.apple.calculator");
@@ -852,6 +917,11 @@ mod tests {
         let nfd_calculator = "\u{1100}\u{1168}\u{1109}\u{1161}\u{11AB}\u{1100}\u{1175}";
         assert_eq!(match_entry(nfd_calculator, &entries).unwrap().app.bundle_id, "com.apple.calculator");
         assert_eq!(match_entry("시스템 설정", &entries).unwrap().app.bundle_id, "com.apple.systempreferences");
+        // Ordinary ASCII space matches non-breaking space U+00A0.
+        assert_eq!(match_entry("나의 찾기", &entries).unwrap().app.bundle_id, "com.apple.findmy");
+        // Full Unicode case folding for German sharp s and Greek final sigma.
+        assert_eq!(match_entry("STRASSE TEST", &entries).unwrap().app.bundle_id, "dev.example.strasse");
+        assert_eq!(match_entry("ΣΗΜΕΙΏΣΕΙΣ", &entries).unwrap().app.bundle_id, "com.apple.Notes");
         assert!(match_entry("계산", &entries).is_none());
     }
 
@@ -864,19 +934,45 @@ mod tests {
     }
 
     #[test]
-    fn exact_filename_beats_shared_metadata_alias_and_duplicate_bundle_ids_stay_addressable() {
+    fn exact_filename_folder_order_and_localization_metadata_behave_consistently() {
         objc2::rc::autoreleasepool(|_| {
             let root = temp_apps_dir("precedence");
-            // Side-by-side builds sharing CFBundleName where "Beta ZedReview" sorts before "ZedReview".
-            let stable = write_fake_bundle(&root, "ZedReview.app", "dev.review.zed", "ZedReview", Some("ZedReview"));
-            let beta = write_fake_bundle(&root, "Beta ZedReview.app", "dev.review.zed.beta", "ZedReview", Some("Beta ZedReview"));
-            // Renamed second installation sharing the exact same bundle identifier.
-            let copy_one = write_fake_bundle(&root, "AlphaReview.app", "org.review.alpha", "AlphaReview", Some("AlphaReview"));
-            let copy_two = write_fake_bundle(&root, "AlphaReview 2.app", "org.review.alpha", "AlphaReview", Some("AlphaReview"));
-            // Renamed unlocalized bundle must not report its filename as a localized translation.
-            let _renamed = write_fake_bundle(&root, "Renamed File.app", "org.review.renamed", "Display Probe", Some("Display Probe"));
+            let user_root = root.join("Applications");
+            let system_root = root.join("SystemApplications");
+            let vendor_dir = user_root.join("VendorSuite");
+            std::fs::create_dir_all(&vendor_dir).unwrap();
+            std::fs::create_dir_all(&system_root).unwrap();
 
-            let roots = vec![root.clone()];
+            // Vendor subfolder under higher-priority root must not shadow top-level bundle in a later root.
+            let _vendor_calc = write_fake_bundle(&vendor_dir, "Calculator.app", "org.review.vendor-calc", "Calculator", Some("Calculator"));
+            let system_calc = write_fake_bundle(&system_root, "Calculator.app", "com.apple.calculator", "Calculator", Some("Calculator"));
+
+            // Side-by-side builds sharing CFBundleName where "Beta ZedReview" sorts before "ZedReview".
+            let stable = write_fake_bundle(&user_root, "ZedReview.app", "dev.review.zed", "ZedReview", Some("ZedReview"));
+            let beta = write_fake_bundle(&user_root, "Beta ZedReview.app", "dev.review.zed.beta", "ZedReview", Some("Beta ZedReview"));
+
+            // Renamed second installation sharing the exact same bundle identifier.
+            let copy_one = write_fake_bundle(&user_root, "AlphaReview.app", "org.review.alpha", "AlphaReview", Some("AlphaReview"));
+            let copy_two = write_fake_bundle(&user_root, "AlphaReview 2.app", "org.review.alpha", "AlphaReview", Some("AlphaReview"));
+
+            // Renamed unlocalized bundle must not report its filename as a localized translation.
+            let _renamed = write_fake_bundle(&user_root, "Renamed File.app", "org.review.renamed", "Display Probe", Some("Display Probe"));
+
+            // Matching localized CFBundleDisplayName must not fall back to a short CFBundleName.
+            let docs_bundle = write_fake_bundle(&user_root, "Review Documents.app", "org.review.docs", "RevDocs", Some("Review Documents"));
+            for locale in ["en", "ko", "ja", "Base"] {
+                write_lproj_strings(&docs_bundle, locale, "Review Documents", "RevDocs");
+            }
+
+            // Standalone accessory vs nested helper check.
+            assert!(is_standalone_running_accessory(&stable));
+            let nested_helper = write_fake_bundle(&stable.join("Contents/Library/LoginItems"), "Helper.app", "dev.review.helper", "Helper", None);
+            assert!(!is_standalone_running_accessory(&nested_helper));
+
+            let roots = vec![user_root.clone(), system_root.clone()];
+
+            assert_eq!(resolve_installed_in("Calculator", &roots, false).unwrap().path().unwrap().to_string(), system_calc.to_string_lossy());
+            assert_eq!(resolve_installed_in("Calculator.app", &roots, false).unwrap().path().unwrap().to_string(), system_calc.to_string_lossy());
 
             assert_eq!(resolve_installed_in("ZedReview", &roots, false).unwrap().path().unwrap().to_string(), stable.to_string_lossy());
             assert_eq!(resolve_installed_in("ZedReview.app", &roots, false).unwrap().path().unwrap().to_string(), stable.to_string_lossy());
@@ -891,17 +987,25 @@ mod tests {
             assert_eq!(renamed_entry.app.name, "Display Probe");
             assert_eq!(renamed_entry.app.localized_name, None);
 
+            let docs_entry = discovered.iter().find(|item| item.app.bundle_id == "org.review.docs").unwrap();
+            assert_eq!(docs_entry.app.name, "Review Documents");
+            assert_eq!(docs_entry.app.localized_name, None);
+
             let _ = std::fs::remove_dir_all(&root);
         });
     }
 
     #[test]
-    fn suggests_close_matches_for_localized_and_english_near_misses() {
+    fn suggests_close_matches_without_short_substring_noise() {
+        let mut apps_entry = entry("com.apple.apps.launcher", "Apps", Some("앱"), false);
+        apps_entry.aliases.push("App".to_owned());
         let entries = vec![
             entry("com.apple.calculator", "Calculator", Some("계산기"), false),
             entry("com.apple.iCal", "Calendar", Some("캘린더"), false),
             entry("com.apple.systempreferences", "System Settings", Some("시스템 설정"), true),
             entry("com.apple.Notes", "Notes", Some("메모"), false),
+            entry("com.apple.TV", "TV", None, false),
+            apps_entry,
         ];
 
         let prefix = suggest_apps("계산", &entries, 5);
@@ -918,6 +1022,10 @@ mod tests {
         let typo_en = suggest_apps("Calclator", &entries, 5);
         assert_eq!(typo_en[0].app.bundle_id, "com.apple.calculator");
 
+        // Short aliases ("App", "TV", "Notes") must not trigger noisy suggestions on unrelated longer names.
+        assert!(suggest_apps("WhatsApp", &entries, 5).is_empty());
+        assert!(suggest_apps("zzz-tvos", &entries, 5).is_empty());
+        assert!(suggest_apps("Notes for Bob", &entries, 5).is_empty());
         let unrelated = suggest_apps("zzzz-nonexistent-app", &entries, 5);
         assert!(unrelated.is_empty());
         assert_eq!(not_found_message("zzzz-nonexistent-app", &unrelated), "no installed app has the name or bundle id \"zzzz-nonexistent-app\"");
@@ -958,6 +1066,10 @@ mod tests {
             assert!(calculator.app_path.ends_with("Calculator.app"));
             // CoreServices utility apps (e.g. Archive Utility) are discovered even when stopped.
             assert!(apps.iter().any(|app| app.bundle_id == "com.apple.archiveutility"), "Archive Utility should be listed");
+            // Apps whose only localized difference is U+00A0 NBSP must not duplicate their canonical name.
+            if let Some(app_store) = apps.iter().find(|app| app.bundle_id == "com.apple.AppStore") {
+                assert_ne!(app_store.localized_name.as_deref(), Some("App\u{00A0}Store"));
+            }
 
             // Exact filename beats running app alias when Siri.app exists.
             if Path::new("/System/Applications/Siri.app").exists() {
@@ -967,6 +1079,12 @@ mod tests {
 
             let calc_ko = resolve_installed("계산기").expect("should resolve 계산기");
             assert!(calc_ko.path().unwrap().to_string().ends_with("Calculator.app"));
+
+            // Ordinary space matches Apple's NBSP Korean Find My name.
+            if Path::new("/System/Applications/FindMy.app").exists() {
+                let findmy_ko = resolve_installed("나의 찾기").expect("should resolve 나의 찾기 with ordinary space");
+                assert!(findmy_ko.path().unwrap().to_string().ends_with("FindMy.app"));
+            }
 
             let nfd_calc_ko = "\u{1100}\u{1168}\u{1109}\u{1161}\u{11AB}\u{1100}\u{1175}";
             let calc_nfd = resolve_installed(nfd_calc_ko).expect("should resolve NFD 계산기");
@@ -1001,6 +1119,10 @@ mod tests {
             assert_eq!(near_miss.code, crate::failure::codes::APP_NOT_FOUND);
             assert!(near_miss.message.contains("did you mean:"), "unexpected message: {}", near_miss.message);
             assert!(near_miss.message.contains("com.apple.calculator"), "unexpected message: {}", near_miss.message);
+
+            // Unrelated names must not produce noisy short-alias suggestions.
+            let unrelated = resolve_installed("zzzz-nonexistent-app").expect_err("unrelated name should fail");
+            assert!(!unrelated.message.contains("did you mean:"), "unexpected noisy suggestion: {}", unrelated.message);
 
             if calculator.localized_name.as_deref() == Some("계산기") {
                 let ko_near_miss = resolve_installed("계산").expect_err("partial Korean name should suggest Calculator");
