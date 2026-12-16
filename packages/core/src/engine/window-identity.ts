@@ -72,14 +72,14 @@ export class WindowStore {
   }
 
   /** A close through the pinned alias closes the physical window too. */
-  async close(id: string, operation: EngineCall, run: () => Promise<void>): Promise<void> {
+  async close(id: string, operation: EngineCall, by: 'id' | 'index', run: () => Promise<void>): Promise<void> {
     const primary = this.primary;
     const startedMs = Date.now();
     try {
       await run();
     } catch (error) {
-      // screen.close() confirms closure itself. The agent closes by index without a second listing.
-      if (operation.origin === 'agent') this.checkAfterFailure(operation, startedMs);
+      // screen.close() checks status itself. Indexed closes lack that check, even when replay attributes them to the test.
+      if (by === 'index') this.checkAfterFailure(operation, startedMs);
       throw error;
     }
     this.forget(id);

@@ -109,8 +109,9 @@ it.each(['switchTab', 'closeTab'] as const)('releases a missing screen when the 
   expect(popup.deref()).toBeUndefined();
 });
 
-it.each(['screen', 'agent'])('confirms whether the tab closed when %s reports a close error', async (route) => {
-  const fake = createFakeEngine({ screens: { open: true } });
+it.each(['screen', 'agent', 'replay'])('confirms whether the tab closed when %s reports a close error', async (route) => {
+  let builds = 0;
+  const fake = createFakeEngine({ screens: { open: true }, extend: () => () => ({ screen: () => ({ serial: ++builds }) }) });
   const windows = fake.screens!;
   const hooksFor = windows.hooksFor;
   let discarded = false;
@@ -127,9 +128,14 @@ it.each(['screen', 'agent'])('confirms whether the tab closed when %s reports a 
   const { fixtures, session } = await attemptFixtures(fake.engine);
   const context = fixtures.context as TestWindowContext;
   windows.add('Popup');
+  windows.add('Sibling');
+  const siblingSerial = async () => ((await context.screens())[2] as WindowScreen & { serial: number }).serial;
+  const serial = await siblingSerial();
+  // Replay addresses a tab by index but attributes the call to the test.
+  const origin = route === 'replay' ? 'test' : 'agent';
   const close = async () => {
     const tab = (await context.screens())[1]!;
-    const closing = route === 'screen' ? tab.close() : session.app.closeTab(1, { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'agent' });
+    const closing = route === 'screen' ? tab.close() : session.app.closeTab(1, { signal: new AbortController().signal, timeoutMs: 1_000, origin });
     // screen.close() already treats a confirmed closure as success.
     if (discarded && route === 'screen') await closing;
     else await expect(closing).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('close failed') });
@@ -143,6 +149,7 @@ it.each(['screen', 'agent'])('confirms whether the tab closed when %s reports a 
   expect(closed.deref()).toBe(live.deref());
   await collect();
   expect(closed.deref()).toBeUndefined();
+  expect((await context.screens())[1]).toMatchObject({ serial });
 });
 
 it.each(['primary close', 'restart', 'reset', 'storage'])('releases windows on %s without waiting for another listing', async (route) => {
