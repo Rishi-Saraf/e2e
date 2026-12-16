@@ -219,6 +219,72 @@ for (const name of ['caught', 'uncaught']) {
     }
   });
 
+  it.each(['step', 'pause'])('releases a main-client %s held inside a guest trigger when the phase ends', async (kind) => {
+    const held: string[] = [];
+    const released: string[] = [];
+    const fake = createFakeEngine({ screens: {} });
+    const { outcome, project } = await runProject({ 'tests/held.e2e.ts': `import { test } from 'e2e';
+
+test('held trigger', async ({ launch, screen }) => {
+  const guest = await launch({ name: 'reviewer' });
+  try {
+    await guest.waitForScreen(() => ${kind === 'step' ? "screen.navigate('/held')" : 'screen.pause()'}, { timeout: 200 });
+    throw new Error('the wait resolved');
+  } catch (error) {
+    if (error.code !== 'ACTION_FAILED' || !error.message.includes('trigger did not finish')) throw error;
+  }
+});
+` }, {
+      config: engineConfig(fake.engine, { retries: 0 }),
+      runOptions: {
+        hold: {
+          steps: true,
+          ask: async (step, { signal }) => {
+            held.push(step.api);
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, 2_000);
+              signal.addEventListener('abort', () => {
+                clearTimeout(timer);
+                released.push(step.api);
+                resolve();
+              }, { once: true });
+            });
+          },
+        },
+      },
+    });
+    try {
+      const attempt = resultByTitle(outcome, 'held trigger').attempts[0]!;
+      expect(held).toEqual([kind === 'step' ? 'screen.navigate' : 'screen.pause']);
+      expect(released).toEqual(held);
+      expect(attempt.status).toBe('passed');
+      expect(attempt.secondaryErrors).toEqual([]);
+      if (kind === 'step') expect(attempt.steps.map((step) => [step.api, step.status])).toContainEqual(['screen.navigate', 'cancelled']);
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it('omits a trigger poll from the unrelated test timeout that follows the caught wait', async () => {
+    const fake = createFakeEngine({ screens: {} });
+    const { outcome, project } = await runProject({ 'tests/later.e2e.ts': `import { test, expect } from 'e2e';
+
+test('later timeout', { timeout: 700 }, async ({ context }) => {
+  const wait = context.waitForScreen(() => expect.poll(() => false, { timeout: 0 }).toBe(true), { timeout: 100 });
+  await expect(wait).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('trigger did not finish') });
+  await new Promise(() => {});
+});
+` }, { config: engineConfig(fake.engine, { retries: 0 }) });
+    try {
+      const attempt = resultByTitle(outcome, 'later timeout').attempts[0]!;
+      expect(attempt.error?.code).toBe('TEST_TIMEOUT');
+      expect(attempt.steps.map((step) => [step.api, step.status])).toContainEqual(['context.waitForScreen', 'failed']);
+      expect(attempt.secondaryErrors).toEqual([]);
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('reports missing awaits when the trigger returns before the screen search times out', async () => {
     const fake = createFakeEngine({ screens: {}, locate: unanswered });
     const { outcome, project } = await runProject({ 'tests/search.e2e.ts': `import { expect, test } from 'e2e';
@@ -237,6 +303,7 @@ for (const name of ['tap', 'poll']) {
       for (const [name, api] of [['tap', 'locator.tap'], ['poll', 'expect.poll']] as const) {
         const attempt = resultByTitle(outcome, name).attempts[0]!;
         expect(attempt.error).toMatchObject({ code: 'STEP_NOT_AWAITED', message: expect.stringContaining(api) });
+        expect(attempt.secondaryErrors).toEqual([]);
       }
     } finally {
       project.cleanup();

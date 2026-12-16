@@ -112,10 +112,12 @@ export function retry(
   const run = async (trackSignal?: AbortSignal): Promise<unknown> => {
     const { api, label, timeout, intervals, message, noSample } = options;
     const budget = context?.budget;
-    const phaseSignal = budget?.signal;
+    // Read cancellation also stops the poll, but only the phase's own
+    // cancellation can make a last sample part of an attempt timeout.
+    const phaseSignal = budget?.phaseSignal;
     // The phase that started the poll cancels it when it returns without
     // awaiting it, so the poll can never fail whatever runs after.
-    const signal = anySignal([phaseSignal, trackSignal]);
+    const signal = anySignal([budget?.signal, trackSignal]);
     if (signal?.aborted) throw abortError(signal, cancelledError);
 
     const startedAt = Date.now();

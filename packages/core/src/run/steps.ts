@@ -20,7 +20,7 @@ import { APP_LOG_LIMITS } from '../engine/session-routes.ts';
 import type { AppEvent } from '../engine/surface.ts';
 import { MAX_EVENT_DETAIL_CHARS, type StepEvent } from './step-event.ts';
 import { compareScreens, type ScreenText, type StepScreen } from './step-screens.ts';
-import { readSignal, screenTriggerTimeout } from './operation-scope.ts';
+import { operationSignal, readSignal, screenTriggerTimeout } from './operation-scope.ts';
 import { processSecrets, registerProviderKeys } from './secrecy.ts';
 import { AppLogStore } from './log-stream.ts';
 
@@ -394,6 +394,7 @@ export interface StepHoldRequest {
 
 /** A step call waiting at its hold, kept so a body that returns without awaiting it still fails as `STEP_NOT_AWAITED`. */
 interface HeldCall {
+  readonly triggerTimeout: AbortSignal | undefined;
   /** The `test.step` the call was made in, kept for a call recorded from outside it. */
   readonly group: ActiveGroup | undefined;
   readonly kind: StepKind;
@@ -410,6 +411,7 @@ interface HeldCall {
  * test fails with `STEP_NOT_AWAITED`.
  */
 interface HeldPause {
+  readonly triggerTimeout: AbortSignal | undefined;
   readonly api: string;
   /** The `owner` the pause was started by. */
   readonly owner: string;
@@ -701,7 +703,7 @@ export class StepRecorder {
     // A step inside another (an `onAction` hook's) or inside an `expect.poll`
     // read or a `toPass` block is part of what holds it, so only a top-level step waits.
     if (this.hold?.steps === true && this.holdable && parent === undefined && readSignal() === undefined) {
-      return this.runHeld(this.hold.ask, { group, kind, api, label, stack, options, cancel: new AbortController(), promise: Promise.resolve() }, body);
+      return this.runHeld(this.hold.ask, { triggerTimeout: screenTriggerTimeout(), group, kind, api, label, stack, options, cancel: new AbortController(), promise: Promise.resolve() }, body);
     }
     return this.start(kind, api, label, stack, body, options, parent, group);
   }
@@ -725,13 +727,12 @@ export class StepRecorder {
   }
 
   /**
-   * The rejection of a step called in an `expect.poll` read or a `toPass`
-   * block that already ended, or nothing when the step may start. A hook or
+   * The rejection of a step whose read or trigger scope already ended, or nothing when the step may start. A hook or
    * test may set a provider key after the session opened, so a step that
    * starts takes them in before its label is redacted.
    */
   private refuseInAbortedRead(): Promise<never> | undefined {
-    const reading = readSignal();
+    const reading = operationSignal();
     if (reading?.aborted === true) {
       const error = abortError(reading, cancelledError);
       markAbandonedRejection(error);
@@ -744,7 +745,7 @@ export class StepRecorder {
   private async executeGroup<T>(step: ActiveGroup, body: () => T | Promise<T>, options: StepGroupOptions): Promise<T> {
     const { record } = step;
     const startedMs = Date.now();
-    const reading = readSignal();
+    const reading = operationSignal();
     const cut = this.cutAfterCallsInside(step, this.cutSignal(reading, options.signal));
     try {
       const work = this.inside({ group: step }, async () => body());
@@ -822,7 +823,7 @@ export class StepRecorder {
     const request: StepHoldRequest = { kind: 'pause', number: 0, api: 'screen.pause', label: '' };
     const stack = stepStack(this.projectRoot);
     const source = sourceLocation(stack, this.projectRoot);
-    const pause: HeldPause = { api: request.api, owner: this.owner, stack, cancel: new AbortController(), promise: Promise.resolve() };
+    const pause: HeldPause = { triggerTimeout: screenTriggerTimeout(), api: request.api, owner: this.owner, stack, cancel: new AbortController(), promise: Promise.resolve() };
 
     try {
       // Teardown's separate timer would count time spent paused.
@@ -966,7 +967,7 @@ export class StepRecorder {
     return step;
   }
 
-  /** What cuts a running step: the attempt's signal, and that of the `expect.poll` read or `toPass` block it runs in. */
+  /** A step ends with its attempt, nested read or trigger scope. */
   private cutSignal(reading: AbortSignal | undefined, also?: AbortSignal): AbortSignal | undefined {
     const signals = [reading, this.signal, also].filter((signal) => signal !== undefined);
     return signals.length > 1 ? AbortSignal.any(signals) : signals[0];
@@ -975,7 +976,7 @@ export class StepRecorder {
   private async execute<T>(step: ActiveStep, body: () => Promise<T>, options: StepRunOptions, verifiesBefore: number): Promise<T> {
     const { record } = step;
     const startedMs = Date.now();
-    const reading = readSignal();
+    const reading = operationSignal();
     const signal = this.cutSignal(reading);
     try {
       // Model calls made inside the body are attributed to this step.
@@ -1039,11 +1040,12 @@ export class StepRecorder {
       call.cancel.abort();
       const step = this.open(call.kind, call.api, call.label, call.stack, call.options, call.group);
       step.pending = call.promise;
+      if (call.triggerTimeout?.aborted) this.cancelStep(step);
       return step;
     });
     // A pause doesn't record a step, so it's cancelled here.
-    const pauses = [...this.pauses];
-    for (const pause of pauses) {
+    const pauses = [...this.pauses].filter((pause) => !pause.triggerTimeout?.aborted);
+    for (const pause of this.pauses) {
       this.pauses.delete(pause);
       pause.cancel.abort();
       this.abandonedPromises.push(pause.promise);

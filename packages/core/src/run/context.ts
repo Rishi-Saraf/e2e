@@ -304,7 +304,7 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
             : `context.waitForScreen: no screen with ${describeMatcher(match)} was open in time; open: ${last.map((each) => JSON.stringify(each.title)).join(', ') || 'none'}`,
           cause === undefined ? {} : { cause },
         );
-        // The engine timer can fire just before the wall clock reaches this wait's deadline.
+        // An engine timeout in the final polling interval can beat the wait timer.
         const listingTimedOut = (error: unknown) => isOperationTimeout(error) && deadline.remaining() < POLL_INTERVAL_MS;
         let wanted: (each: EngineScreen) => boolean;
         if (typeof what === 'function') {

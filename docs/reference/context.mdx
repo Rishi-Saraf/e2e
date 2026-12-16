@@ -228,7 +228,8 @@ const settings = await context.waitForScreen(
 
 For a screen the app opens on its own, pass a
 [matcher](#screens) instead of a trigger. It resolves with the first open
-screen that matches, one already open included, and waits for one to open.
+screen that matches, including a screen that was already open. Both forms
+ignore listings that arrive after the timeout.
 
 ```ts
 const updates = await context.waitForScreen({ title: 'Updates' });

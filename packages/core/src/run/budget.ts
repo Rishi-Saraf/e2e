@@ -1,7 +1,7 @@
 /** The cancellation signal and deadline an attempt's fixtures run under, per phase. */
 
 import { Deadline } from '../internal/time.ts';
-import { leftRunning, readSignal } from './operation-scope.ts';
+import { leftRunning, operationSignal } from './operation-scope.ts';
 
 interface Phase {
   readonly signal: AbortSignal;
@@ -34,11 +34,16 @@ export class AttemptBudget {
     this.current = { signal, deadline };
   }
 
+  /** The phase's own signal, independent of a nested read or screen trigger ending. */
+  get phaseSignal(): AbortSignal {
+    return this.phase.signal;
+  }
+
   /** The signal the running phase's operations abort with. */
   get signal(): AbortSignal {
     // A named client follows each new test phase as well as its own cancellation.
-    const reading = this.parent?.signal ?? readSignal();
-    const phase = this.phase.signal;
+    const reading = this.parent?.signal ?? operationSignal();
+    const phase = this.phaseSignal;
     if (reading === undefined) return phase;
     if (this.combined?.reading !== reading || this.combined.phase !== phase) {
       this.combined = { reading, phase, signal: AbortSignal.any([reading, phase]) };

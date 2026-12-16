@@ -32,8 +32,15 @@ export function inScreenTrigger<T>(timeout: AbortSignal, run: () => T): T {
   const owner = storage.getStore();
   const triggerTimeout = owner?.triggerTimeout === undefined ? timeout : AbortSignal.any([owner.triggerTimeout, timeout]);
   const end = owner?.scope?.endSignal;
-  const triggerSignal = owner?.readSignal && end ? AbortSignal.any([owner.readSignal, end]) : end ?? owner?.readSignal;
-  return storage.run({ ...owner, scope: owner?.scope, triggerTimeout, ...(triggerSignal === undefined ? {} : { readSignal: triggerSignal }) }, run);
+  const reading = owner?.readSignal;
+  const signal = reading && end ? AbortSignal.any([reading, end]) : reading;
+  return storage.run({ ...owner, scope: owner?.scope, triggerTimeout, ...(signal === undefined ? {} : { readSignal: signal }) }, run);
+}
+
+/** Trigger actions end with the phase. Only a real poll read suppresses step prompts. */
+export function operationSignal(): AbortSignal | undefined {
+  const owner = slot.get(globalThis)?.getStore();
+  return owner?.readSignal ?? (owner?.triggerTimeout === undefined ? undefined : owner.scope?.endSignal);
 }
 
 /** A nested read can end before the session that opened it. */
