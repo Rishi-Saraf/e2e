@@ -297,7 +297,7 @@ describe('observation', () => {
   // Every input entry runs under its budget; one that went out and timed out is possibly committed, so the runner never repeats it.
   const INPUTS: ReadonlyArray<readonly [string, string, (h: Harness, op: EngineCall) => Promise<unknown>]> = [
     ['tap', 'interactions.press', async (h, op) => h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, op)],
-    ['screen swipe', 'interactions.scroll', async (h, op) => h.handle.perform!((await h.handle.observe!({}, operation())).root.ref, { kind: 'swipe', direction: 'down' }, op)],
+    ['screen swipe', 'interactions.pan', async (h, op) => h.handle.perform!((await h.handle.observe!({}, operation())).root.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, op)],
     ['tap at point', 'interactions.press', (h, op) => h.handle.performAt!({ x: 10, y: 10 }, { kind: 'tap' }, op)],
     ['type', 'interactions.type', (h, op) => h.handle.keyboard!.type({ text: 'hi', replace: false }, op)],
     ['press', 'command.keyboard', (h, op) => h.handle.keyboard!.press({ key: 'Enter' }, op)],

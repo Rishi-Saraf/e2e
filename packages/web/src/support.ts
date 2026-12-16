@@ -3,10 +3,11 @@
 import { statSync, type Stats } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 import type { ElementHandle, Frame, FrameLocator, Locator as PwLocator, Mouse, Page } from 'playwright-core';
-import { EngineError, withinCleanupBudget, type EngineCall, type Momentum, type ScrollDirection, type ViewportPoint, type ViewportSize } from '@e2e-dev/core/engine';
+import { EngineError, withinCleanupBudget, type EngineCall, type ScrollDirection, type ViewportPoint, type ViewportSize } from '@e2e-dev/core/engine';
 import { ConfigurationError, InfrastructureError, TestError } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
 import type { ClockHost } from './clock.ts';
+import { CLOSED_SHADOW_ROOTS_KEY } from './closed-shadow.ts';
 
 export const DEFAULT_VIEWPORT = { width: 1280, height: 720 } as const;
 
@@ -150,13 +151,29 @@ function targetBoundingBox(target: ActionTarget, timeout: number): Promise<Rect 
     : target.element.boundingBox();
 }
 
-/** Minimal scroll that brings one target into view, without centring it. */
-async function scrollIntoViewNearest(target: ActionTarget): Promise<void> {
-  const scroll = (el: Element): void => {
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  };
-  if (target.kind === 'locator') await target.locator.evaluate(scroll);
-  else await target.element.evaluate(scroll);
+/**
+ * Minimal scroll that brings one target into view, without centring it. The
+ * scroll is instant whatever the page's `scroll-behavior`, so the next read
+ * never races a smooth scroll. A locator is read once, without Playwright's
+ * wait for a match: an element that left the document, such as a windowed
+ * row, is retryable `NODE_STALE` at once instead of a wait to the deadline
+ * or a scroll that does nothing.
+ */
+export async function scrollIntoViewNearest(target: ActionTarget): Promise<void> {
+  // Each page function is serialized on its own, so the two cannot share a helper.
+  const attached = target.kind === 'locator'
+    ? await target.locator.evaluateAll((els) => {
+      const el = els[0];
+      if (els.length !== 1 || el === undefined || !el.isConnected) return false;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      return true;
+    })
+    : await target.element.evaluate((el) => {
+      if (!el.isConnected) return false;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      return true;
+    });
+  if (!attached) throw new EngineError('NODE_STALE', 'element is detached', { retryable: true });
 }
 
 /**
@@ -538,17 +555,16 @@ export function staleOr(cause: unknown, operation: string): Error {
   return translatePwError(cause, operation);
 }
 
-export async function performViewportSwipe(
-  page: Page,
-  direction: ScrollDirection,
-  momentum: Momentum,
-): Promise<void> {
-  const viewport = await currentViewport(page);
-  const distance = swipeDistance(
-    direction === 'up' || direction === 'down' ? viewport.height : viewport.width,
-    momentum,
-  );
-  const [deltaX, deltaY] = wheelDelta(direction, distance);
+/**
+ * Sends a wheel event at `point` for `distance` of the scroll container
+ * under it. The container is the nearest element there that scrolls on the
+ * swipe axis, or the viewport if none does. The event lands on that
+ * container, scrolling the same element a user's wheel would.
+ */
+export async function performPointSwipe(page: Page, point: ViewportPoint, direction: ScrollDirection, distance: number): Promise<void> {
+  const extent = await page.evaluate(scrollExtent, { vertical: direction === 'up' || direction === 'down', at: point, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY });
+  await page.mouse.move(point.x, point.y);
+  const [deltaX, deltaY] = wheelDelta(direction, Math.max(1, Math.round(extent * distance)));
   await wheelRendered(page, deltaX, deltaY);
 }
 
@@ -599,7 +615,7 @@ export async function performPointDrag(
 export async function performElementSwipe(
   target: ActionTarget,
   direction: ScrollDirection,
-  momentum: Momentum,
+  distance: number,
   timeout: number,
 ): Promise<void> {
   // A node the pointer already hovers takes the wheel where it is; one hit at
@@ -616,11 +632,8 @@ export async function performElementSwipe(
       retryable: false,
     });
   }
-  const distance = swipeDistance(
-    direction === 'up' || direction === 'down' ? box.height : box.width,
-    momentum,
-  );
-  const [deltaX, deltaY] = wheelDelta(direction, distance);
+  const extent = direction === 'up' || direction === 'down' ? box.height : box.width;
+  const [deltaX, deltaY] = wheelDelta(direction, Math.max(1, Math.round(extent * distance)));
   const page = await targetPage(target);
   if (aimed.aim === 'centre') await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await wheelRendered(page, deltaX, deltaY);
@@ -670,9 +683,63 @@ function wheelAim(element: Element): WheelAim {
   return hit !== null && element.contains(hit) ? { aim: 'centre', box } : { aim: 'blocked' };
 }
 
-function swipeDistance(extent: number, momentum: Momentum): number {
-  const ratio = momentum === 'fast' ? 1.5 : momentum === 'slow' ? 0.75 : 0.5;
-  return Math.round(extent * ratio);
+/**
+ * Runs in the page and returns the client size along the swipe axis of the
+ * container scrolled by a wheel event at `at`. Starting at the element at
+ * that point, it finds the nearest ancestor (or itself) that overflows and
+ * scrolls on that axis.
+ *
+ * The element at the point is found inside open and closed shadow roots. On
+ * the way up, the walk goes from a slotted element to its slot, and from a
+ * shadow root to its host, as `scrollTo` finds its container. The viewport's
+ * size is returned when no element scrolls, and for a pane inside an iframe.
+ */
+function scrollExtent({ vertical, at, closedRootsKey }: { vertical: boolean; at: ViewportPoint; closedRootsKey: string }): number {
+  const axis = vertical ? 'overflowY' : 'overflowX';
+  const closedRoots = (globalThis as Record<symbol, unknown>)[Symbol.for(closedRootsKey)] as WeakMap<Element, ShadowRoot> | undefined;
+  let node = document.elementFromPoint(at.x, at.y);
+  while (node !== null) {
+    const root: ShadowRoot | null | undefined = node.shadowRoot ?? closedRoots?.get(node);
+    const inner = root?.elementFromPoint(at.x, at.y) ?? null;
+    if (inner === null || inner === node) break;
+    node = inner;
+  }
+
+  // The root element scrolls the viewport. `body` does too unless the root
+  // element sets an `overflow` other than `visible` on either axis (CSS
+  // Overflow 3, section 3.3), or either has containment, in which case
+  // `body` scrolls independently. A container type applies containment
+  // without showing in `contain`, except `scroll-state`, and an older
+  // browser has no `containerType`.
+  const contained = (style: CSSStyleDeclaration): boolean =>
+    style.contain !== 'none' || (style.containerType ?? 'normal').split(' ').some((type) => type !== 'normal' && type !== 'scroll-state');
+  const rootStyle = getComputedStyle(document.documentElement);
+  const bodyScrollsViewport = document.body !== null && rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible'
+    && !contained(rootStyle) && !contained(getComputedStyle(document.body));
+
+  // A closed shadow root hides its slots from `assignedSlot`; the registry of closed roots finds them.
+  const slotOf = (element: Element): Element | null => {
+    if (element.assignedSlot !== null) return element.assignedSlot;
+    const root = element.parentElement === null ? undefined : closedRoots?.get(element.parentElement);
+    return root === undefined ? null : [...root.querySelectorAll('slot')].find((slot) => slot.assignedNodes().includes(element)) ?? null;
+  };
+  const parentOf = (element: Element): Element | null => {
+    const slot = slotOf(element);
+    if (slot !== null) return slot;
+    if (element.parentElement !== null) return element.parentElement;
+    const parent = element.parentNode;
+    // A shadow root by its node type: a page can replace the global `ShadowRoot`.
+    return parent !== null && parent.nodeType === 11 && 'host' in parent ? (parent as ShadowRoot).host : null;
+  };
+
+  while (node !== null && node !== document.documentElement) {
+    const clientExtent = vertical ? node.clientHeight : node.clientWidth;
+    const overflows = (vertical ? node.scrollHeight : node.scrollWidth) > clientExtent;
+    const scrolls = !(node === document.body && bodyScrollsViewport) && /auto|scroll|overlay/.test(getComputedStyle(node)[axis]);
+    if (overflows && scrolls && clientExtent > 0) return clientExtent;
+    node = parentOf(node);
+  }
+  return vertical ? window.innerHeight : window.innerWidth;
 }
 
 function wheelDelta(direction: ScrollDirection, distance: number): [number, number] {

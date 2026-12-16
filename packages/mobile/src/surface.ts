@@ -24,6 +24,7 @@ import {
   OperationQueue,
   raceAbort,
   rejectUnknownKeys,
+  SCROLL_STEP,
   waitDeadline,
   type EngineCall,
   type EngineDisposeOptions,
@@ -37,6 +38,7 @@ import {
   type NodeRef,
   type ObservationPixels,
   type PointerAction,
+  type ScrollDirection,
   type ScrollEdge,
   type VideoSegment,
   type SemanticNode,
@@ -62,6 +64,8 @@ import {
   ROOT_ID,
   screenRoot,
   screenTitle,
+  scrollBoxAt,
+  scrollBoxOf,
   withEmptyState,
   type ProjectedNode,
   type ProjectedSnapshot,
@@ -85,8 +89,11 @@ import {
   logicalScreenSize,
   screenLocation,
   type RawScreenshotResult,
-  swipeWithin,
+  centringDrags,
+  dragWithin,
+  swipeDrags,
   unsupported,
+  type Drag,
   type Rect,
   InputBudget,
   type InstallIdentity,
@@ -175,6 +182,16 @@ function keyboardTop(raw: RawSnapshot, viewport: ViewportSize): number | undefin
   const frame = raw.keyboard?.kind === 'visible' || raw.keyboard?.kind === 'derived' ? raw.keyboard.frame.y : undefined;
   const tops = [frame, elements].filter((top) => top !== undefined);
   return tops.length === 0 ? undefined : Math.min(viewport.height, ...tops);
+}
+
+/**
+ * `rect` cut off above the soft keyboard, so a drag never starts on a key:
+ * undefined when the keyboard is up with bounds the capture doesn't give.
+ */
+function aboveKeyboard(rect: Rect, raw: RawSnapshot, viewport: ViewportSize | undefined): Rect | undefined {
+  const keyboard = viewport === undefined ? undefined : keyboardTop(raw, viewport);
+  if (keyboard === undefined && keyboardShowing(raw)) return undefined;
+  return above(rect, keyboard);
 }
 
 /**
@@ -620,6 +637,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private screenBeforeAction: ProjectedScreen | undefined;
   /** The most recent projection of the screen, from any observe or locate. */
   private latestScreen: ProjectedScreen | undefined;
+  /**
+   * The newest capture and its projection while no input went out after it,
+   * which a screen swipe reads its scroll container and the keyboard from
+   * instead of capturing again.
+   */
+  private unchangedCapture: { readonly raw: RawSnapshot; readonly projected: ProjectedScreen } | undefined;
   /** Budget a control that came with the last action gets to finish arriving; see DEFAULT_TRANSITION_MS. */
   private readonly transitionMs: number;
   /** Whether snapshots keep interactive nodes only, from the `snapshot` option. */
@@ -709,6 +732,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    */
   async screenCommand<T>(label: string, run: (client: AgentDeviceClient) => Promise<T>, signal: AbortSignal): Promise<T> {
     const before = this.latestScreen;
+    // The screen can change even when the command fails.
+    this.unchangedCapture = undefined;
     const result = await this.command(label, run, signal);
     this.markAction(before);
     return result;
@@ -717,7 +742,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** The budget and cancellation signal shared by one operation's inputs. */
   inputBudget(label: string, operation: Pick<EngineCall, 'timeoutMs' | 'signal'>): InputBudget {
     return new InputBudget(label, operation.timeoutMs, (pending, kind) => {
-      if (kind !== 'read') this.timed(kind, pending);
+      if (kind !== 'read') {
+        this.timed(kind, pending);
+        // Input can change the screen even when it fails or is cut off.
+        this.unchangedCapture = undefined;
+      }
       return this.track(pending);
     }, operation.signal);
   }
@@ -847,6 +876,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     };
     this.generation = new Map();
     this.located.clear();
+    this.unchangedCapture = undefined;
   }
 
   /**
@@ -863,6 +893,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.handle = undefined;
     this.generation = new Map();
     this.located.clear();
+    this.unchangedCapture = undefined;
     if (dangling?.kind === 'lease') {
       await this.stopLeaseRecording(dangling, signal).catch(() => undefined);
     } else if (dangling !== undefined) {
@@ -1095,6 +1126,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.handle = undefined;
     this.generation = new Map();
     this.located.clear();
+    this.unchangedCapture = undefined;
     this.appIdentity = undefined;
     this.installedApp = undefined;
     this.knownViewport = undefined;
@@ -1670,6 +1702,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       density: raw.coordinates?.unit === 'dp' ? raw.coordinates.pixelDensity : undefined,
     };
     this.latestScreen = projected;
+    this.unchangedCapture = { raw, projected };
     return projected;
   }
 
@@ -1934,6 +1967,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     await raceAbort(async () => {
       const remaining = interval - (Date.now() - this.lastActionAt);
       if (remaining <= 0) return;
+      // The screen can change during the wait, so a capture from before it isn't reused.
+      this.unchangedCapture = undefined;
       const available = budget.remainingMs();
       if (available > 0) await this.timed('wait.transition', sleep(Math.min(remaining, available), operation.signal));
       // A capped timer can wake before the clock reaches the deadline. It
@@ -1958,6 +1993,30 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (before !== undefined && before.keyboardVisible === entry.keyboardVisible && this.samePlace(entry, before.index) !== undefined) return false;
     await this.waitOutTransition(operation, budget);
     return true;
+  }
+
+  /**
+   * Sends `drags` one after another, each taking `durationMs`, with the
+   * settle wait on the last one. If there isn't enough time left for all
+   * drags, it throws `OPERATION_TIMEOUT` without sending anything. If an
+   * earlier drag finishes late and a later one runs out of time, it throws
+   * `ACTION_MAY_HAVE_COMMITTED` (`InputBudget.send`). Both have an
+   * `OPERATION_TIMEOUT` cause, so `scrollUntilVisible` treats them as its
+   * deadline running out. A cancel that lands during a drag sends no
+   * further drag.
+   */
+  private async pan(client: AgentDeviceClient, drags: readonly Drag[], durationMs: number, settle: SettleOptions, input: InputBudget, signal: AbortSignal): Promise<void> {
+    const needed = drags.length * durationMs;
+    const remaining = input.remainingMs();
+    if (needed >= remaining) {
+      const short = new EngineError('OPERATION_TIMEOUT', `the swipe's drags take ${needed} ms, but only ${Math.floor(remaining)} ms of its timeout remain`, { retryable: false });
+      throw new EngineError('OPERATION_TIMEOUT', `${short.message}. Nothing was sent.`, { retryable: false, cause: short });
+    }
+    for (const [index, drag] of drags.entries()) {
+      if (signal.aborted) throw new EngineError('CANCELLED', 'swipe cancelled', { retryable: false });
+      const last = index === drags.length - 1;
+      await input.swipe(() => client.interactions.pan({ ...drag, durationMs, ...(last ? settle : {}) }), durationMs);
+    }
   }
 
   /** Records that a test's gesture skipped the stabilization wait, so the next action on a control checks it stopped moving. */
@@ -2033,6 +2092,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private markAction(before: ProjectedScreen | undefined): void {
     this.screenBeforeAction = before;
     this.lastActionAt = Date.now();
+    this.unchangedCapture = undefined;
   }
 
   async perform(ref: NodeRef, action: LocatorAction, operation: EngineCall, input: InputBudget): Promise<void> {
@@ -2043,14 +2103,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // acting, so its actions settle first.
     const deterministic = operation.origin === 'test';
     const settle = deterministic ? {} : this.settleOptions;
-    // The observation root is the screen: a swipe on it scrolls the whole
-    // viewport, which is the one action a screen takes. It sends no `amount`
-    // and keeps agent-device's default for every momentum and every origin:
-    // agent-device centres the gesture on the viewport, so the finger starts
-    // at `0.5 + amount / 2` of the height, and a larger amount lands it in
-    // bottom chrome (a sticky footer, a tab bar) that swallows the drag. A
-    // live iOS run lost every `slow` scroll of the mobile benchmark's sticky
-    // chrome flow that way.
+    // The observation root is the screen. A swipe on it scrolls the scroll
+    // container under the screen's centre, or the whole screen when there
+    // isn't one.
     if (ref.id === ROOT_ID) {
       if (action.kind !== 'swipe' && action.kind !== 'scrollTo') {
         throw notActionable(`the screen root takes swipe and scrollTo only, not ${action.kind}; act on a node`);
@@ -2062,23 +2117,21 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           : this.transitionMs;
         await this.waitOutTransition(operation, input, interval);
       }
-      const before = this.latestScreen;
       if (action.kind === 'scrollTo') {
+        const before = this.latestScreen;
         try {
           await raceAbort(() => this.track(this.scrollToEdge(undefined, action.edge, operation, input)), operation.signal, 'perform scrollTo');
         } catch (cause) {
           throw staleOr(cause, 'perform scrollTo', this.where);
         }
-      } else {
-        const stabilization = gestureStabilization(operation);
-        await this.command(
-          'swipe',
-          (client) => input.swipe(() => client.interactions.scroll({ direction: action.direction, ...settle, ...stabilization })),
-          operation.signal,
-        );
-        this.noteGesture(operation);
+        this.markAction(before);
+        return;
       }
-      this.markAction(before);
+      const { raw, projected } = await this.fullCapture(operation, input);
+      const region = this.scrollRegion(undefined, raw, projected, action.direction);
+      await this.command('swipe', (client) => this.pan(client, swipeDrags(region, action.direction, action.distance), action.durationMs, settle, input, operation.signal), operation.signal);
+      this.noteGesture(operation);
+      this.markAction(projected);
       return;
     }
     const entry = this.resolveRef(ref);
@@ -2172,10 +2225,40 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           const projected = this.project(raw);
           if (projected.originUnknown) refuseUnknownOrigin();
           const region = this.scrollRegion(target, raw, projected);
-          const stabilization = gestureStabilization(operation);
-          const sent = await input.swipe(() => client.interactions.swipe({ ...swipeWithin(region, action.direction, action.momentum), ...stabilization }));
+          await this.pan(client, swipeDrags(region, action.direction, action.distance), action.durationMs, settle, input, operation.signal);
           this.noteGesture(operation);
-          return sent;
+          return undefined;
+        }
+        case 'scrollIntoView': {
+          // Only what's on screen is listed on a device, so the node is at
+          // least partly in view. A node cut off at its container's edge is
+          // dragged toward the middle, and after a scroll search's steps so
+          // is one far from the middle (`centringDrags`). A node that can't
+          // be placed in a container on the screen, or whose container is
+          // under a keyboard with unknown bounds, is left where it is.
+          if (target.originUnknown) return undefined;
+          const { raw, projected } = await this.fullCapture(operation, input);
+          const found = this.refind(target, projected.index);
+          if (found === undefined) throw new EngineError('NODE_STALE', `node ${target.id} is gone from the screen; re-resolve`, { retryable: true });
+          const container = scrollBoxOf(found.parent);
+          const rect = found.node.rect;
+          if (container === undefined || rect === undefined || projected.originUnknown) return undefined;
+          // The drags start where `scrollRegion` would let them: on the
+          // screen and above the soft keyboard. A side the screen or the
+          // keyboard cuts off has content hidden past it.
+          const viewport = projected.viewport ?? this.knownViewport;
+          const region = aboveKeyboard(viewport === undefined ? container : clipTo(container, viewport), raw, viewport);
+          if (region === undefined || region.width < 1 || region.height < 1) return undefined;
+          const visible = {
+            ...region,
+            hiddenAbove: container.hiddenAbove || region.y > container.y + 1,
+            hiddenBelow: container.hiddenBelow || region.y + region.height < container.y + container.height - 1,
+          };
+          const drags = centringDrags(rect, visible, action.found === 'scrolled');
+          if (drags.length === 0) return undefined;
+          await this.pan(client, drags, SCROLL_STEP.durationMs, settle, input, operation.signal);
+          this.noteGesture(operation);
+          return undefined;
         }
         case 'scrollTo':
           return this.scrollToEdge(target, action.edge, operation, input);
@@ -2191,7 +2274,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             }),
           );
         }
-        case 'scrollIntoView':
         case 'selectOption':
         case 'setInputFiles':
         case 'setInputFilePayloads':
@@ -2205,7 +2287,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     } catch (cause) {
       throw staleOr(cause, label, this.where);
     }
-    this.markAction(before);
+    // A `scrollIntoView` with nothing to move sends nothing, so it isn't an
+    // action the next control must wait on.
+    if (action.kind !== 'scrollIntoView' || input.hasSent) this.markAction(before);
   }
 
   /**
@@ -2229,7 +2313,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // A capture that leaves nodes out never reads as unchanged, so it never ends the scroll.
     const signature = ({ raw, projected }: { raw: RawSnapshot; projected: ProjectedScreen }): string | undefined =>
       isTruncated(raw) ? undefined : regionSignature(projected.index, region);
-    const gesture = swipeWithin(region, EDGE_DIRECTION[edge], undefined);
+    const drag = dragWithin(region, EDGE_DIRECTION[edge], 0.5);
+    const gesture = { from: { x: drag.x, y: drag.y }, to: { x: drag.x + drag.dx, y: drag.y + drag.dy } };
     await dragToEdge({
       drag: async (count) => {
         // A cancel that lands as a read finishes sends no further drag.
@@ -2242,16 +2327,34 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
-   * Where `scrollTo` drags: the node's box, or the screen for the root,
-   * clipped to the screen and cut off above the soft keyboard. Refuses, with
+   * The newest capture while no input went out after it, else a fresh one.
+   * A capture of interactive nodes only can leave the scroll containers
+   * out, so the screen is read in full in that mode.
+   */
+  private async fullCapture(operation: EngineCall, input: InputBudget): Promise<{ raw: RawSnapshot; projected: ProjectedScreen }> {
+    const latest = this.interactiveSnapshots ? undefined : this.unchangedCapture;
+    if (latest !== undefined) return latest;
+    const raw = await this.snapshotOrEmpty(operation, false, input);
+    return { raw, projected: this.project(raw) };
+  }
+
+  /**
+   * Where `scrollTo` and a swipe drag: the node's box, or the screen for the
+   * root (with `swipeDirection`, the scroll container under the screen's
+   * centre that scrolls that way, else the screen), clipped to the screen
+   * and cut off above the soft keyboard. Refuses, with
    * nothing sent, a node whose bounds may be window-local, a region with no
    * area, and a keyboard that is up with bounds the capture does not give.
    */
-  private scrollRegion(entry: NodeBinding | undefined, raw: RawSnapshot, projected: ProjectedScreen): Rect {
+  private scrollRegion(entry: NodeBinding | undefined, raw: RawSnapshot, projected: ProjectedScreen, swipeDirection?: ScrollDirection): Rect {
     const viewport = projected.screen ?? this.knownViewport;
     let rect: Rect | undefined;
     if (entry === undefined) {
-      rect = viewport === undefined ? undefined : { x: 0, y: 0, width: viewport.width, height: viewport.height };
+      const screen = viewport === undefined ? undefined : { x: 0, y: 0, width: viewport.width, height: viewport.height };
+      // The boxes in a capture that couldn't place its window on the screen
+      // are in another frame, so its containers aren't trusted.
+      const container = screen === undefined || swipeDirection === undefined || projected.originUnknown ? undefined : scrollBoxAt(projected.index, { x: screen.width / 2, y: screen.height / 2 }, swipeDirection);
+      rect = container ?? screen;
     } else {
       const found = this.refind(entry, projected.index);
       if (found === undefined) throw new EngineError('NODE_STALE', `node ${entry.id} is gone from the screen; re-resolve`, { retryable: true });
@@ -2263,11 +2366,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const target = entry === undefined ? 'the screen' : `node ${entry.id}`;
     if (rect !== undefined && viewport !== undefined) rect = clipTo(rect, viewport);
     if (rect === undefined || rect.width < 1 || rect.height < 1) throw notActionable(`${target} has no bounds on screen to scroll within`);
-    const keyboard = viewport === undefined ? undefined : keyboardTop(raw, viewport);
-    if (keyboard === undefined && keyboardShowing(raw)) {
+    const region = aboveKeyboard(rect, raw, viewport);
+    if (region === undefined) {
       throw notActionable('the soft keyboard is up and its bounds are unknown, so a drag could land on it; dismiss it first');
     }
-    const region = above(rect, keyboard);
     if (region.height < 1) throw notActionable(`the soft keyboard covers ${target}; dismiss it first`);
     return region;
   }
@@ -2394,6 +2496,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       const startedAt = Date.now();
       const raw = await this.snapshot(signal, false, input);
+      // This capture is not projected, so an older one can't stand for the screen any more.
+      this.unchangedCapture = undefined;
       captureMs = Date.now() - startedAt;
       reading = { raw, shown: keyboardShownIn(raw, isTruncated(raw)) };
       if (typeof reading.shown === 'boolean' || reading.shown.settling !== true) return reading;

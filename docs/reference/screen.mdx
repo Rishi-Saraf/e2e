@@ -664,7 +664,7 @@ swipe(options: SwipeOptions | SwipePathOptions): Promise<void>;
 ```
 
 ```ts
-await screen.swipe({ direction: 'up', momentum: 'fast' });
+await screen.swipe({ direction: 'up', distance: 0.8, duration: 150 });
 
 const row = (await screen.getByText('Design review').boundingBox())!;
 await screen.swipe({
@@ -676,39 +676,54 @@ await screen.swipe({
 await screen.swipe({ from: { x: '50%', y: '80%' }, to: { x: '50%', y: '20%' } });
 ```
 
-`{ direction, momentum? }` is a scroll gesture on the screen:
+Pass `{ direction, distance?, duration? }` for a scroll gesture. On both web
+and mobile, it scrolls the container under the screen's center, or the whole
+screen if none is there.
 
-- `direction` is the way the content scrolls, not the finger: `'down'`
-  reveals what is below.
-- `momentum` is its fling strength, `'none'` by default. `'none'` is a
-  plain drag of half the surface, `'slow'` a short fling, `'fast'` a long
-  one. The engine decides how far each carries.
+- `direction` sets which way the content moves, not the finger. For example,
+  `'down'` reveals content below.
+- `distance` is the fraction of the container to scroll along that axis,
+  greater than `0` and up to `1`. Defaults to `0.5`.
+- `duration` is how long each touch drag takes, an integer from `16` to
+  `10000` ms. Defaults to `400`.
 
-`{ from, to, duration? }` is a swipe along a path between two viewport
-points: a touch swipe on a device, a pointer drag on a document platform.
-Use it to reveal a row action, dismiss a sheet, or drag a card between
-columns.
+On a device, a swipe runs as one or more touch drags:
 
-- `from` and `to` are `ScreenPoint`s of numbers or percentages, in the same
-  unit as [`tapAt`](#screen-tapat).
-- `duration` is how long the gesture takes, an integer from 16 through
-  10000 ms. Omitted, it is the engine's default.
+- Each drag starts a quarter of the way in from the incoming edge, staying
+  clear of footers or tab bars, and stops at least a tenth from the far edge.
+  One drag covers at most `0.65` of the container, so larger `distance`
+  values split into equal drags.
+- Content keeps coasting after the finger lifts, just like a real swipe, so
+  it can travel past `distance`. Shorter `duration` values fling it further.
 
-Uses `config.actionTimeout` and takes no `timeout` option.
+On the web, the pointer moves to the screen's center and fires one wheel
+event for `distance` of the container, ignoring `duration`. Moving the
+pointer can trigger hover states. A pane inside an iframe is measured against
+the whole viewport, so call `locator.swipe()` on the pane if you want a
+fraction of its own size.
+
+Pass `{ from, to, duration? }` to swipe along a path between two viewport
+points. It runs as a touch swipe on a device and a pointer drag on document
+platforms. Use it to reveal row actions, dismiss a sheet, or drag a card
+between columns.
+
+- `from` and `to` are `ScreenPoint` values of numbers or percentages, in the
+  same unit as [`tapAt`](#screen-tapat).
+- `duration` is the gesture length in milliseconds, an integer from `16` to
+  `10000`. When omitted, the engine uses its own default.
+
+Uses `config.actionTimeout` and doesn't accept a `timeout` option.
 
 | Throws | When |
 | --- | --- |
-| `ACTION_FAILED` | The gesture is rejected. |
-| `INVALID_ARGUMENT` | A mix of the two shapes, an out-of-range duration, a coordinate off the plane or not a percentage from `'0%'` through `'100%'`, or a `timeout` key. |
-| `UNSUPPORTED_CAPABILITY` | The engine does not list `swipe` in its actions (a direction) or `swipeTo` in its pointer actions (a path). |
+| `ACTION_FAILED` | The engine rejects the gesture. |
+| `INVALID_ARGUMENT` | Mixing both option shapes, a `direction` other than `'up'`, `'down'`, `'left'`, or `'right'`, a `distance` not greater than `0` and up to `1`, an out-of-range `duration`, a coordinate off the plane or not a percentage from `'0%'` through `'100%'`, or a `timeout` option. |
+| `UNSUPPORTED_CAPABILITY` | The engine doesn't declare `swipe` in its actions (for directional swipes) or `swipeTo` in its pointer actions (for path swipes). |
 
 #### `screen.scrollUntilVisible`
 
 ```ts
-scrollUntilVisible(
-  target: Locator,
-  options?: { direction?: ScrollDirection; momentum?: Momentum; timeout?: number },
-): Promise<void>;
+scrollUntilVisible(target: Locator, options?: ScrollUntilVisibleOptions): Promise<void>;
 ```
 
 ```ts
@@ -722,26 +737,37 @@ await feed.scrollUntilVisible(feed.getByText('Design review'));
 | --- | --- | --- |
 | `target` | `Locator` | - |
 | `options.direction` | `ScrollDirection` | `'down'` |
-| `options.momentum` | `Momentum` | `'slow'` |
+| `options.distance` | `number` | `0.65` |
+| `options.duration` | `number` | `800` |
 | `options.timeout` | `number` | `30000` |
 
-- `momentum` is as [`screen.swipe`](#screen-swipe) defines it. A longer step
-  is faster, but it must not carry the target past the surface unseen, as a
-  virtualized list does.
-- `timeout` is its own default, not `config.actionTimeout`. It bounds the
-  whole scroll, each swipe included.
-- On `screen` each step swipes the viewport. On a locator each step swipes
-  that node. So a feed or a table that is its
-  own scroll container pages without the pointer hovering it first.
-- It stops at the first match that is not hidden. On a device, a node under
-  the soft keyboard is hidden, so the scroll goes on
+- Each step scrolls `distance` of the container, just like
+  [`screen.swipe`](#screen-swipe). Larger steps scroll faster, but keep them
+  small enough that a virtualized list doesn't scroll the target past the
+  screen unseen.
+- `duration` controls how long each touch drag takes on a device. The `800`
+  ms default limits coasting after the finger lifts so short rows aren't
+  skipped.
+- `timeout` defaults to `30000` ms instead of `config.actionTimeout` and
+  covers the entire search, including every swipe.
+- Called on `screen`, each step scrolls the screen as
+  [`screen.swipe`](#screen-swipe) does. Called on a locator, each step swipes
+  that element directly, so a scrollable feed or table pages without needing
+  the pointer over it first.
+- Scrolling stops at the first visible match. On a device, an element behind
+  the soft keyboard counts as hidden, so scrolling continues
   ([Mobile visibility](/reference/mobile#visibility)).
+- Once found, it calls [`scrollIntoView`](#scrollintoview) when the engine
+  supports it, even if the element matched on the first check. On the web,
+  the page scrolls just enough to show the full element. On a device, it may
+  drag the element toward the middle of its container
+  ([Mobile scrolling](/reference/mobile#scrolling)).
 
 | Throws | When |
 | --- | --- |
-| `INVALID_LOCATOR` | `target` is not a runner locator, or was made by another target's screen. |
-| `INVALID_ARGUMENT` | An option it does not take. |
-| `LOCATOR_NOT_FOUND` | The deadline expires first, a swipe it cut short included. |
+| `INVALID_LOCATOR` | `target` isn't a runner locator, or came from another target's screen. |
+| `INVALID_ARGUMENT` | An unsupported option, a `direction` other than `'up'`, `'down'`, `'left'`, or `'right'`, a `distance` not greater than `0` and up to `1`, or an out-of-range `duration`. |
+| `LOCATOR_NOT_FOUND` | The timeout expires before a match appears, including when a swipe is cut short or a device skips a step whose drags wouldn't finish in time. |
 
 #### `screen.scrollTo`
 
@@ -1324,6 +1350,10 @@ scrollIntoView(options?: ActionOptions): Promise<void>;
 await screen.getByRole('contentinfo').scrollIntoView();
 ```
 
+On a device, this drags an element clipped at the top or bottom edge of its
+scroll container toward the middle
+([Mobile scrolling](/reference/mobile#scrolling)).
+
 #### `swipe`
 
 ```ts
@@ -1331,12 +1361,14 @@ swipe(options: SwipeOptions & ActionOptions): Promise<void>;
 ```
 
 ```ts
-await screen.getByTestId('feed').swipe({ direction: 'down', momentum: 'slow' });
+await screen.getByTestId('feed').swipe({ direction: 'down', distance: 0.25 });
 ```
 
-It takes `{ direction, momentum? }` as [`screen.swipe`](#screen-swipe)
-defines them, plus `timeout`, which `screen.swipe` refuses. It has no
-`{ from, to }` form.
+Takes `{ direction, distance?, duration? }` from [`screen.swipe`](#screen-swipe)
+plus an optional `timeout` (which `screen.swipe` doesn't accept), and has no
+`{ from, to }` form. `distance` is a fraction of the element's height for
+vertical swipes or its width for horizontal ones. On a device, the drag runs
+across the element; on the web, it fires a wheel event over it.
 
 #### `scrollTo`
 
@@ -1784,10 +1816,17 @@ export interface PressSequentiallyOptions extends ActionOptions {
 
 export interface SwipeOptions {
   direction: ScrollDirection;
-  momentum?: Momentum;
+  distance?: number;
+  duration?: number;
   from?: never;
   to?: never;
-  duration?: never;
+}
+
+export interface ScrollUntilVisibleOptions {
+  direction?: ScrollDirection;
+  distance?: number;
+  duration?: number;
+  timeout?: number;
 }
 
 export interface SwipePathOptions {
@@ -1795,7 +1834,7 @@ export interface SwipePathOptions {
   to: ScreenPoint;
   duration?: number;
   direction?: never;
-  momentum?: never;
+  distance?: never;
 }
 
 export type Point = ViewportPoint; // { x: number; y: number }
@@ -1827,8 +1866,6 @@ export type SelectOption =
 export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
 
 export type ScrollEdge = 'top' | 'bottom' | 'left' | 'right';
-
-export type Momentum = 'none' | 'slow' | 'fast';
 
 export interface ScreenQueries {
   getByRole(role: Role | RoleAlias, options?: RoleOptions): Locator;

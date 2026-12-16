@@ -472,6 +472,34 @@ describe('a scroll into view of a locator that never stops moving', () => {
   });
 });
 
+describe('a scroll into view of a node a scroll search found', () => {
+  test('brings the node in at once on a page that scrolls smoothly', async ({ page }) => {
+    await page.setContent('<html style="scroll-behavior: smooth"><body><div style="height: 3000px"></div><button>Far</button></body></html>');
+    const element = await targetOf(page, 'element', 'button');
+    expect(await perform(element, { kind: 'scrollIntoView', found: 'read' })).toBeUndefined();
+    expect(await page.evaluate(() => {
+      const box = document.querySelector('button')?.getBoundingClientRect();
+      return box !== undefined && box.top >= 0 && box.bottom <= window.innerHeight;
+    })).toBe(true);
+  });
+
+  test('is a retryable NODE_STALE for a node that left the document', async ({ page }) => {
+    await page.setContent('<div style="height: 3000px"></div><button>Far</button>');
+    const element = await targetOf(page, 'element', 'button');
+    await page.evaluate(() => document.querySelector('button')?.remove());
+    expect(await perform(element, { kind: 'scrollIntoView', found: 'scrolled' })).toMatchObject({ code: 'NODE_STALE', retryable: true });
+  });
+
+  test('is a retryable NODE_STALE at once for a locator whose node left the document', async ({ page }) => {
+    await page.setContent('<div style="height: 3000px"></div><button>Far</button>');
+    const locator = await targetOf(page, 'locator', 'button');
+    await page.evaluate(() => document.querySelector('button')?.remove());
+    const started = Date.now();
+    expect(await perform(locator, { kind: 'scrollIntoView', found: 'scrolled' })).toMatchObject({ code: 'NODE_STALE', retryable: true });
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
 describe('a tap on a locator that never appears', () => {
   test('fails NOT_ACTIONABLE within one deadline, as a plain click does', async ({ page }) => {
     await page.setContent('<p>Nothing to tap</p>');

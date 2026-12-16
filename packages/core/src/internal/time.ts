@@ -198,6 +198,21 @@ export function isOperationTimeout(cause: unknown): boolean {
   return engineError?.code === 'OPERATION_TIMEOUT';
 }
 
+/**
+ * Whether an engine failed `cause` because what was left of the operation's
+ * timeout couldn't fit its input, such as a device swipe's drags: an
+ * `OPERATION_TIMEOUT` or `ACTION_MAY_HAVE_COMMITTED` whose own cause is an
+ * `OPERATION_TIMEOUT`, bare or wrapped by the locator failure it was
+ * translated into.
+ */
+export function isInputBudgetTimeout(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  const failure = asEngineError(cause) === undefined ? cause.cause : cause;
+  if (!(failure instanceof Error)) return false;
+  const code = asEngineError(failure)?.code;
+  return (code === 'OPERATION_TIMEOUT' || code === 'ACTION_MAY_HAVE_COMMITTED') && asEngineError(failure.cause)?.code === 'OPERATION_TIMEOUT';
+}
+
 export interface PollConditionOptions {
   readonly deadline: Deadline;
   readonly signal: AbortSignal;

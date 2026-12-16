@@ -2,15 +2,16 @@
 
 import nodePath from 'node:path';
 import { describeValue } from '../config/validate.ts';
-import { isKeyModifier, KEY_MODIFIERS, SCROLL_EDGES, type KeyModifier, type ScrollEdge } from '../engine/contract.ts';
+import { isKeyModifier, KEY_MODIFIERS, SCROLL_EDGES, SCROLL_STEP, type KeyModifier, type ScrollEdge } from '../engine/contract.ts';
 import type { LocatorAction, LocatorExpression, Observation, SemanticNode } from '../engine/surface.ts';
 import { locatorBrand } from '../internal/brands.ts';
 import { isSecret } from '../secrets.ts';
-import { TestError, withHint } from '../internal/errors.ts';
+import { asEngineError, TestError, withHint } from '../internal/errors.ts';
 import { isPercentage, requireFinitePoint } from '../internal/geometry.ts';
 import { isCheckable, isValueControl } from '../internal/roles.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
+import { SWIPE, swipeAction, validateSwipeDuration } from '../internal/swipe.ts';
 import { obj } from '../internal/objects.ts';
 import { isTextMatch, normalizeText } from '../internal/text.ts';
 import type {
@@ -28,6 +29,7 @@ import type {
   ScreenScope,
   ScreenCoordinate,
   ScreenPoint,
+  ScrollUntilVisibleOptions,
   Secret,
   SelectOption,
   SwipeOptions,
@@ -37,7 +39,7 @@ import type {
   TextMatchOptions,
 } from '../types.ts';
 import type { StepRecorder } from '../run/steps.ts';
-import { attributeOf, denySecureRead, isNodeVisible, locatorDetails, type LocatorEngine } from './engine.ts';
+import { attributeOf, denySecureRead, isNodeVisible, locatorDetails, translateLocatorError, type LocatorEngine } from './engine.ts';
 import { createKeyboard } from './keyboard.ts';
 import {
   describeExpression,
@@ -47,7 +49,7 @@ import {
   testIdQuery,
   textQuery,
 } from './expression.ts';
-import { type Deadline, isOperationTimeout, POLL_INTERVAL_MS, pollReads } from '../internal/time.ts';
+import { type Deadline, isInputBudgetTimeout, isOperationTimeout, POLL_INTERVAL_MS, pollReads } from '../internal/time.ts';
 import { SampleHistory } from '../expect/samples.ts';
 import type { ArtifactSink } from '../run/client.ts';
 
@@ -284,7 +286,7 @@ class ScreenInput {
       rejectUnknownOptions('swipe', options, ['from', 'to', 'duration']);
       const from = requireScreenPoint(options.from, 'swipe from');
       const to = requireScreenPoint(options.to, 'swipe to');
-      const durationMs = validateSwipeDuration(options.duration);
+      const durationMs = validateSwipeDuration('swipe', options.duration);
       await this.context.steps.run(
         'screen',
         'screen.swipe',
@@ -301,10 +303,11 @@ class ScreenInput {
       );
       return;
     }
-    rejectUnknownOptions('swipe', options, ['direction', 'momentum']);
+    rejectUnknownOptions('swipe', options, ['direction', 'distance', 'duration']);
+    const action = swipeAction('swipe', options.direction, options, SWIPE);
     await this.context.steps.run('screen', 'screen.swipe', options.direction, async () => {
       const { engine } = this.context;
-      await engine.session.swipe(options.direction, options.momentum, engine.operation());
+      await engine.session.swipe(action, engine.operation());
     });
   }
 
@@ -342,27 +345,25 @@ class ScreenInput {
   }
 }
 
-/** What `scrollUntilVisible` takes beside its target. */
-type ScrollUntilVisibleOptions = NonNullable<Parameters<ScreenScope['scrollUntilVisible']>[1]>;
-
 /**
  * Swipes until `target` reads visible or the scroll's deadline passes: the
- * viewport when `scope` is undefined, else the node `scope` resolves to. A
- * target made by another engine session is refused before any step.
+ * container under the screen's center when `scope` is undefined, else the
+ * node `scope` resolves to. A target made by another engine session is
+ * refused before any step.
  */
 async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpression | undefined, target: Locator, options: ScrollUntilVisibleOptions | undefined): Promise<void> {
   const internals = ownedLocator(context, target, 'scrollUntilVisible');
-  rejectUnknownOptions('scrollUntilVisible', options, ['direction', 'momentum', 'timeout']);
-  const direction = options?.direction ?? 'down';
-  const momentum = options?.momentum ?? 'slow';
+  rejectUnknownOptions('scrollUntilVisible', options, ['direction', 'distance', 'duration', 'timeout']);
+  const step = swipeAction('scrollUntilVisible', options?.direction === undefined ? 'down' : options.direction, options, SCROLL_STEP);
   const { engine } = context;
-  // On `screen` the viewport scrolls; on a locator the node itself does, so
-  // a scroll container pages without the pointer having to hover it first.
-  // Every swipe is bounded by the scroll's own deadline, not the action timeout.
+  // On `screen`, the scroll container under the screen's center scrolls. On
+  // a locator, the node scrolls, so a scroll container pages without the
+  // pointer hovering it first. Every swipe is bounded by the scroll's
+  // deadline instead of the action timeout.
   const swipeStep = (deadline: Deadline, continuation: boolean) =>
     scope === undefined
-      ? engine.session.swipe(direction, momentum, engine.operationWithin(deadline), continuation)
-      : engine.performUntil(scope, { kind: 'swipe', direction, momentum }, deadline);
+      ? engine.session.swipe(continuation ? { ...step, continuation: true } : step, engine.operationWithin(deadline))
+      : engine.performUntil(scope, step, deadline);
   const label = describeExpression(internals.expression);
   await context.steps.run('screen', 'screen.scrollUntilVisible', label, async () => {
     const deadline = engine.deadline(options?.timeout ?? 30_000);
@@ -381,7 +382,35 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
         if (swiped && reads.cutOff(cause)) throw notVisible(cause);
         throw cause;
       }
-      if (isNodeVisible(node)) return;
+      if (isNodeVisible(node)) {
+        // The node is brought into view, on the first read too: a row read
+        // as visible can still be cut off at its container's edge, or below
+        // the fold of a page that isn't windowed. The action goes to the ref
+        // just read, so a device doesn't capture the screen again. With the
+        // deadline spent, the node read as visible is the answer, since a
+        // scroll then could only fail on a node that moved since the read.
+        if (engine.supports('scrollIntoView') && !deadline.expired()) {
+          try {
+            await engine.session.perform(node.ref, { kind: 'scrollIntoView', found: swiped ? 'scrolled' : 'read' }, engine.operationWithin(deadline));
+          } catch (cause) {
+            // A node that left the screen before the scroll reached it must
+            // be read as visible again.
+            const engineError = asEngineError(cause);
+            if (engineError?.code === 'NODE_STALE' && engineError.retryable) {
+              if (deadline.expired()) throw notVisible(cause);
+              continue;
+            }
+            // The node is visible, so a scroll that can't finish before the
+            // deadline doesn't fail the search. A scroll the deadline cut off
+            // after its input went out may have committed, which an engine
+            // reports without saying the timeout caused it, so one within a
+            // poll interval of the deadline is the deadline too.
+            const cutOff = engineError?.code === 'ACTION_MAY_HAVE_COMMITTED' && deadline.remaining() < POLL_INTERVAL_MS;
+            if (!isOperationTimeout(cause) && !isInputBudgetTimeout(cause) && !cutOff) throw translateLocatorError(cause, internals.expression);
+          }
+        }
+        return;
+      }
       if (deadline.expired()) throw notVisible();
       try {
         await swipeStep(deadline, swiped);
@@ -391,7 +420,10 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
         // engine's timer can wake a millisecond before this clock reads the
         // deadline, so a swipe that ran out of its budget within a poll
         // interval of the deadline is the deadline too, whichever timer fired first.
-        if (deadline.expired() || (isOperationTimeout(cause) && deadline.remaining() < POLL_INTERVAL_MS)) {
+        // A step the engine refused because what was left of the deadline
+        // couldn't fit its input, such as a device's drags, is the scroll
+        // timing out too, however much time is left.
+        if (deadline.expired() || (isOperationTimeout(cause) && deadline.remaining() < POLL_INTERVAL_MS) || isInputBudgetTimeout(cause)) {
           throw notVisible(cause);
         }
         throw cause;
@@ -690,14 +722,9 @@ class LocatorImpl extends QueriesImpl implements Locator {
   }
 
   swipe(options: SwipeOptions & ActionOptions): Promise<void> {
-    rejectUnknownOptions('swipe', options, ['direction', 'momentum', 'timeout']);
-    return this.action('locator.swipe', () =>
-      this.context.engine.perform(
-        this.expression,
-        { kind: 'swipe', direction: options.direction, ...(options.momentum !== undefined ? { momentum: options.momentum } : {}) },
-        options.timeout,
-      ),
-    );
+    rejectUnknownOptions('swipe', options, ['direction', 'distance', 'duration', 'timeout']);
+    const action = swipeAction('swipe', options.direction, options, SWIPE);
+    return this.action('locator.swipe', () => this.context.engine.perform(this.expression, action, options.timeout));
   }
 
   async textContent(): Promise<string | null> {
@@ -942,18 +969,6 @@ function validateLongPress(durationMs: number | undefined): number | undefined {
     );
   }
   return durationMs;
-}
-
-/** Validates the shared swipe duration bound; none named leaves the gesture to the engine's default. */
-function validateSwipeDuration(duration: number | undefined): number | undefined {
-  if (duration === undefined) return undefined;
-  if (!Number.isInteger(duration) || duration < 16 || duration > 10_000) {
-    throw new TestError(
-      'INVALID_ARGUMENT',
-      `swipe duration must be an integer from 16 through 10000, got ${String(duration)}`,
-    );
-  }
-  return duration;
 }
 
 /** A tap `count`: a positive safe integer, 1 when unset. Each engine keeps its own upper limit. */

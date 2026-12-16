@@ -18,8 +18,15 @@ export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
 export const SCROLL_EDGES = ['top', 'bottom', 'left', 'right'] as const;
 /** An edge of a scroll container, which `scrollTo` scrolls to. */
 export type ScrollEdge = (typeof SCROLL_EDGES)[number];
-/** Fling strength of a swipe. */
-export type Momentum = 'none' | 'slow' | 'fast';
+/**
+ * One step of a scroll that reads the screen between steps
+ * (`scrollUntilVisible` and the agent's `scroll_to`): 0.65 of the scroll
+ * container, which a device sends as one drag. The drag takes 800 ms,
+ * since after a faster one the list keeps moving further once the finger
+ * lifts. How much of the previous view stays on screen depends on how far
+ * the list moves after that.
+ */
+export const SCROLL_STEP = { distance: 0.65, durationMs: 800 } as const;
 /** One option of a select: its label (a bare string too), its `value` attribute, or its zero-based index. */
 export type SelectOption =
   | string
@@ -400,8 +407,25 @@ export type LocatorAction =
         | 'clear'
         | 'focus'
         | 'blur'
-        | 'hover'
-        | 'scrollIntoView';
+        | 'hover';
+    }
+  | {
+      readonly kind: 'scrollIntoView';
+      /**
+       * Set when a scroll search (`scrollUntilVisible`, the agent's
+       * `scroll_to`) found the node visible: `read` when it was visible on
+       * the first read, before any scroll step, and `scrolled` when it
+       * showed after scroll steps. Unset for `locator.scrollIntoView()`.
+       *
+       * The node was just read as visible, so an engine brings it in without
+       * waiting for it to stop moving, which an endlessly animated node never
+       * does. A browser uses its minimal scroll for both. A device only
+       * moves a node cut off at its scroll container's edge, and after
+       * `scrolled` also drags a node more than a fifth of the container from
+       * the middle toward the center when content is hidden on that side,
+       * since a row near the edge can sit under a sticky header or footer.
+       */
+      readonly found?: 'read' | 'scrolled';
     }
   | { readonly kind: 'longPress'; readonly durationMs?: number }
   | { readonly kind: 'fill'; readonly value: string; readonly sensitive: boolean }
@@ -414,13 +438,7 @@ export type LocatorAction =
       readonly files: readonly { readonly name: string; readonly mimeType: string; readonly buffer: Uint8Array }[];
     }
   | { readonly kind: 'dragTo'; readonly target: NodeRef }
-  | {
-      readonly kind: 'swipe';
-      readonly direction: ScrollDirection;
-      readonly momentum?: Momentum;
-      /** A further viewport swipe in the same scrollUntilVisible search, after a fresh check of the target. */
-      readonly continuation?: true;
-    }
+  | SwipeAction
   | {
       /**
        * Scrolls a container to one of its edges, as far as it goes. On a
@@ -437,6 +455,33 @@ export type LocatorAction =
       readonly kind: 'scrollTo';
       readonly edge: ScrollEdge;
     };
+
+/**
+ * A scroll gesture in a direction. `direction` is the way the content
+ * scrolls (`down` shows what is below).
+ */
+export type SwipeAction = {
+  readonly kind: 'swipe';
+  readonly direction: ScrollDirection;
+  /**
+   * How far the content scrolls, as a share of the swiped box along the
+   * swipe (above 0 and at most 1). The box is the node, or the scroll
+   * container under the viewport's center for the root. A touch surface
+   * may split a long distance into several drags.
+   */
+  readonly distance: number;
+  /**
+   * How long each drag takes, in milliseconds. A platform that scrolls
+   * without a drag (a wheel) ignores it. An engine that refuses a swipe
+   * because what is left of the operation's timeout can't fit its drags
+   * gives the `OPERATION_TIMEOUT` (nothing sent) or
+   * `ACTION_MAY_HAVE_COMMITTED` (some drags sent) an `OPERATION_TIMEOUT`
+   * cause, so `scrollUntilVisible` reads it as the search timing out.
+   */
+  readonly durationMs: number;
+  /** A further viewport swipe in the same scrollUntilVisible search, after a fresh check of the target. */
+  readonly continuation?: true;
+};
 
 /** Every action kind; what an engine declares in `actions`. */
 export type LocatorActionKind = LocatorAction['kind'];
@@ -481,11 +526,7 @@ export type PointerAction =
   | { readonly kind: 'tap' | 'doubleTap' | 'secondaryTap' | 'hover' }
   | { readonly kind: 'longPress'; readonly durationMs?: number }
   | { readonly kind: 'dragTo'; readonly target: ViewportPoint }
-  | {
-      readonly kind: 'swipe';
-      readonly direction: ScrollDirection;
-      readonly momentum?: Momentum;
-    }
+  | Omit<SwipeAction, 'continuation'>
   | {
       readonly kind: 'swipeTo';
       readonly target: ViewportPoint;

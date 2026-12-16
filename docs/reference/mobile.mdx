@@ -461,7 +461,7 @@ timeout; the next attempt waits for them to finish.
 | Contract member | On a device |
 | --- | --- |
 | `observe` | The accessibility tree with bounds. Element types map to [Roles](#roles); iOS accessibility identifiers and Android resource IDs map to `testId`, and nodes expose `label`, `placeholder`, `resource-id`, `class`, and Android `content-desc` via [`getAttribute`](/reference/screen#getattribute). On Android, coordinates use dp by default, matching iOS points, or physical pixels with [`coordinates: 'px'`](#coordinates). Screenshots mask secure fields. |
-| `perform` | `tap`, `doubleTap`, `multiTap` (up to `count: 200`), `longPress` (default 1 s), `fill`, `clear`, `hover`, `check`, `uncheck` (requires a reported `checked` state, else `UNSUPPORTED_CAPABILITY`), `press` (`Enter`, `Space`, `Backspace`, or one character), `swipe`, `scrollTo`, `dragTo`, and `focus` on editable fields. Unsupported: `blur`, `selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`, and key `modifiers`. |
+| `perform` | `tap`, `doubleTap`, `multiTap` (up to `count: 200`), `longPress` (default 1 s), `fill`, `clear`, `hover`, `check`, `uncheck` (requires a reported `checked` state, else `UNSUPPORTED_CAPABILITY`), `press` (`Enter`, `Space`, `Backspace`, or one character), `swipe` (timed drags), `scrollTo`, `scrollIntoView` (see [Scrolling](#scrolling)), `dragTo`, and `focus` on editable fields. Unsupported: `blur`, `selectOption`, `setInputFiles`, `secondaryTap`, and key `modifiers`. |
 | `performAt` | `tap`, `doubleTap`, `longPress`, and `swipeTo` at screen coordinates (`screen.tapAt`, `screen.doubleTapAt`, `tap({ position })`, `screen.swipe({ from, to })`). On Android, points are in dp unless [`coordinates: 'px'`](#coordinates) is set. No `hover`, `secondaryTap`, or `dragTo` at a bare point. |
 | `keyboard` | `type` and `press` into the focused field, the agent's `type` and `press` without a target and the fallback of `type_at` and `press_at`, and `dismiss`, the agent's `dismiss_keyboard`. |
 | `locate` | Every `screen` query. Text and label queries answer with the innermost match. On Android a test id query, a string or a RegExp, also matches a resource id without its `<package>:id/` prefix, for any package but the framework's `android`, when nothing on the screen matches the full id. `screen.locator('id=…')` is agent-device's selector and takes the full id. |
@@ -1459,8 +1459,8 @@ The grammar verbs need no tool pack. The engine's declared actions give the
 agent:
 
 - `tap`, `double_tap`, `long_press`, `hover`, `type`, `press`, `check`,
-  `scroll`, `drag`, `scroll_to` by `text` (paging the list until a row
-  reading it is drawn), `navigate` (opening a web URL, or with
+  `scroll`, `drag`, `scroll_to` by `text` (paging a list until a matching row
+  appears) or by node id, `navigate` (opening a web URL, or with
   `app.linkBase` a relative path or a link on the link base's own scheme;
   `tel:`, `sms:`, and every other scheme are refused), `back`, and
   `dismiss_keyboard`.
@@ -1471,7 +1471,7 @@ agent:
   tree.
 - `type_secret`, which fills only a secret the step declares.
 
-There is no `right_click`, `select`, `scroll_to` by node id, or `upload` on a
+There is no `right_click`, `select`, or `upload` on a
 device, and `select_at` is not offered.
 
 <Note>
@@ -1598,6 +1598,36 @@ so does the focused field.
   hidden. A tap on it fails with `ACTION_FAILED` when agent-device finds the
   cover, and the message names the cover. A tap under the keyboard fails the
   same way. Dismiss the cover, or scroll the target clear of it.
+
+## Scrolling
+
+- A scroll container is any visible node with a non-zero area that is a
+  scroll view, table, collection view, Android list (`RecyclerView`,
+  `ListView`, `GridView`), or view Android marks as scrollable. Screen swipes
+  scroll the smallest container under the screen's center, or the whole
+  screen if there isn't one. Because agent-device doesn't report scroll
+  direction for most containers, a vertical swipe still measures against a
+  horizontal carousel sitting under the center. Vertical swipes skip
+  Android's `HorizontalScrollView`.
+- `scrollIntoView` drags an element toward the middle when it's clipped at
+  the top or bottom edge of its scroll container. Because agent-device clips
+  a row's box to the screen, a row flush with an edge also counts as clipped
+  if the container reports hidden content past that edge. Elements already
+  clear of the edges, or outside any scroll container, don't move. Drags are
+  vertical only, so horizontally clipped elements stay put, and an element
+  taller than its container moves only until it fills it.
+- Drags start within the visible part of the container above the soft
+  keyboard, so an element behind the keyboard counts as clipped. If the
+  keyboard is open without reported bounds, the element stays where it is.
+- When `scrollUntilVisible` or the agent's `scroll_to` finds an element after
+  scrolling, it also drags it toward the middle if it lands more than a fifth
+  of the container's height from center with hidden content on that side. A
+  list already at the top reports no hidden content above, so it won't
+  trigger pull-to-refresh. Because a plain React Native `View` doesn't appear
+  in the accessibility tree, an element at the edge can sit under a sticky
+  header or footer and still count as visible; the drag moves it away from
+  the edge without re-checking what covers it afterwards. An element found on
+  the first check, before any scroll, only moves if it's clipped.
 
 ## Video recording cleanup
 

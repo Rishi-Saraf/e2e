@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
+import { engineFailure } from '../helpers/engine-runtime.ts';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createProject, resultByTitle, runExisting } from '../helpers/run-project.ts';
@@ -81,8 +82,12 @@ describe('the look after scrolling to text', () => {
         return [result, {
           id: 'row', role: 'button', name: 'Final row',
           rect: { x: 0, y: 900, width: 100, height: 40 },
-          on: (action) => {
-            if (action.kind === 'scrollIntoView') stage.after(250, () => { result.text = 'in view'; });
+          on: (action, row) => {
+            // The browser scrolls the row in at once; the page reacts to it later.
+            if (action.kind === 'scrollIntoView') {
+              row.rect = { x: 0, y: 20, width: 100, height: 40 };
+              stage.after(250, () => { result.text = 'in view'; });
+            }
             if (action.kind === 'tap') result.text = 'tapped';
           },
         }];
@@ -110,5 +115,66 @@ describe('the look after scrolling to text', () => {
     } finally {
       project.cleanup();
     }
+  });
+
+  /** Runs one step that scrolls to "Final row" on `engine` and reports how the scroll ended. */
+  async function scrollToFinalRow(engine: ReturnType<typeof createFakeEngine>['engine']): Promise<string | undefined> {
+    let error: string | undefined;
+    const executor: StepExecutor = {
+      name: 'scroll-to-row',
+      async runStep(context) {
+        await context.observe();
+        try {
+          await context.actions.scrollUntil('Final row', 'down');
+        } catch (cause) {
+          error = (cause as { code?: string }).code;
+        }
+        return { status: 'passed', summary: 'scrolled' };
+      },
+    };
+    const project = createProject({ 'tests/scroll.e2e.ts': SUITE.replace(/\n  await expect[^\n]*/u, '') });
+    try {
+      const outcome = await runExisting(project, {
+        appUrl: FAKE_APP_URL,
+        config: { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'surface', engine, app: FAKE_APP }], agents: { default: { executor } } },
+      });
+      expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
+    } finally {
+      project.cleanup();
+    }
+    return error;
+  }
+
+  it('reads the row again when a windowed list remounted it between the look and the scroll into view', async () => {
+    let intoView = 0;
+    const fake = createFakeEngine({
+      platform: 'web',
+      actions: ['swipe', 'scrollIntoView'],
+      perform: (_ref, action) => {
+        if (action.kind !== 'scrollIntoView') return;
+        intoView += 1;
+        if (intoView === 1) throw engineFailure('NODE_STALE', 'the row was remounted', true);
+      },
+      scene: () => [{ id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } }],
+    });
+    expect(await scrollToFinalRow(fake.engine)).toBeUndefined();
+    expect(intoView).toBe(2);
+  });
+
+  it('pages once more when the scroll into view leaves a row past the edge, as a device does for a row outside any scroll container', async () => {
+    let swipes = 0;
+    const row: ScriptedNode = { id: 'row', role: 'button', name: 'Final row', appearsAfterSwipes: 1, rect: { x: 0, y: 900, width: 100, height: 40 } };
+    const fake = createFakeEngine({
+      platform: 'ios',
+      actions: ['swipe', 'scrollIntoView'],
+      perform: (_ref, action) => {
+        if (action.kind !== 'swipe') return;
+        swipes += 1;
+        if (swipes === 2) row.rect = { x: 0, y: 20, width: 100, height: 40 };
+      },
+      scene: () => [row],
+    });
+    expect(await scrollToFinalRow(fake.engine)).toBeUndefined();
+    expect(swipes).toBe(2);
   });
 });

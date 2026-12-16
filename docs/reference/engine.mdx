@@ -1077,12 +1077,12 @@ dispatch on a handle without it.
 | `focus` | - | yes | - |
 | `blur` | - | yes | - |
 | `hover` | - | yes | yes |
-| `scrollIntoView` | - | yes | - |
+| `scrollIntoView` | `found?` | yes | - |
 | `selectOption` | `value` | yes | - |
 | `setInputFiles` | `paths`; empty clears the input | yes | - |
 | `setInputFilePayloads` | `files` with `name`, `mimeType`, and `Uint8Array` `buffer`. An empty `files` array clears the input. The runner uses it to clear when the engine declares this action without `setInputFiles`. | yes | - |
 | `dragTo` | `target`: a `NodeRef` or a `ViewportPoint` | yes | yes |
-| `swipe` | `direction`, `momentum?`, `continuation?` | yes | yes |
+| `swipe` | `direction`, `distance`, `durationMs`, `continuation?` | yes | yes |
 | `scrollTo` | `edge`: `'top'`, `'bottom'`, `'left'`, or `'right'`. Not in `LOCATOR_ACTION_KINDS`, so list it explicitly. | yes | - |
 | `swipeTo` | `target`, `durationMs?` | - | yes |
 
@@ -1091,10 +1091,51 @@ an agent tool an engine adds through [`extend`](#agent-tools).
 
 #### Locator actions
 
-On a viewport swipe, `continuation: true` means the same
-`screen.scrollUntilVisible()` call has already swiped and checked the target
-again. Engines can use it to shorten the wait between swipes. The first
-swipe, standalone swipes and agent replay omit it.
+A `swipe` scrolls `distance` (greater than `0` and up to `1`) of the target
+box along `direction`. On a locator, that box is the node itself. On the
+root, the web and mobile engines target the scroll container under the
+viewport's center, the desktop engine uses the window's native scroll target,
+and the Electron engine uses the window. Touch drags run for `durationMs`,
+and the mobile engine splits any `distance` above `0.65` into multiple drags.
+Wheel-based engines scroll the full distance in one event and ignore
+`durationMs`. The harness always populates both fields. `screen.swipe()` and
+the agent's `scroll` default to `0.5` and `400` ms, while each step of
+`scrollUntilVisible` and the agent's `scroll_to` defaults to `SCROLL_STEP`
+(`0.65` and `800` ms).
+
+When an engine refuses a `swipe` or `scrollIntoView` because the remaining
+timeout isn't enough for its drags, it gives the error an `OPERATION_TIMEOUT`
+cause, using `OPERATION_TIMEOUT` if no drag was sent and
+`ACTION_MAY_HAVE_COMMITTED` if some drags already went out.
+`scrollUntilVisible` treats both as its deadline expiring.
+
+When a scroll search (`scrollUntilVisible` or the agent's `scroll_to`) finds
+the target visible, it passes `found` on `scrollIntoView`. It sets `'read'`
+if the node matched on the first check before any scroll step, and
+`'scrolled'` if it matched after scrolling. A direct
+`locator.scrollIntoView()` leaves `found` unset.
+
+| `found` | Web engine | Mobile engine |
+| --- | --- | --- |
+| unset | Runs Playwright's `scrollIntoViewIfNeeded`, which centers an off-screen node | Drags a node clipped at its scroll container's edge toward the middle |
+| `'read'` | Minimal scroll needed to show the whole node | Same as unset |
+| `'scrolled'` | Minimal scroll needed to show the whole node | Same as unset, and also drags a node toward the middle if it lands more than a fifth of the container from center toward hidden content |
+
+Because a node with `found` set was just confirmed visible, the web engine
+scrolls it in without waiting for animations to settle, avoiding hangs on
+continuously animated nodes. The mobile engine still waits for transitions
+and moving controls as it does for other actions. A retryable `NODE_STALE`
+sends the search back to re-read the target. In `scrollUntilVisible()`, an
+`OPERATION_TIMEOUT`, or an `ACTION_MAY_HAVE_COMMITTED` with an
+`OPERATION_TIMEOUT` cause, still lets the search succeed, as does an
+`ACTION_MAY_HAVE_COMMITTED` when less than 100 ms of the timeout is left. Any
+other error fails it. The agent's `scroll_to` fails on every error except
+the retryable `NODE_STALE`.
+
+On a viewport swipe, `continuation: true` signals that the same
+`screen.scrollUntilVisible()` call has already swiped and re-checked the
+target. Engines can use this to shorten the wait between swipes. The first
+swipe, standalone swipes, and agent replay all omit it.
 
 ```ts
 async perform(ref, action, call) {
@@ -1127,8 +1168,11 @@ export type LocatorAction =
         | 'clear'
         | 'focus'
         | 'blur'
-        | 'hover'
-        | 'scrollIntoView';
+        | 'hover';
+    }
+  | {
+      readonly kind: 'scrollIntoView';
+      readonly found?: 'read' | 'scrolled';
     }
   | { readonly kind: 'longPress'; readonly durationMs?: number }
   | { readonly kind: 'fill'; readonly value: string; readonly sensitive: boolean }
@@ -1140,16 +1184,21 @@ export type LocatorAction =
       readonly files: readonly { readonly name: string; readonly mimeType: string; readonly buffer: Uint8Array }[];
     }
   | { readonly kind: 'dragTo'; readonly target: NodeRef }
-  | {
-      readonly kind: 'swipe';
-      readonly direction: ScrollDirection;
-      readonly momentum?: Momentum;
-      readonly continuation?: true;
-    }
+  | SwipeAction
   | {
       readonly kind: 'scrollTo';
       readonly edge: ScrollEdge;
     };
+
+export type SwipeAction = {
+  readonly kind: 'swipe';
+  readonly direction: ScrollDirection;
+  readonly distance: number;
+  readonly durationMs: number;
+  readonly continuation?: true;
+};
+
+export const SCROLL_STEP = { distance: 0.65, durationMs: 800 } as const;
 
 export type LocatorActionKind = LocatorAction['kind'];
 
@@ -1220,11 +1269,7 @@ export type PointerAction =
   | { readonly kind: 'tap' | 'doubleTap' | 'secondaryTap' | 'hover' }
   | { readonly kind: 'longPress'; readonly durationMs?: number }
   | { readonly kind: 'dragTo'; readonly target: ViewportPoint }
-  | {
-      readonly kind: 'swipe';
-      readonly direction: ScrollDirection;
-      readonly momentum?: Momentum;
-    }
+  | Omit<SwipeAction, 'continuation'>
   | {
       readonly kind: 'swipeTo';
       readonly target: ViewportPoint;
@@ -2487,7 +2532,7 @@ extend() {
 `LocatorExpression`, `CustomLocatorExpression`, `NodeRef`, `SemanticNode`,
 `ViewportPoint`, `ViewportSize`, `ViewportIntersection`, `ObservationPixels`,
 `LocatorAction`, `LocatorActionKind`, `PointerAction`, `PointerActionKind`,
-`ScrollDirection`, `ScrollEdge`, `Momentum`, `SelectOption`, `Key`,
+`SwipeAction`, `ScrollDirection`, `ScrollEdge`, `SCROLL_STEP`, `SelectOption`, `Key`,
 `KeyModifier`, `KeyName`, `ParsedKey`, `LogLevel`, `LogLocation`, `FIRST_SCREEN`, `LOCATOR_ACTION_KINDS`,
 `POINTER_ACTION_KINDS`, `KEY_NAMES`, `parseKey`, `EngineErrorCode`,
 `Locator`, `Screen`, `ScreenQueries`, `ScreenScope`, `Secret`, `isSecret`, `TextMatch`,

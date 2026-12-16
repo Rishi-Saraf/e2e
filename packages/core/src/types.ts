@@ -11,11 +11,11 @@ import type { RecordedAction } from './cache/trace.ts';
 import type { PROJECT_TOOL_EVENT_PREFIX } from './agent/action-names.ts';
 import type { StepCacheInfo } from './run/steps.ts';
 import type { EngineBasicAuth } from './engine/index.ts';
-import type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
+import type { KeyModifier, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
 import type { CacheStore } from './cache/store.ts';
 import type { AgentConfig as CoreAgentConfig, AgentsConfig as CoreAgentsConfig } from './types/agent-config.ts';
 
-export type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption } from './engine/contract.ts';
+export type { KeyModifier, ScrollDirection, ScrollEdge, SelectOption } from './engine/contract.ts';
 export type { CacheReadResult, CacheStore } from './cache/store.ts';
 export type { DerivedReason } from './cache/trace.ts';
 export type { StepCacheInfo } from './run/steps.ts';
@@ -521,11 +521,35 @@ export interface PressSequentiallyOptions extends ActionOptions {
 export interface SwipeOptions {
   /** Swipe direction. */
   direction: ScrollDirection;
-  /** Fling strength; default `none`. */
-  momentum?: Momentum;
+  /**
+   * How far the content scrolls, as a share of a box's length along the
+   * swipe (above 0 and at most 1). On a locator, the box is the node. On
+   * `screen`, it's the scroll container under the screen's center (web and
+   * device). Default `0.5`.
+   */
+  distance?: number;
+  /**
+   * How long each drag takes, an integer from 16 through 10000 ms. Default
+   * `400`. It's ignored where the scroll is a wheel event instead of a drag.
+   */
+  duration?: number;
   from?: never;
   to?: never;
-  duration?: never;
+}
+
+/** `scrollUntilVisible` options. */
+export interface ScrollUntilVisibleOptions {
+  /** The way the content scrolls. Default `down`. */
+  direction?: ScrollDirection;
+  /** How far each step scrolls, as a share of the scroll container's box. Default `0.65`. */
+  distance?: number;
+  /**
+   * How long each drag takes, an integer from 16 through 10000 ms. Default
+   * `800`. It's ignored where the scroll is a wheel event instead of a drag.
+   */
+  duration?: number;
+  /** Milliseconds for the whole scroll. Default `30000`. */
+  timeout?: number;
 }
 
 /** A swipe along a path between two viewport points: a touch swipe on a device, a pointer drag on a document platform. */
@@ -537,7 +561,7 @@ export interface SwipePathOptions {
   /** Gesture duration, an integer from 16 through 10000 ms; omitted = the engine's default. */
   duration?: number;
   direction?: never;
-  momentum?: never;
+  distance?: never;
 }
 
 /**
@@ -583,13 +607,11 @@ export interface Screen extends ScreenQueries {
   /** Performs a viewport-level swipe: in a direction, or along a path from one point to another. */
   swipe(options: SwipeOptions | SwipePathOptions): Promise<void>;
   /**
-   * Scrolls the viewport until a locator resolves visibly or times out.
-   * `momentum` is the stride of each step, `slow` unless told otherwise.
+   * Scrolls the container under the screen's center (web and device) until
+   * a locator resolves visibly or times out. The found node is then brought
+   * into view when the engine supports `scrollIntoView`.
    */
-  scrollUntilVisible(
-    target: Locator,
-    options?: { direction?: ScrollDirection; momentum?: Momentum; timeout?: number },
-  ): Promise<void>;
+  scrollUntilVisible(target: Locator, options?: ScrollUntilVisibleOptions): Promise<void>;
   /**
    * Scrolls the screen's main scrolling content to an edge, as far as it
    * goes, else the content under its center. Resolves at once when it is
@@ -777,13 +799,10 @@ export interface Locator extends ScreenQueries {
   swipe(options: SwipeOptions & ActionOptions): Promise<void>;
   /**
    * Swipes this node until `target` resolves visibly or times out, so a
-   * scroll container pages without the pointer hovering it first.
-   * `momentum` is the stride of each step, `slow` unless told otherwise.
+   * scroll container pages without the pointer hovering it first. The found
+   * node is then brought into view when the engine supports `scrollIntoView`.
    */
-  scrollUntilVisible(
-    target: Locator,
-    options?: { direction?: ScrollDirection; momentum?: Momentum; timeout?: number },
-  ): Promise<void>;
+  scrollUntilVisible(target: Locator, options?: ScrollUntilVisibleOptions): Promise<void>;
   /**
    * Scrolls this node to an edge, as far as it goes, or its nearest ancestor
    * that scrolls along that axis (on a device, whatever scrolls under a drag
