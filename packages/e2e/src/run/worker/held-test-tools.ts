@@ -12,9 +12,8 @@ import { abortError, cancelledError, Deadline, withAbort, withTimeout } from '@e
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { localArtifacts, writeScreenshot } from '@e2e-dev/core/lib/run/artifacts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createApp, createEngineFixtures } from '@e2e-dev/core/lib/run/fixtures';
-import { createRequest } from '@e2e-dev/core/lib/run/request';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
+import { createEngineMembers, type ArtifactSink } from '@e2e-dev/core/lib/run/client';
+import { outputLayout } from '../output.ts';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import type { SessionCatalog } from '../../session-tools/catalog.ts';
@@ -402,16 +401,7 @@ export class HeldTestTools {
         agentRuntime: { ...runtime, engine: members.engine, steps },
         budget: statementBudget,
         session,
-        runId,
-        attemptId,
-        fixtures: Object.defineProperties(
-          {
-            app: createApp({ config, steps, target, session, artifacts }, locator),
-            request: createRequest({ environment: { steps, target, budget: statementBudget }, actionTimeout: () => locator.actionTimeout }),
-            services: this.options.services,
-          },
-          Object.getOwnPropertyDescriptors(createEngineFixtures({ config, target, session, steps, budget: statementBudget, runId, attemptId, artifacts })),
-        ),
+        client: { app: members.app, screen: members.context.screen, services: this.options.services, context: members.context },
       };
     };
     let codeAttempt: ReturnType<typeof buildCodeAttempt> | undefined;

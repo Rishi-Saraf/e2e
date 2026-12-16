@@ -328,8 +328,12 @@ Test lines: 2, 1 failed.
   code returns nothing and logs nothing. Otherwise `return` the value.
 - The lines that pass, except reads, join the [`test_lines`](#test_lines)
   draft in the order they ran. A read is a call on `screen` or a locator
-  that resolves with a value. A call on `app` or the engine's fixture is
-  drafted whatever it returns. An object a call
+  that resolves with a value, or `snapshot()` on `app.logs`, `app.errors`,
+  a screen's `logs` or `errors`, or a stream from `watch()`. Every other call on `app` or an engine member
+  of `context` joins the draft regardless of what it returns. A call that
+  returns without a promise, such as `app.logs.subscribe()`, leaves no line, so
+  add it to the test yourself. A subscription the code makes ends when the
+  call returns. An object a call
   resolves with, such as a new tab or a `request` call's response, gets a
   `const` line that names it, and that response's `json()`, `text()`, and
   `body()` are reads. An argument a line can't write, such as a `FormData`
@@ -337,12 +341,17 @@ Test lines: 2, 1 failed.
   names what to build. A line that passes a function the server calls, such as a route handler, is
   drafted with the function's text and a comment: declare the variables it
   uses in the test. A passing `expect(value)` leaves no line.
-- Each action or matcher on `screen` waits `timeout` by default. A `timeout`
-  in a line's own options replaces it. Without `timeout`, each waits 5000 ms,
-  or the config's [`actionTimeout`](/reference/config#actiontimeout) or
-  [`assertionTimeout`](/reference/config#assertiontimeout) when that is
-  shorter. `app`, `request`, and the engine's fixture wait as they do in a
-  test: a `request` call waits `actionTimeout`, or its own `timeout`.
+- Each action or matcher on `screen`, `screen.navigate()`, and
+  `screen.back()` waits `timeout` by default. A `timeout` in a line's own
+  options replaces it. Without `timeout`, each waits 5000 ms,
+  or the config's [`actionTimeout`](/reference/config#actiontimeout),
+  [`expect.timeout`](/reference/config#expect-timeout), or (for a
+  navigation) [`timeout`](/reference/config#timeout) when that is
+  shorter. Engine members with an `action`, `assertion`, or `navigation` budget
+  follow the same rule. Members with a `lifecycle` budget keep their test
+  timeouts, as do `app.open()`, `app.close()`, and `context.storage`. Members
+  with a `test` budget share the call's 5-minute limit.
+  A `request` call waits for `actionTimeout` or its own `timeout`.
 - `await import()` takes a Node built-in or a file's absolute path. A
   relative path resolves from e2e's own install, not the project.
 - The whole call may run 5 minutes, the lines it left running included. Code that never yields, such as
@@ -761,7 +770,10 @@ result if it's still connected.
 
 [`run_code`](#run_code) gets the engine's members over the held test's app,
 as a normal session's code does, so a desktop window's `activate()` there
-changes the window the test reads after it resumes. Its `request` is the
+changes the window the test reads after it resumes. It shares the held
+test's `app.logs` and `app.errors`, so your code sees entries logged before
+the hold, and the test sees entries logged during your call after it
+resumes. Its `request` is the
 built-in one, even when the held test overrides `request` with
 `test.extend()`: the code's calls are the session's, not the test's.
 

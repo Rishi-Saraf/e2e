@@ -19,6 +19,7 @@ import { withMessage } from './heading.ts';
 import { anySignal, checkOptions, retry, track } from './retry.ts';
 import { describeExpected, isInstance, matchesThrown } from './thrown.ts';
 import { isOkStatus } from '../run/http-status.ts';
+import { vitestExpect } from './vitest-expect.ts';
 
 function fail(message: string): never {
   throw new TestError('ASSERTION_FAILED', message);

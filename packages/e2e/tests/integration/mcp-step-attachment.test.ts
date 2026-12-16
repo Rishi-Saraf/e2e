@@ -733,6 +733,26 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8')).not.toContain('gadget.poke');
   });
 
+  it("gives a step on the test's time in attached run_code the same deadline on the code's first line as after an await", async () => {
+    const dir = project(`await screen.pause(); ${STEP}`, CONFIG.replace('video: true,', 'video: true,\n  gadget: true,'));
+    const held = await pause(dir);
+    const { client } = await mcp(dir);
+    await openSession(client, { attach: held.id });
+    // The call's timeout is an action's: a step on the test's time outlasts it under the cap the code runs with.
+    const run = (code: string) => invoke(client, 'call', { tool: 'run_code', args: { code, timeout: 100 } });
+
+    const first = await run('return await context.gadget.pace(300);');
+    expect(first.isError, first.text).toBe(false);
+    expect(first.text).toContain('Returned: "paced"');
+
+    const later = await run('await Promise.resolve(); return await context.gadget.pace(300);');
+    expect(later.isError, later.text).toBe(false);
+    expect(later.text).toContain('Returned: "paced"');
+
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
+    expect(await held.exited).toBe(0);
+  });
+
   it("gives attached run_code the request fixture, whose calls are the session's and not the held test's steps", async () => {
     const api = createServer((incoming, response) => {
       response.setHeader('content-type', 'application/json');
@@ -761,26 +781,6 @@ ${CONFIG.replace('  video: true,', `  video: true,
       api.closeAllConnections();
       await new Promise((resolve) => api.close(resolve));
     }
-  });
-
-  it('keeps one set of engine fixtures for the whole attachment, so what a fixture holds carries to the next call', async () => {
-    const dir = project(`await screen.pause(); ${STEP}`, CONFIG.replace('video: true,', 'video: true,\n  fixtures: true,'));
-    const held = await pause(dir);
-    const { client } = await mcp(dir);
-    await openSession(client, { attach: held.id });
-    // The call's timeout is an action's: a step on the test's time outlasts it under the cap the code runs with.
-    const run = (code: string) => invoke(client, 'call', { tool: 'run_code', args: { code, timeout: 100 } });
-
-    const first = await run('return await context.gadget.pace(300);');
-    expect(first.isError, first.text).toBe(false);
-    expect(first.text).toContain('Returned: "paced"');
-
-    const later = await run('await Promise.resolve(); return await context.gadget.pace(300);');
-    expect(later.isError, later.text).toBe(false);
-    expect(later.text).toContain('Returned: "paced"');
-
-    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
-    expect(await held.exited).toBe(0);
   });
 
   it("shares the held test's app.logs with attached run_code, both ways", async () => {

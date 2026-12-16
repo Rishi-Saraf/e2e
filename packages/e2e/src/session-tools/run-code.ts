@@ -1,8 +1,8 @@
 /**
  * The session's `run_code`: JavaScript run against the live app, in the
  * server's own Node process, on the objects a test body gets. `screen`,
- * `app`, `request`, `expect`, `credentials`, `secrets`, `services`, and the
- * engine's fixtures (`browser`, `device`) are the real ones, so a line waits,
+ * `app`, `request`, `expect`, `credentials`, `secrets`, `services`, and `context` with
+ * its engine members are the real ones, so a line waits,
  * matches, and fails as it does in a test, and a line that passes here is
  * one a test can hold. `code-recorder.ts` stands between the code and those
  * objects only to write down the test line each call spells, for the result
@@ -23,6 +23,7 @@ import { asEngineError, classifyError, codedMessage, isE2EError, TestError } fro
 import { cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { contextMembers } from './engine-context.ts';
 import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
+import { createRequest } from '../run/request.ts';
 import { credentialIn, secrets } from '@e2e-dev/core/lib/secrets';
 import type { Credentials } from '@e2e-dev/core/lib/types';
 import { SoftFailures } from '../expect/soft.ts';
@@ -47,8 +48,11 @@ const PROGRAM_DEADLINE_MARGIN_MS = 1_000;
 const FILENAME = 'run_code';
 
 /** The parts of the attempt the code's objects are built from. */
-type RunCodeAttempt = Pick<StandaloneAttempt, 'agentRuntime' | 'budget' | 'session' | 'runId' | 'attemptId'> & {
-  readonly fixtures: Pick<StandaloneAttempt['fixtures'], 'app' | 'request' | 'services'>;
+type RunCodeAttempt = Pick<AutomationSession, 'agentRuntime' | 'budget' | 'session'> & {
+  readonly client: Pick<AutomationSession['client'], 'app' | 'services' | 'screen'> & {
+    /** The session's context, as a test body's: `platform`, `metadata`, `app`, `screen`, and what the engine adds (`EngineSessionHandle.extend`). */
+    readonly context?: object;
+  };
 };
 
 /** What the session hands `run_code`. */
@@ -134,8 +138,8 @@ const SCREEN_HINTS = new Map([
 
 const RUN_CODE_API: readonly string[] = [
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
-  'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
-  'app: open(path?), restart(), clearState(), back().',
+  'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveClass, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(screen): toHaveTitle on windows and toHaveURL on browsers. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
+  'app: open(), open({ restart: true }), close(); logs and errors, where the engine reports them: await app.logs.snapshot() and await app.errors.snapshot() return what the app wrote to its console and the errors it did not catch so far. context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().',
   "request: get, post, put, patch, delete, head(url, options?) and fetch(url, { method }) send an HTTP call from this process, a path against the app URL, with the options headers, params, json, body, timeout, redirect, and signal. It sends no cookie of the browser's. The response has status, ok, statusText, url, headers, and the reads json(), text(), body(): const created = await request.post('/api/orders', { json: { sku: 'A1' } }); expect(created).toBeOK(); return await created.json(). A call waits the config's actionTimeout, or its own timeout option.",
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
   "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
@@ -211,12 +215,10 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const wait = (configured: number): number => args.timeout ?? Math.min(configured, RUN_CODE_TIMEOUT_MS);
   const restore = engine.setDefaultTimeouts({ action: wait(config.actionTimeout), assertion: wait(config.assertionTimeout), navigation: wait(config.timeout) });
   try {
-    // Snippets written before the request fixture could declare their own request.
-    const names = Object.keys(own).filter((name) => name !== 'request');
-    const body = compile(args.code, names, ['request', ...Object.keys(aliases)]);
+    const body = compile(args.code, Object.keys(scope));
     // The code is left behind at a cancel, the timeout, or a stray error: it may never settle.
     const run = (): Promise<unknown> => {
-      // Started here, under the cap: a call the code makes before its first await reads the budget at once, as `request` does, and would be bound by neither the cap nor the cancel.
+      // Started under the cap, so a line before the code's first await gets the deadline the lines after it get.
       const call = asRunCodeCall(
         (cause) => {
           stray.push({ cause });
@@ -225,29 +227,27 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
         () => body(scope),
       );
       end = call.end;
-      const result = Promise.race([call.result, firstStray]);
-      return signal === undefined ? result : withAbort(result, signal, cancelledError);
+      return Promise.race([call.result, firstStray]);
     };
-    const timedOut = (): Error => {
-      stop.abort();
-      return new TestError('ACTION_FAILED', `run_code: the code did not finish within ${String(PROGRAM_TIMEOUT_MS)} ms`);
-    };
-    // The cap holds while the call waits for the lines the code left running, so a call one of them starts after the code returned is still ended by a cancel or the limit. It ends at once at either, as it ends with a left-behind race: a line a cancelled loop retries then waits on the session's own budget instead of failing at once.
+    // Keep the cap while unawaited lines drain. Its deadline falls after the call's limit
+    // so the code cannot catch a step timeout and return as if it had finished.
     await attempt.budget.capped(
-      PROGRAM_TIMEOUT_MS,
+      PROGRAM_TIMEOUT_MS + PROGRAM_DEADLINE_MARGIN_MS,
       async () => {
         try {
-          value = await withTimeout(run(), PROGRAM_TIMEOUT_MS, timedOut);
+          value = await withAbort(run, cut, cancelledError);
         } catch (cause) {
           thrown = { cause };
           if (stray.length > 0 && stray[0]?.cause === cause) stop.abort();
         }
-        if (!cut.aborted) await Promise.race([drain(), new Promise((resolve) => cut.addEventListener('abort', resolve, { once: true }))]);
+        if (!cut.aborted) await withAbort(drain, cut, cancelledError);
       },
       cut,
     );
   } catch (cause) {
-    thrown = { cause };
+    thrown ??= { cause };
+  } finally {
+    restore();
   }
   const { unawaited, lost } = await drain();
   clearTimeout(deadline);
@@ -271,12 +271,10 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
 
 /**
  * The objects the code has in scope, each wrapped so its calls are recorded:
- * the attempt's `app`, `request`, `services`, and engine fixtures, a `screen` wired
- * like the attempt's, with lines that wait `timeout` by default, and
- * `expect`, `credentials`, and `secrets` as a test imports them.
+ * the same app, request, screen, services and context as the session's fixtures.
  */
 function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures): Record<string, unknown> {
-  const { config } = attempt.agentRuntime;
+  const { app, config, steps } = attempt.agentRuntime;
   // Credentials come from the session's own config, not the registry the process holds: with several sessions open that is the newest one's.
   // `secrets.get()` returns pure references that resolve against this session's config at fill time.
   const credentials: Credentials = { user: (name) => credentialIn(config, name) };
@@ -284,9 +282,10 @@ function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures
   const softly = (actual: unknown, message?: string): unknown => softened(Reflect.apply(expect, undefined, [actual, message]) as object, soft);
 
   const real: Record<string, unknown> = {
-    screen,
-    app: attempt.fixtures.app,
-    request: attempt.fixtures.request,
+    screen: attempt.client.screen,
+    app: attempt.client.app,
+    // The session temporarily shortens engine timeouts for screen actions. HTTP keeps the configured action timeout.
+    request: createRequest({ environment: { steps, target: { app }, budget: attempt.budget }, actionTimeout: () => config.actionTimeout }),
     expect: Object.assign((actual: unknown, message?: string): unknown => Reflect.apply(expect, undefined, [actual, message]), expect, { soft: softly }),
     credentials,
     secrets,
@@ -338,7 +337,7 @@ function softened<E extends object>(expectation: E, soft: SoftFailures): E {
   });
 }
 
-/** The names the code always has, which an engine's fixture of the same name does not replace. */
+/** The names the code always has. */
 const BUILT_IN = ['screen', 'app', 'request', 'expect', 'credentials', 'secrets', 'services'] as const;
 
 const AsyncFunction = (async () => undefined).constructor as new (...parameters: string[]) => (scope: Record<string, unknown>) => Promise<unknown>;

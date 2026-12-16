@@ -893,12 +893,46 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 const FIXTURE_INJECT_MODULE = '\0e2e-fixtures';
 const fixtureImports = Object.fromEntries(BUILT_IN_NAMES.map((name) => [name, FIXTURE_INJECT_MODULE]));
 
-/** The fixtures a draft's lines start from, `app` and `screen` first, so the test body asks for each one. */
-function fixturesIn(body: readonly string[], engine: readonly string[]): readonly string[] {
-  const declared = new Set(body.flatMap((line) => /^const ([A-Za-z_$][\w$]*) = /.exec(line)?.[1] ?? []));
-  const named = body.flatMap((line) => /^(?:const [A-Za-z_$][\w$]* = )?await (?:expect\()?([A-Za-z_$][\w$]*)[.([]/.exec(line)?.[1] ?? []);
-  // `expect` and the secret handles are imports, not fixtures.
-  // An engine's fixture, `services`, or `request` may be an argument or sit in a function a line passes, as in `expect(browser)`, where no line starts from it.
-  const passed = [...engine, 'services', 'request'].filter((name) => body.some((line) => new RegExp(`(?<![.\\w$'"\`])${name.replaceAll('$', '\\$')}(?=[.(),;[\\]}\\s]|\\?\\.)`).test(line)));
-  return [...new Set(['app', 'screen', ...[...named, ...passed].filter((name) => !declared.has(name) && !IMPORTED.has(name))])];
+/** Skip comments, quoted text and member names when a draft cannot be parsed. */
+const NON_REFERENCE_TEXT = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\.\s*[\w$]+/g;
+
+/**
+ * Oxc injects imports only for unbound references. An async arrow lets it
+ * parse `await` and `return` as it would in a test body. Keep `screen` first,
+ * then the remaining names in draft order.
+ */
+function fixturesIn(body: readonly string[]): readonly string[] {
+  const source = body.join('\n');
+  const { code, errors } = oxcTransform().transformSync('draft.ts', `void (async () => {\n${source}\n});`, { inject: fixtureImports });
+  if (errors.some((error) => error.severity === 'Error')) {
+    const words = source.replace(NON_REFERENCE_TEXT, ' ').match(/[\w$]+/g) ?? [];
+    return [...new Set(['screen', ...words.filter((name) => BUILT_IN_NAMES.includes(name))])];
+  }
+  const { parseSync, Visitor } = oxcParser();
+  const parsed = parseSync('draft.js', code);
+  const remaining = new Set(
+    parsed.module.staticImports
+      .filter((entry) => entry.moduleRequest.value === FIXTURE_INJECT_MODULE)
+      .flatMap((entry) => entry.entries.map(({ localName }) => localName.value)),
+  );
+  remaining.delete('screen');
+  if (remaining.size < 2) return ['screen', ...remaining];
+
+  // Imports give us the free names in unspecified order. Visit the body to
+  // order them without counting text in comments, strings or regex literals.
+  const ordered = ['screen'];
+  const keys = new Set<number>();
+  const { program } = parsed;
+  new Visitor({
+    MemberExpression(node) {
+      if (!node.computed) keys.add(node.property.start);
+    },
+    Property(node) {
+      if (!node.computed && !node.shorthand) keys.add(node.key.start);
+    },
+    Identifier(node) {
+      if (!keys.has(node.start) && remaining.delete(node.name)) ordered.push(node.name);
+    },
+  }).visit({ ...program, body: program.body.filter((statement) => statement.type !== 'ImportDeclaration') });
+  return [...ordered, ...remaining];
 }

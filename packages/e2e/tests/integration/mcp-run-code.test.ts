@@ -149,8 +149,8 @@ await screen.getByRole('button', 'Increment').tap();`,
     expect(host.text).toMatch(/^Returned: \["object","function","file\.txt"\]\n/);
     const page = await runCode("await page.goto('/')");
     expect(page.isError).toBe(true);
-    expect(page.text).toMatch(/^Failed: ReferenceError: page is not defined \(line 1:\d+\); the code has screen, app, request, expect, credentials, secrets, services, browser, console, /);
-    const member = await runCode("const title = 1;\nawait screen.evaluate('document.title')");
+    expect(page.text).toMatch(/^Failed: ReferenceError: page is not defined \(line 1:\d+\); the code has screen, app, request, expect, credentials, secrets, services, context, console, /);
+    const member = await runCode("const title = 1;\nawait screen.waitForTimeout(100)");
     expect(member.isError).toBe(true);
     expect(member.text).toMatch(/^Failed: TypeError: screen\.waitForTimeout is not a function \(line 2:\d+\)\n/);
     const syntax = await runCode('const first = 1;\nconst second = ;');
@@ -562,7 +562,7 @@ return { status: created.status, ok: created.ok, statusText: created.statusText,
     expect(drafted).toContain(`const ${names![1]!} = await request.post('/api/todos', { body: 'from run_code' });`);
     expect(drafted).not.toMatch(/\.json\(\)/);
     // The draft's test body asks for the fixture its lines start from.
-    expect(drafted).toMatch(/Each test body is async \(\{ app, screen, [^}]*\brequest\b[^}]* \}\) =>/);
+    expect(drafted).toMatch(/Each test body is async \(\{ screen, [^}]*\brequest\b[^}]* \}\) =>/);
   });
 
   it('fails a refused request with the code a test gets, and drafts an argument it cannot write as one that throws', async () => {
