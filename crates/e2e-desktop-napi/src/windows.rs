@@ -382,25 +382,44 @@ fn in_title_bar(inner: Rect, outer: Rect) -> bool {
         && inner.y + inner.height <= outer.y + outer.height.min(TITLE_BAR_POINTS)
 }
 
+/// One on-screen menu-layer window of a process: its window server id and bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MenuWindow {
+    pub id: u32,
+    pub bounds: Option<Rect>,
+}
+
 /// How many menus `pid` has open on screen: windows at the menu level.
 pub fn open_menus(pid: i32) -> usize {
-    menu_ids(pid, &server_windows()).len()
+    menu_windows_in(pid, &server_windows()).len()
 }
 
-/// The window server ids of every menu `pid` has open on screen (windows at the menu level).
-pub fn menu_window_ids(pid: i32) -> Vec<u32> {
-    menu_ids(pid, &server_windows())
+/// Every on-screen menu-layer window of `pid` along with the bounds of `pid`'s on-screen non-menu windows, read from
+/// one window-server snapshot so detached popup menus can be discovered and attributed to their owning window.
+pub fn menu_windows_and_regular(pid: i32) -> (Vec<MenuWindow>, Vec<(u32, Rect)>) {
+    let all = server_windows();
+    (menu_windows_in(pid, &all), regular_window_bounds_in(pid, &all))
 }
 
-fn menu_ids(pid: i32, all: &[ServerWindow]) -> Vec<u32> {
-    all.iter().filter(|window| window.pid == pid && window.layer == MENU_LAYER && window.onscreen).map(|window| window.id).collect()
+fn menu_windows_in(pid: i32, all: &[ServerWindow]) -> Vec<MenuWindow> {
+    all.iter()
+        .filter(|window| window.pid == pid && window.layer == MENU_LAYER && window.onscreen)
+        .map(|window| MenuWindow { id: window.id, bounds: window.bounds })
+        .collect()
+}
+
+fn regular_window_bounds_in(pid: i32, all: &[ServerWindow]) -> Vec<(u32, Rect)> {
+    all.iter()
+        .filter(|window| window.pid == pid && window.layer != MENU_LAYER && window.onscreen)
+        .filter_map(|window| window.bounds.map(|bounds| (window.id, bounds)))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        MENU_LAYER, Rect, ServerWindow, WindowInfo, complete, drawn_in_title_bar, drawn_over, in_title_bar, known_windows, may_be_window, menu_ids,
-        system_dialog,
+        MENU_LAYER, MenuWindow, Rect, ServerWindow, WindowInfo, complete, drawn_in_title_bar, drawn_over, in_title_bar, known_windows, may_be_window,
+        menu_windows_in, regular_window_bounds_in, system_dialog,
     };
     use crate::ax;
 
@@ -490,15 +509,17 @@ mod tests {
 
     #[test]
     fn lists_only_onscreen_menu_layer_windows_for_pid() {
-        let win = |id: u32, pid: i32, layer: i64, onscreen: bool| ServerWindow { id, pid, layer, bounds: None, onscreen, title: None };
+        let rect = Rect { x: 10.0, y: 20.0, width: 100.0, height: 80.0 };
+        let win = |id: u32, pid: i32, layer: i64, onscreen: bool, bounds: Option<Rect>| ServerWindow { id, pid, layer, bounds, onscreen, title: None };
         let windows = [
-            win(1, 7, 0, true),
-            win(2, 7, MENU_LAYER, true),
-            win(3, 7, MENU_LAYER, false),
-            win(4, 8, MENU_LAYER, true),
-            win(5, 7, MENU_LAYER, true),
+            win(1, 7, 0, true, Some(rect)),
+            win(2, 7, MENU_LAYER, true, Some(rect)),
+            win(3, 7, MENU_LAYER, false, Some(rect)),
+            win(4, 8, MENU_LAYER, true, Some(rect)),
+            win(5, 7, MENU_LAYER, true, None),
         ];
-        assert_eq!(menu_ids(7, &windows), vec![2, 5]);
-        assert!(menu_ids(9, &windows).is_empty());
+        assert_eq!(menu_windows_in(7, &windows), vec![MenuWindow { id: 2, bounds: Some(rect) }, MenuWindow { id: 5, bounds: None }]);
+        assert_eq!(regular_window_bounds_in(7, &windows), vec![(1, rect)]);
+        assert!(menu_windows_in(9, &windows).is_empty());
     }
 }
