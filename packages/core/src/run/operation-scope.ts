@@ -32,8 +32,8 @@ export function inScreenTrigger<T>(timeout: AbortSignal, run: () => T): T {
   const owner = storage.getStore();
   const triggerTimeout = owner?.triggerTimeout === undefined ? timeout : AbortSignal.any([owner.triggerTimeout, timeout]);
   const end = owner?.scope?.endSignal;
-  const readSignal = owner?.readSignal && end ? AbortSignal.any([owner.readSignal, end]) : end ?? owner?.readSignal;
-  return storage.run({ ...owner, scope: owner?.scope, triggerTimeout, ...(readSignal === undefined ? {} : { readSignal }) }, run);
+  const triggerSignal = owner?.readSignal && end ? AbortSignal.any([owner.readSignal, end]) : end ?? owner?.readSignal;
+  return storage.run({ ...owner, scope: owner?.scope, triggerTimeout, ...(triggerSignal === undefined ? {} : { readSignal: triggerSignal }) }, run);
 }
 
 /** A nested read can end before the session that opened it. */
