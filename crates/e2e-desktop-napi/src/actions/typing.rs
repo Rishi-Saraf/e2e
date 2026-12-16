@@ -28,6 +28,24 @@ pub fn type_window(pid: i32, window_id: u32, text: &str, physical: bool, input_i
     })
 }
 
+/// Whether `expected` holds keyboard focus, matching `snapshot.rs`: `AXFocusedUIElement` is authoritative whenever
+/// the app supplies one; only when the app supplies none does `element_focused` (reading `AXFocused` on `expected`)
+/// decide.
+fn matches_focus<E: PartialEq>(expected: &E, app_focused: Option<&E>, element_focused: impl FnOnce() -> Outcome<bool>) -> Outcome<bool> {
+    match app_focused {
+        Some(focused) => Ok(focused == expected),
+        None => element_focused(),
+    }
+}
+
+/// Whether `expected` holds the app's keyboard focus, falling back to `expected`'s own `AXFocused` attribute only when
+/// the app reports no `AXFocusedUIElement`.
+fn element_holds_focus(expected: &Element, app_focused: Option<&Element>) -> Outcome<bool> {
+    matches_focus(expected, app_focused, || {
+        Ok(stalled(expected.attribute("AXFocused")).map_err(|error| unread(error, "type"))?.and_then(|value| value.boolean()) == Some(true))
+    })
+}
+
 /// Whether an accessibility element explicitly reports itself disabled (`AXEnabled == false`).
 /// A stall fails so a busy app does not look enabled; any other read failure treats the element as enabled.
 fn is_disabled(element: &Element) -> Outcome<bool> {
@@ -62,11 +80,11 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
     // a disabled focused control receives nothing even when typing through the window (for example below `maxDepth`).
     let initial_focus = element_attribute(&Element::application(pid), "AXFocusedUIElement", "type")?;
     if let Some(expected) = element
-        && initial_focus.as_ref() != Some(expected)
+        && !element_holds_focus(expected, initial_focus.as_ref())?
     {
         return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
     }
-    if let Some(target) = &initial_focus
+    if let Some(target) = initial_focus.as_ref().or(element)
         && is_disabled(target)?
     {
         return Err(Failure::refused(codes::ACTION_FAILED, "the control that has keyboard focus is disabled; nothing was typed"));
@@ -95,7 +113,13 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
                 (Some(target), Some(count)) => {
                     // A fine poll of its own: the app takes a key within a millisecond or two, and `until`'s coarse one
                     // would add its whole interval to every key.
-                    let taken = || length(target) != Some(count) || focused_element().as_ref() != Some(target);
+                    let taken = || {
+                        length(target) != Some(count)
+                            || match focused_element() {
+                                Some(focused) => &focused != target,
+                                None => target.boolean("AXFocused") == Some(false),
+                            }
+                    };
                     let mut seen = taken();
                     while !seen && Instant::now() < settle {
                         sleep(KEY_POLL);
@@ -116,14 +140,21 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
         // key: focus that moves while they run is caught by them, not followed. A stall fails the check so a busy app
         // never looks enabled or focused, and a control that disables itself (or takes focus while disabled) after an
         // earlier key stops typing before the next key goes.
-        let target = focused_checked()?;
-        let count = target.as_ref().and_then(&length);
+        let app_focused = focused_checked()?;
         if last.is_none()
             && let Some(expected) = element
-            && target.as_ref() != Some(expected)
+            && !element_holds_focus(expected, app_focused.as_ref())?
         {
             return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
         }
+        let target = match app_focused {
+            Some(focused) => Some(focused),
+            None => match element {
+                Some(expected) if element_holds_focus(expected, None)? => Some(expected.clone()),
+                _ => None,
+            },
+        };
+        let count = target.as_ref().and_then(&length);
         if let Some(target) = &target
             && is_disabled(target)?
         {
@@ -143,7 +174,7 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
                 // The first key goes only to the field, read once more: the reads above wait on the app, and a handler that
                 // moved focus to another field of the window meanwhile would take the key.
                 if let Some(expected) = element
-                    && focused_checked()?.as_ref() != Some(expected)
+                    && !element_holds_focus(expected, focused_checked()?.as_ref())?
                 {
                     return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
                 }
@@ -168,10 +199,20 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
 
 #[cfg(test)]
 mod tests {
-    use super::type_window;
-    use crate::failure::{Delivery, codes};
+    use super::{matches_focus, type_window};
+    use crate::failure::{Delivery, Failure, codes};
     use crate::runs::cancel_input;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn falls_back_to_element_axfocused_only_when_app_reports_no_focused_element() {
+        assert!(matches_focus(&1, Some(&1), || panic!("should not read AXFocused")).unwrap());
+        assert!(!matches_focus(&1, Some(&2), || panic!("should not read AXFocused")).unwrap());
+        assert!(matches_focus(&1, None, || Ok(true)).unwrap());
+        assert!(!matches_focus(&1, None, || Ok(false)).unwrap());
+        let stall = matches_focus(&1, None, || Err(Failure::refused(codes::APP_UNRESPONSIVE, "stalled"))).expect_err("propagates stall");
+        assert_eq!(stall.code, codes::APP_UNRESPONSIVE);
+    }
 
     #[test]
     fn refuses_window_typing_cancelled_or_expired_before_reading_the_app() {
