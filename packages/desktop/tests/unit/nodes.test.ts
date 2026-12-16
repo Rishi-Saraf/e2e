@@ -789,6 +789,202 @@ describe('projectSnapshot', () => {
     ]);
   });
 
+  it('ignores data cells exposed inside unnamed AXColumns, offscreen or footer buttons, and works when interactive pruning drops AXColumn nodes', () => {
+    // 1. Populated unnamed AXColumns holding data cells must not fabricate header names before sibling sort buttons resolve them.
+    const populatedColumns = projectSnapshot(
+      {
+        snapshot_id: 's1',
+        tree: {
+          role: 'window',
+          name: 'Activity Monitor',
+          children: [
+            {
+              role: 'outline',
+              children: [
+                {
+                  role: 'treeitem',
+                  children: [
+                    { role: 'cell', name: 'Finder', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'cell', name: '2.1', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'column',
+                  bounds: { x: 0, y: 20, width: 150, height: 20 },
+                  children: [
+                    { role: 'cell', name: 'Safari', children: [{ role: 'statictext', value: 'Safari' }] },
+                    { role: 'cell', name: 'Mail', children: [{ role: 'statictext', value: 'Mail' }] },
+                  ],
+                },
+                {
+                  role: 'column',
+                  bounds: { x: 150, y: 20, width: 60, height: 20 },
+                  children: [
+                    { role: 'cell', name: '4.8', children: [{ role: 'statictext', value: '4.8' }] },
+                    { role: 'cell', name: '2.3', children: [{ role: 'statictext', value: '2.3' }] },
+                  ],
+                },
+                {
+                  role: 'group',
+                  children: [
+                    { role: 'button', name: 'Process Name', ref_id: '@s1:h1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'button', name: '% CPU', ref_id: '@s1:h2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+                // Footer / offscreen buttons aligned horizontally with columns must never supply column names.
+                { role: 'button', name: 'Add row', ref_id: '@s1:f1', states: ['offscreen'], bounds: { x: 150, y: 950, width: 60, height: 20 } },
+                { role: 'button', name: 'Remove row', ref_id: '@s1:f2', bounds: { x: 0, y: 400, width: 150, height: 20 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+    );
+    const populatedRow = all(populatedColumns.root).find((node) => node.role === 'treeitem');
+    expect(populatedRow?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Finder', 'Process Name'],
+      ['2.1', '% CPU'],
+    ]);
+
+    // 2. Interactive snapshot: AXColumn leaves pruned, leaving only header sort buttons above data rows.
+    const interactiveTable = projectSnapshot(
+      {
+        snapshot_id: 's2',
+        tree: {
+          role: 'window',
+          name: 'Activity Monitor',
+          children: [
+            {
+              role: 'table',
+              children: [
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'textfield', ref_id: '@s2:c1', value: 'Safari', bounds: { x: 0, y: 40, width: 150, height: 18 } },
+                    { role: 'textfield', ref_id: '@s2:c2', value: '4.8', bounds: { x: 150, y: 40, width: 60, height: 18 } },
+                  ],
+                },
+                {
+                  role: 'group',
+                  children: [
+                    { role: 'button', name: 'Process Name', ref_id: '@s2:h1', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                    { role: 'button', name: '% CPU', ref_id: '@s2:h2', bounds: { x: 150, y: 20, width: 60, height: 20 } },
+                  ],
+                },
+                { role: 'button', name: 'Add row', ref_id: '@s2:f1', bounds: { x: 0, y: 400, width: 150, height: 20 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { interactive: true },
+    );
+    const interactiveRow = all(interactiveTable.root).find((node) => node.role === 'row');
+    expect(interactiveRow?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
+      ['Safari', 'Process Name'],
+      ['4.8', '% CPU'],
+    ]);
+  });
+
+  it('handles partial header/cell bounds consistently and refuses to mislabel non-overlapping or shifted cells', () => {
+    const { root } = projectSnapshot(
+      {
+        snapshot_id: 's1',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            // Middle header lacks bounds: equal-count row with consistent geometric matches falls back for column 1.
+            {
+              role: 'table',
+              name: 'PartialHeader',
+              children: [
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'column', name: 'Name', bounds: { x: 0, y: 0, width: 100, height: 20 } },
+                    { role: 'column', name: 'Metric' },
+                    { role: 'column', name: 'Status', bounds: { x: 200, y: 0, width: 100, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Safari', bounds: { x: 0, y: 20, width: 100, height: 20 } },
+                    { role: 'cell', name: '4.8', bounds: { x: 100, y: 20, width: 100, height: 20 } },
+                    { role: 'cell', name: 'Running', bounds: { x: 200, y: 20, width: 100, height: 20 } },
+                  ],
+                },
+              ],
+            },
+            // Horizontally scrolled cells with bounds overlapping no bounded header must not receive positional guesses.
+            {
+              role: 'table',
+              name: 'Scrolled',
+              children: [
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'column', name: 'A', bounds: { x: 0, y: 0, width: 100, height: 20 } },
+                    { role: 'column', name: 'B', bounds: { x: 100, y: 0, width: 100, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'x', bounds: { x: 500, y: 20, width: 50, height: 20 } },
+                    { role: 'cell', name: 'y', bounds: { x: 600, y: 20, width: 50, height: 20 } },
+                  ],
+                },
+              ],
+            },
+            // Cell 0 matches column 1 geometrically: inconsistent positional alignment must not label unbounded cell 1 as column 1 too.
+            {
+              role: 'table',
+              name: 'Shifted',
+              children: [
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'column', name: 'Process', bounds: { x: 0, y: 0, width: 150, height: 20 } },
+                    { role: 'column', name: '% CPU', bounds: { x: 150, y: 0, width: 60, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: '4.8', bounds: { x: 155, y: 20, width: 50, height: 20 } },
+                    { role: 'cell', name: 'Safari' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+    );
+    const tables = all(root).filter((node) => node.role === 'table');
+    const partialRow = tables[0]?.children?.[1];
+    expect(partialRow?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Safari', 'Name'],
+      ['4.8', 'Metric'],
+      ['Running', 'Status'],
+    ]);
+    const scrolledRow = tables[1]?.children?.[1];
+    expect(scrolledRow?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['x', undefined],
+      ['y', undefined],
+    ]);
+    const shiftedRow = tables[2]?.children?.[1];
+    expect(shiftedRow?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['4.8', '% CPU'],
+      ['Safari', undefined],
+    ]);
+  });
+
   it('sorts scrambled static-text summary panels into visual row reading order when visualSummaryOrder is set, leaving default locator order unchanged', () => {
     const scrambledFooter = [
       { role: 'statictext', value: '74.12%', bounds: { x: 95, y: 444, width: 45, height: 14 } },
