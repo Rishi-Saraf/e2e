@@ -6,10 +6,16 @@ import { actionsEnv, fakeGitHub, json, readEvent } from './fake-github.ts';
 import { attempt, finished, report, result } from './fixtures.ts';
 
 const posted = json(201, { id: 5, html_url: 'https://github.com/octo/app/pull/41#issuecomment-5' });
-const script = { 'GET *': () => json(200, []), 'POST *': () => posted.clone() };
+const uploaded = json(201, { id: 90, number: 7, type: 'embedded_html' });
+const script = { 'GET *': () => json(200, []), 'POST *': () => posted.clone(), 'PUT *': () => uploaded.clone() };
 
 /** Fakes for the reporter; `gitDirs` are the `.git` entries that exist, so the checkout root is where the test puts it. */
-function deps(env: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, gitDirs: readonly string[] = ['/work/.git']) {
+function deps(
+  env: NodeJS.ProcessEnv,
+  fetchImpl?: typeof fetch,
+  gitDirs: readonly string[] = ['/work/.git'],
+  files: Readonly<Record<string, string>> = {},
+) {
   const written: Record<string, string> = {};
   const gh = fakeGitHub(script);
   return {
@@ -17,7 +23,10 @@ function deps(env: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, gitDirs: readonl
       fetch: fetchImpl ?? gh.fetch,
       env,
       exists: (file: string) => gitDirs.includes(file),
-      readFile: readEvent,
+      readFile: async (file: string) => {
+        if (Object.hasOwn(files, file)) return files[file]!;
+        return readEvent(file);
+      },
       appendFile: async (file: string, text: string) => {
         if (file === '/readonly.md') throw new Error('EACCES: permission denied');
         written[file] = (written[file] ?? '') + text;
@@ -307,5 +316,250 @@ describe('reportRun', () => {
     const d = deps({ ...actionsEnv, GITHUB_TOKEN: 'ghs' }, forbidden.fetch);
     await expect(reportRun(failedRun, signal, {}, d.deps)).rejects.toThrow('the token cannot comment on octo/app#41');
     expect(d.written['/summary.md']).toContain('### 🔴 e2e');
+  });
+
+  describe('pull request artifacts', () => {
+    const html = '<!doctype html><html><body>e2e report</body></html>';
+    const htmlRenderer = () => ({ format: 'html' as const, body: html });
+    const prShaEnv = { ...actionsEnv, GITHUB_TOKEN: 'ghs', GITHUB_EVENT_PATH: '/event/pr-sha.json' };
+
+    it('publishes an HTML artifact from a renderer alongside the comment, with lowercase commit_oid', async () => {
+      const d = deps(prShaEnv);
+      await expect(reportRun(failedRun, signal, { artifact: htmlRenderer }, d.deps)).resolves.toEqual([
+        { label: 'GitHub', text: 'https://github.com/octo/app/pull/41#issuecomment-5' },
+        { label: 'GitHub artifact', text: 'https://github.com/octo/app/pull/41/artifacts/7' },
+      ]);
+      const put = d.calls.find((call) => call.method === 'PUT');
+      expect(put).toBeDefined();
+      expect(new URL(put!.url).pathname).toBe('/repos/octo/app/pulls/41/artifacts/e2e%20report%20test');
+      expect(put!.body).toEqual({
+        type: 'embedded_html',
+        body: html,
+        commit_oid: '0123456789abcdef0123456789abcdef01234567',
+      });
+    });
+
+    it('publishes the built-in markdown report as a generic artifact under its own default name', async () => {
+      const d = deps(prShaEnv);
+      await expect(reportRun(failedRun, signal, { artifact: 'markdown' }, d.deps)).resolves.toEqual([
+        { label: 'GitHub', text: 'https://github.com/octo/app/pull/41#issuecomment-5' },
+        { label: 'GitHub artifact', text: 'https://github.com/octo/app/pull/41/artifacts/7' },
+      ]);
+      const put = d.calls.find((call) => call.method === 'PUT');
+      expect(new URL(put!.url).pathname).toBe('/repos/octo/app/pulls/41/artifacts/e2e%20summary%20test');
+      expect(put!.body).toMatchObject({
+        type: 'generic',
+        commit_oid: '0123456789abcdef0123456789abcdef01234567',
+      });
+      expect((put!.body as { body: string }).body).toContain('### 🔴 e2e: 1 failed');
+    });
+
+    it('supports explicit names from the renderer or from { report, name } (which wins)', async () => {
+      const namedRenderer = () => ({ format: 'html' as const, body: html, name: 'Visual Diff' });
+      const fromRenderer = deps(prShaEnv);
+      await reportRun(failedRun, signal, { artifact: namedRenderer }, fromRenderer.deps);
+      expect(new URL(fromRenderer.calls.find((c) => c.method === 'PUT')!.url).pathname).toBe(
+        '/repos/octo/app/pulls/41/artifacts/Visual%20Diff',
+      );
+
+      const overridden = deps(prShaEnv);
+      await reportRun(failedRun, signal, { artifact: { report: namedRenderer, name: 'Checkout E2E' } }, overridden.deps);
+      expect(new URL(overridden.calls.find((c) => c.method === 'PUT')!.url).pathname).toBe(
+        '/repos/octo/app/pulls/41/artifacts/Checkout%20E2E',
+      );
+    });
+
+    it('supports comment: false for artifact-only or summary-only runs', async () => {
+      const artifactOnly = deps(prShaEnv);
+      await expect(reportRun(failedRun, signal, { comment: false, artifact: htmlRenderer }, artifactOnly.deps)).resolves.toEqual([
+        { label: 'GitHub artifact', text: 'https://github.com/octo/app/pull/41/artifacts/7' },
+      ]);
+      expect(artifactOnly.calls.map((c) => c.method)).toEqual(['PUT']);
+      expect(artifactOnly.written['/summary.md']).toContain('### 🔴 e2e: 1 failed');
+
+      const summaryOnly = deps(prShaEnv);
+      await expect(reportRun(failedRun, signal, { comment: false }, summaryOnly.deps)).resolves.toEqual([
+        { label: 'GitHub', text: 'written to the job summary' },
+      ]);
+      expect(summaryOnly.calls).toHaveLength(0);
+    });
+
+    it('passes the folded --last-failed run into the artifact renderer so it matches the comment', async () => {
+      const failedAttempt = attempt({ status: 'failed', error: { code: 'ASSERTION_FAILED', message: 'no cart' } });
+      const firstPass = report({
+        status: 'failed',
+        results: [
+          result({ title: 'steady', status: 'passed', attempts: [attempt()] }),
+          result({ title: 'recovers', status: 'failed', attempts: [failedAttempt] }),
+        ],
+      });
+      const rerun = report({
+        results: [
+          result({ title: 'steady', status: 'skipped', selected: false, skip: { cause: 'filtered', reason: 'did not fail in the last run' } }),
+          result({ title: 'recovers', status: 'passed', attempts: [attempt()] }),
+        ],
+      });
+      const d = deps(prShaEnv);
+      let seenStatuses: string[] = [];
+      await reportRun(
+        finished(rerun, firstPass),
+        signal,
+        {
+          artifact: (folded) => {
+            seenStatuses = folded.report.run.results.map((r) => `${r.titlePath[0]}:${r.status}`);
+            return { format: 'html', body: html };
+          },
+        },
+        d.deps,
+      );
+      expect(seenStatuses).toEqual(['steady:passed', 'recovers:flaky']);
+    });
+
+    it('keeps different jobs, matrix keys, special/long keys, and e2e explore runs on distinct valid names', async () => {
+      // Different jobs in one workflow without `key` do not overwrite each other's artifact.
+      const webJob = deps({ ...prShaEnv, GITHUB_JOB: 'web' });
+      const mobileJob = deps({ ...prShaEnv, GITHUB_JOB: 'mobile' });
+      const e2eJob = deps({ ...prShaEnv, GITHUB_JOB: 'e2e' });
+      await reportRun(failedRun, signal, { artifact: htmlRenderer }, webJob.deps);
+      await reportRun(failedRun, signal, { artifact: htmlRenderer }, mobileJob.deps);
+      await reportRun(failedRun, signal, { artifact: htmlRenderer }, e2eJob.deps);
+      const putName = (calls: typeof webJob.calls) =>
+        decodeURIComponent(new URL(calls.find((c) => c.method === 'PUT')!.url).pathname.split('/').at(-1)!);
+      expect(putName(webJob.calls)).toBe('e2e report web');
+      expect(putName(mobileJob.calls)).toBe('e2e report mobile');
+      expect(putName(e2eJob.calls)).toBe('e2e report');
+
+      const matrix = deps(prShaEnv);
+      await reportRun(failedRun, signal, { key: 'chromium', artifact: htmlRenderer }, matrix.deps);
+      expect(putName(matrix.calls)).toBe('e2e report chromium');
+
+      const explored = report({ status: 'passed' });
+      explored.run.explore = { goal: 'Explore checkout', budgets: { maxSteps: 8, timeoutMs: 600_000 }, ended: 'finished', steps: [], findings: [] };
+      const exploreDeps = deps(prShaEnv);
+      await reportRun(finished(explored), signal, { key: 'chromium', artifact: htmlRenderer }, exploreDeps.deps);
+      expect(putName(exploreDeps.calls)).toBe('e2e explore report chromium');
+
+      const names: string[] = [];
+      for (const key of ['firefox --> 2', 'firefox < 2', '💥'.repeat(30), `android-${'x'.repeat(250)}-A`, `android-${'x'.repeat(250)}-B`]) {
+        const d = deps(prShaEnv);
+        await reportRun(failedRun, signal, { key, artifact: htmlRenderer }, d.deps);
+        const name = putName(d.calls);
+        expect([...name].length).toBeLessThanOrEqual(231);
+        expect(name).toMatch(/^[\p{L}\p{N}]\p{M}*(?:[ ._-]*[\p{L}\p{N}]\p{M}*)*$/u);
+        names.push(name);
+      }
+      expect(new Set(names).size).toBe(names.length);
+    });
+
+    it('omits commit_oid on issue_comment and refs/pull/N/merge fallback so the wrong SHA is never attached', async () => {
+      const commentEvent = deps({
+        ...actionsEnv,
+        GITHUB_TOKEN: 'ghs',
+        GITHUB_EVENT_NAME: 'issue_comment',
+        GITHUB_EVENT_PATH: '/event/comment.json',
+      });
+      await reportRun(failedRun, signal, { artifact: htmlRenderer }, commentEvent.deps);
+      expect(commentEvent.calls.find((c) => c.method === 'PUT')!.body).toEqual({ type: 'embedded_html', body: html });
+
+      const mergeFallback = deps({
+        ...actionsEnv,
+        GITHUB_TOKEN: 'ghs',
+        GITHUB_SHA: 'b'.repeat(40),
+        GITHUB_REF: 'refs/pull/41/merge',
+        GITHUB_EVENT_PATH: '/event/missing.json',
+      });
+      await reportRun(failedRun, signal, { artifact: htmlRenderer }, mergeFallback.deps);
+      expect(mergeFallback.calls.find((c) => c.method === 'PUT')!.body).toEqual({ type: 'embedded_html', body: html });
+    });
+
+    it('handles skipped, throwing, empty, binary, and invalidly named renderer results without hiding the comment', async () => {
+      const none = deps(prShaEnv);
+      await expect(reportRun(failedRun, signal, { artifact: () => undefined }, none.deps)).resolves.toEqual([
+        { label: 'GitHub', text: 'https://github.com/octo/app/pull/41#issuecomment-5' },
+        { label: 'GitHub artifact', text: 'not published: no report was rendered' },
+      ]);
+
+      const throws = deps(prShaEnv);
+      await expect(
+        reportRun(
+          failedRun,
+          signal,
+          {
+            artifact: () => {
+              throw new Error('render boom');
+            },
+          },
+          throws.deps,
+        ),
+      ).resolves.toEqual([
+        { label: 'GitHub', text: 'https://github.com/octo/app/pull/41#issuecomment-5' },
+        { label: 'GitHub artifact', text: 'not published: render boom' },
+      ]);
+
+      const empty = deps(prShaEnv);
+      await expect(reportRun(failedRun, signal, { artifact: () => ({ format: 'html', body: '  \n' }) }, empty.deps)).resolves.toEqual([
+        { label: 'GitHub', text: 'https://github.com/octo/app/pull/41#issuecomment-5' },
+        { label: 'GitHub artifact', text: 'not published: artifact body is empty' },
+      ]);
+
+      const binary = deps(prShaEnv);
+      await expect(reportRun(failedRun, signal, { artifact: () => ({ format: 'html', body: 'abc\0def' }) }, binary.deps)).resolves.toEqual([
+        { label: 'GitHub', text: 'https://github.com/octo/app/pull/41#issuecomment-5' },
+        { label: 'GitHub artifact', text: 'not published: artifact body contains binary data' },
+      ]);
+
+      for (const badName of ['', '   ', '12345', 'Report (1)', '_draft', 'a \u0301b', 'a'.repeat(232)]) {
+        const invalid = deps(prShaEnv);
+        const rows = await reportRun(failedRun, signal, { artifact: { report: htmlRenderer, name: badName } }, invalid.deps);
+        expect(rows[0]).toEqual({ label: 'GitHub', text: 'https://github.com/octo/app/pull/41#issuecomment-5' });
+        expect(rows[1]?.label).toBe('GitHub artifact');
+        expect(rows[1]?.text).toContain('not published: invalid artifact name');
+        expect(invalid.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
+      }
+    });
+
+    it('runs comment and artifact independently so a failure in either never suppresses the other', async () => {
+      const artifactFails = fakeGitHub({
+        'GET *': () => json(200, []),
+        'POST *': () => posted.clone(),
+        'PUT *': () => json(404, { message: 'Not Found' }),
+      });
+      const d1 = deps(prShaEnv, artifactFails.fetch);
+      await expect(reportRun(failedRun, signal, { artifact: htmlRenderer }, d1.deps)).resolves.toEqual([
+        { label: 'GitHub', text: 'https://github.com/octo/app/pull/41#issuecomment-5' },
+        {
+          label: 'GitHub artifact',
+          text: 'not published: could not publish pull request artifact on octo/app#41: pull request artifacts may not be available on this host, or the token lacks `permissions: pull-requests: write` ({"message":"Not Found"})',
+        },
+      ]);
+
+      const commentFails = fakeGitHub({
+        'GET *': () => json(200, []),
+        'POST *': () => json(422, { message: 'Body is too long' }),
+        'PUT *': () => uploaded.clone(),
+      });
+      const d2 = deps(prShaEnv, commentFails.fetch);
+      await expect(reportRun(failedRun, signal, { artifact: htmlRenderer }, d2.deps)).resolves.toEqual([
+        {
+          label: 'GitHub',
+          text: 'comment not posted: GitHub responded 422 to POST /repos/octo/app/issues/41/comments: {"message":"Body is too long"}',
+        },
+        { label: 'GitHub artifact', text: 'https://github.com/octo/app/pull/41/artifacts/7' },
+      ]);
+    });
+
+    it('skips uploading when posting to the pull request is skipped', async () => {
+      const d = deps({
+        ...actionsEnv,
+        GITHUB_TOKEN: 'ghs',
+        GITHUB_EVENT_NAME: 'push',
+        GITHUB_EVENT_PATH: '/event/push.json',
+        GITHUB_REF: 'refs/heads/main',
+      });
+      await expect(reportRun(failedRun, signal, { artifact: htmlRenderer }, d.deps)).resolves.toEqual([
+        { label: 'GitHub', text: 'not posted: push is not a pull request; written to the job summary' },
+      ]);
+      expect(d.calls).toHaveLength(0);
+    });
   });
 });

@@ -434,6 +434,26 @@ describe('DesktopSurface: screens', () => {
 });
 
 describe('desktop screens', () => {
+  it('recovers the first window by id after a listing omits it, even with a replacement of the same title', async () => {
+    const { app, scenario } = scriptedApp([MAIN, PANEL]);
+    const driver = fakeDriver(scenario);
+    const engine = defineDesktop(resolveOptions({ settle: false }), 'macos', () => driver);
+    await using context = await launch(engine, { app: { bundleId: 'dev.e2e.spike.form' } });
+    await context.app.open();
+    expect(await context.screen.title()).toBe('Main');
+
+    app.open = [PANEL];
+    expect(await context.screens()).toHaveLength(1);
+    const replacement = { ...MAIN, id: '103' };
+    app.open = [PANEL, replacement];
+    await expect(context.screen.title()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+
+    app.open = [PANEL, replacement, { ...MAIN, title: 'Renamed', is_focused: false }];
+    const screens = await context.screens();
+    expect(await context.screen.title()).toBe('Renamed');
+    expect(await Promise.all(screens.map((screen) => screen.title()))).toEqual(['Renamed', 'Panel', 'Main']);
+  });
+
   it('returns the same screen by trigger, list and title without switching the active window', async () => {
     const { app, scenario } = scriptedApp([MAIN]);
     const driver = fakeDriver(scenario);

@@ -36,7 +36,7 @@ export interface TargetWorkerDeps extends Pick<TargetExecutorOptions,
 
 /** Transport callbacks a target worker needs. */
 export interface TargetWorkerHost {
-  emit(message: WorkerToMain): void;
+  emit(message: WorkerToMain): void | Promise<void>;
   /** Unrecoverable failure: the worker must be treated as dead afterwards. */
   fatal(cause: unknown): void;
   /** Graceful end of life, after engine disposal. */
@@ -156,6 +156,7 @@ export class TargetWorker {
           onAttemptEnd: () => this.host.emit({ type: 'attempt-end' }),
           onProgress: (pair, progress) =>
             this.host.emit({ type: 'progress', testId: pair.test.id, agent: pair.agent, repeat: pair.repeat, progress }),
+          onWorkerFixtureError: (runError) => this.host.emit({ type: 'cleanup-error', runError }),
           onRunAbort: (runError) => {
             this.interruptController.abort();
             this.host.emit({ type: 'run-abort', error: runError.error });

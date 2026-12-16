@@ -91,6 +91,8 @@ export interface ExecutionEvents {
    * recorded once for the run, not against the test that met it.
    */
   onRunAbort?(error: RunError): void;
+  /** Report a failed worker fixture before another teardown can stall shutdown. */
+  onWorkerFixtureError?(error: RunError): void | Promise<void>;
 }
 
 /** Options for holding an attempt at steps and pauses. */
@@ -273,7 +275,7 @@ export class TargetExecutor implements SerialHost {
   async dispose(options: { readonly reuseSignal?: AbortSignal } = {}): Promise<void> {
     await Promise.all([
       this.activeGuests && waitAtMost(this.activeGuests.closeAll(), this.config.cleanupTimeout),
-      this.suiteHooks.tearDownWorkerFixtures().then(() => this.disposeEngine(options)),
+      this.suiteHooks.tearDownWorkerFixtures(this.options.events?.onWorkerFixtureError).then(() => this.disposeEngine(options)),
     ]);
   }
 
@@ -1018,6 +1020,7 @@ export class TargetExecutor implements SerialHost {
       const mainWork = async (): Promise<void> => {
         try {
           await fixtures.run((next, owner) => {
+            timeout.checkSetup();
             enter(next);
             steps.owner = owner;
           }, attemptAbort.signal);

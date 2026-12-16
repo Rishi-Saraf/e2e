@@ -121,9 +121,14 @@ describe('the steps of a context a test drives beside its own', () => {
     await session.run('assertion', 'expect.toBeVisible', 'note', async () => undefined, { verifies: true });
     // The check is the context's second step and the attempt's fourth: everything before it is confirmed.
     expect([test.lastVerifiedStepIndex, session.lastVerifiedStepIndex]).toEqual([3, 3]);
-    // Inside one of the test's own calls, it confirms what came before that call, never the call.
-    await test.run('agent', 'agent.act', 'ask the reviewer', () => session.run('assertion', 'expect.toBeVisible', 'reply', async () => undefined, { verifies: true }));
-    expect(test.lastVerifiedStepIndex).toBe(4);
+    // The nested check passes before the enclosing action finishes.
+    const action = await test.run('agent', 'agent.act', 'ask the reviewer', async () => {
+      const step = test.trackCompletion();
+      await session.run('assertion', 'expect.toBeVisible', 'reply', async () => undefined, { verifies: true });
+      return step;
+    });
+    expect(test.lastVerifiedStepIndex).toBe(5);
+    expect(action?.firstCheck).toBeGreaterThan(test.lastVerifiedStepIndex);
   });
 
   it('cuts only its own steps when its context closes', async () => {

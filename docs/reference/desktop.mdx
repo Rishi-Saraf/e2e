@@ -413,7 +413,10 @@ trigger Quit from the app's own controls; the engine refuses
 `screen` reads the app's first window for the whole test: the one a launch
 showed. Every other window is a screen of the test's
 [`context`](/reference/context), and `context.screens()` lists them with the
-first one first.
+first one first. If the first window disappears from the list while another
+stays open, `screen.title()` fails with `ACTION_FAILED`. It works again when
+the same window returns. A new window with the same title doesn't take its
+place.
 
 The agent acts on one active window:
 

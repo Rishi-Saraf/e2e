@@ -28,6 +28,7 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 | Test structure, hooks, fixtures, auth sessions | `reference/test.mdx`, `fixtures.mdx`, `authentication.mdx` |
 | Locators, actions, assertions, context, API tests | `reference/screen.mdx`, `reference/expect.mdx`, `reference/context.mdx`, `reference/request.mdx`, `api-testing.mdx` |
 | Agent steps, budgets, replay cache, executors | `agent-steps.mdx`, `reference/agent.mdx`, `cache.mdx`, `agents.mdx` |
+| Standalone `launch()` and replay after caught failures or provider outages | `core.mdx`, `reference/core.mdx`, `cache.mdx` |
 | CLI flags, CI, reporters, filtering | `reference/cli.mdx`, `ci.mdx`, `reference/reporters.mdx` |
 | Debugging failures & error codes | `debugging.mdx`, `reference/errors.mdx` |
 | Migrating from Playwright, Cypress, etc. | `migrate/<runner>.mdx` (e.g. `migrate/playwright.mdx`, `migrate/cypress.mdx`) |
@@ -37,8 +38,9 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 
 - **No unsolicited setup:** ask before adding e2e if not requested, naming any existing runner. Inspect `e2e.config.ts`, `package.json`, and existing tests/fixtures first and reuse them.
 - **Open the app first:** nothing launches automatically. Start every UI test with `await app.open()` (or `await screen.navigate('/path')`). Any `screen.*` call before that fails with `APP_NOT_OPEN`.
+- On desktop, `screen` stays with the first window even if it briefly disappears from `context.screens()`. Use `context.waitForScreen({ title })` to work with another window.
 - **Prefer `agent.act` when an agent is configured:** when `e2e.config.ts` configures a model or executor on `agents.default` (or a named agent), write normal user flows (forms, CRUD mutations, navigation, auth) with `agent.act`, pass dynamic values in `params` (wrapped in `unique()` for run-unique values), and end with a verifying `expect(...)` locator matcher or `agent.assert` so the replay cache records the step. Reserve `screen.*` actions for low-level mechanics (keyboard shortcuts, drag offsets, empty submits), `test.setup`/fixture login helpers, or model-less configs.
-- **Structure (arrange -> act -> assert):** one top-level `describe` per feature, one behavior per test, and every `expect` / `agent.assert` at the end with no actions after them. For mid-test readiness, use `await locator.waitFor()` - never `expect` mid-test and never sleep.
+- **Structure (arrange -> act -> assert):** one top-level `describe` per feature, one behavior per test, and every `expect` / `agent.assert` at the end with no actions after them. Await all concurrent `agent.act` calls before the final check so it can confirm their recordings for replay. For mid-test readiness, use `await locator.waitFor()` - never `expect` mid-test and never sleep.
 - For a popup, pass the action that opens it to `context.waitForScreen(trigger, { timeout })`. The timeout covers the trigger and the search for the screen. The trigger can keep running after the wait fails.
 - **List mutations target the second item shown:** when testing edit, toggle, or delete on a list, arrange two items (`A`, then `B`), act on the **second item shown** (never the first), and assert the first item is unchanged.
 - **Every test runs alone, twice:** never depend on state left by an earlier test. Own shared server data and cleanup in a `test.extend` fixture (`try`/`finally`), never at the end of a test body, and prefer `test.setup` sessions and API calls (`request`) for fast setup and teardown.
@@ -48,6 +50,7 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 - **Locators are strict and lazy:** actions and `expect` auto-wait; `count()` and `isVisible()` read immediately; multiple matches fail with `LOCATOR_AMBIGUOUS` (narrow with `.filter({ hasText })` or scope to a container).
 - **Migrating an existing suite:** read `node_modules/e2e/docs/migrate/<runner>.mdx` first, keep the old runner installed and green alongside e2e, port one slice at a time, and prove both suites pass.
 - **Bug bashes (`e2e explore`):** read `node_modules/e2e/docs/explore.mdx`, plan short charters per area/persona, fan out `npx e2e explore`, and confirm each bug with a failing repro test tagged `bugbash`.
+- Blocking the event loop does not extend the test timeout.
 - **Fast debug loop and MCP:** rerun only the failing test with `npx e2e run tests/<file>.e2e.ts:<line> --action-timeout 5000 --retries 0` (keeping the replay cache on), and read `.e2e/results/<test>/trace.md` first; never edit `.e2e/`. Once green, drop `--action-timeout` and run the full suite (plus once with `--no-cache` for `agent.*`). Over `e2e mcp`, `open_session {engine: "@e2e-dev/web", app: {url}}` works without a config and `open_session {test: "tests/x.e2e.ts:12"}` stops on a failing screen. Report e2e bugs with `npx e2e feedback --type bug -m "<summary>" --repro "<steps>" --dry-run` and drop `--dry-run` only after the user agrees.
 
 ## Choose test cases

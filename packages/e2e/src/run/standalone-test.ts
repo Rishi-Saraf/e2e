@@ -329,6 +329,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         /** Set once the body's race settled: a body cut short that runs on is no longer the test's to report. */
         let bodyOver = false;
         const enter = (next: RunPhase, owner: string): void => {
+          timeout.checkSetup();
           phase = next;
           steps.phase = next === 'beforeEach' ? 'beforeEach' : undefined;
           steps.owner = owner;

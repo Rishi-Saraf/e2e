@@ -124,6 +124,29 @@ test('never starts', async () => {});
     expect(outcome.listeners).toEqual({ before: [0, 0], after: [0, 0] });
   });
 
+  it('reports a failed worker fixture teardown after a fatal error', () => {
+    const outcome = runInHost({
+      'tests/throws.e2e.ts': `import { test as base } from 'e2e';
+
+const test = base.extend({
+  connection: [async ({}, use) => {
+    await use('connected');
+    throw new Error('disconnect failed');
+  }, { scope: 'worker' }],
+});
+
+test('throws off the stack', async ({ connection }) => {
+  setTimeout(() => { throw new Error(connection); });
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+});
+`,
+    });
+    expect(outcome.runErrors).toEqual([
+      ['ERROR', 'connected'],
+      ['ERROR', 'disconnect failed'],
+    ]);
+  });
+
   it('still reports what disposing the engine failed with after a fatal', () => {
     const outcome = runInHost(
       {

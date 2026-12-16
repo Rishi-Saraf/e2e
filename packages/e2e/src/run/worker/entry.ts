@@ -296,9 +296,12 @@ function main(): void {
   // before this worker. A worker nobody is listening to must not keep driving
   // a device or a browser: it tears its engine down right away — bounded by
   // the cleanup budget like every disposal — and exits.
-  process.on('disconnect', () => {
-    if (worker === undefined) process.exit(1);
-    else worker.handle({ type: 'terminate' });
+  const disconnected = new Promise<void>((resolve) => {
+    process.once('disconnect', () => {
+      resolve();
+      if (worker === undefined) process.exit(1);
+      else worker.handle({ type: 'terminate' });
+    });
   });
 
   process.on('message', (message: ChildProcessInbound) => {
@@ -307,7 +310,9 @@ function main(): void {
       // shutdown-done) ships the entries accumulated since the previous one.
       const debug = new DebugTrace(message.bootstrap.debug);
       const aiTrace = message.bootstrap.aiTrace ? new AiTraceRecorder(processSecrets.redact) : undefined;
-      const emit = (outbound: WorkerToMain): void => {
+      const emit = (outbound: WorkerToMain): void | Promise<void> => {
+        // Once the runner is gone, a missing send callback must not hold up engine disposal.
+        if (outbound.type === 'cleanup-error') return Promise.race([send(outbound), disconnected]);
         // Output written without a final newline is still held; it leaves
         // before the message that starts the next pair (a serial member's
         // line must not land on the member after it), ends the test, the

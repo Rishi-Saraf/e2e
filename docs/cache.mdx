@@ -36,7 +36,9 @@ change.
 
 Always end a test with an assertion. In `read-write` mode, e2e only saves
 `agent.act` recordings at the end of a test if a later verification check
-passed. One check at the end confirms every `agent.act` before it.
+passed. A check confirms only the `agent.act` calls that finished before
+the check started, across all clients in the test. Await concurrent actions
+before starting the final check.
 
 ```ts title="tests/cart.e2e.ts"
 import { expect, test } from 'e2e';
