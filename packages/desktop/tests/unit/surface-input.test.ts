@@ -935,6 +935,38 @@ describe('DesktopSurface: drag', () => {
     await expect(stale.surface.perform(card!.ref, { kind: 'dragTo', target: done!.ref }, operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
     expect(inputs(stale.fake)).toEqual([]);
 
+    const hiddenSource = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        { role: 'statictext', value: 'Card A', states: ['offscreen'], bounds: { x: 10, y: 310, width: 60, height: 20 } },
+        { role: 'group', name: 'Done', bounds: { x: 150, y: 10, width: 80, height: 40 } },
+      ],
+    });
+    const offscreenSource = await launched({ snapshot: [hiddenSource], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [hiddenCard, visibleDone] = (await offscreenSource.surface.observe(operation(), undefined)).root.children!;
+    await expect(offscreenSource.surface.perform(hiddenCard!.ref, { kind: 'dragTo', target: visibleDone!.ref }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/not on screen/),
+    });
+    expect(inputs(offscreenSource.fake)).toEqual([]);
+
+    const hiddenTarget = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        { role: 'statictext', value: 'Card A', bounds: { x: 10, y: 10, width: 60, height: 20 } },
+        { role: 'group', name: 'Done', states: ['offscreen'], bounds: { x: 150, y: 310, width: 80, height: 40 } },
+      ],
+    });
+    const offscreenTarget = await launched({ snapshot: [hiddenTarget], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [visibleCard, hiddenDone] = (await offscreenTarget.surface.observe(operation(), undefined)).root.children!;
+    await expect(offscreenTarget.surface.perform(visibleCard!.ref, { kind: 'dragTo', target: hiddenDone!.ref }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/not on screen/),
+    });
+    expect(inputs(offscreenTarget.fake)).toEqual([]);
+
     const covered = screen('w-mine', {
       name: 'Board',
       bounds: { x: 0, y: 0, width: 300, height: 200 },
