@@ -203,12 +203,18 @@ A fresh observation, one node per line as `#id role "name" ...`, with the
 current path and revision. Takes no arguments.
 
 On a large screen, hidden nodes and long lists, such as table rows, fold
-into one line that counts them: `… 94 more rows like these`. Folded nodes
+into one line that counts them: `… 94 more rows like these`. Compact,
+distinctly labeled `treeitem` runs and navigation `listitem` runs (under a
+`navigation` or `complementary` landmark, or in a desktop window without
+content-feed roles) stay unfolded up to 30 items before folding. Folded nodes
 keep their ids, [`locate`](#locate) finds them, and `run_code` reads them.
 Folding can keep focused or selected nodes visible in long lists. Hidden
 nodes and their descendants do not count toward the limit for preserving
 marked nodes. The overall output cap can still omit a visible marked node.
 
+- Nodes with a column header attribute (such as desktop table, grid, and
+  outline cells) render `column="..."` unless their accessible name already
+  repeats it.
 - A link's `href` is its path when it is on the app URL's origin, else
   origin and path.
 - `mailto:`, `tel:`, and `blob:` targets keep their scheme.

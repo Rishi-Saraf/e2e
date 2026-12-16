@@ -461,7 +461,7 @@ const MAX_INDENT_DEPTH = 10;
 const MAX_HREF_LENGTH = 256;
 
 /**
- * Renders one node as `#id role "name" text="..." value="..." selection="..." (N more out of view) [states]`. Role-less text
+ * Renders one node as `#id role "name" text="..." column="..." value="..." selection="..." (N more out of view) [states]`. Role-less text
  * holders omit the role token entirely: on a large screen they are half the
  * lines, and the model needs their text, not a filler word. A link target on
  * `appOrigin`, the app base URL's, renders as its path.

@@ -656,6 +656,14 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
   without `visible`, keep retrying until their timeout, since an item left
   out could be one more match. Sort or filter the list in the app,
   or scroll, to read more of it.
+- Cells inside a table, grid, or outline carry their column header name as
+  `column="..."` in observations (matched by horizontal overlap with column
+  headers or header sort buttons, with positional fallback when bounds are
+  missing). This attribute is observation-only: `getByText` and other locators
+  still match only the header itself.
+- Observations reorder out-of-order non-interactive static-text summary groups
+  into top-to-bottom, left-to-right visual row order so paired labels and values
+  appear adjacent. Locators keep the app's accessibility order.
 - The app's own menus (File, Edit) aren't readable yet. Trigger a menu item
   with a key shortcut (`press`). Its [status items](#status-items) are read.
 - Browser windows, Electron apps, and web views aren't supported. Use
