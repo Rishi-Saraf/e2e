@@ -80,4 +80,26 @@ describe('toHaveValue', () => {
       message: vexpect.stringContaining('observed: name "Save now"'),
     });
   });
+
+  it('normalizes Unicode NFC/NFD and NBSP in toHaveText, toContainText, and toHaveAccessibleName while keeping toHaveValue raw', async () => {
+    const nfc = '누르기 속도, 손쉬운 사용';
+    const nfd = nfc.normalize('NFD');
+    const nameNfdNbsp = `Apple\u00A0${'계정'.normalize('NFD')}`;
+    const valueNfd = '무제 7'.normalize('NFD');
+    const field: SemanticNode = {
+      ref: { id: 'node-1', revision: '' },
+      role: 'textbox',
+      name: nameNfdNbsp,
+      text: nfd,
+      value: valueNfd,
+    };
+    const locator = (await createScreenFixture([field])).getByRole('textbox', { name: 'Apple 계정' });
+    await expectFixture(locator).toHaveText(nfc);
+    await expectFixture(locator).toHaveText(/^누르기 속도/);
+    await expectFixture(locator).toContainText('손쉬운 사용');
+    await expectFixture(locator).toHaveAccessibleName('Apple 계정');
+    await expectFixture(locator).toHaveAccessibleName(/^Apple 계정$/);
+    await expectFixture(locator).toHaveValue(valueNfd);
+    await vexpect(expectFixture(locator).toHaveValue('무제 7')).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
+  });
 });

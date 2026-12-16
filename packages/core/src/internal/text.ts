@@ -35,6 +35,38 @@ export function normalizeText(text: string): string {
   return text.replace(/\s+/gu, ' ').trim();
 }
 
+/** Whether `text` contains any code unit above ASCII (`0x7f`). */
+function hasNonAscii(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) > 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Normalizes text for matching: trims, collapses Unicode whitespace runs
+ * (including NBSP `\u00A0`) to one ASCII space, and normalizes Unicode to NFC
+ * so decomposed strings (such as macOS Accessibility NFD names) match NFC
+ * queries and vice versa.
+ */
+function normalizeForMatch(text: string): string {
+  const collapsed = normalizeText(text);
+  return hasNonAscii(collapsed) ? collapsed.normalize('NFC') : collapsed;
+}
+
+/**
+ * Normalizes literal non-ASCII characters in a regexp source to NFC without
+ * modifying escape sequences (so an escape such as `\s` followed by a combining
+ * mark stays intact).
+ */
+function normalizeRegexpSource(source: string): string {
+  if (!hasNonAscii(source)) return source;
+  return source.replace(
+    /\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|u\{[^}]*\}|c[A-Za-z]|p\{[^}]*\}|P\{[^}]*\}|k<[^>]*>|[\s\S])|[^\\]+/g,
+    (part) => (part.startsWith('\\') ? part : part.normalize('NFC')),
+  );
+}
+
 /**
  * Normalizes text that may carry control characters: sanitized first, then
  * whitespace-collapsed. The one-line form of screen text that reaches models,
@@ -76,19 +108,20 @@ export function normalizeRegexpFlags(flags: string): string {
 export interface TextComparison {
   /** `contains` accepts the expected string anywhere in the actual one; a regexp is tested the same way in both modes. */
   readonly mode: 'equals' | 'contains';
-  /** Whether both sides are whitespace-normalized first. `false` compares the raw strings, as a form control's value is. */
+  /** Whether both sides are whitespace- and Unicode-NFC-normalized first. `false` compares the raw strings, as a form control's value is. */
   readonly normalize: boolean;
   /** Compares a string pattern case-insensitively. A RegExp reads case from its flags; `withIgnoreCase` sets them. */
   readonly ignoreCase?: boolean | undefined;
 }
 
-/** How `matchesText` reads both sides: whitespace-normalized, a string pattern compared whole. */
+/** How `matchesText` reads both sides: whitespace- and NFC-normalized, a string pattern compared whole. */
 const DEFAULT_MATCH_COMPARISON: TextComparison = { mode: 'equals', normalize: true };
 
 /**
- * Matches normalized text against a pattern. String matching is exact by
- * default; `exact: false` is case-insensitive substring matching. Regular
- * expressions use ECMAScript semantics with lastIndex reset before every match.
+ * Matches normalized text against a pattern. Both sides are whitespace- and
+ * Unicode-NFC-normalized before matching. String matching is exact by default;
+ * `exact: false` is case-insensitive substring matching. Regular expressions
+ * use ECMAScript semantics with lastIndex reset before every match.
  */
 export function matchesText(actual: string, pattern: TextPattern): boolean {
   return compareText(actual, pattern, DEFAULT_MATCH_COMPARISON);
@@ -99,17 +132,18 @@ export function matchesText(actual: string, pattern: TextPattern): boolean {
  * against many strings (every node of a tree): the pattern side is
  * normalized and case-folded here, not on every call. `mode` applies only to
  * exact string patterns: regexps and case-insensitive substrings read the
- * same way in both. `normalize: false` leaves whitespace alone on both
- * sides, for a field the platform reports verbatim. The default reads as
- * `matchesText` does.
+ * same way in both. `normalize: false` leaves whitespace and Unicode form
+ * alone on both sides, for a field the platform reports verbatim. The default
+ * reads as `matchesText` does.
  */
 export function compileTextMatcher(
   pattern: TextPattern,
   comparison: TextComparison = DEFAULT_MATCH_COMPARISON,
 ): (actual: string) => boolean {
-  const read = comparison.normalize ? normalizeText : (text: string): string => text;
+  const read = comparison.normalize ? normalizeForMatch : (text: string): string => text;
   if (pattern.kind === 'regexp') {
-    const { source, flags } = pattern;
+    const source = comparison.normalize ? normalizeRegexpSource(pattern.source) : pattern.source;
+    const { flags } = pattern;
     // An invalid pattern only fails when a candidate is tested.
     let test: ((input: string) => boolean) | undefined;
     return (actual) => {
