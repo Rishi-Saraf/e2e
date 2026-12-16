@@ -298,6 +298,16 @@ describe('ScreenPresenter', () => {
     expect(restored).not.toContain('had no visible effect');
     expect(restored).toContain('No prior screenshot baseline was available to compare against');
 
+    // An action with expectChange: false (e.g. keyboard fallback) after a pixel-omitting action
+    // must not claim "Screen unchanged" when attaching an uncompared screenshot, and must not trigger reportsNoEffect.
+    const fallback = new ScreenPresenter();
+    fallback.open(screen('b1', HOME, { pixels: shot(1) }));
+    fallback.present(screen('b2', HOME), { lead: 'Typed into #n6.', expectChange: true });
+    const uncomparedNoExpect = textOf(fallback.present(screen('b3', HOME, { pixels: shot(2) }), { lead: 'Typed through keyboard.', expectChange: false }));
+    expect(uncomparedNoExpect).not.toContain('Screen unchanged');
+    expect(uncomparedNoExpect).toContain('no prior screenshot baseline was available to compare against');
+    expect(reportsNoEffect(uncomparedNoExpect)).toBe(false);
+
     // A pre-dispatch refusal (preservePixelBaseline: true) keeps frame A as the baseline for the next action.
     const refused = new ScreenPresenter();
     refused.open(screen('b1', HOME, { pixels: shot(1) }));

@@ -431,6 +431,9 @@ function renderUnchanged(since: string, observation: ExecutorObservation, expect
   if (pixels === 'changed') {
     return `Since revision ${since} (${looked}): listed nodes unchanged; the screenshot changed. Read the effect off the image (a focus ring alone is no effect); the ids you have stay valid.`;
   }
+  if (pixels === 'uncompared' && !expectedChange) {
+    return `Since revision ${since} (${looked}): listed nodes unchanged; no prior screenshot baseline was available to compare against. Read the attached screenshot to verify any drawn change; the ids you have stay valid.`;
+  }
   if (!expectedChange) return `Screen unchanged since revision ${since} (${looked}); the ids you have stay valid.`;
   switch (pixels) {
     case 'unchanged':
@@ -438,6 +441,9 @@ function renderUnchanged(since: string, observation: ExecutorObservation, expect
     case 'unavailable':
       return `${NO_LISTED_NODE_CHANGED} (${looked}); the ids you have stay valid. No screenshot can be taken in this step, so the listing is the only evidence. If a change was expected and the control commits something (a save, a submit), it may still have gone through: check before you commit again by any route. Otherwise, if a change was expected, look for another way rather than repeating it.`;
     case 'uncompared':
+      // Intentionally opens with NO_LISTED_NODE_CHANGED so reportsNoEffect stays true
+      // and a no-op after a pixel-omitting action cannot pass a same-turn verdict before
+      // the model inspects the attached screenshot.
       return `${NO_LISTED_NODE_CHANGED} (${looked}); the ids you have stay valid. No prior screenshot baseline was available to compare against: read the attached screenshot to verify any drawn change.`;
     case 'none':
       return `${NO_LISTED_NODE_CHANGED} (${looked}); the ids you have stay valid. The listing shows only what the tree describes: a drawn change needs a screenshot to see.`;
