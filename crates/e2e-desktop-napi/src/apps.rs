@@ -5,7 +5,7 @@
 use crate::failure::{Failure, Outcome, codes};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSFileManager, NSLocale, NSString, NSURL};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -36,17 +36,16 @@ struct AppEntry {
 /// Normalizes a string to Unicode NFC using Foundation's canonical composition,
 /// so NFD filesystem or Finder strings match NFC user input.
 pub fn nfc(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_owned();
+    }
     NSString::from_str(text).precomposedStringWithCanonicalMapping().to_string()
 }
 
 /// Strips a single trailing `.app` suffix (case-insensitively) without slicing inside a UTF-8 char.
 fn strip_app_suffix(text: &str) -> &str {
     let bytes = text.as_bytes();
-    if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app") {
-        &text[..text.len() - 4]
-    } else {
-        text
-    }
+    if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app") { &text[..text.len() - 4] } else { text }
 }
 
 /// Normalizes a display name for case-insensitive, NFC-aware comparison.
@@ -72,6 +71,7 @@ fn app_folders() -> Vec<PathBuf> {
     {
         folders.push(PathBuf::from(home).join("Applications"));
     }
+    folders.push(PathBuf::from("/System/Library/CoreServices/Applications"));
     folders
 }
 
@@ -81,10 +81,10 @@ fn is_app_bundle_name(name: &str) -> bool {
     bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app")
 }
 
-/// Collects `.app` bundle paths from standard application folders and one level of
-/// non-hidden subdirectories (such as vendor subfolders inside `/Applications`).
-fn collect_bundle_paths() -> Vec<PathBuf> {
-    let roots = app_folders();
+/// Collects `.app` bundle paths from `roots` in folder-priority order, scanning top-level
+/// bundles before one level of non-hidden vendor subdirectories, sorted deterministically
+/// within each directory.
+fn collect_bundle_paths_in(roots: &[PathBuf]) -> Vec<PathBuf> {
     let root_set: HashSet<PathBuf> = roots.iter().cloned().collect();
     let mut bundles = Vec::new();
     let mut seen_paths = HashSet::new();
@@ -95,8 +95,9 @@ fn collect_bundle_paths() -> Vec<PathBuf> {
         }
     };
 
-    for folder in &roots {
+    for folder in roots {
         let Ok(entries) = std::fs::read_dir(folder) else { continue };
+        let mut top_level = Vec::new();
         let mut subdirs = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
@@ -106,20 +107,31 @@ fn collect_bundle_paths() -> Vec<PathBuf> {
                 continue;
             }
             if is_app_bundle_name(&name) {
-                push_bundle(path);
+                top_level.push((name.to_lowercase(), path));
             } else if !root_set.contains(&path) && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                subdirs.push(path);
+                subdirs.push((name.to_lowercase(), path));
             }
         }
+        top_level.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        for (_, path) in top_level {
+            push_bundle(path);
+        }
+
         // Scan one level deep inside vendor subfolders (never recursing into `.app` bundles).
-        for subdir in subdirs {
+        subdirs.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        for (_, subdir) in subdirs {
             let Ok(children) = std::fs::read_dir(&subdir) else { continue };
+            let mut nested = Vec::new();
             for child in children.flatten() {
                 let name = child.file_name();
                 let name_str = name.to_string_lossy();
                 if is_app_bundle_name(&name_str) {
-                    push_bundle(child.path());
+                    nested.push((name_str.to_lowercase(), child.path()));
                 }
+            }
+            nested.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+            for (_, path) in nested {
+                push_bundle(path);
             }
         }
     }
@@ -263,12 +275,7 @@ fn preferred_bundle_localized_names(
 }
 
 /// Reads bundle metadata and current-locale display names for a `.app` bundle on disk.
-fn read_bundle_entry(
-    path: &Path,
-    file_manager: &NSFileManager,
-    preferred_languages: &NSArray<NSString>,
-    preferred_locale_keys: &[String],
-) -> Option<AppEntry> {
+fn read_bundle_entry(path: &Path, file_manager: &NSFileManager, preferred_languages: &NSArray<NSString>, preferred_locale_keys: &[String]) -> Option<AppEntry> {
     let plist = load_plist_dict(&path.join("Contents/Info.plist"))?;
     let bundle_id = dict_string(&plist, "CFBundleIdentifier")?;
     let info_display = dict_string(&plist, "CFBundleDisplayName");
@@ -293,29 +300,27 @@ fn read_bundle_entry(
     };
     let (pref_loc_display, pref_loc_name) = preferred_bundle_localized_names(path, bundle.as_deref(), preferred_languages, preferred_locale_keys);
 
+    // `NSFileManager.displayNameAtPath:` falls back to the raw filename when a bundle has no
+    // localization; treat it as localized only when it differs from the on-disk filename.
+    let file_stem_key = file_stem.as_deref().map(normalize_name_key);
+    let localized_fs_display = fs_display.as_ref().filter(|display| file_stem_key.as_deref() != Some(normalize_name_key(display).as_str()));
+
     // Prefer user-locale localized name when it differs from canonical name (fixes CLI processes like `node`
     // where `displayNameAtPath:` falls back to English despite `NSLocale.preferredLanguages` being non-English).
     let canonical_key = normalize_name_key(&canonical_name);
-    let localized_name = [
-        pref_loc_display.as_ref(),
-        pref_loc_name.as_ref(),
-        fs_display.as_ref(),
-        bundle_loc_display.as_ref(),
-        bundle_loc_name.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|candidate| normalize_name_key(candidate) != canonical_key)
-    .cloned();
+    let localized_name = [pref_loc_display.as_ref(), pref_loc_name.as_ref(), localized_fs_display, bundle_loc_display.as_ref(), bundle_loc_name.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|candidate| normalize_name_key(candidate) != canonical_key)
+        .cloned();
 
     let mut aliases = Vec::new();
     push_alias(&mut aliases, &canonical_name);
     if let Some(ref localized) = localized_name {
         push_alias(&mut aliases, localized);
     }
-    for candidate in [info_display, info_name, file_stem, pref_loc_display, pref_loc_name, fs_display, bundle_loc_display, bundle_loc_name]
-        .into_iter()
-        .flatten()
+    for candidate in
+        [info_display, info_name, file_stem, pref_loc_display, pref_loc_name, fs_display, bundle_loc_display, bundle_loc_name].into_iter().flatten()
     {
         push_alias(&mut aliases, &candidate);
     }
@@ -323,8 +328,45 @@ fn read_bundle_entry(
     Some(AppEntry { app: DiscoveredApp { bundle_id, name: canonical_name, localized_name, app_path, running: false }, aliases })
 }
 
-/// Discovers installed apps from standard macOS folders plus running GUI apps from `NSWorkspace`.
-fn discover_entries() -> Vec<AppEntry> {
+/// Enumerates live macOS GUI applications freshly via `proc_listallpids` and
+/// `NSRunningApplication::runningApplicationWithProcessIdentifier`.
+///
+/// Unlike `NSWorkspace::sharedWorkspace().runningApplications()`, this does not
+/// depend on the main `NSRunLoop` running to stay fresh in a long-lived CLI or
+/// Node.js process.
+fn running_applications_fresh() -> Vec<Retained<NSRunningApplication>> {
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if count <= 0 {
+        return Vec::new();
+    }
+    let mut pids = vec![0i32; count as usize + 64];
+    let filled = unsafe { libc::proc_listallpids(pids.as_mut_ptr() as *mut libc::c_void, (pids.len() * std::mem::size_of::<i32>()) as i32) };
+    if filled <= 0 {
+        return Vec::new();
+    }
+    pids.truncate((filled as usize).min(pids.len()));
+
+    let mut apps = Vec::new();
+    let mut seen_pids = HashSet::new();
+    for pid in pids {
+        if pid <= 0 || !seen_pids.insert(pid) {
+            continue;
+        }
+        let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else { continue };
+        if app.isTerminated() {
+            continue;
+        }
+        if app.activationPolicy() == NSApplicationActivationPolicy::Prohibited {
+            continue;
+        }
+        apps.push(app);
+    }
+    apps
+}
+
+/// Discovers installed apps from `roots` (in folder-priority order) plus live running GUI apps.
+/// When `deduplicate_by_id` is true, keeps the first installed bundle per bundle identifier.
+fn discover_entries_in(roots: &[PathBuf], deduplicate_by_id: bool, include_running: bool) -> Vec<AppEntry> {
     let file_manager = NSFileManager::defaultManager();
     let preferred_languages = NSLocale::preferredLanguages();
     let mut preferred_locale_keys = Vec::new();
@@ -336,35 +378,65 @@ fn discover_entries() -> Vec<AppEntry> {
         }
     }
     let mut entries: Vec<AppEntry> = Vec::new();
-    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+    let mut indices_by_id: HashMap<String, Vec<usize>> = HashMap::new();
 
-    for bundle_path in collect_bundle_paths() {
+    for bundle_path in collect_bundle_paths_in(roots) {
         let Some(entry) = read_bundle_entry(&bundle_path, &file_manager, &preferred_languages, &preferred_locale_keys) else { continue };
         let key = normalize_id_key(&entry.app.bundle_id);
-        if index_by_id.contains_key(&key) {
+        if deduplicate_by_id && indices_by_id.contains_key(&key) {
             continue;
         }
-        index_by_id.insert(key, entries.len());
+        let idx = entries.len();
+        indices_by_id.entry(key).or_default().push(idx);
         entries.push(entry);
     }
 
-    let workspace = NSWorkspace::sharedWorkspace();
-    for running_app in workspace.runningApplications().iter() {
-        if running_app.isTerminated() {
-            continue;
-        }
-        let policy = running_app.activationPolicy();
-        if policy == NSApplicationActivationPolicy::Prohibited {
-            continue;
-        }
-        let Some(bundle_id) = running_app.bundleIdentifier().map(|id| id.to_string()).filter(|id| !id.is_empty()) else {
-            continue;
-        };
-        let running_localized = running_app.localizedName().map(|name| nfc(&name.to_string())).filter(|name| !name.trim().is_empty());
-        let id_key = normalize_id_key(&bundle_id);
+    if include_running {
+        for running_app in running_applications_fresh() {
+            let policy = running_app.activationPolicy();
+            let Some(bundle_id) = running_app.bundleIdentifier().map(|id| id.to_string()).filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            let running_localized = running_app.localizedName().map(|name| nfc(&name.to_string())).filter(|name| !name.trim().is_empty());
+            let id_key = normalize_id_key(&bundle_id);
 
-        if let Some(&idx) = index_by_id.get(&id_key) {
-            let entry = &mut entries[idx];
+            if let Some(indices) = indices_by_id.get(&id_key) {
+                for &idx in indices {
+                    let entry = &mut entries[idx];
+                    entry.app.running = true;
+                    if let Some(ref localized) = running_localized {
+                        push_alias(&mut entry.aliases, localized);
+                        if entry.app.localized_name.is_none() && normalize_name_key(localized) != normalize_name_key(&entry.app.name) {
+                            entry.app.localized_name = Some(localized.clone());
+                        }
+                    }
+                }
+                continue;
+            }
+
+            // Only add non-standard running apps that have a Dock presence (`Regular`), avoiding noisy background Accessory agents.
+            if policy != NSApplicationActivationPolicy::Regular {
+                continue;
+            }
+            let Some(bundle_path) = running_app.bundleURL().and_then(|url| url.path()).map(|path| PathBuf::from(path.to_string())) else {
+                continue;
+            };
+            let mut entry = read_bundle_entry(&bundle_path, &file_manager, &preferred_languages, &preferred_locale_keys).unwrap_or_else(|| {
+                let fallback_name =
+                    running_localized.clone().or_else(|| bundle_path.file_stem().map(|stem| nfc(&stem.to_string_lossy()))).unwrap_or_else(|| bundle_id.clone());
+                let mut aliases = Vec::new();
+                push_alias(&mut aliases, &fallback_name);
+                AppEntry {
+                    app: DiscoveredApp {
+                        bundle_id: bundle_id.clone(),
+                        name: fallback_name,
+                        localized_name: None,
+                        app_path: bundle_path.to_string_lossy().into_owned(),
+                        running: true,
+                    },
+                    aliases,
+                }
+            });
             entry.app.running = true;
             if let Some(ref localized) = running_localized {
                 push_alias(&mut entry.aliases, localized);
@@ -372,64 +444,35 @@ fn discover_entries() -> Vec<AppEntry> {
                     entry.app.localized_name = Some(localized.clone());
                 }
             }
-            continue;
+            let idx = entries.len();
+            indices_by_id.entry(id_key).or_default().push(idx);
+            entries.push(entry);
         }
-
-        // Only add non-standard running apps that have a Dock presence (`Regular`), avoiding noisy background Accessory agents.
-        if policy != NSApplicationActivationPolicy::Regular {
-            continue;
-        }
-        let Some(bundle_path) = running_app.bundleURL().and_then(|url| url.path()).map(|path| PathBuf::from(path.to_string())) else {
-            continue;
-        };
-        let mut entry = read_bundle_entry(&bundle_path, &file_manager, &preferred_languages, &preferred_locale_keys).unwrap_or_else(|| {
-            let fallback_name = running_localized
-                .clone()
-                .or_else(|| bundle_path.file_stem().map(|stem| nfc(&stem.to_string_lossy())))
-                .unwrap_or_else(|| bundle_id.clone());
-            let mut aliases = Vec::new();
-            push_alias(&mut aliases, &fallback_name);
-            AppEntry {
-                app: DiscoveredApp {
-                    bundle_id: bundle_id.clone(),
-                    name: fallback_name,
-                    localized_name: None,
-                    app_path: bundle_path.to_string_lossy().into_owned(),
-                    running: true,
-                },
-                aliases,
-            }
-        });
-        entry.app.running = true;
-        if let Some(ref localized) = running_localized {
-            push_alias(&mut entry.aliases, localized);
-            if entry.app.localized_name.is_none() && normalize_name_key(localized) != normalize_name_key(&entry.app.name) {
-                entry.app.localized_name = Some(localized.clone());
-            }
-        }
-        index_by_id.insert(id_key, entries.len());
-        entries.push(entry);
     }
-
-    entries.sort_by(|left, right| {
-        let left_label = left.app.localized_name.as_deref().unwrap_or(&left.app.name).to_lowercase();
-        let right_label = right.app.localized_name.as_deref().unwrap_or(&right.app.name).to_lowercase();
-        (!left.app.running)
-            .cmp(&(!right.app.running))
-            .then_with(|| left_label.cmp(&right_label))
-            .then_with(|| left.app.name.to_lowercase().cmp(&right.app.name.to_lowercase()))
-            .then_with(|| left.app.bundle_id.to_lowercase().cmp(&right.app.bundle_id.to_lowercase()))
-    });
 
     entries
 }
 
-/// Lists installed and running desktop apps on this Mac.
+/// Lists installed and running desktop apps on this Mac, sorted running-first and alphabetically.
 pub fn list_apps() -> Outcome<Vec<DiscoveredApp>> {
-    Ok(discover_entries().into_iter().map(|entry| entry.app).collect())
+    let mut apps: Vec<DiscoveredApp> = discover_entries_in(&app_folders(), true, true).into_iter().map(|entry| entry.app).collect();
+    apps.sort_by(|left, right| {
+        let left_label = left.localized_name.as_deref().unwrap_or(&left.name).to_lowercase();
+        let right_label = right.localized_name.as_deref().unwrap_or(&right.name).to_lowercase();
+        (!left.running)
+            .cmp(&(!right.running))
+            .then_with(|| left_label.cmp(&right_label))
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+            .then_with(|| left.bundle_id.to_lowercase().cmp(&right.bundle_id.to_lowercase()))
+    });
+    Ok(apps)
 }
 
-/// Matches `target` against discovered apps by bundle ID first, then by exact NFC case-insensitive name/alias.
+/// Matches `target` against discovered apps in strict precedence order:
+/// 1. exact bundle ID,
+/// 2. exact canonical `name`,
+/// 3. exact host-locale `localized_name`,
+/// 4. remaining metadata aliases.
 fn match_entry<'a>(target: &str, entries: &'a [AppEntry]) -> Option<&'a AppEntry> {
     let id_key = normalize_id_key(target);
     if id_key.is_empty() {
@@ -442,17 +485,31 @@ fn match_entry<'a>(target: &str, entries: &'a [AppEntry]) -> Option<&'a AppEntry
     if name_key.is_empty() {
         return None;
     }
-    entries.iter().find(|entry| {
-        normalize_name_key(&entry.app.name) == name_key
-            || entry.app.localized_name.as_deref().is_some_and(|loc| normalize_name_key(loc) == name_key)
-            || entry.aliases.iter().any(|alias| normalize_name_key(alias) == name_key)
-    })
+    if let Some(entry) = entries.iter().find(|entry| normalize_name_key(&entry.app.name) == name_key) {
+        return Some(entry);
+    }
+    if let Some(entry) = entries.iter().find(|entry| entry.app.localized_name.as_deref().is_some_and(|loc| normalize_name_key(loc) == name_key)) {
+        return Some(entry);
+    }
+    entries.iter().find(|entry| entry.aliases.iter().any(|alias| normalize_name_key(alias) == name_key))
 }
 
 /// Reads localized display names across all locales shipped in a bundle (`InfoPlist.loctable` and `*.lproj/InfoPlist.strings`).
 /// Used only as a fallback when no primary match succeeded, so localized names work even when the host OS runs in another locale.
 fn all_locale_names_of(bundle_path: &Path) -> Vec<String> {
     let mut names = Vec::new();
+    let mut seen = HashSet::new();
+    let mut record = |candidate: String| {
+        let trimmed = strip_app_suffix(candidate.trim()).trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let key = trimmed.to_lowercase();
+        if seen.insert(key) {
+            names.push(trimmed.to_owned());
+        }
+    };
+
     let resources = bundle_path.join("Contents/Resources");
 
     if let Some(loctable) = load_plist_dict(&resources.join("InfoPlist.loctable")) {
@@ -463,7 +520,7 @@ fn all_locale_names_of(bundle_path: &Path) -> Vec<String> {
             let typed: &NSDictionary<NSString, AnyObject> = unsafe { &*(Retained::as_ptr(&locale_dict).cast()) };
             for field in ["CFBundleDisplayName", "CFBundleName"] {
                 if let Some(name) = dict_string(typed, field) {
-                    push_alias(&mut names, &name);
+                    record(name);
                 }
             }
         }
@@ -482,7 +539,7 @@ fn all_locale_names_of(bundle_path: &Path) -> Vec<String> {
             if let Some(dict) = load_plist_dict(&strings_path) {
                 for field in ["CFBundleDisplayName", "CFBundleName"] {
                     if let Some(name) = dict_string(&dict, field) {
-                        push_alias(&mut names, &name);
+                        record(name);
                     }
                 }
             }
@@ -492,46 +549,78 @@ fn all_locale_names_of(bundle_path: &Path) -> Vec<String> {
     names
 }
 
-/// Resolves an installed macOS app by bundle ID, English name, or localized display name.
-/// Returns `APP_NOT_FOUND` with up to 5 close-match suggestions when nothing matches.
-pub fn resolve_installed(target: &str) -> Outcome<Retained<NSURL>> {
-    let workspace = NSWorkspace::sharedWorkspace();
+/// Resolves an installed macOS app inside `roots` by bundle ID, exact `.app` filename,
+/// canonical or localized display name, and (when `use_workspace` is true) LaunchServices.
+fn resolve_installed_in(target: &str, roots: &[PathBuf], use_workspace: bool) -> Outcome<Retained<NSURL>> {
     let normalized = nfc(target);
     let trimmed = normalized.trim();
     if trimmed.is_empty() {
         return Err(Failure::refused(codes::APP_NOT_FOUND, format!("no installed app has the name or bundle id \"{target}\"")));
     }
 
-    // Fast path: exact bundle identifier lookup through LaunchServices.
-    if let Some(url) = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(trimmed)) {
+    let workspace = use_workspace.then(NSWorkspace::sharedWorkspace);
+
+    // 1. Fast path: exact bundle identifier lookup through LaunchServices.
+    if let Some(ref ws) = workspace
+        && let Some(url) = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(trimmed))
+    {
         return Ok(url);
     }
 
-    let entries = discover_entries();
+    // 2. Exact `.app` filename lookup in folder-priority order before metadata aliases
+    // or bundle-ID deduplication, so side-by-side and renamed builds stay directly addressable.
+    let wanted = normalize_name_key(trimmed);
+    if !wanted.is_empty() {
+        for bundle_path in collect_bundle_paths_in(roots) {
+            if bundle_path.file_stem().is_some_and(|stem| normalize_name_key(&stem.to_string_lossy()) == wanted) {
+                return Ok(NSURL::fileURLWithPath(&NSString::from_str(&bundle_path.to_string_lossy())));
+            }
+        }
+    }
+
+    // 3. Tiered metadata match (bundle ID -> canonical name -> host localized name -> aliases).
+    let mut entries = discover_entries_in(roots, false, use_workspace);
     if let Some(entry) = match_entry(trimmed, &entries) {
         return Ok(NSURL::fileURLWithPath(&NSString::from_str(&entry.app.app_path)));
     }
 
-    // LaunchServices name lookup catches apps outside standard folders (e.g., project builds).
+    // 4. LaunchServices name lookup catches apps outside standard folders (e.g., project builds).
     // Deprecated for `URLForApplicationWithBundleIdentifier`, which takes no name.
-    #[allow(deprecated)]
-    if let Some(path) = workspace.fullPathForApplication(&NSString::from_str(trimmed)) {
-        return Ok(NSURL::fileURLWithPath(&path));
+    if let Some(ref ws) = workspace {
+        #[allow(deprecated)]
+        if let Some(path) = ws.fullPathForApplication(&NSString::from_str(trimmed)) {
+            return Ok(NSURL::fileURLWithPath(&path));
+        }
     }
 
-    // Fallback: match localized names from any locale table inside discovered bundles
-    // (for example, `"계산기"` on an English-locale macOS host).
-    let wanted = normalize_name_key(trimmed);
+    // 5. Fallback: match localized names from any locale table inside discovered bundles
+    // (for example, `"계산기"` on an English-locale macOS host), retaining scanned names
+    // so near misses in non-host locales still get close-match suggestions.
     if !wanted.is_empty() {
-        for entry in &entries {
-            if all_locale_names_of(Path::new(&entry.app.app_path)).iter().any(|name| normalize_name_key(name) == wanted) {
+        for entry in &mut entries {
+            let extra_names = all_locale_names_of(Path::new(&entry.app.app_path));
+            if extra_names.iter().any(|name| normalize_name_key(name) == wanted) {
                 return Ok(NSURL::fileURLWithPath(&NSString::from_str(&entry.app.app_path)));
+            }
+            if !extra_names.is_empty() {
+                let mut existing: HashSet<String> = entry.aliases.iter().map(|alias| normalize_name_key(alias)).collect();
+                for name in extra_names {
+                    if existing.insert(normalize_name_key(&name)) {
+                        entry.aliases.push(name);
+                    }
+                }
             }
         }
     }
 
     let suggestions = suggest_apps(trimmed, &entries, MAX_SUGGESTIONS);
     Err(Failure::refused(codes::APP_NOT_FOUND, not_found_message(target, &suggestions)))
+}
+
+/// Resolves an installed macOS app by bundle ID, English name, or localized display name.
+/// Returns `APP_NOT_FOUND` with up to 5 close-match suggestions when nothing matches.
+pub fn resolve_installed(target: &str) -> Outcome<Retained<NSURL>> {
+    resolve_installed_in(target, &app_folders(), true)
 }
 
 /// Formats the `APP_NOT_FOUND` message with close-match suggestions when available.
@@ -667,12 +756,27 @@ fn suggest_apps<'a>(target: &str, entries: &'a [AppEntry], limit: usize) -> Vec<
     }
 
     ranked.sort_by(|left, right| left.0.cmp(&right.0));
-    ranked.into_iter().take(limit).map(|(_, entry)| entry).collect()
+    let mut seen_ids = HashSet::new();
+    let mut suggestions = Vec::new();
+    for (rank, entry) in ranked {
+        if seen_ids.insert(rank.bundle_id) {
+            suggestions.push(entry);
+            if suggestions.len() >= limit {
+                break;
+            }
+        }
+    }
+    suggestions
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AppEntry, DiscoveredApp, list_apps, match_entry, nfc, not_found_message, resolve_installed, strip_app_suffix, suggest_apps};
+    use super::{
+        AppEntry, DiscoveredApp, discover_entries_in, list_apps, match_entry, nfc, not_found_message, resolve_installed, resolve_installed_in,
+        strip_app_suffix, suggest_apps,
+    };
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn entry(bundle_id: &str, name: &str, localized_name: Option<&str>, running: bool) -> AppEntry {
         let mut aliases = vec![name.to_owned()];
@@ -689,6 +793,36 @@ mod tests {
             },
             aliases,
         }
+    }
+
+    fn temp_apps_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("e2e-desktop-apps-{label}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_fake_bundle(root: &Path, bundle_dir_name: &str, bundle_id: &str, bundle_name: &str, display_name: Option<&str>) -> PathBuf {
+        let bundle = root.join(bundle_dir_name);
+        let contents = bundle.join("Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        let display_xml = display_name.map(|name| format!("  <key>CFBundleDisplayName</key><string>{name}</string>\n")).unwrap_or_default();
+        let plist = format!(
+            concat!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+                "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+                "<plist version=\"1.0\"><dict>\n",
+                "  <key>CFBundleIdentifier</key><string>{bundle_id}</string>\n",
+                "  <key>CFBundleName</key><string>{bundle_name}</string>\n",
+                "{display_xml}",
+                "</dict></plist>\n",
+            ),
+            bundle_id = bundle_id,
+            bundle_name = bundle_name,
+            display_xml = display_xml,
+        );
+        std::fs::write(contents.join("Info.plist"), plist).unwrap();
+        bundle
     }
 
     #[test]
@@ -719,6 +853,46 @@ mod tests {
         assert_eq!(match_entry(nfd_calculator, &entries).unwrap().app.bundle_id, "com.apple.calculator");
         assert_eq!(match_entry("시스템 설정", &entries).unwrap().app.bundle_id, "com.apple.systempreferences");
         assert!(match_entry("계산", &entries).is_none());
+    }
+
+    #[test]
+    fn canonical_name_beats_localized_name_and_alias_in_match_entry() {
+        // Running app with localized alias "Siri" must not shadow canonical "Siri".
+        let entries = vec![entry("com.apple.campo", "Siri AI", Some("Siri"), true), entry("com.apple.siri.launcher", "Siri", None, false)];
+        assert_eq!(match_entry("Siri", &entries).unwrap().app.bundle_id, "com.apple.siri.launcher");
+        assert_eq!(match_entry("Siri AI", &entries).unwrap().app.bundle_id, "com.apple.campo");
+    }
+
+    #[test]
+    fn exact_filename_beats_shared_metadata_alias_and_duplicate_bundle_ids_stay_addressable() {
+        objc2::rc::autoreleasepool(|_| {
+            let root = temp_apps_dir("precedence");
+            // Side-by-side builds sharing CFBundleName where "Beta ZedReview" sorts before "ZedReview".
+            let stable = write_fake_bundle(&root, "ZedReview.app", "dev.review.zed", "ZedReview", Some("ZedReview"));
+            let beta = write_fake_bundle(&root, "Beta ZedReview.app", "dev.review.zed.beta", "ZedReview", Some("Beta ZedReview"));
+            // Renamed second installation sharing the exact same bundle identifier.
+            let copy_one = write_fake_bundle(&root, "AlphaReview.app", "org.review.alpha", "AlphaReview", Some("AlphaReview"));
+            let copy_two = write_fake_bundle(&root, "AlphaReview 2.app", "org.review.alpha", "AlphaReview", Some("AlphaReview"));
+            // Renamed unlocalized bundle must not report its filename as a localized translation.
+            let _renamed = write_fake_bundle(&root, "Renamed File.app", "org.review.renamed", "Display Probe", Some("Display Probe"));
+
+            let roots = vec![root.clone()];
+
+            assert_eq!(resolve_installed_in("ZedReview", &roots, false).unwrap().path().unwrap().to_string(), stable.to_string_lossy());
+            assert_eq!(resolve_installed_in("ZedReview.app", &roots, false).unwrap().path().unwrap().to_string(), stable.to_string_lossy());
+            assert_eq!(resolve_installed_in("Beta ZedReview", &roots, false).unwrap().path().unwrap().to_string(), beta.to_string_lossy());
+
+            assert_eq!(resolve_installed_in("AlphaReview", &roots, false).unwrap().path().unwrap().to_string(), copy_one.to_string_lossy());
+            assert_eq!(resolve_installed_in("AlphaReview 2", &roots, false).unwrap().path().unwrap().to_string(), copy_two.to_string_lossy());
+            assert_eq!(resolve_installed_in("AlphaReview 2.app", &roots, false).unwrap().path().unwrap().to_string(), copy_two.to_string_lossy());
+
+            let discovered = discover_entries_in(&roots, true, false);
+            let renamed_entry = discovered.iter().find(|item| item.app.bundle_id == "org.review.renamed").unwrap();
+            assert_eq!(renamed_entry.app.name, "Display Probe");
+            assert_eq!(renamed_entry.app.localized_name, None);
+
+            let _ = std::fs::remove_dir_all(&root);
+        });
     }
 
     #[test]
@@ -782,6 +956,14 @@ mod tests {
             assert!(!apps.is_empty());
             let calculator = apps.iter().find(|app| app.bundle_id == "com.apple.calculator").expect("Calculator should be listed");
             assert!(calculator.app_path.ends_with("Calculator.app"));
+            // CoreServices utility apps (e.g. Archive Utility) are discovered even when stopped.
+            assert!(apps.iter().any(|app| app.bundle_id == "com.apple.archiveutility"), "Archive Utility should be listed");
+
+            // Exact filename beats running app alias when Siri.app exists.
+            if Path::new("/System/Applications/Siri.app").exists() {
+                let siri = resolve_installed("Siri").expect("should resolve Siri");
+                assert!(siri.path().unwrap().to_string().ends_with("/Siri.app"));
+            }
 
             let calc_ko = resolve_installed("계산기").expect("should resolve 계산기");
             assert!(calc_ko.path().unwrap().to_string().ends_with("Calculator.app"));
@@ -801,6 +983,19 @@ mod tests {
 
             let notes_ko = resolve_installed("메모").expect("should resolve 메모");
             assert!(notes_ko.path().unwrap().to_string().ends_with("Notes.app"));
+
+            // Foreign-locale exact match and near-miss suggestion (German & Japanese Calculator).
+            let calc_de = resolve_installed("Rechner").expect("should resolve German Rechner");
+            assert!(calc_de.path().unwrap().to_string().ends_with("Calculator.app"));
+            let near_de = resolve_installed("Rechne").expect_err("German near miss should suggest Calculator");
+            assert_eq!(near_de.code, crate::failure::codes::APP_NOT_FOUND);
+            assert!(near_de.message.contains("com.apple.calculator"), "unexpected message: {}", near_de.message);
+
+            let calc_ja = resolve_installed("計算機").expect("should resolve Japanese 計算機");
+            assert!(calc_ja.path().unwrap().to_string().ends_with("Calculator.app"));
+            let near_ja = resolve_installed("計算").expect_err("Japanese near miss should suggest Calculator");
+            assert_eq!(near_ja.code, crate::failure::codes::APP_NOT_FOUND);
+            assert!(near_ja.message.contains("com.apple.calculator"), "unexpected message: {}", near_ja.message);
 
             let near_miss = resolve_installed("Calclator").expect_err("typo should fail with suggestions");
             assert_eq!(near_miss.code, crate::failure::codes::APP_NOT_FOUND);
