@@ -237,7 +237,7 @@ export class SessionHost {
 
     if (live.idleTimer !== undefined) clearTimeout(live.idleTimer);
 
-    const { saved, ended, cleanupErrors } = await withSecretRegistry(live.owner.automation.agentRuntime.config, async () => {
+    const result = await withSecretRegistry(live.owner.automation.agentRuntime.config, async () => {
       let saved: string | undefined;
       let ended: unknown;
       let cleanupErrors: Awaited<ReturnType<StandaloneSession['close']>> = [];
@@ -254,9 +254,9 @@ export class SessionHost {
       return { saved, ended, cleanupErrors };
     });
     const lines = [`Session ${live.id} closed (${reason}); ${live.actions} tool calls ran.`];
-    if (saved !== undefined) lines.push(saved);
-    if (ended !== undefined) lines.push(`The session ended with: ${errorMessage(ended)}`);
-    for (const error of cleanupErrors) {
+    if (result.saved !== undefined) lines.push(result.saved);
+    if (result.ended !== undefined) lines.push(`The session ended with: ${errorMessage(result.ended)}`);
+    for (const error of result.cleanupErrors) {
       // The teardown a test left (`afterEach`, `afterAll`) says where it failed.
       const hook = error.phase === 'afterEach' || error.phase === 'afterAll' ? ` (${error.phase})` : '';
       lines.push(`Cleanup${hook}: ${error.code}: ${error.message}`);
