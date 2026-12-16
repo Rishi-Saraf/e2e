@@ -520,9 +520,11 @@ await screen.keyboard.up('Shift');
   fail with `ACTION_FAILED`. They never read another screen in its place.
   On web, `app.open()` or `screen.navigate(url)` opens a new
   first tab and keeps the others open. In interactive `e2e mcp` [`run_code`](/reference/mcp#run_code),
-  `screen` falls back to the active open window once the first screen closes
-  while another remains open, and drafted lines add a comment pointing to
-  `context.waitForScreen()` or `context.screens()`.
+  reads and actions on `screen` that would fail with `ACTION_FAILED` fall back
+  to the active open window once the first screen closes while another remains
+  open (while `isClosed()`, `isActive()`, `close()`, `activate()`, `logs`, and
+  `errors` stay on the first screen), and drafted lines add a comment pointing
+  to `context.waitForScreen()` or `context.screens()`.
 - A locator belongs to the screen that made it. Passing it to a method of
   another screen is `INVALID_LOCATOR`. The same applies when combining
   locators from different screens with `filter({ has })` or `or()`.

@@ -307,9 +307,14 @@ Test lines: 2, 1 failed.
   function you pass, such as a `context.route` handler, is called like a
   test's. One exception: while the first screen is open, `screen` stays pinned
   to it (even if a popup takes focus), but if the first screen closes while
-  another window remains open, `run_code`'s `screen` falls back to the active
-  open window so startup-dialog replacements stay usable. `e2e run` tests keep
-  `screen` pinned to the first screen.
+  another window remains open, `run_code` reads and actions on `screen` that
+  would fail with `ACTION_FAILED` fall back to the active open window so
+  startup-dialog replacements stay usable. Window-identity checks and history
+  (`screen.isClosed()`, `screen.isActive()`, `screen.close()`,
+  `screen.activate()`, `screen.logs`, `screen.errors`) stay on the first
+  screen; use `context.waitForScreen()` or `context.screens()` to target the
+  replacement window directly, and `e2e run` tests keep `screen` pinned to the
+  first screen.
 - `return` a JSON value to get it back. `console.log` lines come back too.
 - A line that fails throws the error a test gets, with its `code`. Uncaught,
   it stops the code and the result is an error result. The app stays where
