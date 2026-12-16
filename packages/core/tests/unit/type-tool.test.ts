@@ -242,4 +242,31 @@ describe('grammar type tool replace contract', () => {
       ['type', { id: 'n772' }, 'default'],
     ]);
   });
+
+  it('rethrows the original not-fillable error without calling tap when the engine lacks tap', async () => {
+    const { context, calls } = makeContext({
+      verbs: ['type', 'typeText'],
+      actions: {
+        type: vi.fn(async () => {
+          throw new TestError('ACTION_FAILED', 'fill failed', {
+            cause: Object.assign(new Error('the node is not an input'), { code: 'NOT_ACTIONABLE' }),
+          });
+        }),
+      },
+    });
+    const tools = grammarTools(context);
+    const result = textOf(await tools['type']!.execute!({ target: 'n1', value: 'a' }, CALL_OPTIONS));
+    expect(calls).toEqual([]);
+    expect(result).toMatch(/^type #n1 failed: ACTION_FAILED: fill failed/u);
+    expect(isFailedResult('type', result)).toBe(true);
+  });
+
+  it('mentions tap_at exact caret placement only when the engine declares tapAt', () => {
+    const withTapAt = grammarTools(makeContext({ verbs: ['tap', 'type', 'typeText', 'tapAt'] }).context);
+    const withoutTapAt = grammarTools(makeContext({ verbs: ['tap', 'type', 'typeText'] }).context);
+    expect(withTapAt['type']!.description).toContain('call tap_at then type without target for exact placement');
+    expect(withoutTapAt['type']!.description).not.toContain('call tap_at then type without target');
+    expect(withTapAt['type_at']!.description).toContain('use tap_at then type without target');
+    expect(withoutTapAt['type_at']!.description).not.toContain('use tap_at then type without target');
+  });
 });
