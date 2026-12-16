@@ -621,6 +621,7 @@ export class DesktopSurface {
     const prefix = `${scope}|${options.interactive ? 'i' : 'w'}|`;
     const used = new Set<string>();
     const shared = new Set<string>();
+    const sharedPrefixes = new Set<string>();
     const screen = projectSnapshot(
       raw,
       (identity) => {
@@ -629,11 +630,23 @@ export class DesktopSurface {
         used.add(scoped);
         return this.idFor(scoped);
       },
-      { ...options, onLookAlike: (identity) => shared.add(`${prefix}${identity}`), priorIdOf: (identity) => this.ids.get(`${prefix}${identity}`) },
+      {
+        ...options,
+        onLookAlike: (identity, nthPrefix) => {
+          shared.add(`${prefix}${identity}`);
+          if (nthPrefix !== undefined) sharedPrefixes.add(`${prefix}${nthPrefix}`);
+        },
+        priorIdOf: (identity) => this.ids.get(`${prefix}${identity}`),
+      },
     );
     // A read that ran out of time saw only part of the window: what it did not reach may still be there, so only an identity it saw a twin take retires.
     const partial = raw.complete === false || raw.truncated === true;
-    for (const identity of this.ids.keys()) if (identity.startsWith(prefix) && !used.has(identity) && (!partial || shared.has(identity))) this.ids.delete(identity);
+    const retired = (identity: string): boolean => {
+      if (shared.has(identity)) return true;
+      for (const nth of sharedPrefixes) if (identity.startsWith(nth)) return true;
+      return false;
+    };
+    for (const identity of this.ids.keys()) if (identity.startsWith(prefix) && !used.has(identity) && (!partial || retired(identity))) this.ids.delete(identity);
     return screen;
   }
 

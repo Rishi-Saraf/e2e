@@ -77,7 +77,7 @@ export interface NodeBinding {
   readonly windowId?: string;
   /** The node's box in the window, which finds it again where its id cannot (a look-alike's). */
   readonly rect?: Rect;
-  /** Whether the id comes from the node's identity and every ancestor's, and so names it in the next snapshot too; a look-alike's, or one inside a look-alike, is new in every snapshot. */
+  /** Whether the id comes from the node's own intrinsic identity and every ancestor's, without look-alike disambiguation, so `sameNode` trusts the id alone even if the box moved; false for a look-alike or anything inside one. */
   readonly stable: boolean;
   /**
    * How many look-alikes the node and each of its ancestors have among their
@@ -210,6 +210,12 @@ const TEXT_ROLES = new Set(['statictext', 'heading']);
 /** Roles the driver names by the text inside them when they have no name of their own. */
 const CONTENT_ROLES = new Set(['row', 'cell', 'treeitem', 'option', 'listitem']);
 
+/** Item-container roles that can be told apart by static display content when unnamed look-alikes. */
+const DISPLAY_CONTAINER_ROLES = new Set(['group', 'row', 'cell', 'treeitem', 'option', 'listitem', 'layoutitem']);
+
+/** Most display leaves examined when building a look-alike item container's display label. */
+const MAX_DISPLAY_LEAVES = 8;
+
 const STATE_NAMES = ['focused', 'disabled', 'secure', 'expanded', 'selected', 'hidden', 'pressed'] as const;
 
 /**
@@ -285,13 +291,72 @@ function identityOf(node: RawNode, named = false): string {
   return JSON.stringify(named ? ['id+name', node.role, id, name] : ['id', node.role, id]);
 }
 
+/**
+ * The static display label of a small, display-only look-alike item container
+ * (such as an unnamed Finder Icon View tile wrapping an icon image and filename
+ * text). Returns `undefined` if the container is not an item role, was cut
+ * short, contains any non-display descendant (so dynamic forms, toolbars, or
+ * scroll panes never churn ids when a status text changes), has too many
+ * leaves, or carries no visible text or image name.
+ */
+function displayLabel(node: RawNode): string | undefined {
+  if (!DISPLAY_CONTAINER_ROLES.has(node.role) || childrenCut(node)) return undefined;
+  const texts: string[] = [];
+  const images: string[] = [];
+  let leaves = 0;
+  let valid = true;
+  const walk = (parent: RawNode): void => {
+    for (const child of parent.children ?? []) {
+      if (!valid) return;
+      if (child.states?.includes('unread') === true || childrenCut(child)) {
+        valid = false;
+        return;
+      }
+      if (transparent(child)) {
+        walk(child);
+        continue;
+      }
+      if (TEXT_ROLES.has(child.role)) {
+        const shown = shownText(child);
+        if (shown !== undefined) {
+          leaves += 1;
+          if (leaves > MAX_DISPLAY_LEAVES) {
+            valid = false;
+            return;
+          }
+          texts.push(shown.trim());
+        } else if ((child.children?.length ?? 0) > 0) {
+          walk(child);
+        }
+        continue;
+      }
+      if (child.role === 'image' && (child.children?.length ?? 0) === 0) {
+        leaves += 1;
+        if (leaves > MAX_DISPLAY_LEAVES) {
+          valid = false;
+          return;
+        }
+        const imageName = label(child.name);
+        if (imageName !== undefined) images.push(imageName.trim());
+        continue;
+      }
+      valid = false;
+      return;
+    }
+  };
+  walk(node);
+  if (!valid) return undefined;
+  const combined = label((texts.length > 0 ? texts : images).join(' '));
+  return combined !== undefined && combined.length <= MAX_LABEL_CHARS ? combined : undefined;
+}
+
 /** What `projectSnapshot` takes beside the snapshot and the ids. */
 export interface ProjectOptions {
   readonly minimized?: boolean;
   readonly interactive?: boolean;
   readonly offscreenItems?: boolean;
   readonly origin?: Rect;
-  readonly onLookAlike?: (identity: string) => void;
+  readonly onLookAlike?: (identity: string, nthPrefix?: string) => void;
   readonly priorIdOf?: (identity: string) => string | undefined;
 }
 
@@ -300,8 +365,13 @@ export interface ProjectOptions {
  * and its own role and developer id or name) into the id the harness sees:
  * the caller hands out the same id for the same identity across
  * observations, so a control keeps its id for as long as it exists, as the
- * contract asks. A node with a look-alike sibling has no identity
- * (`undefined`) and gets a new id, which no later snapshot gives out again.
+ * contract asks. Under a complete (non-cut) keyed parent, look-alike siblings
+ * with no unread twin are disambiguated so unchanged trees keep stable ids:
+ * small display-only item containers with a unique static label key on that
+ * label, and other look-alike groups key on their group count and order (so
+ * inserting or removing a sibling changes the count and never lets a shifted
+ * sibling inherit another's id). Their bindings keep `stable: false` so
+ * ref-less pointer checks still verify box and likeness.
  * The window is always `root`.
  * Wrappers nothing reads (anonymous groups) are dropped
  * and their children lifted, so the model reads the controls, not the
@@ -312,11 +382,12 @@ export interface ProjectOptions {
  * counts, differ from a whole read's; `offscreenItems` marks those of a read
  * that listed the items of long lists out of view, which an observation leaves
  * out. `onLookAlike` hears each identity a
- * look-alike sibling made shared, for a caller that must retire it, keyed by
- * the id the parent held before (`priorIdOf` looks it up without handing one
- * out), since a read cut short gives that parent a fresh one. `origin` is
- * the point every rect is measured from, where it is not the tree's own
- * root: the window a read of the status items is shown beside.
+ * look-alike sibling made shared (and, when look-alikes share both developer id
+ * and name, the prefix of their count-keyed identities), for a caller that must
+ * retire them, keyed by the id the parent held before (`priorIdOf` looks it up
+ * without handing one out), since a read cut short gives that parent a fresh
+ * one. `origin` is the point every rect is measured from, where it is not the
+ * tree's own root: the window a read of the status items is shown beside.
  */
 export function projectSnapshot(
   raw: RawSnapshot,
@@ -337,8 +408,10 @@ export function projectSnapshot(
   const scrollTargets: { vertical?: string; horizontal?: string } = {};
 
   // `hiddenAbove`: an ancestor is hidden, a wrapper left out included, so nothing under it is on screen; the resolver reads each node's own state only. `scrolled` when a scroll area is all that hides it, which a scroll into view of the node can undo, else `other`.
+  // `keyed`: whether this node received a persistent identity key (including disambiguated look-alikes), so its children can derive persistent ids from it without leaking under unkeyed cut/unread nodes.
+  // `stable`: whether this node and every ancestor were intrinsically unique (no look-alike disambiguation), so `sameNode` trusts the id alone.
   // `prior`: the id the node held before, which a cut gave it a fresh one in place of; look-alikes under it are reported against that id, which their identities are kept under.
-  const project = (node: RawNode, id: string, stable: boolean, likeness: string, hiddenAbove: false | 'scrolled' | 'other', prior: string | undefined): SemanticNode => {
+  const project = (node: RawNode, id: string, keyed: boolean, stable: boolean, likeness: string, hiddenAbove: false | 'scrolled' | 'other', prior: string | undefined): SemanticNode => {
     const rawStates = new Set(node.states ?? []);
     const role = ROLE_MAP[node.role] ?? (node.role === 'unknown' ? undefined : node.role);
     const secure = rawStates.has('secure');
@@ -435,23 +508,82 @@ export function projectSnapshot(
     };
     const plain = tally(false);
     const named = tally(true);
-    // Siblings sharing a developer id tell themselves apart by name. A
-    // look-alike that still matches has no identity: if the first of two
-    // "Delete" buttons goes, the second must not take over its id, so each
-    // look-alike gets a new id every snapshot.
+    // Look-alike sibling groups sharing `identityOf(child, true)`. A group with an unread sibling cannot be stabilized
+    // because the unread row lost its content-derived name; display-only item containers with unique static labels
+    // stabilize by label so insertions/deletions keep sibling ids intact, and remaining look-alikes stabilize by
+    // group count and order so unchanged groups keep ids while any insertion or removal invalidates the group.
+    const namedUnread = new Set<string>();
+    const contentLabels = new Map<RawNode, string>();
+    const contentCounts = new Map<string, number>();
+    for (const child of kept) {
+      const namedKey = identityOf(child, true);
+      if ((named.get(namedKey) ?? 0) <= 1) continue;
+      if (unread(child)) {
+        namedUnread.add(namedKey);
+        continue;
+      }
+      const display = displayLabel(child);
+      if (display !== undefined) {
+        contentLabels.set(child, display);
+        const contentKey = JSON.stringify(['content', namedKey, display]);
+        contentCounts.set(contentKey, (contentCounts.get(contentKey) ?? 0) + 1);
+      }
+    }
+    const nthTotals = new Map<string, number>();
+    for (const child of kept) {
+      const namedKey = identityOf(child, true);
+      if ((named.get(namedKey) ?? 0) <= 1 || namedUnread.has(namedKey)) continue;
+      const display = contentLabels.get(child);
+      if (display !== undefined && contentCounts.get(JSON.stringify(['content', namedKey, display])) === 1) continue;
+      nthTotals.set(namedKey, (nthTotals.get(namedKey) ?? 0) + 1);
+    }
+    const nthCursor = new Map<string, number>();
     // A node whose children the read cut off lists only some of them: one that looks unique may have a twin the read did not reach, so none takes an id.
     const cut = childrenCut(node) || wrapperCut;
     const children = kept.map((child) => {
-      const seen = unread(child) ? undefined : plain.get(identityOf(child)) === 1 ? identityOf(child) : named.get(identityOf(child, true)) === 1 ? identityOf(child, true) : undefined;
+      const plainKey = identityOf(child);
+      const namedKey = identityOf(child, true);
+      const plainCount = plain.get(plainKey) ?? 0;
+      const namedCount = named.get(namedKey) ?? 0;
+      let seen: string | undefined;
+      let intrinsic = false;
+      if (!unread(child)) {
+        if (plainCount === 1) {
+          seen = plainKey;
+          intrinsic = true;
+        } else if (namedCount === 1) {
+          seen = namedKey;
+          intrinsic = true;
+        } else if (!namedUnread.has(namedKey)) {
+          const display = contentLabels.get(child);
+          const contentKey = display === undefined ? undefined : JSON.stringify(['content', namedKey, display]);
+          if (contentKey !== undefined && contentCounts.get(contentKey) === 1) {
+            seen = contentKey;
+          } else {
+            const total = nthTotals.get(namedKey) ?? namedCount;
+            const index = nthCursor.get(namedKey) ?? 0;
+            nthCursor.set(namedKey, index + 1);
+            seen = JSON.stringify(['nth', namedKey, total, index]);
+          }
+        }
+      }
       const identity = cut ? undefined : seen;
-      // An identity two siblings share may pass on to neither, even where their names tell them apart now.
-      if (prior !== undefined && (plain.get(identityOf(child)) ?? 0) > 1) onLookAlike?.(`${prior}/${identityOf(child)}`);
-      if (prior !== undefined && (named.get(identityOf(child, true)) ?? 0) > 1) onLookAlike?.(`${prior}/${identityOf(child, true)}`);
-      // A child's id is built on its parent's: under a look-alike, whose id is new every snapshot, so is the child's, and no identity is kept for it.
-      const childStable = stable && identity !== undefined;
-      const childId = idFor(childStable ? `${id}/${identity}` : undefined);
-      const childPrior = childStable ? childId : prior !== undefined && seen !== undefined ? priorIdOf?.(`${prior}/${seen}`) : undefined;
-      return project(child, childId, childStable, `${likeness}/${plain.get(identityOf(child)) ?? 1}`, states.hidden === true ? (scrolledOut ? 'scrolled' : 'other') : (underHidden.get(child) ?? false), childPrior);
+      // An identity two siblings share may pass on to neither, even where their names or content tell them apart now.
+      if (prior !== undefined && plainCount > 1) onLookAlike?.(`${prior}/${plainKey}`);
+      if (prior !== undefined && namedCount > 1) {
+        onLookAlike?.(`${prior}/${namedKey}`, `${prior}/["nth",${JSON.stringify(namedKey)},`);
+        const display = contentLabels.get(child);
+        if (display !== undefined) {
+          const contentKey = JSON.stringify(['content', namedKey, display]);
+          if ((contentCounts.get(contentKey) ?? 0) > 1) onLookAlike?.(`${prior}/${contentKey}`);
+        }
+      }
+      // A child's id is built on its parent's: under an unkeyed parent (cut or unread), no identity is kept so reads never pile them up.
+      const childKeyed = keyed && identity !== undefined;
+      const childStable = stable && intrinsic && identity !== undefined;
+      const childId = idFor(childKeyed ? `${id}/${identity}` : undefined);
+      const childPrior = childKeyed ? childId : prior !== undefined && seen !== undefined ? priorIdOf?.(`${prior}/${seen}`) : undefined;
+      return project(child, childId, childKeyed, childStable, `${likeness}/${plainCount || 1}`, states.hidden === true ? (scrolledOut ? 'scrolled' : 'other') : (underHidden.get(child) ?? false), childPrior);
     });
     return {
       ref: { id, revision: '' },
@@ -470,7 +602,7 @@ export function projectSnapshot(
     };
   };
 
-  const root = project(raw.tree, ROOT_ID, true, '', false, ROOT_ID);
+  const root = project(raw.tree, ROOT_ID, true, true, '', false, ROOT_ID);
   const title = label(raw.tree.name) ?? label(raw.window?.title);
   return {
     root,

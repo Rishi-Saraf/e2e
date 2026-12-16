@@ -520,6 +520,47 @@ describe('DesktopSurface: reading', () => {
     // The button went while the list left items out, a read whole for everything else: it never passes its id on.
     expect(idOf(final.root, 'Send')).not.toBe(idOf(first.root, 'Send'));
   });
+
+  it('retires old count-keyed look-alike ids when the sibling count changes, even across a partial read', async () => {
+    const del = (ref: string) => ({ role: 'button', name: 'Delete', ref_id: ref, bounds: { x: 10, y: 10, width: 60, height: 20 } });
+    const read = (count: number, complete = true) =>
+      screen('w-mine', { name: 'List', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: Array.from({ length: count }, (_, index) => del(`@s:e${index}`)) }, { complete });
+    const { surface } = await launched({ snapshot: [read(2), read(2), read(3, false), read(2)] }, { observe: false });
+    const deleteIds = (root: SemanticNode) => (root.children ?? []).map((node) => node.ref.id);
+    const first = deleteIds((await surface.observe(operation(), undefined)).root);
+    await surface.observe(operation(), undefined);
+    const back = deleteIds((await surface.observe(operation(), undefined)).root);
+    expect(back.some((id) => first.includes(id))).toBe(false);
+  });
+
+  it('keeps sibling unnamed scrollarea and marker ids stable across DesktopSurface observations', async () => {
+    const doc = (snap: string, value: string) =>
+      screen('w-mine', {
+        name: 'Editor',
+        bounds: { x: 0, y: 0, width: 600, height: 400 },
+        children: [
+          { role: 'scrollarea', ref_id: `@${snap}:s1`, available_actions: ['Scroll'], scroll_axes: ['vertical'], children: [{ role: 'statictext', value: 'Sidebar' }] },
+          {
+            role: 'scrollarea',
+            ref_id: `@${snap}:s2`,
+            available_actions: ['Scroll'],
+            scroll_axes: ['vertical'],
+            children: [
+              ...Array.from({ length: 15 }, (_, index) => ({ role: 'unknown', ref_id: `@${snap}:m${index}` })),
+              { role: 'textfield', name: 'Body', ref_id: `@${snap}:body`, value, available_actions: ['SetValue', 'TypeText'] },
+            ],
+          },
+        ],
+      });
+    const { surface } = await launched({ snapshot: [doc('s0', ''), doc('s1', ''), doc('s2', ''), doc('s3', 'abc')] }, { observe: false });
+    const allNodes = (node: SemanticNode): SemanticNode[] => [node, ...(node.children ?? []).flatMap(allNodes)];
+    const first = await surface.observe(operation(), undefined);
+    const second = await surface.observe(operation(), undefined);
+    const typed = await surface.observe(operation(), undefined);
+    expect(allNodes(second.root).map((node) => node.ref.id)).toEqual(allNodes(first.root).map((node) => node.ref.id));
+    expect(allNodes(typed.root).map((node) => node.ref.id)).toEqual(allNodes(first.root).map((node) => node.ref.id));
+    expect(allNodes(typed.root).find((node) => node.name === 'Body')?.value).toBe('abc');
+  });
 });
 
 describe('DesktopSurface: windows', () => {
