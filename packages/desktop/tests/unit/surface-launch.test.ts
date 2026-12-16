@@ -47,7 +47,8 @@ describe('DesktopSurface: launching', () => {
     expect(passed).toContainEqual({ id: 'open-files', status: 'pass', message: '1 file to open on launch' });
   });
 
-  it('preserves symlink parent traversal when resolving app.openFiles for launch and doctor', async () => {
+  it('preserves symlink parent traversal when resolving app.openFiles on POSIX for launch and doctor', async () => {
+    if (process.platform === 'win32') return;
     const directory = scratchDir();
     const releaseCurrent = path.join(directory, 'assets', 'release', 'current');
     const doc = path.join(directory, 'assets', 'release', 'document.txt');
@@ -67,6 +68,27 @@ describe('DesktopSurface: launching', () => {
     expect(last<{ openFiles?: string[] }>(fake, 'launch')?.openFiles).toEqual([realpathSync(doc), realpathSync(doc)]);
     const checked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: [relativeEntry, absoluteEntry] } }, signal });
     expect(checked).toContainEqual({ id: 'open-files', status: 'pass', message: '2 files to open on launch' });
+  });
+
+  it('resolves app.openFiles through a linked directory across platforms', async () => {
+    const directory = scratchDir();
+    const targetDir = path.join(directory, 'assets', 'release');
+    const doc = path.join(targetDir, 'document.txt');
+    const linkDir = path.join(directory, 'fixtures');
+    const link = path.join(linkDir, 'current');
+    mkdirSync(targetDir, { recursive: true });
+    mkdirSync(linkDir, { recursive: true });
+    writeFileSync(doc, 'hello');
+    symlinkSync(targetDir, link, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const entry = path.join('fixtures', 'current', 'document.txt');
+    const { surface, fake } = await launched(
+      {},
+      { projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: [entry] }, observe: false },
+    );
+    expect(last<{ openFiles?: string[] }>(fake, 'launch')?.openFiles).toEqual([realpathSync(doc)]);
+    const checked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: [entry] } }, signal });
+    expect(checked).toContainEqual({ id: 'open-files', status: 'pass', message: '1 file to open on launch' });
   });
 
   it('fails before launching and in doctor when an app.openFiles entry is unreadable or in an inaccessible directory', async () => {
