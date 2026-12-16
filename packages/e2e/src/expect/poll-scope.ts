@@ -2,10 +2,11 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { markAbandonedRejection, relocateStack } from '@e2e-dev/core/lib/internal/abandoned';
-import { operationSlot, type OperationScope } from '@e2e-dev/core/lib/run/operation-scope';
+import { operationSlot, type OperationScope, screenTriggerTimeout } from '@e2e-dev/core/lib/run/operation-scope';
 import { TestError, withHint } from '@e2e-dev/core/lib/internal/errors';
 
 interface RunningPoll {
+  readonly triggerTimeout: AbortSignal | undefined;
   readonly label: string;
   readonly stack: string | undefined;
   readonly controller: AbortController;
@@ -22,6 +23,14 @@ interface RunningPoll {
 export class PollScope {
   private readonly running = new Set<RunningPoll>();
   private closed = false;
+  private end?: AbortController;
+
+  /** End work still running in a screen trigger with its own phase. */
+  get endSignal(): AbortSignal {
+    this.end ??= new AbortController();
+    if (this.closed) this.end.abort();
+    return this.end.signal;
+  }
 
   /** `owner` completes "... returned before", as in `the test body`. */
   constructor(private readonly owner: string) {}
@@ -39,7 +48,7 @@ export class PollScope {
    * that could still fail, and must not fail the one running now.
    */
   track<T>(label: string, stack: string | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const poll: RunningPoll = { label, stack, controller: new AbortController(), promise: Promise.resolve(), abandoned: false };
+    const poll: RunningPoll = { label, stack, triggerTimeout: screenTriggerTimeout(), controller: new AbortController(), promise: Promise.resolve(), abandoned: false };
     if (this.closed) this.cancel(poll);
     const promise = (async () => {
       try {
@@ -67,10 +76,11 @@ export class PollScope {
    */
   close(): TestError | undefined {
     this.closed = true;
-    const polls = [...this.running];
+    this.end?.abort();
+    const polls = [...this.running].filter((poll) => !poll.triggerTimeout?.aborted);
+    for (const poll of this.running) this.cancel(poll);
     const [first] = polls;
     if (first === undefined) return undefined;
-    for (const poll of polls) this.cancel(poll);
     const more = polls.length > 1 ? ` and ${polls.length - 1} more` : '';
     const error = new TestError(
       'STEP_NOT_AWAITED',

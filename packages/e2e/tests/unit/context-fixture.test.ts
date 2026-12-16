@@ -340,6 +340,37 @@ describe('context.waitForScreen', () => {
     expect(await result).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('open: "Main", "Receipt"') });
   });
 
+  it.each(['initial', 'after the trigger', 'matcher'])('preserves a terminal engine error at the deadline during the %s listing', async (when) => {
+    const { context, windows } = await timedWindow();
+    let triggered = false;
+    windows.relist((open) => {
+      if (when === 'after the trigger' && !triggered) return open;
+      vi.setSystemTime(Date.now() + 60);
+      throw engineFailure('ENGINE_FAILURE', 'lost the window server');
+    });
+    const wait = when === 'matcher'
+      ? context.waitForScreen({ title: 'Popup' }, { timeout: 60 })
+      : context.waitForScreen(async () => { triggered = true; }, { timeout: 60 });
+    await expect(wait).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('lost the window server') });
+    expect(triggered).toBe(when === 'after the trigger');
+  });
+
+  it.each(['initial', 'matcher'])('reports the wait timeout when the %s listing exhausts its budget', async (when) => {
+    const { context, windows } = await timedWindow();
+    windows.relist(() => {
+      vi.setSystemTime(Date.now() + 60);
+      throw engineFailure('OPERATION_TIMEOUT', 'no time left');
+    });
+    const wait = when === 'matcher'
+      ? context.waitForScreen({ title: 'Popup' }, { timeout: 60 })
+      : context.waitForScreen(async () => {}, { timeout: 60 });
+    await expect(wait).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining(when === 'matcher' ? 'no screen with' : 'initial screen listing timed out'),
+      cause: expect.objectContaining({ code: 'OPERATION_TIMEOUT' }),
+    });
+  });
+
   it('does not start the trigger when the first listing used up the timeout', async () => {
     const { context, windows } = await timedWindow();
     windows.relist((open) => {
@@ -380,7 +411,10 @@ describe('context.waitForScreen', () => {
         return open;
       });
     }, { timeout: 60 }));
-    expect(result).toMatchObject({ code: 'ACTION_FAILED' });
+    expect(result).toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining(late === 'trigger' ? 'trigger did not finish' : 'no new screen'),
+    });
     expect(screensNamed(fake, 'screens.list')).toHaveLength(late === 'trigger' ? 1 : 2);
   });
 

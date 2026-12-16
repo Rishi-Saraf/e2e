@@ -215,7 +215,9 @@ const settings = await context.waitForScreen(
   keeps waiting after the trigger returned.
 - The timeout covers the trigger and the search for a new screen. If the
   wait times out, the trigger can keep running. Its calls keep their own
-  timeouts. By default the wait and `tap` use the same action timeout,
+  timeouts. When a test exits the phase that started the wait, the runner
+  cancels any trigger actions still running.
+- By default the wait and `tap` use the same action timeout,
   and the wait starts first. To see the tap's error, give it a shorter timeout
   than the wait. For example, use `pay.tap({ timeout: 3_000 })` inside a
   wait with `timeout: 5_000`.

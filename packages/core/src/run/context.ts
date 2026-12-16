@@ -7,12 +7,13 @@ import { asEngineError, ConfigurationError, TestError, translateEngineError } fr
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
-import { cancelledError, pollDelay, sleep, withAbort, withScopedBudget } from '../internal/time.ts';
+import { cancelledError, isOperationTimeout, pollDelay, sleep, withAbort, withScopedBudget } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { createScreen, type ScreenContext } from '../locator/screen.ts';
 import type { ActionOptions, Agent, App, Keyboard, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
 import type { Context, ContextStorage, WindowScreens } from '../types/context.ts';
 import type { AppLifecycle } from './app.ts';
+import { inScreenTrigger } from './operation-scope.ts';
 import { pinnedEngine, screenLifecycle } from './screen-lifecycle.ts';
 import { redactOpening } from './redact-opening.ts';
 
@@ -308,7 +309,7 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
           const initialTimeout = (cause?: unknown) =>
             new TestError('ACTION_FAILED', 'context.waitForScreen: the initial screen listing timed out before the trigger ran', cause === undefined ? {} : { cause });
           const initial = await windows.list(engine.operationWithin(deadline)).catch((error: unknown) => {
-            if (deadline.expired()) throw initialTimeout(error);
+            if (deadline.expired() && (isOperationTimeout(error) || asEngineError(error)?.retryable === true)) throw initialTimeout(error);
             throw error;
           });
           const before = new Set(initial.screens.map((each) => each.id));
@@ -316,9 +317,13 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
           // The trigger can outlive the wait. Release the abort listener even if it never settles.
           const triggerTimeout = (cause?: unknown) =>
             new TestError('ACTION_FAILED', 'context.waitForScreen: the trigger did not finish in time; give the action a shorter timeout to see its own error first', cause === undefined ? {} : { cause });
-          await withScopedBudget(deadline.remaining(), engine.signal, triggerTimeout, async (signal) => {
+          const expired = new AbortController();
+          await withScopedBudget(deadline.remaining(), engine.signal, () => {
+            expired.abort();
+            return triggerTimeout();
+          }, async (signal) => {
             try {
-              await withAbort(what, signal, cancelledError);
+              await withAbort(() => inScreenTrigger(expired.signal, what), signal, cancelledError);
             } catch (cause) {
               if (!signal.aborted && deadline.expired()) throw triggerTimeout(cause);
               throw cause;
@@ -335,7 +340,7 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
           cut = undefined;
           const listed = await windows.list(engine.operationWithin(deadline)).catch((error: unknown) => {
             // A listing that could not be read yet is this call still waiting, and at the deadline its cause: not a failure of its own.
-            if (asEngineError(error)?.retryable !== true && !deadline.expired()) throw error;
+            if (asEngineError(error)?.retryable !== true && !(deadline.expired() && isOperationTimeout(error))) throw error;
             cut = error;
             return undefined;
           });

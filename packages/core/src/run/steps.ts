@@ -20,7 +20,7 @@ import { APP_LOG_LIMITS } from '../engine/session-routes.ts';
 import type { AppEvent } from '../engine/surface.ts';
 import { MAX_EVENT_DETAIL_CHARS, type StepEvent } from './step-event.ts';
 import { compareScreens, type ScreenText, type StepScreen } from './step-screens.ts';
-import { readSignal } from './operation-scope.ts';
+import { readSignal, screenTriggerTimeout } from './operation-scope.ts';
 import { processSecrets, registerProviderKeys } from './secrecy.ts';
 import { AppLogStore } from './log-stream.ts';
 
@@ -481,6 +481,7 @@ export interface StepGroupOptions {
 
 /** What the recorder keeps about one step while its body runs; dropped whole when the body ends. */
 interface ActiveStep {
+  readonly triggerTimeout: AbortSignal | undefined;
   readonly record: StepRecord;
   /** The `test.step` the step runs inside. */
   readonly group: ActiveGroup | undefined;
@@ -637,13 +638,17 @@ export class StepRecorder {
     this.cut = true;
     this.appLogs.close();
     for (const step of this.active.values()) {
-      if (step.abandoned) continue;
-      step.abandoned = true;
-      step.pending?.catch(() => undefined);
-      step.record.status = 'cancelled';
-      step.record.durationMs = Math.max(0, Date.now() - Date.parse(step.record.startedAt));
-      this.publishEnd(step.record);
+      if (!step.abandoned) this.cancelStep(step);
     }
+  }
+
+  /** End a step the runner cut short without blaming the test for a missing await. */
+  private cancelStep(step: ActiveStep): void {
+    step.abandoned = true;
+    step.pending?.catch(() => undefined);
+    step.record.status = 'cancelled';
+    step.record.durationMs = Math.max(0, Date.now() - Date.parse(step.record.startedAt));
+    this.publishEnd(step.record);
   }
 
   /** Replaces secret values in text the way every record is redacted; identity without a redactor. */
@@ -946,7 +951,7 @@ export class StepRecorder {
   /** Records a step as started now and tells reporters. */
   private open(kind: StepKind, api: string, label: string, stack: string | undefined, options: StepRunOptions, group: ActiveGroup | undefined): ActiveStep {
     const record = this.file({ kind, api, label, source: sourceLocation(stack, this.projectRoot), agent: options.agent, parent: group?.record.index });
-    const step: ActiveStep = { record, group, owner: this.owner, ...(stack === undefined ? {} : { stack }) };
+    const step: ActiveStep = { record, group, triggerTimeout: screenTriggerTimeout(), owner: this.owner, ...(stack === undefined ? {} : { stack }) };
     this.active.set(record.id, step);
     // Only a finished step is dropped, and only from the front, so a running
     // one keeps its record, the one opened here included: with nothing
@@ -1038,6 +1043,10 @@ export class StepRecorder {
       this.pauses.delete(pause);
       pause.cancel.abort();
       this.abandonedPromises.push(pause.promise);
+    }
+    // The test awaited the enclosing wait. Only that wait gave up on its trigger.
+    for (const step of this.active.values()) {
+      if (!step.abandoned && step.triggerTimeout?.aborted) this.cancelStep(step);
     }
     const running = [...this.active.values()].filter((step) => step.abandoned === undefined);
     const count = running.length + pauses.length;

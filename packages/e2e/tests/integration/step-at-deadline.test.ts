@@ -74,6 +74,81 @@ afterEach(async ({ screen }) => {
 test('passes, then waits in afterEach', async () => {});
 `;
 
+describe('steps in a waitForScreen trigger', () => {
+  it('cancels a pending trigger only before teardown starts', async () => {
+    const events: string[] = [];
+    const fake = createFakeEngine({
+      screens: {},
+      locate: (expression, call) => {
+        events.push('locate');
+        call.signal.addEventListener('abort', () => { events.push('cancel'); }, { once: true });
+        return unanswered(expression, call);
+      },
+    });
+    fake.screens!.relist((open) => {
+      events.push('list');
+      return open;
+    });
+    const { outcome, project } = await runProject({ 'tests/teardown.e2e.ts': `import { afterEach, test } from 'e2e';
+
+afterEach(async ({ context }) => { await context.screens(); });
+
+test('check the trigger', async ({ context, screen }) => {
+  try {
+    await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap({ timeout: 5000 }), { timeout: 150 });
+  } catch (error) {
+    if (error.code !== 'ACTION_FAILED') throw error;
+  }
+  await context.screens();
+});
+` }, { config: engineConfig(fake.engine, { retries: 0 }) });
+    try {
+      const attempt = resultByTitle(outcome, 'check the trigger').attempts[0]!;
+      expect(attempt.error).toBeUndefined();
+      // The test still owns the running tap after the timeout. The hook must see it cancelled.
+      expect(events.slice(events.indexOf('locate'), events.indexOf('locate') + 4)).toEqual(['locate', 'list', 'cancel', 'list']);
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it('cancels a timed-out trigger at phase end and still names unrelated missing awaits', async () => {
+    const fake = createFakeEngine({ screens: {}, locate: unanswered });
+    const { outcome, project } = await runProject({ 'tests/trigger.e2e.ts': `import { test, expect } from 'e2e';
+
+for (const name of ['caught', 'uncaught', 'unrelated', 'poll', 'group']) {
+  test(name, async ({ context, screen }) => {
+    const tap = () => screen.getByRole('button', 'Pay').tap({ timeout: 5000 });
+    const trigger = name === 'poll' ? () => expect.poll(() => false, { timeout: 5000 }).toBe(true)
+      : name === 'group' ? () => test.step('pay', tap) : tap;
+    try {
+      await context.waitForScreen(trigger, { timeout: 150 });
+      throw new Error('the wait resolved');
+    } catch (error) {
+      if (name === 'uncaught' || error.code !== 'ACTION_FAILED') throw error;
+    }
+    if (name === 'unrelated') void screen.getByRole('button', 'Forgotten').waitFor();
+  });
+}
+` }, { config: engineConfig(fake.engine, { retries: 0 }) });
+    try {
+      const attempt = (name: string) => resultByTitle(outcome, name).attempts[0]!;
+      expect(attempt('caught').error).toBeUndefined();
+      expect(attempt('caught').steps.map((step) => [step.api, step.status])).toEqual([
+        ['context.waitForScreen', 'failed'],
+        ['locator.tap', 'cancelled'],
+      ]);
+      expect(attempt('uncaught').error?.code).toBe('ACTION_FAILED');
+      expect(attempt('uncaught').secondaryErrors).toEqual([]);
+      expect(attempt('unrelated').error).toMatchObject({ code: 'STEP_NOT_AWAITED', message: expect.stringMatching(/locator\.waitFor.*Forgotten/) });
+      expect(attempt('poll').status).toBe('passed');
+      expect(attempt('group').status).toBe('passed');
+    } finally {
+      project.cleanup();
+    }
+  });
+});
+
 describe('a step waiting on the engine at its deadline', () => {
   it('times the test out and cancels the step', async () => {
     const fake = hungEngine();
