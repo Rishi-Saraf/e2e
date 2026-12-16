@@ -15,6 +15,7 @@ import { ConfigurationError, TestError } from '../internal/errors.ts';
 import { resolveSecretValue, sessionLedger } from './secrecy.ts';
 import { appLifecycle, createApp, type AppLifecycle } from './app.ts';
 import { engineStepFactory } from './engine-steps.ts';
+import { followClosedFirstScreen } from './first-screen-fallback.ts';
 import { lazily, pinnedEngine } from './screen-lifecycle.ts';
 import { createSessionContext, ownScreen, type OwnerlessContext, type ScreenExtender } from './context.ts';
 import type { AttemptBudget } from './budget.ts';
@@ -382,14 +383,30 @@ export interface EngineMembers {
   readonly app: App;
 }
 
+/** Options for building engine members over a session (`createEngineMembers`). */
+interface EngineMemberOptions {
+  /**
+   * When true, operations targeting `FIRST_SCREEN` fall back to the active open
+   * screen once the first screen has closed while another screen remains open.
+   * Used by interactive `run_code` sessions; test files keep `FIRST_SCREEN` pinned.
+   */
+  readonly followClosedFirstScreen?: boolean | undefined;
+  /** Called when a `FIRST_SCREEN` operation falls back to the active screen. */
+  readonly onFirstScreenFallback?: (() => void) | undefined;
+}
+
 /**
  * A context over one session, with what the engine adds to it and its calls recorded in `environment.steps` under
  * `environment.budget`. `e2e mcp` gives it to the code of a session
  * attached to a held test, whose calls are not the test's steps. What a
  * member changes lives in the session, so the held test sees it.
  */
-export function createEngineMembers(environment: EngineMemberEnvironment): EngineMembers {
-  const { engine, context, app } = clientSurface(environment);
+export function createEngineMembers(environment: EngineMemberEnvironment, options?: EngineMemberOptions): EngineMembers {
+  const session =
+    options?.followClosedFirstScreen === true
+      ? followClosedFirstScreen(environment.session, { onFallback: options.onFirstScreenFallback })
+      : environment.session;
+  const { engine, context, app } = clientSurface({ ...environment, session });
   return { engine, context: context(), app: app() };
 }
 

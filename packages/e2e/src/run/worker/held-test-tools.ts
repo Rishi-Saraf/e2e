@@ -17,6 +17,7 @@ import { outputLayout } from '../output.ts';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import type { SessionCatalog } from '../../session-tools/catalog.ts';
+import { markFirstScreenFallback } from '../../session-tools/code-recorder.ts';
 import type { SessionRecorder } from '../../session-tools/recording.ts';
 import { actionResult, catalogLine, catalogTool, describeToolDetail, errorResult, firstScreenLine, invokeTool, redactResult, sessionScreen, unavailableSessionTool } from '../../session-tools/tools.ts';
 import { sessionFills, sessionSecretLines, sessionSecretParams } from '../../session-tools/secrets.ts';
@@ -395,8 +396,12 @@ export class HeldTestTools {
       const target = this.options.target;
       const runId = this.options.runId;
       const attemptId = this.attemptId;
-      // Its `app` is on the first screen, as `run_code`'s `screen` is, so `app.open()` and `screen` never act on two windows.
-      const members = createEngineMembers({ config, target, session, steps, budget: statementBudget, runId, attemptId, artifacts });
+      // Its `app` is on the first screen, as `run_code`'s `screen` is, so `app.open()` and `screen` never act on two windows;
+      // once the first screen closes while another remains open, `screen` falls back to the active open screen.
+      const members = createEngineMembers(
+        { config, target, session, steps, budget: statementBudget, runId, attemptId, artifacts },
+        { followClosedFirstScreen: true, onFirstScreenFallback: markFirstScreenFallback },
+      );
       return {
         agentRuntime: { ...runtime, engine: members.engine, steps },
         budget: statementBudget,

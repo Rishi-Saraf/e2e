@@ -44,7 +44,7 @@ import { SessionRecorder } from '../session-tools/recording.ts';
 import { SessionRegistry } from './sessions.ts';
 import { describeTestOutcome } from './test-outcome.ts';
 import { SessionUsage, type McpSessionSummary, type SessionEndedBy } from './usage.ts';
-import { runCodeApi } from '../session-tools/run-code.ts';
+import { runCodeApi, runCodeSession, type RunCodeSession } from '../session-tools/run-code.ts';
 import { actionResult, catalogLine, catalogTool, toolSignature, defineMcpTool, describeToolDetail, errorResult, firstScreenLine, invokeTool, redacting, redactResult, sessionScreen, textResult, unavailableSessionTool, type McpToolCallExtra, type McpToolResult, type McpToolSpec } from '../session-tools/tools.ts';
 
 /** How long one session may live, whatever happens. */
@@ -69,6 +69,7 @@ interface LiveSession {
   readonly commands: ReturnType<typeof openInteractiveSession>;
   readonly screen: ScreenPresenter;
   readonly catalog: SessionCatalog;
+  readonly runCode: RunCodeSession;
   /** The session's recordings, when the engine records video. */
   readonly recorder: SessionRecorder | undefined;
   /** What the engine logged while the session opened its pinned app, such as that it attached to a copy already running. */
@@ -468,6 +469,7 @@ export class SessionHost {
       commands = openInteractiveSession(attempt.agentRuntime, sessionSecretParams(config), ttlMs);
       const screen = sessionScreen();
       const recorder = this.recorder(id, config, attempt);
+      const runCode = runCodeSession(attempt);
       const catalog = createSessionCatalog({
         context: commands.context,
         screen,
@@ -492,7 +494,7 @@ export class SessionHost {
         warn: (message) => this.log('warning', message),
         onActionFailed: (cause) => usage.failed(classifyError(cause).code),
         onRunCodeFailed: (code) => usage.failed(code),
-        runCode: { attempt: () => attempt },
+        runCode,
       });
       const live: LiveSession = {
         kind: 'standalone',
@@ -507,6 +509,7 @@ export class SessionHost {
         commands,
         screen,
         catalog,
+        runCode,
         recorder,
         opened,
         openedApp,
@@ -708,7 +711,7 @@ export class SessionHost {
     );
     const runCode = live.catalog.tools['run_code'];
     if (runCode !== undefined) {
-      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi({ attempt: () => live.owner.automation }).map((line) => `  ${line}`));
+      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi(live.runCode).map((line) => `  ${line}`));
     }
     lines.push(
       'Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Every action prints the test line that repeats it. Call close_session when you are done.',

@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { KeptFailure, Recorder, type Outcome } from '../../src/session-tools/code-recorder.ts';
+import { KeptFailure, markFirstScreenFallback, Recorder, type Outcome } from '../../src/session-tools/code-recorder.ts';
 
 /** A recorder over a ledger that knows one secret, numbering names from 1. */
 function recording(count = { handles: 0 }): Recorder {
@@ -396,6 +396,34 @@ describe('run_code recorder', () => {
     const held = recorder.wrap({ ready: Promise.resolve('yes') }, 'held');
     expect(await held.ready).toBe('yes');
     expect(recorder.outcomes).toHaveLength(3);
+  });
+
+  it('annotates non-read lines that fell back from a closed first screen, without annotating reads or other lines', async () => {
+    const recorder = recording();
+    const screen = recorder.wrap(
+      {
+        title: async () => {
+          markFirstScreenFallback();
+          return 'Untitled';
+        },
+        keyboard: {
+          press: async (_key: string) => undefined,
+          type: async (_text: string) => {
+            markFirstScreenFallback();
+          },
+        },
+      },
+      'screen',
+      true,
+    );
+    await screen.keyboard.press('ControlOrMeta+n');
+    expect(await screen.title()).toBe('Untitled');
+    await screen.keyboard.type('Hello');
+    expect(sources(recorder.outcomes)).toEqual([
+      "await screen.keyboard.press('ControlOrMeta+n');",
+      'read: await screen.title();',
+      "await screen.keyboard.type('Hello'); // the first screen closed; in a test take the new screen with context.waitForScreen() or context.screens()",
+    ]);
   });
 });
 

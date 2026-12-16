@@ -23,11 +23,12 @@ import { asEngineError, classifyError, codedMessage, isE2EError, TestError } fro
 import { cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { contextMembers } from './engine-context.ts';
 import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
+import { createEngineMembers } from '@e2e-dev/core/lib/run/client';
 import { credentialIn, secrets } from '@e2e-dev/core/lib/secrets';
 import type { Credentials } from '@e2e-dev/core/lib/types';
 import { SoftFailures } from '../expect/soft.ts';
 import { expect } from '../expect/index.ts';
-import { KeptFailure, Recorder, type Outcome } from './code-recorder.ts';
+import { KeptFailure, markFirstScreenFallback, Recorder, type Outcome } from './code-recorder.ts';
 import { asRunCodeCall, queueRunCodeMicrotask } from './code-strays.ts';
 
 /** How long one screen action or matcher may wait unless the call says otherwise, in milliseconds. */
@@ -58,6 +59,32 @@ type RunCodeAttempt = Pick<AutomationSession, 'agentRuntime' | 'budget' | 'sessi
 export interface RunCodeSession {
   /** The fixtures, runtime, and budget for this call on the session's attempt. */
   readonly attempt: (signal: AbortSignal | undefined) => RunCodeAttempt;
+}
+
+/**
+ * Builds a `RunCodeSession` over `attempt` whose `screen` stays on `FIRST_SCREEN`
+ * while it is open and falls back to the active open screen once the first screen
+ * closes while another screen remains open, leaving `attempt.client` untouched.
+ */
+export function runCodeSession(attempt: AutomationSession): RunCodeSession {
+  let cached: RunCodeAttempt | undefined;
+  return {
+    attempt: () => {
+      if (cached === undefined) {
+        const members = createEngineMembers(attempt.environment, {
+          followClosedFirstScreen: true,
+          onFirstScreenFallback: markFirstScreenFallback,
+        });
+        cached = {
+          agentRuntime: { ...attempt.agentRuntime, engine: members.engine },
+          budget: attempt.budget,
+          session: attempt.session,
+          client: { app: members.app, screen: members.context.screen, services: attempt.client.services, context: members.context },
+        };
+      }
+      return cached;
+    },
+  };
 }
 
 interface RunCodeOptions extends RunCodeSession {

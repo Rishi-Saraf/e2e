@@ -22,6 +22,7 @@ const CUT_GRACE_MS = 2_000;
 // A line made while another still runs was not written after it: a test that awaits them in turn would wait on the first alone.
 const ALONGSIDE = ' // ran while the line above was still running; a test needs them in one Promise.all';
 const CALLBACK = ' // the function brings none of the variables run_code declared: declare the ones it uses';
+const FIRST_SCREEN_CLOSED = ' // the first screen closed; in a test take the new screen with context.waitForScreen() or context.screens()';
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const MAX_DEPTH = 50;
 
@@ -69,6 +70,15 @@ export class KeptFailure {
 
 /** Set while the server runs a function of the code: what that calls is the function's doing, already written in its line. */
 const insideFunction = new AsyncLocalStorage<true>();
+
+/** Tracks whether the currently running recorded line fell back from a closed first screen to the active screen. */
+const lineFallback = new AsyncLocalStorage<{ fellBack: boolean }>();
+
+/** Marks the currently running recorded line as having fallen back from a closed first screen to the active screen. */
+export function markFirstScreenFallback(): void {
+  const store = lineFallback.getStore();
+  if (store !== undefined) store.fellBack = true;
+}
 
 export class Recorder {
   /** One entry per line, in the order the code made them; a line still running holds its place. */
@@ -208,9 +218,11 @@ export class Recorder {
     const alongside = this.pending.size > 0;
     // What the app logged is read on a root that also acts, such as `app` or a screen the code was given: told by the stream itself, not by how the line reads.
     const logRead = receiver !== undefined && isLogStream(receiver);
+    const unwrapped = args.map((arg) => this.real(arg, 0));
+    const fallback = { fellBack: false };
     let returned: unknown;
     try {
-      returned = Reflect.apply(method as (...values: unknown[]) => unknown, receiver, args.map((arg) => this.real(arg, 0)));
+      returned = lineFallback.run(fallback, () => Reflect.apply(method as (...values: unknown[]) => unknown, receiver, unwrapped));
     } catch (cause) {
       if (recording) this.slots.push({ source: `${called};`, error: classifyError(cause) });
       throw cause;
@@ -226,10 +238,10 @@ export class Recorder {
 
     if (!isThenable(returned)) return this.given(returned, called);
     // A line's own strings are written by name where a test has one; a step of a chain, such as the query that finds a field, keeps what it was given.
-    return recording ? this.line(spelled(true), returned, text, args, alongside ? ALONGSIDE : '', logRead) : Promise.resolve(returned).then((value) => this.given(value, called));
+    return recording ? this.line(spelled(true), returned, text, args, alongside ? ALONGSIDE : '', logRead, fallback) : Promise.resolve(returned).then((value) => this.given(value, called));
   }
 
-  private line(called: string, returned: PromiseLike<unknown>, text: string, args: readonly unknown[], note: string, logRead: boolean): Promise<unknown> {
+  private line(called: string, returned: PromiseLike<unknown>, text: string, args: readonly unknown[], note: string, logRead: boolean, fallback: { readonly fellBack: boolean }): Promise<unknown> {
     const source = `await ${called};`;
     const slot = this.slots.push(undefined) - 1;
     const line = new Line<unknown>((resolve, reject) => {
@@ -237,7 +249,7 @@ export class Recorder {
         if (value instanceof KeptFailure) {
           this.slots[slot] = { source, error: classifyError(value.cause) };
           resolve(undefined);
-        } else resolve(this.resolved(value, slot, source, note, text, args, logRead));
+        } else resolve(this.resolved(value, slot, source, note, text, args, logRead, fallback.fellBack));
       }, reject);
     });
     const sent: Sent = { line, failed: undefined, settled: Promise.resolve() };
@@ -261,8 +273,9 @@ export class Recorder {
    * chain on a promise: the line that made it declares the name and later
    * lines call it by that.
    */
-  private resolved(value: unknown, slot: number, source: string, alongside: string, text: string, args: readonly unknown[], logRead: boolean): unknown {
+  private resolved(value: unknown, slot: number, source: string, alongside: string, text: string, args: readonly unknown[], logRead: boolean, fellBack: boolean): unknown {
     let note = alongside;
+    if (fellBack) note = `${FIRST_SCREEN_CLOSED}${note}`;
     // A function the server calls is written as its text, which leaves behind the variables of the code it used. A page script is sent as text and never had them.
     if (this.functions.some((code) => !this.sentAsText.has(code) && source.includes(Function.prototype.toString.call(code)))) note = `${CALLBACK}${note}`;
     if (isData(value, 0)) {
