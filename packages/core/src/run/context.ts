@@ -329,6 +329,8 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
             return new TestError('ACTION_FAILED', 'context.waitForScreen: the trigger did not finish in time; give the action a shorter timeout to see its own error first', cause === undefined ? {} : { cause });
           };
           await withScopedBudget(deadline.remaining(), engine.signal, triggerTimeout, async (signal) => {
+            // Other microtasks can spend the remaining time before this one runs.
+            if (!signal.aborted && deadline.expired()) throw triggerTimeout();
             try {
               await withAbort(() => inScreenTrigger(expired.signal, what), signal, cancelledError);
             } catch (cause) {

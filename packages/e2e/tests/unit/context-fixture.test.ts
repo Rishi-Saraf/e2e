@@ -424,6 +424,33 @@ describe('context.waitForScreen', () => {
     expect(trigger).not.toHaveBeenCalled();
   });
 
+  it.each([39, 40])('checks the deadline before dispatching a trigger queued for %i ms', async (delay) => {
+    const { context, windows } = await timedWindow();
+    windows.relist((open) => {
+      if (open.length === 1) vi.setSystemTime(Date.now() + 20);
+      return open;
+    });
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    onTestFinished(() => { timers.mockRestore(); });
+    const trigger = vi.fn(async () => { windows.add('Popup'); });
+    const wait = context.waitForScreen(trigger, { timeout: 60 });
+    // Let the listing finish and the wait arm its timer, then run a queued
+    // callback ahead of the trigger, without giving the timer a turn.
+    const armed = () => timers.mock.calls.some(([, ms]) => ms === 40);
+    for (let tick = 0; tick < 100 && !armed(); tick++) await Promise.resolve();
+    expect(armed()).toBe(true);
+    vi.setSystemTime(Date.now() + delay);
+    if (delay === 40) {
+      await expect(wait).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      expect(trigger).not.toHaveBeenCalled();
+      expect(await context.screens()).toHaveLength(1);
+    } else {
+      expect(await (await wait).title()).toBe('Popup');
+      expect(trigger).toHaveBeenCalledOnce();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('stops waiting for the trigger on the budget left after the first listing', async () => {
     const { context, windows, steps } = await timedWindow();
     windows.relist((open) => {
