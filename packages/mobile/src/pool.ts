@@ -226,7 +226,7 @@ class BootedDevices implements LocalSource {
       const devices = eligible.map(formatListedDevice).join(', ');
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        `${eligible.length} free booted ${this.platform} device(s) match, but this run only needs ${info.slots} worker slot(s) (${devices}); in CI, set \`device\` on the target or pass \`--device\` (\`E2E_DEVICE\`) to choose one (fewer selected test files reduce slots below \`workers\`)`,
+        `${eligible.length} free booted ${this.platform} device(s) match, but this run only needs ${info.slots} worker slot(s) (${devices}); in CI, set \`device\` on the target or pass \`--device\` (\`E2E_DEVICE\`) to choose one (fewer runnable work units reduce slots below \`workers\`)`,
       );
     }
     // Keep `free` when every free booted device is reserved so `place()` refuses rather than cold-booting another device.
@@ -488,7 +488,14 @@ export class DevicePool {
         info.log(`${cause.deviceId} is held by ${cause.holder}; trying the next free device`);
         const driven = new Set(bindings.filter((_, other) => other !== slot).map((binding) => deviceKey(binding) ?? ''));
         const held = await this.heldDevices(info.signal, own);
-        const next = (await source.candidates(info.signal, taken)).find((binding) => !driven.has(deviceKey(binding) ?? '') && !isHeld(binding, held));
+        const next = (await source.candidates(info.signal, taken)).find((binding) => {
+          const key = deviceKey(binding) ?? '';
+          return (
+            !driven.has(key) &&
+            !isHeld(binding, held) &&
+            !(key !== '' && info.reservedDevices?.has(reservationId(this.options.platform, key)) === true)
+          );
+        });
         if (next !== undefined) {
           // A short-lived refusal kept the slot's session in case the slot stayed; it moves, so that session goes.
           if (cause.kept !== undefined) await sessions.abandon(cause.kept.session, info.signal);

@@ -252,7 +252,7 @@ describe('prepare', () => {
     await expect(ambiguous.prepare({ demand: 1 })).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
       message:
-        '2 free booted ios device(s) match, but this run only needs 1 worker slot(s) (iPhone 17e (U-17E), iPhone 17 Pro (U-17P)); in CI, set `device` on the target or pass `--device` (`E2E_DEVICE`) to choose one (fewer selected test files reduce slots below `workers`)',
+        '2 free booted ios device(s) match, but this run only needs 1 worker slot(s) (iPhone 17e (U-17E), iPhone 17 Pro (U-17P)); in CI, set `device` on the target or pass `--device` (`E2E_DEVICE`) to choose one (fewer runnable work units reduce slots below `workers`)',
     });
     expect(ambiguous.fake.methods()).not.toContain('devices.boot');
 
