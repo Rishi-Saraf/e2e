@@ -342,7 +342,7 @@ fn combo_toggle_button(combo: &Element) -> Option<Element> {
 /// Closes an open `AXComboBox` dropdown and reports whether it closed.
 fn close_combo(combo: &Element) -> bool {
     let closed = || combo.boolean("AXExpanded") != Some(true) && combo_list(combo).ok().flatten().is_none();
-    if cancelled() {
+    if closed() || cancelled() {
         return closed();
     }
     if combo.settable("AXExpanded").unwrap_or(false) {
@@ -351,7 +351,7 @@ fn close_combo(combo: &Element) -> bool {
             return true;
         }
     }
-    if cancelled() {
+    if closed() || cancelled() {
         return closed();
     }
     if let Some(button) = combo_toggle_button(combo) {
@@ -383,12 +383,9 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
         } else if let Some(button) = combo_toggle_button(element) {
             perform(&button, "AXPress", "open the combo box")?;
         } else if editable {
-            return Err(Failure::refused(
-                codes::ACTION_FAILED,
-                "this combo box has no dropdown list of options to select; use fill() to set its value",
-            ));
+            return Err(Failure::refused(codes::ACTION_FAILED, "this combo box has no dropdown list of options to select; use fill() to set its value"));
         } else {
-            return Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "this combo box has no dropdown list of options to select"));
+            return Err(Failure::refused(codes::ACTION_FAILED, "this combo box has no dropdown list of options to select"));
         }
         let mut opened = None;
         until(deadline, || {
@@ -401,10 +398,7 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
                 let closed = close_combo(element);
                 return Err(unclosed(
                     if editable {
-                        Failure::refused(
-                            codes::ACTION_FAILED,
-                            "this combo box did not show a dropdown list of options; use fill() to set its value",
-                        )
+                        Failure::refused(codes::ACTION_FAILED, "this combo box did not show a dropdown list of options; use fill() to set its value")
                     } else {
                         Failure::unconfirmed(codes::ACTION_FAILED, "the combo box's dropdown list did not open")
                     },
@@ -442,7 +436,10 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
             until(deadline, || windows::open_menus(entry.pid) == 0);
             return Ok(());
         }
-        return Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")));
+        return Err(unclosed(
+            Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")),
+            close_menu(entry.pid, &list) && close_combo(element),
+        ));
     }
 
     let items = match all(&list, "AXRows", "read the list's options").map_err(unchosen)? {
@@ -451,10 +448,7 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
     };
     if items.is_empty() {
         return Err(unchosen(if editable {
-            Failure::refused(
-                codes::ACTION_FAILED,
-                "this combo box has no preset options in its dropdown list; use fill() to set its value",
-            )
+            Failure::refused(codes::ACTION_FAILED, "this combo box has no preset options in its dropdown list; use fill() to set its value")
         } else {
             Failure::refused(codes::ELEMENT_NOT_FOUND, crate::failure::missing_option_message("the list", label, &[]))
         }));
@@ -486,14 +480,34 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
         go("select").map_err(unchosen)?;
         list.set_elements("AXSelectedChildren", std::slice::from_ref(&item))
             .map_err(|error| if refuses(error) { unchosen(refused(error, "select")) } else { write_failed(error, "select") })?;
-        // AppKit's NSComboBox copies the selected dropdown row into AXValue on AXConfirm while expanded.
-        let _ = perform(element, "AXConfirm", "choose the option");
-        if element.boolean("AXExpanded") == Some(true) {
-            let _ = element.set_bool("AXExpanded", false);
-            // A standalone NSComboBox with a target/action fires its action on AXConfirm after collapsing.
-            if editable && action_names(element, "select").is_ok_and(|names| names.iter().any(|name| name == "AXConfirm")) {
+        // Only send AXConfirm when the combo box itself advertises it: AppKit forwards AXConfirm on a non-editable
+        // NSComboBox that lacks it to the window's first responder.
+        let has_confirm = action_names(element, "select").is_ok_and(|names| names.iter().any(|name| name == "AXConfirm"));
+        if editable {
+            // Collapse before committing so the target/action fires once on the closed control with the verified preset.
+            let _ = close_combo(element);
+            if value_text(element).as_deref() != Some(label) {
+                go("choose the option").map_err(|failure| failure.delivered())?;
+                element.set_text("AXValue", label).map_err(|error| write_failed(error, "choose the option").delivered())?;
+            }
+            if has_confirm {
+                go("commit the option").map_err(|failure| failure.delivered())?;
                 let _ = perform(element, "AXConfirm", "commit the option");
             }
+        } else {
+            if value_text(element).as_deref() != Some(label) {
+                if has_confirm {
+                    go("choose the option").map_err(|failure| failure.delivered())?;
+                    let _ = perform(element, "AXConfirm", "choose the option");
+                } else if combo_list(element).ok().flatten().is_some() {
+                    go("choose the option").map_err(|failure| failure.delivered())?;
+                    // Non-editable NSComboBox exposes neither settable AXValue nor AXConfirm; while its popup window is
+                    // open, AppKit's NSComboBoxWindow intercepts Return to copy the highlighted row into AXValue.
+                    let _ = input::parse_combo("enter").and_then(|combo| input::press(&combo, Route::Process(entry.pid)));
+                    let _ = until(deadline.min(Instant::now() + MENU_CLOSE_WAIT), || value_text(element).as_deref() == Some(label));
+                }
+            }
+            let _ = close_combo(element);
         }
     } else if choose_row(Some(&list), &item, deadline, &format!("\"{label}\" did not become selected")).map_err(|failure| match failure.delivery {
         Delivery::NotDelivered => unchosen(failure),
@@ -511,7 +525,7 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
         until(deadline, || element.boolean("AXExpanded") != Some(true));
         return Ok(());
     }
-    Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")))
+    Err(unclosed(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")), close_combo(element)))
 }
 
 pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()> {
