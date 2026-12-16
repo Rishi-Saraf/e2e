@@ -265,6 +265,36 @@ test('held trigger', async ({ launch, screen }) => {
     }
   });
 
+  it('keeps the last poll sample when the attempt cuts the screen trigger at their shared deadline', async () => {
+    const fake = createFakeEngine({ screens: {} });
+    const { outcome, project } = await runProject({ 'tests/shared.e2e.ts': `import { test, expect } from 'e2e';
+import { setImmediate } from 'node:timers/promises';
+
+test('shared deadline', { timeout: 400 }, async ({ context }) => {
+  await context.waitForScreen(async () => {
+    test.setTimeout(400);
+    const poll = expect.poll(() => 'waiting for payment', { timeout: 0 }).toBe('paid');
+    const sibling = setImmediate().then(() => {
+      // Let the trigger reject before either timer fires.
+      const start = Date.now();
+      while (Date.now() - start < 500) {}
+      throw new Error('late sibling');
+    });
+    await Promise.all([poll, sibling]);
+  }, { timeout: 0 });
+});
+` }, { config: engineConfig(fake.engine, { retries: 0 }) });
+    try {
+      const attempt = resultByTitle(outcome, 'shared deadline').attempts[0]!;
+      expect(attempt.error?.code).toBe('TEST_TIMEOUT');
+      expect(attempt.secondaryErrors).toEqual([
+        expect.objectContaining({ code: 'ASSERTION_FAILED', message: expect.stringContaining('waiting for payment') }),
+      ]);
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('omits a trigger poll from the unrelated test timeout that follows the caught wait', async () => {
     const fake = createFakeEngine({ screens: {} });
     const { outcome, project } = await runProject({ 'tests/later.e2e.ts': `import { test, expect } from 'e2e';

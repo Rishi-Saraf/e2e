@@ -320,7 +320,9 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
           const expired = new AbortController();
           // A blocking trigger can settle past the deadline before the timer gets a turn.
           const triggerTimeout = (cause?: unknown) => {
-            expired.abort();
+            // When the phase itself cuts the wait, its timeout owns the trigger's
+            // last poll sample whichever timer got a turn first.
+            if (deadline.endsAt < engine.deadline(0).endsAt) expired.abort();
             return new TestError('ACTION_FAILED', 'context.waitForScreen: the trigger did not finish in time; give the action a shorter timeout to see its own error first', cause === undefined ? {} : { cause });
           };
           await withScopedBudget(deadline.remaining(), engine.signal, triggerTimeout, async (signal) => {
