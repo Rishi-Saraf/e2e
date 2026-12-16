@@ -813,7 +813,7 @@ export default () => createFakeEngine({
     }
   });
 
-  it('reports shutdown to a client authenticated after the last close', async () => {
+  it('withdraws the record before replying to the last close and rejects a late client', async () => {
     const project = createProject({ 'e2e.config.ts': KIOSK });
     const { lookup, projectAddress } = await import('../../src/cli/session-endpoint.ts');
     const address = projectAddress(path.join(project.dir, 'e2e.config.ts'));
@@ -825,7 +825,7 @@ export default () => createFakeEngine({
       try {
         // Stay within the handshake deadline even if starting another Node process is slow.
         expect(await exchange(endpoint, { action: 'close' }, new AbortController().signal)).toMatchObject({ ok: true });
-        await expect.poll(() => existsSync(address.file), { timeout: 5000 }).toBe(false);
+        expect(existsSync(address.file)).toBe(false);
         socket.write(frame);
         let reply = Buffer.alloc(0);
         for await (const chunk of socket) reply = Buffer.concat([reply, chunk]);

@@ -718,7 +718,9 @@ Run `lines` to print the test steps the session could reproduce.
   `--file field=path` to read UTF-8 arguments from files in your shell's working
   directory. `run-code --filename` reads from the same directory.
   Upload and screenshot paths resolve from the project root.
-  For secrets, call `type_secret` by name.
+  Run `tools type_secret` to see the arguments for `call type_secret`.
+  Pass the input's node ID as `target` and the configured secret name as `name`.
+  Do not put the secret value in your command.
   When a project tool returns text and images, `call` prints the text and
   notes that images were omitted. When the result contains only images, the
   tool has already run and `call` exits with `UNSUPPORTED_CAPABILITY`.

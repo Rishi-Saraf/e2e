@@ -66,18 +66,21 @@ async function serve(project: DiscoveredConfig, limit: number): Promise<void> {
       pending++;
       admitted = true;
       if (request.action === 'open' || (request.action === 'close' && request.all)) awaitingOpen = false;
-      const reply = await commands.dispatch(request, signal);
-      if (signal.aborted && request.action === 'open' && reply.ok && reply.sessionId !== undefined) {
-        await host.close('the opening command disconnected', reply.sessionId);
-      } else if (!signal.aborted) {
-        sendReply(socket, reply);
+      let reply: SessionReply;
+      try {
+        reply = await commands.dispatch(request, signal);
+        if (signal.aborted && request.action === 'open' && reply.ok && reply.sessionId !== undefined) {
+          await host.close('the opening command disconnected', reply.sessionId);
+        }
+      } finally {
+        // Withdraw the record before replying. The Windows verifier also holds the project directory open.
+        pending--;
+        finishIfEmpty();
       }
+      if (!signal.aborted) sendReply(socket, reply);
     } catch (cause) {
       if (!admitted || signal.aborted) socket.destroy();
       else sendReply(socket, sessionFailure(cause));
-    } finally {
-      if (admitted) pending--;
-      finishIfEmpty();
     }
   }
 
