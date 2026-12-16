@@ -1375,7 +1375,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       const app = this.pinnedApp;
       if (app === undefined || !this.handle?.launched.has(app)) {
-        if (this.handle?.session === undefined && !this.deviceOnlySession) return;
+        if (this.handle?.session === undefined && !this.deviceOnlySession) {
+          if (this.handle !== undefined) this.handle.appClosed = true;
+          return;
+        }
         // A link or device-only recovery may have opened a session without launching the pinned app. Leave other app processes running.
         await this.appCommand('app.close', (client) => client.sessions.close(), signal);
         this.forgetRemovedApp(undefined, undefined, true);
