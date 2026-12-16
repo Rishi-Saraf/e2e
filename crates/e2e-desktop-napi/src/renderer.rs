@@ -19,14 +19,15 @@
 //! follows waits the two seconds out.
 //!
 //! The switch stays on while the app runs. A copy the engine launched quits at the end of the test, but a copy the
-//! user runs, which an `e2e mcp` session attached to, keeps running after the session: `let_go` writes the switch
-//! back off there, when the engine turned it on.
+//! user runs, which a session attached to (`hold`), keeps running after the session: `let_go` writes the switch back
+//! off there, when the engine turned it on, once the last session of this process that holds the copy lets it go.
 
 use crate::ax::{self, AXError, Element};
 use crate::{launch, process};
 use objc2_app_kit::NSRunningApplication;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -111,16 +112,23 @@ struct Live {
     element: Element,
 }
 
+impl Live {
+    /// The path of the app's bundle, once LaunchServices lists the app.
+    fn bundle(&self) -> Option<String> {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(self.pid)
+            .and_then(|app| app.bundleURL())
+            .and_then(|url| url.path())
+            .map(|path| path.to_string())
+    }
+}
+
 impl App for Live {
     fn starts_renderers(&self) -> bool {
         process::has_child_with_argument(self.pid, RENDERER)
     }
 
     fn chromium_bundle(&self) -> Option<bool> {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(self.pid)
-            .and_then(|app| app.bundleURL())
-            .and_then(|url| url.path())
-            .map(|path| launch::chromium_app(Path::new(&path.to_string())))
+        self.bundle().map(|path| launch::chromium_app(Path::new(&path)))
     }
 
     fn settable(&self, attribute: &str) -> Result<bool, AXError> {
@@ -140,14 +148,18 @@ impl App for Live {
     }
 }
 
-/// What is known of each process, each behind a lock of its own.
-type Known = Arc<Mutex<Slot>>;
+/// What is known of each process.
+type Known = Arc<Process>;
 
 #[derive(Default)]
-struct Slot {
-    state: Option<State>,
-    /// Set by `let_go`: a read that waited on the lock meanwhile switches nothing on again.
-    let_go: bool,
+struct Process {
+    /// What a read found, behind a lock of its own: a read holds it across the app's answers.
+    state: Mutex<Option<State>>,
+    /// How many sessions of this process attached to the app (`hold`) and have not let it go yet.
+    holders: AtomicUsize,
+    /// Set once the last of them let go, and cleared when a session attaches again: until then no read switches anything
+    /// on, not even one a caller gave up on that only now reaches the app.
+    let_go: AtomicBool,
 }
 
 fn states() -> &'static Mutex<HashMap<(i32, u64), Known>> {
@@ -155,23 +167,39 @@ fn states() -> &'static Mutex<HashMap<(i32, u64), Known>> {
     STATES.get_or_init(Mutex::default)
 }
 
-/// Switches on the pages of a Chromium app before a read of its windows, and says what the read can rely on. A native
-/// app is left as it is.
-pub fn prepare(pid: i32) -> Prepared {
+/// What is known of a process that runs now, made when first asked for.
+fn known(pid: i32) -> Option<Known> {
     // Keyed by start time too: the OS gives a later process the same id.
-    let Some(started) = process::started(pid) else { return ready() };
-    let known = Arc::clone(states().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry((pid, started)).or_default());
+    let started = process::started(pid)?;
+    Some(Arc::clone(states().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry((pid, started)).or_default()))
+}
+
+/// Switches on the pages of a Chromium app before a read of its windows, and says what the read can rely on. A native
+/// app is left as it is. Nothing is written once `deadline` passed: the caller has given up on the read.
+pub fn prepare(pid: i32, deadline: Instant) -> Prepared {
+    let Some(known) = known(pid) else { return ready() };
     // Held across the app's answers, which can take seconds each, so two reads of one app (one a caller gave up on) take
     // turns: the second must not find the switch the first just wrote on and read before it settles. A read of another
     // app waits on none of them.
-    let mut known = known.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = known.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     // A read a caller gave up on, still running when the session let the app go: the app is the user's again.
-    if known.let_go {
+    if known.let_go.load(Ordering::SeqCst) {
         return ready();
     }
-    let (state, prepared) = advance(known.state, &Live { pid, element: Element::application(pid) }, &Instant::now);
-    known.state = state;
+    if Instant::now() >= deadline {
+        return unreadable(*state, state.map(|state| state.kind)).1;
+    }
+    let (next, prepared) = advance(*state, &Live { pid, element: Element::application(pid) }, &Instant::now);
+    *state = next;
     prepared
+}
+
+/// Holds a copy the user runs, which a session attached to: reads switch its pages on again, though an earlier session
+/// let it go, and it stays switched on until every session of this process that holds it let it go.
+pub fn hold(pid: i32) {
+    let Some(known) = known(pid) else { return };
+    known.holders.fetch_add(1, Ordering::SeqCst);
+    known.let_go.store(false, Ordering::SeqCst);
 }
 
 /// Drops what is known of a process that quit.
@@ -179,30 +207,38 @@ pub fn forget_process(pid: i32) {
     states().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|(known, _), _| *known != pid);
 }
 
-/// Lets go of a process that keeps running: a copy the user runs, which a session attached to. The switch the engine
-/// wrote on is written back off, so the app stops building its pages' trees and its windows move as before; a switch
-/// another assistive client turned on is left on. What is known of the process is dropped either way. False when the
-/// switch was still on at `deadline`: the app did not apply the write in time.
+/// Lets go of a process that keeps running: a copy the user runs, which a session attached to (`hold`). Once no other
+/// session of this process holds it, the switch the engine wrote on is written back off, so the app stops building its
+/// pages' trees and its windows move as before; a switch another assistive client turned on is left on. Until a session
+/// attaches again, no read switches it on: one a caller gave up on may still reach the app after this returns. False
+/// when the switch was still on at `deadline`: the app did not apply the write in time.
 pub fn let_go(pid: i32, deadline: Instant) -> bool {
     let started = process::started(pid);
     let known = {
         let mut states = states().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let known = started.and_then(|started| states.remove(&(pid, started)));
-        states.retain(|(known, _), _| *known != pid);
-        known
+        // An earlier process with this id quit: what is known of it is stale.
+        states.retain(|(known, start), _| *known != pid || Some(*start) == started);
+        started.and_then(|started| states.get(&(pid, started)).cloned())
     };
     let Some(known) = known else { return true };
+    let holders = known.holders.try_update(Ordering::SeqCst, Ordering::SeqCst, |holders| Some(holders.saturating_sub(1))).unwrap_or(0);
+    if holders > 1 {
+        return true;
+    }
+    known.let_go.store(true, Ordering::SeqCst);
     // Taken after a read of the app still in progress, which could write the switch on again; one that waits on it
     // finds `let_go` and writes nothing.
-    let mut known = known.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    known.let_go = true;
-    switch_off(known.state, &Live { pid, element: Element::application(pid) }, deadline, &Instant::now)
+    let mut state = known.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let off = switch_off(*state, &Live { pid, element: Element::application(pid) }, deadline, &Instant::now);
+    // A session that attaches again starts over: the app is read as it is then.
+    *state = None;
+    off
 }
 
 /// Writes the switch of an app back off when the engine wrote it on, again every `RETRY` until it is off or `deadline`
 /// passes: an app busy for longer than a request may take answers none. Electron's write is judged by its answer, a
-/// browser's by reading the switch back, as when it was switched on. True when the switch is off, or was not the
-/// engine's.
+/// browser's by reading the switch back as false, as when it was switched on: a read that failed proves nothing. True
+/// when the switch is off, or was not the engine's.
 fn switch_off(state: Option<State>, app: &impl App, deadline: Instant, clock: &dyn Fn() -> Instant) -> bool {
     let Some(State { kind, switched: true, .. }) = state else { return true };
     loop {
@@ -210,7 +246,7 @@ fn switch_off(state: Option<State>, app: &impl App, deadline: Instant, clock: &d
             Kind::Electron => app.write(MANUAL, false).is_ok(),
             Kind::Browser => {
                 let _ = app.write(ENHANCED, false);
-                matches!(app.read(ENHANCED), Ok(Some(false) | None))
+                matches!(app.read(ENHANCED), Ok(Some(false)))
             }
             Kind::Native(_) => return true,
         };
@@ -294,18 +330,21 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
     let same = previous.filter(|state| state.kind == kind);
     let from = same.and_then(|state| state.readable_from);
     let switched = same.is_some_and(|state| state.switched);
-    match kind {
-        Kind::Native(_) => (Some(State { kind, readable_from: None, chromium_bundle, switched: false }), ready()),
+    let (state, prepared) = match kind {
+        Kind::Native(_) => return (Some(State { kind, readable_from: None, chromium_bundle, switched: false }), ready()),
         // Electron reads its switch back as false after a write it applied: once written, it is not read again.
         Kind::Electron => match from {
             Some(from) => readable(kind, from, now, switched),
             None => match app.read(MANUAL) {
-                // On already: another assistive client asked for the complete tree.
-                Ok(Some(true)) => readable(kind, now, now, false),
+                // On already: VoiceOver asked for the complete tree. Electron reads as false a switch another client
+                // turned on, which cannot be told from one that is off.
+                Ok(Some(true)) => readable(kind, now, now, switched),
                 Err(_) => unreadable(previous, Some(kind)),
                 Ok(_) => match app.write(MANUAL, true) {
                     Ok(()) => readable(kind, clock() + SETTLE, now, true),
-                    Err(_) => unreadable(previous, Some(kind)),
+                    // A write that answered an error may still have applied: letting the app go writes it off, and the
+                    // next read writes it again.
+                    Err(_) => unreadable(Some(State { kind, readable_from: None, chromium_bundle: None, switched: true }), Some(kind)),
                 },
             },
         },
@@ -325,14 +364,16 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
                 }
             }
         },
-    }
+    };
+    (state, prepared)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{App, BUILDING, ENHANCED, Kind, MANUAL, Prepared, RECHECK, Readiness, SETTLE, State, advance, switch_off};
+    use super::{App, BUILDING, ENHANCED, Kind, MANUAL, Prepared, RECHECK, Readiness, SETTLE, State, advance, hold, known, let_go, prepare, switch_off};
     use crate::ax::{self, AXError};
     use std::cell::{Cell, RefCell};
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
     /// An app that answers from fixed values, and records what was written to it.
@@ -505,7 +546,10 @@ mod tests {
         refused.write = Err(ax::AX_FAILURE);
         let (state, prepared) = advance(None, &refused, &|| now);
         assert_eq!(prepared.readiness, Readiness::Unreadable);
-        assert_eq!(state, None);
+        // Not taken for readable: the next read writes the switch again.
+        assert_eq!(state.and_then(|state| state.readable_from), None);
+        let _ = advance(state, &refused, &|| now + Duration::from_millis(10));
+        assert_eq!(refused.writes.borrow().len(), 2);
     }
 
     #[test]
@@ -585,5 +629,61 @@ mod tests {
         };
         assert!(!switch_off(switched(Kind::Electron), &electron, now + Duration::from_millis(100), &clock));
         assert_eq!(electron.writes.borrow().len(), 2);
+    }
+
+    #[test]
+    fn takes_only_a_switch_read_back_as_false_for_a_browser_let_go() {
+        let now = Instant::now();
+        let switched = Some(State { kind: Kind::Browser, readable_from: Some(now), chromium_bundle: None, switched: true });
+        // The write fails and the read back answers no value: the switch may still be on, so the let-go says so.
+        let mut browser = Fake::new(true, &[ENHANCED], &[Ok(None)]);
+        browser.write = Err(ax::AX_FAILURE);
+        let ticks = Cell::new(0);
+        let clock = || {
+            ticks.set(ticks.get() + 1);
+            now + Duration::from_millis(60 * ticks.get())
+        };
+        assert!(!switch_off(switched, &browser, now + Duration::from_millis(100), &clock));
+        assert_eq!(browser.writes.borrow().len(), 2);
+    }
+
+    #[test]
+    fn lets_go_of_an_electron_switch_whose_write_answered_an_error() {
+        let now = Instant::now();
+        let mut app = Fake::new(true, &[MANUAL], &[Ok(Some(false))]);
+        app.write = Err(ax::AX_FAILURE);
+        let (state, prepared) = advance(None, &app, &|| now);
+        assert_eq!(prepared.readiness, Readiness::Unreadable);
+        // The write may have applied: letting the app go writes it off.
+        assert!(state.is_some_and(|state| state.switched));
+        app.write = Ok(());
+        assert!(switch_off(state, &app, now, &|| now));
+        assert_eq!(app.writes.borrow().last().map(String::as_str), Some("AXManualAccessibility off"));
+    }
+
+    #[test]
+    fn switches_nothing_on_once_let_go_until_a_session_holds_the_app_again() {
+        // This test process: a native app, so nothing is written to it.
+        let pid = i32::try_from(std::process::id()).unwrap();
+        let later = Instant::now() + Duration::from_secs(60);
+        let process = known(pid).unwrap();
+        hold(pid);
+        hold(pid);
+        // Another session still holds it.
+        assert!(let_go(pid, later));
+        assert!(!process.let_go.load(Ordering::SeqCst));
+        assert!(let_go(pid, later));
+        assert!(process.let_go.load(Ordering::SeqCst));
+        // A read that reaches the app only now, as one a caller gave up on, reads nothing of it and writes nothing.
+        assert_eq!(prepare(pid, later).page_host, None);
+        assert_eq!(*process.state.lock().unwrap(), None);
+        hold(pid);
+        let _ = prepare(pid, later);
+        assert!(process.state.lock().unwrap().is_some());
+        // A read whose deadline passed writes nothing either.
+        *process.state.lock().unwrap() = None;
+        let _ = prepare(pid, Instant::now());
+        assert_eq!(*process.state.lock().unwrap(), None);
+        assert!(let_go(pid, later));
     }
 }

@@ -162,10 +162,14 @@ with your documents and signed-in accounts, instead of launching a fresh one
 - The copy is not brought forward, and no launch argument or environment
   variable reaches it. In an Electron app or a Chromium browser, the engine
   turns on the accessibility tree of its [web content](#web-content), and
-  turns it back off when the session closes. A tree that was on before, as
-  another assistive app turned it on, stays on. If the copy doesn't answer in
-  time, or the session's process is killed, the tree stays on until the app
-  quits, and the first case is logged.
+  turns it back off when the session closes. A tree a browser already had on
+  stays on, and so does one VoiceOver turned on in an Electron app; Electron
+  doesn't say when another assistive app turned its tree on, so the engine
+  turns that one off. Two sessions of one process that attach to the same
+  copy share the tree, which goes off when the last of them closes; a session
+  in another process turns it off when it closes. If the copy doesn't answer
+  in time, or the session's process is killed, the tree stays on until the
+  app quits, and the first case is logged.
 - Closing the session or ending the test leaves the copy running.
   `app.close()` refuses to quit it, and no later run's cleanup ends
   it.

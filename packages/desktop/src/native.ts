@@ -38,6 +38,12 @@ export declare function focusWindow(pid: number, windowIdText: string, inputId?:
 export declare function forgetProcess(pid: number): void
 
 /**
+ * Holds a copy the user runs, which the session attached to: on macOS, reads switch its web pages on (`renderer::hold`),
+ * though an earlier session let the copy go, until `let_go`. It talks to no app.
+ */
+export declare function hold(pid: number): void
+
+/**
  * Whether the app shows in the Dock; `null` when no app runs as `pid`. An app that does not, such as a menu bar app,
  * may run with no window at all.
  */

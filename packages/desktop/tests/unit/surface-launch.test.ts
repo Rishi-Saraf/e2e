@@ -328,7 +328,8 @@ describe('DesktopSurface: attaching to a running copy', () => {
     await surface.close(signal, 2_000);
     await surface.dispose(signal, 2_000);
     expect(alive(copy)).toBe(true);
-    // Let go, so the switch the engine turned on to read a Chromium app's pages goes back off; never forgotten as a process that quit.
+    // Held while attached, then let go, so the switch the engine turned on to read a Chromium app's pages goes back off; never forgotten as a process that quit.
+    expect(fake.of('hold').map((call) => call.args[0])).toEqual([copy]);
     expect(fake.of('letGo').map((call) => call.args[0])).toEqual([copy]);
     expect(fake.of('forgetProcess')).toEqual([]);
     // Within the close's budget.
@@ -344,13 +345,30 @@ describe('DesktopSurface: attaching to a running copy', () => {
     const started = Date.now();
     await surface.close(signal, 200);
     expect(Date.now() - started).toBeLessThan(600);
-    expect(logs.at(-1)).toBe(`SpikeForm (process ${copy}) did not turn its web content's accessibility tree back off in time; it stays on until the app quits`);
+    expect(logs.at(-1)).toBe(`SpikeForm (process ${copy}) had not turned its web content's accessibility tree back off when the session closed; it stays on until the app quits, unless the app still takes the write`);
     expect(alive(copy)).toBe(true);
     // The driver's let-go still runs: the next attach waits for it before it looks for the copy.
     await surface.openApp(operation(), true);
     const methods = fake.calls.map((call) => call.method);
     expect(methods.indexOf('letGoSettled')).toBeGreaterThan(-1);
     expect(methods.indexOf('letGoSettled')).toBeLessThan(methods.lastIndexOf('runningCopies'));
+  });
+
+  it('says the attached copy kept its switch on when the driver answers so, or fails, and lets the copy go either way', async () => {
+    for (const fails of [false, true]) {
+      const { surface, fake, logs } = await launched({ runningCopies: [runningCopy(), runningCopy()] }, attach);
+      const copy = fake.pid;
+      fake.letGoOff = false;
+      fake.letGoFails = fails;
+      await surface.close(signal, 2_000);
+      expect(logs.at(-1)).toBe(`SpikeForm (process ${copy}) did not turn its web content's accessibility tree back off in time; it stays on until the app quits`);
+      expect(alive(copy)).toBe(true);
+      // Let go: the next open looks for a copy again rather than reading this one.
+      fake.letGoFails = false;
+      fake.letGoOff = true;
+      await surface.openApp(operation(), true);
+      expect(fake.of('runningCopies')).toHaveLength(2);
+    }
   });
 
   it('neither looks for nor attaches to a running copy once the open has no budget left', async () => {

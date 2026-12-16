@@ -154,6 +154,16 @@ pub fn forget_process(pid: i32) {
     renderer::forget_process(pid);
 }
 
+/// Holds a copy the user runs, which the session attached to: on macOS, reads switch its web pages on (`renderer::hold`),
+/// though an earlier session let the copy go, until `let_go`. It talks to no app.
+#[napi]
+pub fn hold(pid: i32) {
+    #[cfg(target_os = "macos")]
+    renderer::hold(pid);
+    #[cfg(windows)]
+    let _ = pid;
+}
+
 /// Lets go of a copy the user runs, which the session attached to and leaves running: on macOS, the switch the engine
 /// wrote on to read the copy's web pages is written back off (`renderer::let_go`), then the process's refs are dropped.
 /// False when the switch was still on after `timeout_ms`: the app did not apply the write. It talks to the app, so it

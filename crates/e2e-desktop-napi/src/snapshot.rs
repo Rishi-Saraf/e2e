@@ -894,7 +894,7 @@ pub(crate) fn still_trusted(what: &str) -> Outcome<()> {
 pub fn snapshot(request: Request, id: u32) -> Outcome<RawSnapshot> {
     let window = windows::find(request.pid, id)?;
     // The pages of a Chromium app read only once switched on, and in part for a moment after.
-    let web = renderer::prepare(request.pid);
+    let web = renderer::prepare(request.pid, request.deadline);
     let (settled, pages_missing, pages_late) = pages_wait(web.readiness, request.deadline);
     if let Some(settled) = settled {
         std::thread::sleep(settled.saturating_duration_since(Instant::now()));

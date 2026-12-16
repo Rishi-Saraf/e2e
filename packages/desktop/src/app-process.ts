@@ -59,7 +59,7 @@ interface LaunchRecord {
 /** What a launch gives the app besides its target: the target's launch arguments, the environment it inherits, and whether it comes forward. */
 interface LaunchSpec {
   readonly arguments: readonly string[];
-  /** Whether the app is a macOS one, which gets `FRESH_STATE_ARGUMENTS` first. */
+  /** Whether the app is a macOS one, which the driver starts with a fresh state (`freshState`). */
   readonly macos: boolean;
   readonly environment: Readonly<Record<string, string>>;
   readonly activate: boolean;
@@ -238,6 +238,8 @@ export class AppProcess {
     this.started = copy.started ?? driver.processStarted(copy.pid) ?? undefined;
     this.token = undefined;
     this.attached = true;
+    // Reads switch the copy's web pages on again, though an earlier session let it go, until this session lets it go.
+    driver.hold(copy.pid);
     return copy;
   }
 
@@ -341,10 +343,13 @@ export class AppProcess {
       const driver = this.host.driver();
       if (driver !== undefined) {
         const remaining = Math.max(deadline - Date.now(), 0);
-        const lettingGo = driver.letGo(pid, remaining);
-        this.lettingGo = lettingGo.catch(() => undefined);
+        // A driver that fails answers as one that did not turn the tree off, and the copy is still let go.
+        const lettingGo = driver.letGo(pid, remaining).catch(() => false);
+        this.lettingGo = lettingGo;
         const off = await settleWithin(lettingGo, remaining, signal);
-        if (off !== true) this.host.log(`${this.appName ?? 'the app'} (process ${pid}) did not turn its web content's accessibility tree back off in time; it stays on until the app quits`);
+        const app = `${this.appName ?? 'the app'} (process ${pid})`;
+        if (off === 'timeout') this.host.log(`${app} had not turned its web content's accessibility tree back off when the session closed; it stays on until the app quits, unless the app still takes the write`);
+        else if (!off) this.host.log(`${app} did not turn its web content's accessibility tree back off in time; it stays on until the app quits`);
       }
       this.drop();
       return;
