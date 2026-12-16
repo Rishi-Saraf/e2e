@@ -222,11 +222,12 @@ class BootedDevices implements LocalSource {
       info.log(`no booted ${this.platform} device; agent-device boots a shut-down one (iPhone over iPad over Apple TV on iOS, phone or tablet over TV on Android, then newest OS, then name)`);
       return [{}];
     }
-    if (isCi(info.env) && free.length > info.slots) {
-      const devices = free.map(formatListedDevice).join(', ');
+    const eligible = free.filter((device) => !info.reservedDevices?.has(reservationId(this.platform, device.id)));
+    if (isCi(info.env) && eligible.length > info.slots) {
+      const devices = eligible.map(formatListedDevice).join(', ');
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        `${free.length} free booted ${this.platform} device(s) match, but this target only needs ${info.slots} worker slot(s) (${devices}); in CI, set \`device\` on the target or pass \`--device\` (\`E2E_DEVICE\`) to choose one`,
+        `${eligible.length} free booted ${this.platform} device(s) match, but this target only needs ${info.slots} worker slot(s) (${devices}); in CI, set \`device\` on the target or pass \`--device\` (\`E2E_DEVICE\`) to choose one`,
       );
     }
     const skipped = held.length === 0 ? '' : `, skipping ${held.length} held by another agent-device session (${heldBy})`;

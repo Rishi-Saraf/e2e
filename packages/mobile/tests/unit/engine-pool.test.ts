@@ -271,6 +271,21 @@ describe('prepare', () => {
     expect(driven((await allSlots.prepare({ demand: 2 })).resources)).toEqual(['U-17E', 'U-17P']);
     await disposeHarnesses();
 
+    // Reserved devices are excluded from the CI ambiguity count, so one eligible device still provisions.
+    const oneReserved = harness({ device: undefined });
+    oneReserved.fake.respond('devices.list', () => [booted('U-17E', 'iPhone 17e'), booted('U-17P', 'iPhone 17 Pro')]);
+    expect(driven((await oneReserved.prepare({ demand: 1, reservedResources: ['U-17E'] })).resources)).toEqual(['U-17P']);
+    await disposeHarnesses();
+
+    // If every free booted device is reserved, keep the refusal instead of cold-booting a shut-down device.
+    const allReserved = harness({ device: undefined });
+    allReserved.fake.respond('devices.list', () => [booted('U-17E', 'iPhone 17e'), booted('U-17P', 'iPhone 17 Pro')]);
+    await expect(allReserved.prepare({ demand: 1, reservedResources: ['U-17E', 'U-17P'] })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CAPABILITY',
+    });
+    expect(allReserved.fake.methods()).not.toContain('devices.boot');
+    await disposeHarnesses();
+
     // E2E_DEVICE (`--device`) pins the target to one device in CI.
     vi.stubEnv('E2E_DEVICE', 'iPhone 17 Pro');
     const pinned = harness({ device: undefined });
