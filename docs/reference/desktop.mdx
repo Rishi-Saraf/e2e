@@ -777,6 +777,13 @@ A row's node id comes from its text, so two rows with the same text and no
 test id can pass one id between them as they scroll in and out of view.
 After a scroll, locate a row again rather than act on an id read before it.
 
+Unnamed or look-alike sibling containers (such as icon-view tiles, sibling
+scroll panes, and cards with distinct text or controls) keep their node ids
+across unchanged reads and in-place edits when their text or structure tells
+them apart. Identical interactive controls with no distinct label or test id
+still receive fresh ids on every read so an action on a removed control never
+hits a sibling.
+
 ### Not supported
 
 `getByPlaceholder`, `toBeInViewport`, `toBeEmpty`, `blur`, `longPress`,

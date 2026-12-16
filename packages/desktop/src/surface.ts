@@ -620,7 +620,9 @@ export class DesktopSurface {
    * read, or the status items. An identity of that scope a complete snapshot
    * no longer has is retired: a control that went, or now has a look-alike
    * sibling, never passes its id on to another. A snapshot cut short retires
-   * only the identities it saw a look-alike take. Another scope's identities
+   * the identities it saw a look-alike take, stale count-keyed identities
+   * under completely enumerated parents, and unreachable descendants of
+   * retired parents. Another scope's identities
    * stay, so its controls keep their ids when it is read again. A snapshot
    * that left out items of a long list out of view retires as a complete one
    * does: it cannot tell an item that went from one out of view, and an
