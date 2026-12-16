@@ -857,7 +857,11 @@ test('offline banner', { platforms: ['android'] }, async ({ app, screen, context
 
 Every async method is a recorded step named `context.<method>`, bounded by
 `config.actionTimeout`. The methods that change the screen count as actions
-for the [`transition`](#transition) budget; that entry lists them. The types
+for the [`transition`](#transition) budget; that entry lists them. Device
+methods other than [`foregroundApp()`](#foregroundapp) can run before
+`app.open()` without launching an app; screen reads still require `app.open()`
+or `screen.navigate()`. After [`app.close()`](#close), methods that need an
+active session fail with `APP_NOT_OPEN` until an app opens again. The types
 the entries use are under [Types](#mobile-context).
 
 | Throws | When |

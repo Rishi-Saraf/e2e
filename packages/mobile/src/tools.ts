@@ -143,7 +143,7 @@ export function mobileTools(
         inputSchema: z.object({ action: z.enum(['accept', 'dismiss']) }),
         execute: async ({ action }, options) => {
           const surface = active();
-          await surface.command('alert', (client) => client.command.alert({ ...surface.selection(), action }), abort(options));
+          await surface.deviceCommand('alert', (client) => client.command.alert({ ...surface.selection(), action }), abort(options));
           return `Alert ${action}ed.`;
         },
       }),
@@ -173,7 +173,7 @@ export function tvTools(
           const surface = active();
           const signal = abort(options) ?? new AbortController().signal;
           for (let pressed = 0; pressed < times; pressed += 1) {
-            await surface.screenCommand('tv_remote', (client) => pressRemote(client, key, surface.selection()), signal);
+            await surface.deviceScreenCommand('tv_remote', (client) => pressRemote(client, key, surface.selection()), signal);
           }
           return times === 1 ? `Pressed ${key} on the remote.` : `Pressed ${key} on the remote ${String(times)} times.`;
         },
