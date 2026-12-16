@@ -3,18 +3,20 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ActionContext, ExecutorActions, ExecutorObservation, ExecutorObserveOptions, ExecutorPixels, ExecutorVerb } from '../../src/agent/executor.ts';
 import { grammarTools } from '../../src/agent/primitives.ts';
 import { isScreenOutput } from '../../src/agent/screen-update.ts';
-import { defineEngine, type EngineCall, type PointerActionKind } from '../../src/engine/index.ts';
+import { defineEngine, EngineError, type EngineCall, type PointerActionKind } from '../../src/engine/index.ts';
 import { createHandleSession } from '../../src/engine/session.ts';
 import { TestError } from '../../src/internal/errors.ts';
 
-const PIXELS: ExecutorPixels = {
-  data: new Uint8Array([137, 80, 78, 71]),
-  mediaType: 'image/png',
-  width: 800,
-  height: 600,
-  scale: 1,
-  maskedRegionCount: 0,
-};
+function makePixels(marker: number): ExecutorPixels {
+  return {
+    data: new Uint8Array([137, 80, 78, 71, marker]),
+    mediaType: 'image/png',
+    width: 800,
+    height: 600,
+    scale: 1,
+    maskedRegionCount: 0,
+  };
+}
 
 const CALL_OPTIONS = { toolCallId: 'call-1', messages: [], context: undefined };
 const ENGINE_CALL: EngineCall = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
@@ -23,6 +25,7 @@ const ENGINE_CALL: EngineCall = { signal: new AbortController().signal, timeoutM
 function makeContext(overrides: {
   readonly verbs?: readonly ExecutorVerb[];
   readonly actions?: Partial<ExecutorActions>;
+  readonly frame?: () => number;
 } = {}) {
   let revision = 0;
   const pixelRequests: boolean[] = [];
@@ -35,7 +38,7 @@ function makeContext(overrides: {
       text: '#n1 window "App"\n #n2 button "Save"\n #n3 textbox "Name"\n #n4 combobox "Plan"',
       truncated: false,
       viewport: { width: 800, height: 600 },
-      ...(requested ? { pixels: PIXELS } : {}),
+      ...(requested ? { pixels: makePixels(overrides.frame?.() ?? 1) } : {}),
     };
   });
   const noop = async () => undefined;
@@ -85,25 +88,14 @@ function makeContext(overrides: {
 }
 
 describe('point action screenshot payloads', () => {
-  it('omits redundant PNGs when point tools act on listed controls and attaches PNGs on unlisted content', async () => {
+  it('omits redundant PNGs when point tools resolve by id to listed controls on an engine without bare pointer actions', async () => {
     const { context, pixelRequests } = makeContext({
+      verbs: ['tap', 'hover', 'type', 'press', 'select', 'drag', 'typeText', 'pressKey'],
       actions: {
-        tapAt: async (point) =>
-          point.x < 100
-            ? { point, target: { id: 'n2' }, summary: 'Tapped #n2 button "Save", the control at (50, 50).' }
-            : { point, summary: 'Tapped the point (300, 300); no listed control is there.' },
-        hoverAt: async (point) =>
-          point.x < 100
-            ? { point, target: { id: 'n2' }, summary: 'Hovered over #n2 button "Save", the control at (50, 50).' }
-            : { point, summary: 'Hovered over the point (300, 300); no listed control is there.' },
-        dragAt: async (from, to) =>
-          from.x < 100 && to.x < 100
-            ? { from, to, source: { id: 'n2' }, destination: { id: 'n3' }, summary: 'Dragged #n2 onto #n3.' }
-            : { from, to, summary: 'Dragged between bare points.' },
-        hitTest: async (point) =>
-          point.x < 100
-            ? { point, control: { id: 'n3' }, summary: '#n3 textbox "Name", the control at (50, 50)' }
-            : { point, summary: 'nothing the screen lists is at (300, 300)' },
+        tapAt: async (point) => ({ point, target: { id: 'n2' }, summary: 'Tapped #n2 button "Save", the control at (50, 50).' }),
+        hoverAt: async (point) => ({ point, target: { id: 'n2' }, summary: 'Hovered over #n2 button "Save", the control at (50, 50).' }),
+        dragAt: async (from, to) => ({ from, to, source: { id: 'n2' }, destination: { id: 'n3' }, summary: 'Dragged #n2 onto #n3.' }),
+        hitTest: async (point) => ({ point, control: { id: 'n3' }, summary: '#n3 textbox "Name", the control at (50, 50)' }),
       },
     });
     const tools = grammarTools(context);
@@ -113,7 +105,6 @@ describe('point action screenshot payloads', () => {
     expect(isScreenOutput(shot)).toBe(true);
     expect(pixelRequests.at(-1)).toBe(true);
 
-    // Listed control hits omit redundant screenshots.
     for (const [name, input] of [
       ['tap_at', { x: 50, y: 50 }],
       ['hover_at', { x: 50, y: 50 }],
@@ -123,12 +114,48 @@ describe('point action screenshot payloads', () => {
       ['select_at', { x: 50, y: 50, value: 'Pro' }],
     ] as const) {
       const result = await tools[name]!.execute!(input, CALL_OPTIONS);
-      expect(typeof result, `${name} on listed control returns text only`).toBe('string');
-      expect(pixelRequests.at(-1), `${name} on listed control skips pixel capture`).toBe(false);
+      expect(typeof result, `${name} resolved by id returns text only`).toBe('string');
+      expect(pixelRequests.at(-1), `${name} resolved by id skips pixel capture`).toBe(false);
     }
+  });
 
-    // Unlisted content hits still attach visual feedback.
+  it('attaches fresh PNGs for bare-point tap_at/hover_at/drag_at even inside a listed control, while keeping by-id type_at/press_at/select_at text-only', async () => {
+    let frame = 1;
+    const { context, pixelRequests } = makeContext({
+      frame: () => frame,
+      actions: {
+        tapAt: async (point) => {
+          frame += 1;
+          return point.x < 100
+            ? { point, target: { id: 'n2' }, summary: 'Tapped the point (50, 50) inside #n2 button "Save".' }
+            : { point, summary: 'Tapped the point (300, 300); no listed control is there.' };
+        },
+        hoverAt: async (point) => {
+          frame += 1;
+          return point.x < 100
+            ? { point, target: { id: 'n2' }, summary: 'Hovered over the point (50, 50) inside #n2 button "Save".' }
+            : { point, summary: 'Hovered over the point (300, 300); no listed control is there.' };
+        },
+        dragAt: async (from, to) => {
+          frame += 1;
+          return from.x < 100 && to.x < 100
+            ? { from, to, source: { id: 'n2' }, destination: { id: 'n3' }, summary: 'Dragged from (50, 50) to (60, 60).' }
+            : { from, to, summary: 'Dragged between bare points.' };
+        },
+        hitTest: async (point) =>
+          point.x < 100
+            ? { point, control: { id: 'n3' }, summary: '#n3 textbox "Name", the control at (50, 50)' }
+            : { point, summary: 'nothing the screen lists is at (300, 300)' },
+      },
+    });
+    const tools = grammarTools(context);
+    await tools['screenshot']!.execute!({}, CALL_OPTIONS);
+
+    // Bare-point verbs always capture fresh pixels, even when the coordinate falls inside a listed control's rect.
     for (const [name, input] of [
+      ['tap_at', { x: 50, y: 50 }],
+      ['hover_at', { x: 50, y: 50 }],
+      ['drag_at', { x: 50, y: 50, to_x: 60, to_y: 60 }],
       ['tap_at', { x: 300, y: 300 }],
       ['hover_at', { x: 300, y: 300 }],
       ['drag_at', { x: 300, y: 300, to_x: 400, to_y: 400 }],
@@ -136,51 +163,129 @@ describe('point action screenshot payloads', () => {
       ['press_at', { x: 300, y: 300, key: 'Enter' }],
     ] as const) {
       const result = await tools[name]!.execute!(input, CALL_OPTIONS);
-      expect(isScreenOutput(result), `${name} on unlisted content attaches pixels`).toBe(true);
-      expect(pixelRequests.at(-1), `${name} on unlisted content captures pixels`).toBe(true);
+      expect(isScreenOutput(result), `${name} at (${String(input.x)}, ${String(input.y)}) attaches pixels`).toBe(true);
+      expect(pixelRequests.at(-1), `${name} captures pixels`).toBe(true);
+    }
+
+    // Node-resolved type_at / press_at / select_at still omit redundant PNGs.
+    for (const [name, input] of [
+      ['type_at', { x: 50, y: 50, value: 'ada' }],
+      ['press_at', { x: 50, y: 50, key: 'Enter' }],
+      ['select_at', { x: 50, y: 50, value: 'Pro' }],
+    ] as const) {
+      const result = await tools[name]!.execute!(input, CALL_OPTIONS);
+      expect(typeof result, `${name} on listed control returns text only`).toBe('string');
+      expect(pixelRequests.at(-1), `${name} on listed control skips pixel capture`).toBe(false);
     }
   });
 
-  it('omits redundant PNGs when a point tool fails before touching unlisted content, but attaches one after tapping unlisted content', async () => {
+  it('keeps fresh screenshots when type_at falls back to the keyboard on an unfillable listed node', async () => {
+    let frame = 1;
     const { context, pixelRequests } = makeContext({
+      frame: () => frame,
       actions: {
-        tapAt: async (point) => {
-          if (point.x === 100) {
-            throw new TestError(
-              'UNSUPPORTED_CAPABILITY',
-              'the point (100, 100) is on nothing the screen lists and this engine taps listed nodes only; tap a node by id instead, or reopen with physicalInput: true',
-            );
-          }
-          return { point, summary: 'Tapped the point (300, 300); no listed control is there.' };
+        hitTest: async (point) => ({ point, control: { id: 'n2' }, summary: '#n2 button "Canvas Pad", the control at (50, 50)' }),
+        type: async () => {
+          throw new TestError('ACTION_FAILED', 'fill failed', {
+            cause: new EngineError('NOT_ACTIONABLE', 'node is not an input', { retryable: false }),
+          });
         },
         typeText: async () => {
-          throw new TestError('NOT_ACTIONABLE', 'no field has keyboard focus');
+          frame += 1;
         },
       },
     });
     const tools = grammarTools(context);
     await tools['screenshot']!.execute!({}, CALL_OPTIONS);
 
-    // Refusal before touching unlisted content: no redundant PNG.
-    const refusedTap = await tools['tap_at']!.execute!({ x: 100, y: 100 }, CALL_OPTIONS);
+    const typed = await tools['type_at']!.execute!({ x: 50, y: 50, value: 'yo' }, CALL_OPTIONS);
+    expect(isScreenOutput(typed)).toBe(true);
+    expect(pixelRequests.at(-1)).toBe(true);
+    if (isScreenOutput(typed)) {
+      expect(typed.text).toContain('is not an input; tapped it to focus it and typed through the keyboard');
+      expect(typed.text).toContain('the screenshot changed');
+    }
+  });
+
+  it('omits PNGs on pre-dispatch refusals, but keeps PNGs on post-dispatch and ACTION_MAY_HAVE_COMMITTED failures', async () => {
+    const { context: noBareContext, pixelRequests: noBarePixels } = makeContext({
+      verbs: ['tap', 'hover', 'type', 'press', 'select', 'drag', 'typeText', 'pressKey'],
+      actions: {
+        tapAt: async () => {
+          throw new TestError(
+            'UNSUPPORTED_CAPABILITY',
+            'the point (100, 100) is on nothing the screen lists and this engine taps listed nodes only; tap a node by id instead, or reopen with physicalInput: true',
+          );
+        },
+      },
+    });
+    const noBareTools = grammarTools(noBareContext);
+    await noBareTools['screenshot']!.execute!({}, CALL_OPTIONS);
+
+    const refusedTap = await noBareTools['tap_at']!.execute!({ x: 100, y: 100 }, CALL_OPTIONS);
     expect(typeof refusedTap).toBe('string');
     expect(refusedTap).toContain('UNSUPPORTED_CAPABILITY');
     expect(refusedTap).toContain('physicalInput: true');
-    expect(pixelRequests.at(-1)).toBe(false);
+    expect(noBarePixels.at(-1)).toBe(false);
 
-    const refusedType = await tools['type_at']!.execute!({ x: 100, y: 100, value: 'hello' }, CALL_OPTIONS);
+    const refusedType = await noBareTools['type_at']!.execute!({ x: 100, y: 100, value: 'hello' }, CALL_OPTIONS);
     expect(typeof refusedType).toBe('string');
     expect(refusedType).toContain('physicalInput: true');
-    expect(pixelRequests.at(-1)).toBe(false);
+    expect(noBarePixels.at(-1)).toBe(false);
 
-    const refusedSelect = await tools['select_at']!.execute!({ x: 100, y: 100, value: 'Pro' }, CALL_OPTIONS);
+    const refusedSelect = await noBareTools['select_at']!.execute!({ x: 100, y: 100, value: 'Pro' }, CALL_OPTIONS);
     expect(typeof refusedSelect).toBe('string');
-    expect(pixelRequests.at(-1)).toBe(false);
+    expect(noBarePixels.at(-1)).toBe(false);
 
-    // Failure after actually tapping unlisted content keeps visual feedback.
-    const failedAfterTap = await tools['type_at']!.execute!({ x: 300, y: 300, value: 'hello' }, CALL_OPTIONS);
-    expect(isScreenOutput(failedAfterTap)).toBe(true);
-    expect(pixelRequests.at(-1)).toBe(true);
+    // Uncertain commit or post-dispatch error keeps visual feedback across every bare-point verb.
+    let frame = 1;
+    const uncertain = () => {
+      frame += 1;
+      return Promise.reject(
+        new TestError('ACTION_FAILED', 'pointer action failed', {
+          cause: new EngineError('ACTION_MAY_HAVE_COMMITTED', 'input may have reached the app', { retryable: false }),
+        }),
+      );
+    };
+    const unreachable = () => {
+      frame += 1;
+      return Promise.reject(new EngineError('APP_UNREACHABLE', 'window closed after dispatch', { retryable: false }));
+    };
+    const { context: bareContext, pixelRequests: barePixels } = makeContext({
+      frame: () => frame,
+      verbs: ['tap', 'hover', 'type', 'press', 'select', 'drag', 'tapAt', 'hoverAt', 'dragAt', 'typeText', 'pressKey'],
+      actions: {
+        tapAt: uncertain,
+        hoverAt: unreachable,
+        dragAt: uncertain,
+      },
+    });
+    const bareTools = grammarTools(bareContext);
+    await bareTools['screenshot']!.execute!({}, CALL_OPTIONS);
+
+    for (const [name, input] of [
+      ['tap_at', { x: 300, y: 300 }],
+      ['hover_at', { x: 300, y: 300 }],
+      ['drag_at', { x: 300, y: 300, to_x: 400, to_y: 400 }],
+      ['type_at', { x: 300, y: 300, value: 'hello' }],
+      ['press_at', { x: 300, y: 300, key: 'Enter' }],
+    ] as const) {
+      const failed = await bareTools[name]!.execute!(input, CALL_OPTIONS);
+      expect(isScreenOutput(failed), `${name} preserves screenshot on post-dispatch failure`).toBe(true);
+      expect(barePixels.at(-1), `${name} captures pixels on post-dispatch failure`).toBe(true);
+    }
+
+    // swipe_at also preserves screenshots on ACTION_MAY_HAVE_COMMITTED.
+    const { context: swipeContext, pixelRequests: swipePixels } = makeContext({
+      frame: () => frame,
+      verbs: ['tap', 'swipeAt'],
+      actions: { swipeAt: uncertain },
+    });
+    const swipeTools = grammarTools(swipeContext);
+    await swipeTools['screenshot']!.execute!({}, CALL_OPTIONS);
+    const failedSwipe = await swipeTools['swipe_at']!.execute!({ x: 300, y: 300, to_x: 100, to_y: 300 }, CALL_OPTIONS);
+    expect(isScreenOutput(failedSwipe)).toBe(true);
+    expect(swipePixels.at(-1)).toBe(true);
   });
 });
 

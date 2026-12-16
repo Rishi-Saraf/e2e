@@ -309,8 +309,8 @@ describe('agent.act pixel verbs', () => {
     const actions = step.events.filter((event) => event.kind === 'engine');
     expect(actions.map((event) => event.name)).toEqual(['tapAt']);
     const [, , third] = turnsOf('press the reset button');
-    expect(third!.lastToolResult).toMatch(/Tapped the point \(50, 275\) inside #\S+ button "Reset"/);
-    expect(third!.lastToolResult).not.toContain('"type":"file"');
+    expect(third!.lastToolResult).toMatch(/Tapped the point \(50, 275\) inside #\S+ button \\"Reset\\"/);
+    expect(third!.lastToolResult).toContain('"type":"file"');
   });
 
   it('taps the bare point, not the center, of a control something else covers', () => {
@@ -319,8 +319,8 @@ describe('agent.act pixel verbs', () => {
     const actions = stepOf(title).events.filter((event) => event.kind === 'engine');
     expect(actions.map((event) => event.name)).toEqual(['tapAt']);
     const [, , third] = turnsOf('dismiss the calendar popover');
-    expect(third!.lastToolResult).toMatch(/Tapped the point \(100, 100\) inside #\S+ button "Dismiss popover"/);
-    expect(third!.lastToolResult).not.toContain('"type":"file"');
+    expect(third!.lastToolResult).toMatch(/Tapped the point \(100, 100\) inside #\S+ button \\"Dismiss popover\\"/);
+    expect(third!.lastToolResult).toContain('"type":"file"');
   });
 
   it('drags between two bare points through the engine when no listed controls hold them', () => {
@@ -341,8 +341,8 @@ describe('agent.act pixel verbs', () => {
     expect(actions.map((event) => event.name)).toEqual(['dragAt']);
     expect(actions[0]!.detail).toBe('drag from the point (50, 275) on button "Reset" to the point (100, 315) on textbox "Note"');
     const [, , third] = turnsOf('drag the reset button onto the note field');
-    expect(third!.lastToolResult).toMatch(/Dragged from the point \(50, 275\) inside #\S+ button "Reset" to the point \(100, 315\) inside #\S+ textbox "Note"\./);
-    expect(third!.lastToolResult).not.toContain('"type":"file"');
+    expect(third!.lastToolResult).toMatch(/Dragged from the point \(50, 275\) inside #\S+ button \\"Reset\\" to the point \(100, 315\) inside #\S+ textbox \\"Note\\"\./);
+    expect(third!.lastToolResult).toContain('"type":"file"');
   });
 
   it('attaches a screenshot to the opening prompt of a screen with nothing to tap by id', () => {
