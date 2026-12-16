@@ -168,7 +168,7 @@ function optionLabel(option: SelectOption): string {
  */
 function anchorOpenFile(projectRoot: string, entry: string): string {
   if (path.isAbsolute(entry)) return entry;
-  const base = projectRoot.endsWith(path.sep) || projectRoot.endsWith('/') || projectRoot.endsWith('\\') ? projectRoot : `${projectRoot}${path.sep}`;
+  const base = projectRoot.endsWith(path.sep) || projectRoot.endsWith('/') ? projectRoot : `${projectRoot}${path.sep}`;
   return `${base}${entry}`;
 }
 
@@ -419,12 +419,24 @@ export class DesktopSurface {
     }
     if (app.openFiles !== undefined && app.openFiles.length > 0) {
       const problems: string[] = [];
+      const aborted = Symbol('aborted');
       for (const entry of app.openFiles) {
         if (info.signal.aborted) break;
+        const check = this.resolveFile(info.projectRoot, entry);
+        // Drop a late rejection if doctor is cancelled while the fs lookup is still pending.
+        check.catch(() => undefined);
+        let onAbort: (() => void) | undefined;
+        const cancelled = new Promise<typeof aborted>((resolve) => {
+          onAbort = () => resolve(aborted);
+          info.signal.addEventListener('abort', onAbort, { once: true });
+        });
         try {
-          await this.resolveFile(info.projectRoot, entry);
+          const outcome = await Promise.race([check, cancelled]);
+          if (outcome === aborted) break;
         } catch (cause) {
           problems.push((cause as Error).message);
+        } finally {
+          if (onAbort !== undefined) info.signal.removeEventListener('abort', onAbort);
         }
       }
       if (!info.signal.aborted) {

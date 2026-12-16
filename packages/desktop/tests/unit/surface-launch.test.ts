@@ -140,9 +140,32 @@ describe('DesktopSurface: launching', () => {
       await surface.close(signal, 1_000);
       expect(Date.now() - closeStarted).toBeLessThan(500);
       expect(fake.of('launch')).toEqual([]);
+
+      // Doctor must also return promptly when its signal aborts during an in-flight lookup.
+      const doctorAbort = new AbortController();
+      const doctorStarted = Date.now();
+      setTimeout(() => doctorAbort.abort(), 50);
+      const doctorChecks = await surface.doctor({ projectRoot: process.cwd(), app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['slow.txt'] } }, signal: doctorAbort.signal });
+      expect(Date.now() - doctorStarted).toBeLessThan(500);
+      expect(doctorChecks.find((check) => check.id === 'open-files')).toBeUndefined();
     } finally {
       for (const release of releases) release();
     }
+  });
+
+  it('resolves relative app.openFiles inside a POSIX projectRoot ending with a literal backslash', async () => {
+    if (process.platform === 'win32') return;
+    const parent = scratchDir();
+    const projectDir = path.join(parent, 'trailing\\');
+    const inside = path.join(projectDir, 'doc.txt');
+    const sibling = path.join(parent, 'trailing\\doc.txt');
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(inside, 'inside');
+    writeFileSync(sibling, 'sibling');
+    const { surface, fake } = await launched({}, { projectRoot: projectDir, app: { bundleId: 'com.apple.TextEdit', openFiles: ['doc.txt'] }, observe: false });
+    expect(last<{ openFiles?: string[] }>(fake, 'launch')?.openFiles).toEqual([realpathSync(inside)]);
+    const checked = await surface.doctor({ projectRoot: projectDir, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['doc.txt'] } }, signal });
+    expect(checked).toContainEqual({ id: 'open-files', status: 'pass', message: '1 file to open on launch' });
   });
 
   it('launches the app by id in the background, and reads only the windows of the process it launched', async () => {
