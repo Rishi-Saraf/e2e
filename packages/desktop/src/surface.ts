@@ -1307,6 +1307,8 @@ export class DesktopSurface {
       if (window === undefined) {
         throw notActionable('the field that has keyboard focus belongs to a status item, in no window, and typing goes through a window; fill() sets its text');
       }
+      // The handle the call began under closed during its reads: its keys must not reach the app the next handle uses.
+      if (this.handle !== owner) throw invalidState('type: the context that asked to type closed before the keys went to the driver; nothing was sent');
       if (options.replace) {
         // Select-all and delete go only into a control that takes text; a list, button, or read-only terminal would take them as commands.
         if (!focused.actions.includes('TypeText')) {

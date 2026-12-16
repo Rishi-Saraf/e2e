@@ -780,27 +780,38 @@ describe('DesktopSurface: typing', () => {
     expect(inputs(windowless.fake)).toEqual([]);
   });
 
-  it('sends no window-level typed text when the handle closed and reopened while reading the screen', async () => {
+  it('sends no typed text when the handle closed and reopened while reading the screen', async () => {
     const calculator = screen('w-mine', { name: 'Calculator', bounds: { x: 0, y: 0, width: 240, height: 320 }, children: [] });
-    let held: Promise<void> | undefined;
-    let answer!: () => void;
-    const heldOnce: Scripted = () => {
-      const until = held;
-      held = undefined;
-      return { ...calculator, ...(until === undefined ? {} : { until }) };
-    };
-    const { surface, fake } = await launched({ snapshot: [heldOnce] }, { observe: false });
-    surface.open({});
-    held = new Promise<void>((resolve) => {
-      answer = resolve;
+    const terminal = screen('w-mine', {
+      name: 'Terminal',
+      bounds: { x: 0, y: 0, width: 600, height: 400 },
+      children: [{ role: 'textfield', name: 'Shell', ref_id: '@s1:e1', states: ['focused'], available_actions: ['SetFocus'], bounds: { x: 0, y: 28, width: 600, height: 372 } }],
     });
-    const typing = surface.typeText('12+34', { replace: false }, operation());
-    await surface.close(signal, 5_000);
-    surface.open({});
-    await surface.openApp(operation(), true);
-    answer();
-    await expect(typing).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/closed before the keys went to the driver; nothing was sent/) });
-    expect(fake.of('typeText')).toEqual([]);
+    for (const [label, snapshotAnswer] of [
+      ['window-level', calculator],
+      ['focused read-only control', terminal],
+    ] as const) {
+      let held: Promise<void> | undefined;
+      let answer!: () => void;
+      const heldOnce: Scripted = () => {
+        const until = held;
+        held = undefined;
+        return { ...snapshotAnswer, ...(until === undefined ? {} : { until }) };
+      };
+      const { surface, fake } = await launched({ snapshot: [heldOnce] }, { observe: false });
+      surface.open({});
+      held = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const typing = surface.typeText('12+34', { replace: false }, operation());
+      await surface.close(signal, 5_000);
+      surface.open({});
+      await surface.openApp(operation(), true);
+      answer();
+      await expect(typing, label).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/closed before the keys went to the driver; nothing was sent/) });
+      expect(fake.of('typeText'), label).toEqual([]);
+      expect(fake.of('act'), label).toEqual([]);
+    }
   });
 
   it('refuses a NUL before any key is sent, so a replace never empties the field for nothing', async () => {
