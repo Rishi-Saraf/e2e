@@ -218,6 +218,25 @@ describe('SessionTestLines', () => {
     expect(await session.run('tap', { target: 'n2' })).toContain('Test line: await screen.getByRole("button", "Save").tap();');
   });
 
+  it('uses window wording in desktop session test-line reasons for actions on another window and switch_tab/close_tab', async () => {
+    const tabs: ExecutorObservation['tabs'] = { count: 2, active: 2 };
+    const ok = async (): Promise<void> => undefined;
+    const session = await harness({
+      screen: [save],
+      matches: { 'getByRole("button", name: "Save")': [save] },
+      tabs: () => tabs,
+      platform: 'macos',
+      actions: { switchTab: ok, closeTab: ok },
+    });
+    expect(await session.run('tap', { target: 'n2' })).toMatch(/^Tapped #n2\.\nNo test line: it ran on window 2, and a test's screen and app stay on the first window; take that window from context\.screens\(\) and call it on that screen\.\n/);
+    expect(await session.run('switch_tab', { tab: 2 })).toContain(
+      "No test line: a test's screen stays on the first window; take window 2 from context.screens() and act on that screen.",
+    );
+    expect(await session.run('close_tab', { tab: 2 })).toContain(
+      'No test line: take window 2 from context.screens() and close() it.',
+    );
+  });
+
   it('falls back to the label, the placeholder, and the text in that order', async () => {
     const email: Fake = { id: 'n3', role: 'textbox', name: 'Email', placeholder: 'you@example.test', y: 40 };
     const labelled = await harness({ screen: [email], matches: { 'getByLabel("Email")': [email] } });
