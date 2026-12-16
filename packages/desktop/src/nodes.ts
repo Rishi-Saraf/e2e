@@ -420,7 +420,7 @@ export function projectSnapshot(
       if (transparent(child)) {
         if (child.states?.includes('focused') === true && child.states?.includes('disabled') === true && focusedDisabled === undefined) {
           const droppedRole = ROLE_MAP[child.role] ?? (child.role === 'unknown' ? undefined : child.role);
-          focusedDisabled = { ...(droppedRole === undefined ? {} : { role: droppedRole }) };
+          focusedDisabled = droppedRole === undefined ? {} : { role: droppedRole };
         }
         if (childrenCut(child)) wrapperCut = true;
         const hiddenWrapper = throughHidden === 'other' || child.states?.includes('hidden') === true ? 'other' : throughHidden === 'scrolled' || child.states?.includes('offscreen') === true ? 'scrolled' : false;
