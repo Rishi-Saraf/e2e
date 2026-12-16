@@ -362,21 +362,23 @@ impl Walk {
         Instant::now() >= self.deadline
     }
 
-    /// The children of an element in the control view, each with its properties read, and whether every one was read.
+    /// The children of an element in the control view, each with its properties read, whether every one was read, and
+    /// whether a non-gone UIA error left a hole in the child list.
     /// A child gone since the list was made is nothing a later read would find; any other miss leaves a hole.
-    fn children(&mut self, element: &IUIAutomationElement) -> (Vec<IUIAutomationElement>, bool) {
+    fn children(&mut self, element: &IUIAutomationElement) -> (Vec<IUIAutomationElement>, bool, bool) {
         let array = match unsafe { element.FindAllBuildCache(TreeScope_Children, &self.condition, &self.cache) } {
             Ok(array) => array,
             Err(error) => {
-                if !uia::gone(error.code()) {
+                let truncated = !uia::gone(error.code());
+                if truncated {
                     self.complete = false;
                 }
-                return (Vec::new(), false);
+                return (Vec::new(), false, truncated);
             }
         };
         let Ok(length) = (unsafe { array.Length() }) else {
             self.complete = false;
-            return (Vec::new(), false);
+            return (Vec::new(), false, true);
         };
         let mut whole = true;
         let children = (0..(length.max(0) as usize).min(MAX_CHILDREN))
@@ -391,7 +393,7 @@ impl Walk {
         if !whole {
             self.complete = false;
         }
-        (children, whole)
+        (children, whole, !whole)
     }
 
     /// How many children an element has, for a node the depth limit stops at.
@@ -533,9 +535,9 @@ impl Walk {
             self.timed_out = true;
             node.subtree_truncated = true;
         } else {
-            let (children, whole) = self.children(element);
+            let (children, whole, truncated) = self.children(element);
             read_children = whole;
-            if children.len() >= MAX_CHILDREN {
+            if truncated || children.len() >= MAX_CHILDREN {
                 node.subtree_truncated = true;
             }
             for child in &children {

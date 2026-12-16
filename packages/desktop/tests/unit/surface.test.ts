@@ -612,6 +612,59 @@ describe('DesktopSurface: reading', () => {
     expect(ids.size).toBeLessThanOrEqual(8);
   });
 
+  it('retires absent intrinsic descendants inside complete disambiguated subtrees on partial reads', async () => {
+    const view = (snap: string, itemName: string, complete: boolean) =>
+      screen(
+        'w-mine',
+        {
+          name: 'Split',
+          bounds: { x: 0, y: 0, width: 600, height: 400 },
+          children: [
+            {
+              role: 'scrollarea',
+              ref_id: `@${snap}:s1`,
+              available_actions: ['Scroll'],
+              scroll_axes: ['vertical'],
+              children: [{ role: 'outline', ref_id: `@${snap}:out`, children: [{ role: 'treeitem', name: 'Nav', ref_id: `@${snap}:nav` }] }],
+            },
+            {
+              role: 'scrollarea',
+              ref_id: `@${snap}:s2`,
+              available_actions: ['Scroll'],
+              scroll_axes: ['vertical'],
+              children: [
+                {
+                  role: 'list',
+                  name: 'Actions',
+                  ref_id: `@${snap}:actions`,
+                  children: [{ role: 'button', name: itemName, ref_id: `@${snap}:item`, available_actions: ['Click'], bounds: { x: 20, y: 20, width: 80, height: 24 } }],
+                },
+              ],
+            },
+            { role: 'list', name: 'Slow', subtree_truncated: !complete, children: [] },
+          ],
+        },
+        { complete },
+      );
+    // Complete -> partial with Item 2 -> complete with Item 1 again: Item 1 must get a fresh id rather than resurrecting.
+    const { surface: lifecycle } = await launched(
+      { snapshot: [view('s0', 'Item 1', true), view('s1', 'Item 1', true), view('s2', 'Item 2', false), view('s3', 'Item 1', true)] },
+      { observe: false },
+    );
+    const buttonId = (root: SemanticNode) => root.children?.[1]?.children?.[0]?.children?.[0]?.ref.id;
+    const first = buttonId((await lifecycle.observe(operation(), undefined)).root);
+    await lifecycle.observe(operation(), undefined);
+    const back = buttonId((await lifecycle.observe(operation(), undefined)).root);
+    expect(back).not.toBe(first);
+    // Rotating button names across 30 partial reads keeps ids bounded.
+    const rotating = [view('r0', 'Item 0', false)];
+    for (let index = 1; index <= 30; index += 1) rotating.push(view(`r${index}`, `Item ${index}`, false));
+    const { surface: bounded } = await launched({ snapshot: rotating }, { observe: false });
+    const ids = (bounded as unknown as { ids: Map<string, string> }).ids;
+    for (let index = 0; index < 30; index += 1) await bounded.observe(operation(), undefined);
+    expect(ids.size).toBeLessThanOrEqual(8);
+  });
+
   it('routes actions to the right interactive card after reorder and never redirects after same-count replacement', async () => {
     const card = (snap: string, title: string, ref: string) => ({
       role: 'group',

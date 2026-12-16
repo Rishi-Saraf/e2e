@@ -648,6 +648,7 @@ export class DesktopSurface {
     const shared = new Set<string>();
     const sharedNthGroups = new Set<string>();
     const completeParents = new Set<string>();
+    const completeDisambiguatedParents = new Set<string>();
     const screen = projectSnapshot(
       raw,
       (identity) => {
@@ -663,8 +664,9 @@ export class DesktopSurface {
           shared.add(`${prefix}${identity}`);
           if (nthGroup !== undefined) sharedNthGroups.add(nthGroup);
         },
-        onCompleteParent: (prior) => {
+        onCompleteParent: (prior, disambiguated) => {
           completeParents.add(prior);
+          if (disambiguated) completeDisambiguatedParents.add(prior);
         },
         onPriorSeen: (identity) => {
           present.add(`${prefix}${identity}`);
@@ -673,16 +675,18 @@ export class DesktopSurface {
       },
     );
     // A read that ran out of time saw only part of the window: what it did not reach may still be there, so only
-    // identities it saw a twin take, absent disambiguated identities under completely enumerated parents, and
-    // unreachable descendants of retired parents retire.
+    // identities it saw a twin take, absent disambiguated identities under completely enumerated parents (and any
+    // absent children under completely enumerated parents inside disambiguated subtrees), and unreachable descendants
+    // of retired parents retire.
     const partial = raw.complete === false || raw.truncated === true;
     const retired = (identity: string): boolean => {
       if (shared.has(identity)) return true;
       const slash = identity.indexOf('/', prefix.length);
       if (slash === -1) return false;
+      const parentId = identity.slice(prefix.length, slash);
+      if (completeDisambiguatedParents.has(parentId)) return true;
       const childKey = identity.slice(slash + 1);
       if (!isDisambiguatedKey(childKey)) return false;
-      const parentId = identity.slice(prefix.length, slash);
       if (completeParents.has(parentId)) return true;
       if (sharedNthGroups.size === 0 || !childKey.startsWith('["nth",')) return false;
       const groupKey = nthNamedKey(childKey);
