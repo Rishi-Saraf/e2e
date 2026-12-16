@@ -1705,9 +1705,12 @@ export class DesktopSurface {
     this.requirePhysicalMouse('up');
     const operation = withDeadline(context);
     await this.runPointer(async () => {
+      const recoveredPending = this.pendingHeldHolders.size > 0;
       await this.drainPendingHeld(operation.signal, operation.timeoutMs);
       const heldOwner = this.heldButtons.get(button) ?? this.uncertainButtons.get(button);
       if (!this.ownsHeldButton(heldOwner, operation.screenId)) {
+        // When `mouse.up()` just recovered a stuck release left behind by `app.close()`, return success instead of throwing `APP_NOT_OPEN`.
+        if (recoveredPending && this.appProcess.pid === undefined) return;
         this.requireApp();
         const windows = await this.ownWindows(operation, 'appMustRun');
         this.named(operation, windows);

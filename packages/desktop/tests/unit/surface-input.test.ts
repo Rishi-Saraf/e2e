@@ -1258,6 +1258,27 @@ describe('DesktopSurface: mouse', () => {
     // 7th attempt succeeds -> tapAt now runs cleanly.
     await stuck.surface.performAt({ x: 50, y: 50 }, { kind: 'tap' }, operation());
     expect(stuck.fake.of('pointer')).toHaveLength(1);
+
+    // 4. After app.close() quits with a failed release, retrying screen.mouse.up() recovers the stuck button and returns cleanly instead of APP_NOT_OPEN.
+    const stuckOnClose = await launched(
+      {
+        listWindows: [win()],
+        releasePointer: [
+          failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
+          failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
+          failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
+          ok({ released: 1 }),
+        ],
+      },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await stuckOnClose.surface.mouseMove(40, 40, undefined, operation());
+    await stuckOnClose.surface.mouseDown('left', operation());
+    await stuckOnClose.surface.closeApp(operation().signal, 5_000);
+    await expect(stuckOnClose.surface.mouseUp('left', operation())).resolves.toBeUndefined();
+    expect(stuckOnClose.fake.of('releasePointer')).toHaveLength(4);
+    // Once recovered, a later mouse.up() while the app is still closed throws INVALID_STATE (APP_NOT_OPEN).
+    await expect(stuckOnClose.surface.mouseUp('left', operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 
   it('rotates holder on non-drag move to a different window and checks sheet identity on a second button press', async () => {
