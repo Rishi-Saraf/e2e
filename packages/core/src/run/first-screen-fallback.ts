@@ -8,14 +8,12 @@
  * stay strictly pinned to the first screen.
  */
 
+import { isClosedFirstScreenError } from '../engine/closed-screen.ts';
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { EngineScreenshotOptions, EngineStepFactory } from '../engine/index.ts';
 import { isPendingError } from '../engine/pending-errors.ts';
 import { EngineError, type SessionCall, type TargetSession } from '../engine/surface.ts';
-import { asEngineError, isE2EError } from '../internal/errors.ts';
-
-/** Canonical message fragment emitted by engines before dispatch when `FIRST_SCREEN` has closed while another screen remains open. */
-const CLOSED_FIRST_SCREEN_MESSAGE = 'the first screen, the one `screen` stays on, has closed';
+import { asEngineError } from '../internal/errors.ts';
 
 /** Options for adapting a session's `FIRST_SCREEN` fallback. */
 interface FirstScreenFallbackOptions {
@@ -50,14 +48,13 @@ function leftSince<O extends SessionCall>(operation: O, startedAt: number): O {
 }
 
 /**
- * True only when `cause` is the non-engine `ACTION_FAILED` refusal that engines
- * emit before dispatching input when `FIRST_SCREEN` has closed while another
- * screen remains open. Excludes `EngineError` (including `ACTION_MAY_HAVE_COMMITTED`
- * and `OPERATION_TIMEOUT`), pending engine errors, and inaccessible-window errors.
+ * True only when `cause` is a non-pending, engine-originated `closedScreenError(FIRST_SCREEN)`
+ * refusal thrown before dispatch. Never matches untrusted error message substrings,
+ * `EngineError` (including `ACTION_MAY_HAVE_COMMITTED`), or pending engine errors.
  */
-function isClosedFirstScreenError(cause: unknown): boolean {
+function canFallbackOnError(cause: unknown): boolean {
   if (asEngineError(cause) !== undefined || isPendingError(cause)) return false;
-  return isE2EError(cause) && cause.code === 'ACTION_FAILED' && cause.message.includes(CLOSED_FIRST_SCREEN_MESSAGE);
+  return isClosedFirstScreenError(cause);
 }
 
 /**
@@ -78,7 +75,7 @@ async function withFirstFallback<T, O extends SessionCall>(
   try {
     return await run(operation);
   } catch (cause) {
-    if (operation.signal.aborted || !isClosedFirstScreenError(cause)) throw cause;
+    if (operation.signal.aborted || !canFallbackOnError(cause)) throw cause;
     const remaining = leftSince(operation, startedAt);
     onFallback?.();
     return run(withoutScreen(remaining));

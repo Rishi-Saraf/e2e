@@ -4,7 +4,7 @@
  * the sheet that held a window's focus when a point was taken in it.
  */
 
-import { EngineError, FIRST_SCREEN, TestError } from '@e2e-dev/core/engine';
+import { closedScreenError, EngineError, FIRST_SCREEN, type TestError } from '@e2e-dev/core/engine';
 import type { RawWindow } from './driver.ts';
 import type { ProjectedScreen } from './nodes.ts';
 
@@ -133,7 +133,7 @@ export type WindowListing = 'lenient' | 'appMustRun' | 'whileRunning';
 
 /** The failure of a call that names a window no longer open: never a read of another window, nor an empty screen. */
 export function closedWindow(screen: string): TestError {
-  return new TestError('ACTION_FAILED', `${screen === FIRST_SCREEN ? 'the first screen, the one `screen` stays on,' : 'the screen'} has closed; context.screens() lists the open ones`);
+  return closedScreenError(screen);
 }
 
 /**

@@ -5,7 +5,7 @@
  * that name a node in one.
  */
 
-import { FIRST_SCREEN, TestError, type EngineScreenList, type NodeRef } from '@e2e-dev/core/engine';
+import { closedScreenError, FIRST_SCREEN, TestError, type EngineScreenList, type NodeRef } from '@e2e-dev/core/engine';
 import { invalidState, notActionable, stale } from './errors.ts';
 import type { PageTarget } from './page.ts';
 
@@ -44,7 +44,7 @@ export type CallWindow = { readonly kind: 'window'; readonly window: AppWindow }
 
 /** The failure of a call that names a window no longer open: never a read of another window in its place. */
 export function closedScreen(screen: string): TestError {
-  return new TestError('ACTION_FAILED', `${screen === FIRST_SCREEN ? 'the first screen, the one `screen` stays on,' : 'the screen'} has closed; context.screens() lists the open ones`);
+  return closedScreenError(screen);
 }
 
 export class Windows {

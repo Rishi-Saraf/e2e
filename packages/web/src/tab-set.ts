@@ -5,7 +5,7 @@
  * page, so `AttemptSession` keeps it.
  */
 
-import { FIRST_SCREEN, TestError } from '@e2e-dev/core/engine';
+import { closedScreenError, FIRST_SCREEN, TestError } from '@e2e-dev/core/engine';
 import type { AttemptTab } from './attempt-session.ts';
 import { invalidState } from './support.ts';
 import { NO_PAGE_OPEN } from './tab-target.ts';
@@ -15,7 +15,7 @@ export type TabOrigin = 'attempt' | 'app' | 'first' | 'blank';
 
 /** The failure of a call that names a tab that closed, or an id that names none: the two read the same once a tab is forgotten. */
 export function closedScreen(screen: string): TestError {
-  return new TestError('ACTION_FAILED', `${screen === FIRST_SCREEN ? 'the first screen, the one `screen` stays on,' : 'the screen'} has closed; context.screens() lists the open ones`);
+  return closedScreenError(screen);
 }
 
 export class TabSet {

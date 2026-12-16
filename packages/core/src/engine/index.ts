@@ -84,6 +84,7 @@ export type {
   ViewportPoint,
   ViewportSize,
 } from './contract.ts';
+export { closedScreenError } from './closed-screen.ts';
 export {
   FIRST_SCREEN,
   EngineError,

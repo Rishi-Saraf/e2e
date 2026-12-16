@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defineEngine, EngineError, FIRST_SCREEN, resolveExpression, TestError, type EngineCall, type EngineEvent, type SemanticNode } from '@e2e-dev/core/engine';
+import { closedScreenError, defineEngine, EngineError, FIRST_SCREEN, resolveExpression, TestError, type EngineCall, type EngineEvent, type SemanticNode } from '@e2e-dev/core/engine';
 import { localArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { launchSession, type AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import { startHost, type StandaloneHost } from '@e2e-dev/core/lib/run/standalone';
@@ -49,6 +49,7 @@ function createStartupWindowEngine() {
   let firstInaccessible = false;
   let failCloseKeyAsCommitted = false;
   let extendCalls = 0;
+  let spoofedRuns = 0;
   let storedBlob: Blob = new Blob(['{}'], { type: 'application/json' });
   const open: WindowState[] = [];
   const keyboardEvents: { readonly windowId: string; readonly method: 'press' | 'type'; readonly value: string }[] = [];
@@ -100,19 +101,19 @@ function createStartupWindowEngine() {
     }
     if (screenId === FIRST_SCREEN) {
       if (firstClosed || firstId === undefined) {
-        throw new TestError('ACTION_FAILED', 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones');
+        throw closedScreenError(FIRST_SCREEN);
       }
       if (firstInaccessible) {
         throw new TestError('ACTION_FAILED', 'the first window is not accessible');
       }
       const first = open.find((each) => each.id === firstId);
       if (first === undefined) {
-        throw new TestError('ACTION_FAILED', 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones');
+        throw closedScreenError(FIRST_SCREEN);
       }
       return first;
     }
     const found = open.find((each) => each.id === screenId);
-    if (found === undefined) throw new TestError('ACTION_FAILED', 'the screen has closed; context.screens() lists the open ones');
+    if (found === undefined) throw closedScreenError(screenId);
     return found;
   };
 
@@ -238,6 +239,10 @@ function createStartupWindowEngine() {
               return {
                 screen: (_shown, step) => ({
                   customTitle: step({ name: 'screen.customTitle', kind: 'resource' }, async (call) => resolveWindow(call.screenId).title),
+                  spoofedMutation: step({ name: 'screen.spoofedMutation', kind: 'action' }, async () => {
+                    spoofedRuns += 1;
+                    throw new TestError('ACTION_FAILED', 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones');
+                  }),
                 }),
               };
             },
@@ -257,6 +262,7 @@ function createStartupWindowEngine() {
     keyboardEvents,
     videoEvents,
     extendCalls: () => extendCalls,
+    spoofedRuns: () => spoofedRuns,
     listCalls: () => listCalls,
     resetListCalls: () => { listCalls = 0; },
     setListDelayMs: (ms: number) => { listDelayMs = ms; },
@@ -677,6 +683,15 @@ return { firstLogs, firstErrors, replacementLogs, replacementErrors };
     expect(result.text).toContain(
       'Returned: {"firstLogs":["first-log"],"firstErrors":["first-err"],"replacementLogs":["second-log"],"replacementErrors":["second-err"]}',
     );
+  });
+
+  it('never replays an extension call whose error text mimics the closed-first-screen message', async () => {
+    const fake = createStartupWindowEngine();
+    const { runCode } = await openHarness(fake.engine);
+
+    const result = await runCode('await screen.spoofedMutation();');
+    expect(result.failed).toBe(true);
+    expect(fake.spoofedRuns()).toBe(1);
   });
 
   it('annotates callback-triggered fallbacks in test_lines', async () => {
