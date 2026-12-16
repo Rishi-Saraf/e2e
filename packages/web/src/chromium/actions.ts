@@ -191,35 +191,41 @@ export async function swipeViewport(page: CdpPage, direction: ScrollDirection, m
   await wheelSwipe(page, whole({ x: size.width / 2, y: size.height / 2 }), size, direction, momentum);
 }
 
-/** Scrolls the main document (or container under viewport center) to `edge`. */
+/** Scrolls the main document (or container under viewport center) to `edge`, looping for lazy-growing lists. */
 export async function scrollViewportToEdge(page: CdpPage, edge: ScrollEdge, operation: EngineCall): Promise<void> {
   const deadline = new Deadline(operation.timeoutMs);
-  await page.evaluateIsolated(
-    (targetEdge: ScrollEdge) => {
-      const vertical = targetEdge === 'top' || targetEdge === 'bottom';
-      const canScroll = (el: Element): boolean => {
-        const style = getComputedStyle(el);
-        const overflow = vertical ? style.overflowY : style.overflowX;
-        const scrollable = el === document.scrollingElement || overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay';
-        if (!scrollable) return false;
-        return vertical ? el.scrollHeight > el.clientHeight + 1 : el.scrollWidth > el.clientWidth + 1;
-      };
-      let container: Element | null = document.scrollingElement ?? document.documentElement;
-      if (container !== null && !canScroll(container)) {
-        let hit = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
-        while (hit !== null && !canScroll(hit)) hit = hit.parentElement;
-        if (hit !== null) container = hit;
-      }
-      if (container === null) return;
-      const maxScroll = vertical ? Math.max(0, container.scrollHeight - container.clientHeight) : Math.max(0, container.scrollWidth - container.clientWidth);
-      const target = targetEdge === 'top' || targetEdge === 'left' ? 0 : maxScroll;
-      if (vertical) container.scrollTop = target;
-      else container.scrollLeft = target;
-    },
-    [edge],
-  );
-  if (deadline.expired()) throw new EngineError('OPERATION_TIMEOUT', `scrollTo ${edge} timed out`, { retryable: false });
-  await page.evaluateIsolated(nextFrame, []);
+  for (;;) {
+    operation.signal.throwIfAborted();
+    if (deadline.expired()) throw new EngineError('OPERATION_TIMEOUT', `scrollTo ${edge} timed out`, { retryable: false });
+    const step = await page.evaluateIsolated(
+      (targetEdge: ScrollEdge) => {
+        const vertical = targetEdge === 'top' || targetEdge === 'bottom';
+        const canScroll = (el: Element): boolean => {
+          const style = getComputedStyle(el);
+          const overflow = vertical ? style.overflowY : style.overflowX;
+          const scrollable = el === document.scrollingElement || overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay';
+          if (!scrollable) return false;
+          return vertical ? el.scrollHeight > el.clientHeight + 1 : el.scrollWidth > el.clientWidth + 1;
+        };
+        let container: Element | null = document.scrollingElement ?? document.documentElement;
+        if (container !== null && !canScroll(container)) {
+          let hit = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+          while (hit !== null && !canScroll(hit)) hit = hit.parentElement;
+          if (hit !== null) container = hit;
+        }
+        if (container === null) return { moved: false };
+        const before = vertical ? container.scrollTop : container.scrollLeft;
+        const maxScroll = vertical ? Math.max(0, container.scrollHeight - container.clientHeight) : Math.max(0, container.scrollWidth - container.clientWidth);
+        const target = targetEdge === 'top' || targetEdge === 'left' ? 0 : maxScroll;
+        container.scrollTo({ ...(vertical ? { top: target } : { left: target }), behavior: 'instant' });
+        const after = vertical ? container.scrollTop : container.scrollLeft;
+        return { moved: Math.abs(after - before) > 0.5 };
+      },
+      [edge],
+    );
+    await page.evaluateIsolated(nextFrame, []);
+    if (!step.moved) return;
+  }
 }
 
 /** Types text into whatever holds focus (checking editability first for handle `keyboard.type`). */
@@ -598,9 +604,13 @@ async function swipeNodeAction(step: ResolvedTarget, direction: ScrollDirection,
 
 async function scrollToEdgeAction(step: ResolvedTarget, edge: ScrollEdge): Promise<void> {
   await waitReady(step, 'checkConnected');
-  step.operation.signal.throwIfAborted();
-  await step.page.callNodeOp(step.frameId, step.backendNodeId, 'scrollToEdge', edge);
-  await step.page.evaluateIsolated(nextFrame, [], step.frameId);
+  for (;;) {
+    step.operation.signal.throwIfAborted();
+    if (step.deadline.expired()) throw new EngineError('OPERATION_TIMEOUT', `scrollTo ${edge} timed out`, { retryable: false });
+    const outcome = await step.page.callNodeOp(step.frameId, step.backendNodeId, 'scrollToEdge', edge);
+    await step.page.evaluateIsolated(nextFrame, [], step.frameId);
+    if (!outcome.moved) return;
+  }
 }
 
 async function longPressAt(

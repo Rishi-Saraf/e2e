@@ -33,6 +33,7 @@ export class CdpDownloadManager {
     private readonly browserContextId: string,
     private readonly handleDir: string,
     private readonly emit: (event: EngineEvent) => void,
+    private readonly ownsFrame: (frameId: string) => boolean,
   ) {
     this.rawDir = path.join(handleDir, 'cdp-downloads');
   }
@@ -42,6 +43,7 @@ export class CdpDownloadManager {
     await mkdir(this.rawDir, { recursive: true });
     this.unsubs.push(
       this.connection.root.on('Browser.downloadWillBegin', (event) => {
+        if (!this.ownsFrame(event.frameId)) return;
         let resolveDone!: (filePath: string) => void;
         let rejectDone!: (err: Error) => void;
         const done = new Promise<string>((resolve, reject) => {

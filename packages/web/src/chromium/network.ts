@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
 import {
+  EngineError,
   raceAbort,
   TestError,
   waitDeadline,
@@ -82,6 +83,13 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 };
+
+/** Wrapper distinguishing a test predicate's thrown value (including non-Error values) from engine faults. */
+export class PredicateFailure extends Error {
+  constructor(readonly thrown: unknown) {
+    super('wait predicate failed');
+  }
+}
 
 /** Context-wide network manager attached to every page and OOPIF session. */
 export class CdpNetworkManager {
@@ -259,7 +267,11 @@ export class CdpNetworkManager {
     });
     try {
       return await raceAbort(
-        withTimeout(promise, deadline.remaining(), () => new TestError('ACTION_FAILED', `context.waitForRequest timed out after ${Math.round(call.timeoutMs)}ms`)),
+        withTimeout(
+          promise,
+          deadline.remaining(),
+          () => new EngineError('OPERATION_TIMEOUT', `context.waitForRequest timed out after ${Math.round(call.timeoutMs)}ms`, { retryable: false }),
+        ),
         call.signal,
         'waitForRequest',
       );
@@ -283,7 +295,11 @@ export class CdpNetworkManager {
     });
     try {
       const response = await raceAbort(
-        withTimeout(promise, deadline.remaining(), () => new TestError('ACTION_FAILED', `context.waitForResponse timed out after ${Math.round(call.timeoutMs)}ms`)),
+        withTimeout(
+          promise,
+          deadline.remaining(),
+          () => new EngineError('OPERATION_TIMEOUT', `context.waitForResponse timed out after ${Math.round(call.timeoutMs)}ms`, { retryable: false }),
+        ),
         call.signal,
         'waitForResponse',
       );
@@ -555,7 +571,15 @@ export class CdpNetworkManager {
   private compileRequestMatcher(
     wanted: NormalizedRoutePattern | ((candidate: WebRequest) => unknown),
   ): (request: WebRequest) => boolean | Promise<boolean> {
-    if (typeof wanted === 'function') return async (req) => Boolean(await wanted(req));
+    if (typeof wanted === 'function') {
+      return async (req) => {
+        try {
+          return Boolean(await wanted(req));
+        } catch (cause) {
+          throw new PredicateFailure(cause);
+        }
+      };
+    }
     const { matches } = urlPattern(wanted.url, () => this.resolveUrl(''));
     return (req) => matches(req.url) && routeMethodMatches(wanted, req.method);
   }
@@ -563,7 +587,15 @@ export class CdpNetworkManager {
   private compileResponseMatcher(
     wanted: NormalizedRoutePattern | ((candidate: PageResponse) => unknown),
   ): (response: PageResponse) => boolean | Promise<boolean> {
-    if (typeof wanted === 'function') return async (res) => Boolean(await wanted(res));
+    if (typeof wanted === 'function') {
+      return async (res) => {
+        try {
+          return Boolean(await wanted(res));
+        } catch (cause) {
+          throw new PredicateFailure(cause);
+        }
+      };
+    }
     const { matches } = urlPattern(wanted.url, () => this.resolveUrl(''));
     return (res) => matches(res.url) && routeMethodMatches(wanted, res.request.method);
   }

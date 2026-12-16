@@ -13,7 +13,7 @@ import type { NavigationEvent } from '../page-members.ts';
 import type { CdpConnection, CdpSession } from './cdp/connection.ts';
 import { CdpKeyboard, CdpMouse } from './cdp/input.ts';
 import { consoleText, exceptionEvent, levelOf, locationOf } from './console-text.ts';
-import { stale } from './errors.ts';
+import { notActionable, stale } from './errors.ts';
 import { activeUnder, nodeOp, type NodeOps } from './in-page/node-ops.ts';
 
 /** Isolated world name for engine-internal page operations. */
@@ -94,6 +94,8 @@ export class CdpPage {
   private readonly childSessions = new Map<string, CdpSession>();
   private readonly handlers = new Map<PageLifecycleEvent, Set<() => void>>();
   private readonly setupScripts: string[];
+  private clockInitScriptSource: string | undefined;
+  private readonly clockScriptIds = new Map<CdpSession, string>();
   private currentMedia: WebMedia;
   private currentOffline: boolean;
   private currentViewport: ViewportSize | null;
@@ -232,13 +234,15 @@ export class CdpPage {
         }
         const childSession = this.connection.session(sessionId);
         this.childSessions.set(sessionId, childSession);
+        // Resolve the owning parent frame from the session that emitted attachedToTarget.
+        const ownerFrame = [...this.frames.values()].find((f) => f.session === session && (f.parentId === undefined || f.frameId === f.frameId))?.frameId ?? this.mainFrameId;
         this.frames.set(targetInfo.targetId, {
           frameId: targetInfo.targetId,
-          parentId: this.mainFrameId,
+          parentId: ownerFrame,
           url: targetInfo.url,
           session: childSession,
         });
-        void this.initializeChildSession(childSession, targetInfo.targetId, waitingForDebugger);
+        void this.initializeChildSession(childSession, targetInfo.targetId, ownerFrame, waitingForDebugger);
       }),
     );
 
@@ -290,12 +294,11 @@ export class CdpPage {
 
     subs.push(
       session.on('Page.frameNavigated', ({ frame }) => {
-        const existing = this.frames.get(frame.id);
         this.frames.set(frame.id, {
           frameId: frame.id,
           parentId: frame.parentId,
           url: frame.url,
-          session: existing?.session ?? session,
+          session,
         });
         this.isolatedContexts.delete(frame.id);
         if (isMain && frame.parentId === undefined) {
@@ -306,6 +309,14 @@ export class CdpPage {
           this.domLoaded = false;
           this.pageLoaded = false;
           this.scriptCache.clear();
+          // Drop stale child frames belonging to the previous document.
+          for (const [fid] of this.frames) {
+            if (fid !== frame.id) {
+              this.frames.delete(fid);
+              this.defaultContexts.delete(fid);
+              this.isolatedContexts.delete(fid);
+            }
+          }
           this.emit('document');
           this.emit('framenavigated');
           if (!this.isOwnNavigation(this) && frame.url !== '' && frame.url !== 'about:blank' && frame.url !== previousUrl) {
@@ -400,13 +411,16 @@ export class CdpPage {
     );
     subs.push(
       session.on('Network.responseReceived', (event) => {
-        if (event.response.status >= 400) {
+        const { status, statusText, url } = event.response;
+        if (status >= 400 && !(status === 404 && isFaviconUrl(url))) {
           const info = requestUrls.get(event.requestId);
           const method = info?.method ?? 'GET';
           this.onEvent(this, {
-            type: 'console',
-            level: 'error',
-            text: `${method} ${event.response.url} ${event.response.status}`,
+            type: 'network',
+            method,
+            url,
+            status,
+            ...(statusText === '' ? {} : { statusText }),
           });
         }
       }),
@@ -446,7 +460,7 @@ export class CdpPage {
     this.unsubs.push(...subs);
   }
 
-  private async initializeChildSession(childSession: CdpSession, frameId: string, waitingForDebugger: boolean): Promise<void> {
+  private async initializeChildSession(childSession: CdpSession, frameId: string, parentFrameId: string, waitingForDebugger: boolean): Promise<void> {
     this.attachSessionListeners(childSession, false);
     const tasks: Promise<unknown>[] = [
       childSession.send('Page.enable').catch(() => undefined),
@@ -464,6 +478,14 @@ export class CdpPage {
     }
     for (const source of this.setupScripts) {
       tasks.push(childSession.send('Page.addScriptToEvaluateOnNewDocument', { source }).catch(() => undefined));
+    }
+    if (this.clockInitScriptSource !== undefined) {
+      tasks.push(
+        childSession
+          .send('Page.addScriptToEvaluateOnNewDocument', { source: this.clockInitScriptSource })
+          .then(({ identifier }) => void this.clockScriptIds.set(childSession, identifier))
+          .catch(() => undefined),
+      );
     }
     if (Object.keys(this.currentMedia).length > 0) {
       tasks.push(this.applyMediaToSession(childSession, this.currentMedia));
@@ -491,8 +513,10 @@ export class CdpPage {
     const { frameTree } = await childSession.send('Page.getFrameTree').catch(() => ({ frameTree: undefined }));
     if (frameTree !== undefined) {
       this.recordFrameTree(frameTree, childSession);
+      const rootInfo = this.frames.get(frameTree.frame.id);
+      if (rootInfo !== undefined && rootInfo.parentId === undefined) rootInfo.parentId = parentFrameId;
     } else if (!this.frames.has(frameId)) {
-      this.frames.set(frameId, { frameId, parentId: this.mainFrameId, url: '', session: childSession });
+      this.frames.set(frameId, { frameId, parentId: parentFrameId, url: '', session: childSession });
     }
   }
 
@@ -676,6 +700,22 @@ export class CdpPage {
     );
   }
 
+  /** Replaces the clock init script on all sessions of this page so repeated clock calls never replay O(N^2) times on navigation. */
+  async setClockInitScript(source: string): Promise<void> {
+    this.clockInitScriptSource = source;
+    await Promise.all(
+      this.allSessions().map(async (s) => {
+        const previousId = this.clockScriptIds.get(s);
+        if (previousId !== undefined) {
+          this.clockScriptIds.delete(s);
+          await s.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: previousId }).catch(() => undefined);
+        }
+        const added = await s.send('Page.addScriptToEvaluateOnNewDocument', { source }).catch(() => undefined);
+        if (added !== undefined) this.clockScriptIds.set(s, added.identifier);
+      }),
+    );
+  }
+
   // --- Navigation ---
 
   /** Navigates the page to `url` and waits for the requested `waitUntil` lifecycle event. */
@@ -832,15 +872,17 @@ export class CdpPage {
     const { currentIndex, entries } = await raceAbort(this.session.send('Page.getNavigationHistory'), signal, direction);
     const targetIndex = direction === 'back' ? currentIndex - 1 : currentIndex + 1;
     const entry = entries[targetIndex];
-    if (entry === undefined) return;
+    if (entry === undefined) {
+      throw notActionable(`the tab has no page to go ${direction} to`);
+    }
     const beforeDoc = this.documents;
-    const sameDoc = isSameDocumentHash(this.address, entry.url);
-    let offNav: () => void = () => undefined;
+    let offWithin: () => void = () => undefined;
     let offLoad: () => void = () => undefined;
     let offClose: () => void = () => undefined;
     const done = new Promise<void>((resolve, reject) => {
-      offNav = this.on('framenavigated', () => {
-        if (sameDoc) resolve();
+      // Resolves for same-document pushState/hash entries as well as cross-document loads.
+      offWithin = this.session.on('Page.navigatedWithinDocument', ({ frameId }) => {
+        if (frameId === this.mainFrameId) resolve();
       });
       offLoad = this.on('domcontentloaded', () => {
         if (this.documents > beforeDoc) resolve();
@@ -849,13 +891,11 @@ export class CdpPage {
     });
     try {
       await raceAbort(this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id }), signal, direction);
-      if (sameDoc) {
-        if (this.address !== entry.url) await raceAbort(done, signal, direction);
-      } else if (!(this.documents > beforeDoc && this.domLoaded)) {
+      if (!(this.documents > beforeDoc && this.domLoaded)) {
         await raceAbort(done, signal, direction);
       }
     } finally {
-      offNav();
+      offWithin();
       offLoad();
       offClose();
     }
@@ -925,6 +965,9 @@ export class CdpPage {
   async evaluateMainWorld<T = unknown>(expression: string, frameId = this.mainFrameId): Promise<T> {
     const session = this.sessionForFrame(frameId);
     const contextId = this.defaultWorld(frameId);
+    if (frameId !== '' && frameId !== this.mainFrameId && session === this.session && contextId === undefined) {
+      throw stale(`frame ${frameId} execution context is not ready yet`);
+    }
     const { result, exceptionDetails } = await session.send('Runtime.evaluate', {
       expression,
       ...(contextId === undefined ? {} : { contextId }),
@@ -1176,15 +1219,35 @@ export class CdpPage {
     void cmd.catch(() => undefined);
   }
 
-  /** Refreshes the frame tree from Chromium so newly added same-process iframes are indexed. */
+  /** Refreshes the frame tree from Chromium so newly added frames are indexed and detached ones removed. */
   async refreshFrames(): Promise<void> {
     const sessions = this.allSessions();
+    const liveIds = new Set<string>();
+    const collect = (tree: Protocol.Page.FrameTree, session: CdpSession): void => {
+      liveIds.add(tree.frame.id);
+      this.frames.set(tree.frame.id, {
+        frameId: tree.frame.id,
+        parentId: tree.frame.parentId ?? this.frames.get(tree.frame.id)?.parentId,
+        url: tree.frame.url,
+        session,
+      });
+      for (const child of tree.childFrames ?? []) collect(child, session);
+    };
     await Promise.all(
       sessions.map(async (s) => {
         const { frameTree } = await s.send('Page.getFrameTree').catch(() => ({ frameTree: undefined }));
-        if (frameTree !== undefined) this.recordFrameTree(frameTree, s);
+        if (frameTree !== undefined) collect(frameTree, s);
       }),
     );
+    if (liveIds.size > 0) {
+      for (const fid of Array.from(this.frames.keys())) {
+        if (!liveIds.has(fid)) {
+          this.frames.delete(fid);
+          this.defaultContexts.delete(fid);
+          this.isolatedContexts.delete(fid);
+        }
+      }
+    }
   }
 
   /** Returns the current viewport CSS dimensions. */
@@ -1203,6 +1266,14 @@ export class CdpPage {
     } catch {
       return undefined;
     }
+  }
+}
+
+function isFaviconUrl(url: string): boolean {
+  try {
+    return new URL(url).pathname === '/favicon.ico';
+  } catch {
+    return false;
   }
 }
 

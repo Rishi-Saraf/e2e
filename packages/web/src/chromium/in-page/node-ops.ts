@@ -401,7 +401,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     },
     takesText() {
       const active = live();
-      if (active.tagName === 'IFRAME' || active.tagName === 'WEBVIEW') return true;
+      if (active.tagName === 'IFRAME' || active.tagName === 'FRAME' || active.tagName === 'WEBVIEW') return false;
       if (active instanceof HTMLElement && active.isContentEditable) return true;
       if (active instanceof HTMLTextAreaElement) return !active.readOnly && !active.disabled;
       if (TYPEAHEAD_ROLES.has(active.getAttribute('role') ?? '')) return true;
@@ -457,8 +457,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const before = vertical ? container.scrollTop : container.scrollLeft;
       const maxScroll = vertical ? Math.max(0, container.scrollHeight - container.clientHeight) : Math.max(0, container.scrollWidth - container.clientWidth);
       const target = edge === 'top' || edge === 'left' ? 0 : maxScroll;
-      if (vertical) container.scrollTop = target;
-      else container.scrollLeft = target;
+      container.scrollTo({ ...(vertical ? { top: target } : { left: target }), behavior: 'instant' });
       const after = vertical ? container.scrollTop : container.scrollLeft;
       const atEdge = Math.abs(after - target) <= 1;
       return { atEdge, moved: Math.abs(after - before) > 0.5 };

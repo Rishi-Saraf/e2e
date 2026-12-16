@@ -1,12 +1,14 @@
 /**
  * Screenshot capture over CDP `Page.captureScreenshot`: masks secure fields
- * across all frames (`@e2e-dev/dom`), verifies closed shadow roots via
- * `DOMSnapshot.captureSnapshot`, hides the text caret without mutating inline
- * styles, and supports viewport, full-page, and clipped regions.
+ * across all frames in the main world (reaching recorded closed shadow roots),
+ * verifies closed shadow roots via `DOMSnapshot.captureSnapshot` across all
+ * sessions (including OOPIFs), hides the text caret without mutating inline
+ * styles, and fails closed (`POLICY_DENIED` / withheld pixels) when masking
+ * cannot be proven.
  */
 
 import { ConfigurationError, TestError, type EngineScreenshotOptions, type ObservationPixels } from '@e2e-dev/core/engine';
-import { placeMasks, removeMasks, SECURE_FIELD_SELECTOR, type MaskState } from '@e2e-dev/dom';
+import { CLOSED_SHADOW_ROOTS_KEY, placeMasks, removeMasks, SECURE_FIELD_SELECTOR, type MaskState } from '@e2e-dev/dom';
 import { hideCaretInPage, pixelRatio, viewportSize } from './in-page/node-ops.ts';
 import type { CdpPage } from './page-target.ts';
 
@@ -24,51 +26,54 @@ interface SnapshotDocument {
   readonly layout: { readonly nodeIndex: readonly number[] };
 }
 
-/** Counts rendered password inputs inside closed shadow roots unreachable by CSS masks. */
-async function countUnmaskableClosedPasswords(page: CdpPage): Promise<number | undefined> {
-  try {
-    const { documents, strings } = await page.session.send('DOMSnapshot.captureSnapshot', { computedStyles: [] });
-    let count = 0;
-    for (const rawDoc of documents) {
-      const doc = rawDoc as SnapshotDocument;
-      const types = doc.nodes.shadowRootType;
-      if (types === undefined || types.index.length === 0) continue;
-      const closed = new Set(types.index.filter((_, idx) => strings[types.value[idx]!] === 'closed'));
-      if (closed.size === 0) continue;
-      const rendered = new Set(doc.layout.nodeIndex);
-      const names = doc.nodes.nodeName ?? [];
-      const parents = doc.nodes.parentIndex ?? [];
-      const attrs = doc.nodes.attributes ?? [];
-      for (let i = 0; i < names.length; i += 1) {
-        if (!rendered.has(i)) continue;
-        if ((strings[names[i]!] ?? '') !== 'INPUT') continue;
-        const pairs = attrs[i] ?? [];
-        let isPassword = false;
-        for (let p = 0; p + 1 < pairs.length; p += 2) {
-          if ((strings[pairs[p]!] ?? '').toLowerCase() === 'type' && (strings[pairs[p + 1]!] ?? '').toLowerCase() === 'password') {
-            isPassword = true;
-            break;
+/** Counts rendered password inputs inside closed shadow roots across all target sessions (main + OOPIFs). */
+async function countClosedShadowPasswords(page: CdpPage): Promise<number | undefined> {
+  let count = 0;
+  for (const session of page.allSessions()) {
+    try {
+      const { documents, strings } = await session.send('DOMSnapshot.captureSnapshot', { computedStyles: [] });
+      for (const rawDoc of documents) {
+        const doc = rawDoc as SnapshotDocument;
+        const types = doc.nodes.shadowRootType;
+        if (types === undefined || types.index.length === 0) continue;
+        const closed = new Set(types.index.filter((_, idx) => strings[types.value[idx]!] === 'closed'));
+        if (closed.size === 0) continue;
+        const rendered = new Set(doc.layout.nodeIndex);
+        const names = doc.nodes.nodeName ?? [];
+        const parents = doc.nodes.parentIndex ?? [];
+        const attrs = doc.nodes.attributes ?? [];
+        for (let i = 0; i < names.length; i += 1) {
+          if (!rendered.has(i)) continue;
+          if ((strings[names[i]!] ?? '') !== 'INPUT') continue;
+          const pairs = attrs[i] ?? [];
+          let isPassword = false;
+          for (let p = 0; p + 1 < pairs.length; p += 2) {
+            if ((strings[pairs[p]!] ?? '').toLowerCase() === 'type' && (strings[pairs[p + 1]!] ?? '').toLowerCase() === 'password') {
+              isPassword = true;
+              break;
+            }
           }
-        }
-        if (!isPassword) continue;
-        for (let at = i; at >= 0; at = parents[at] ?? -1) {
-          if (closed.has(at)) {
-            count += 1;
-            break;
+          if (!isPassword) continue;
+          for (let at = i; at >= 0; at = parents[at] ?? -1) {
+            if (closed.has(at)) {
+              count += 1;
+              break;
+            }
           }
         }
       }
+    } catch {
+      return undefined;
     }
-    return count;
-  } catch {
-    return undefined;
   }
+  return count;
 }
 
 interface CaptureResult {
   readonly image: Buffer;
   readonly maskedRegionCount: number;
   readonly maskingProven: boolean;
+  readonly withheldReason?: string;
   readonly logicalWidth?: number;
   readonly scroll?: { readonly x: number; readonly y: number };
 }
@@ -91,10 +96,16 @@ export async function captureObservationPixels(
   };
 }
 
-/** Captures a redacted PNG Blob for `artifacts.screenshot` (device-pixel scale). */
+/** Captures a redacted PNG Blob for `artifacts.screenshot` (device-pixel scale); refuses with `POLICY_DENIED` when masking is not proven. */
 export async function captureArtifactScreenshot(page: CdpPage, options: EngineScreenshotOptions): Promise<Blob> {
   const region = options.fullPage === true || options.clip !== undefined ? options : undefined;
   const result = await serializedCapture(page, 'device', region);
+  if (!result.maskingProven) {
+    throw new ConfigurationError(
+      'POLICY_DENIED',
+      result.withheldReason ?? 'secure field masking could not be verified, so the screenshot is withheld',
+    );
+  }
   return new Blob([new Uint8Array(result.image)], { type: 'image/png' });
 }
 
@@ -108,23 +119,39 @@ function serializedCapture(
   return turn;
 }
 
+const PLACE_MASKS_SOURCE = placeMasks.toString();
+const REMOVE_MASKS_SOURCE = removeMasks.toString();
+const CHECK_TRACKING_EXPR = `Symbol.for(${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)}) in globalThis`;
+
 async function performMaskedCapture(
   page: CdpPage,
   scale: 'css' | 'device',
   region: EngineScreenshotOptions | undefined,
 ): Promise<CaptureResult> {
-  const unmaskableBefore = await countUnmaskableClosedPasswords(page);
+  await page.refreshFrames();
+  const generationBefore = page.generation;
+  const closedBefore = await countClosedShadowPasswords(page);
   const frameIds = page.allFrames().length > 0 ? page.allFrames().map((f) => f.frameId) : [page.mainFrame()];
 
-  // Place secure-field masks and hide text caret across frames.
-  const placedStates: { readonly frameId: string; readonly state: MaskState }[] = [];
+  const placedByFrame = new Map<string, MaskState>();
+  const trackingOkByFrame = new Map<string, boolean>();
   const caretCleanups: (() => Promise<void>)[] = [];
+  let placementFailed = false;
 
   try {
+    // Run `placeMasks` in each frame's main world so it reaches closed shadow roots recorded by `READER_INIT_SCRIPTS`.
     await Promise.all(
       frameIds.map(async (fid) => {
-        const state = await page.evaluateIsolated(placeMasks, [SECURE_FIELD_SELECTOR], fid).catch(() => undefined);
-        if (state !== undefined) placedStates.push({ frameId: fid, state });
+        try {
+          const [state, tracked] = await Promise.all([
+            page.evaluateMainWorld<MaskState>(`(${PLACE_MASKS_SOURCE})(${JSON.stringify(SECURE_FIELD_SELECTOR)})`, fid),
+            page.evaluateMainWorld<boolean>(CHECK_TRACKING_EXPR, fid),
+          ]);
+          placedByFrame.set(fid, state);
+          trackingOkByFrame.set(fid, tracked === true);
+        } catch {
+          placementFailed = true;
+        }
         const undo = await adoptHiddenCaret(page, fid);
         if (undo !== undefined) caretCleanups.push(undo);
       }),
@@ -132,31 +159,70 @@ async function performMaskedCapture(
 
     const shot = region === undefined ? await captureViewportPng(page, scale) : await captureRegionPng(page, scale, region);
 
-    const afterStates = await Promise.all(
-      frameIds.map(async (fid) => ({
-        frameId: fid,
-        state: await page.evaluateIsolated(removeMasks, [SECURE_FIELD_SELECTOR], fid).catch(() => undefined),
-      })),
+    const afterByFrame = new Map<string, MaskState>();
+    let removalFailed = false;
+    await Promise.all(
+      frameIds.map(async (fid) => {
+        try {
+          const state = await page.evaluateMainWorld<MaskState>(`(${REMOVE_MASKS_SOURCE})(${JSON.stringify(SECURE_FIELD_SELECTOR)})`, fid);
+          afterByFrame.set(fid, state);
+        } catch {
+          removalFailed = true;
+        }
+      }),
     );
-    const unmaskableAfter = await countUnmaskableClosedPasswords(page);
 
-    const maskedRegionCount = placedStates.reduce((sum, entry) => sum + entry.state.count, 0);
-    const allPlaced = placedStates.every((entry) => entry.state.placed);
-    const allIntact = placedStates.every((entry) => {
-      const after = afterStates.find((a) => a.frameId === entry.frameId)?.state;
-      return after !== undefined && after.placed && after.count <= entry.state.count && after.boxes === entry.state.boxes;
-    });
-    const maskingProven =
-      unmaskableBefore === 0 && unmaskableAfter === 0 && allPlaced && allIntact;
+    const closedAfter = await countClosedShadowPasswords(page);
+    const maskedRegionCount = [...placedByFrame.values()].reduce((sum, s) => sum + s.count, 0);
+
+    let withheldReason: string | undefined;
+    if (page.generation !== generationBefore) {
+      withheldReason = 'the page navigated while the screenshot was taken, so the screenshot is withheld';
+    } else if (closedBefore === undefined || closedAfter === undefined) {
+      withheldReason = 'the document snapshot could not be read to verify secure field masking, so the screenshot is withheld';
+    } else if (placementFailed || removalFailed || placedByFrame.size !== frameIds.length || afterByFrame.size !== frameIds.length) {
+      withheldReason = 'a frame could not be masked during the screenshot, so the screenshot is withheld';
+    } else if (closedBefore > 0 || closedAfter > 0) {
+      const allTracked = frameIds.every((fid) => trackingOkByFrame.get(fid) === true);
+      if (!allTracked || maskedRegionCount < Math.max(closedBefore, closedAfter)) {
+        withheldReason = 'a password field inside a closed shadow root could not be masked, so the screenshot is withheld';
+      }
+    }
+
+    if (withheldReason === undefined) {
+      for (const fid of frameIds) {
+        const before = placedByFrame.get(fid);
+        const after = afterByFrame.get(fid);
+        if (before === undefined || !before.placed) {
+          withheldReason = 'a mask did not cover its secure field, so the screenshot is withheld';
+          break;
+        }
+        if (after === undefined || !after.placed) {
+          withheldReason = 'the masks did not last through the screenshot, so the screenshot is withheld';
+          break;
+        }
+        if (after.count > before.count) {
+          withheldReason = 'a secure field appeared while the screenshot was taken, so the screenshot is withheld';
+          break;
+        }
+        if (after.boxes !== before.boxes) {
+          withheldReason = 'a secure field moved while the screenshot was taken, so the screenshot is withheld';
+          break;
+        }
+      }
+    }
 
     return {
       ...shot,
       maskedRegionCount,
-      maskingProven,
+      maskingProven: withheldReason === undefined,
+      ...(withheldReason === undefined ? {} : { withheldReason }),
     };
   } finally {
     await Promise.all([
-      ...frameIds.map((fid) => page.evaluateIsolated(removeMasks, [SECURE_FIELD_SELECTOR], fid).catch(() => undefined)),
+      ...frameIds.map((fid) =>
+        page.evaluateMainWorld(`(${REMOVE_MASKS_SOURCE})(${JSON.stringify(SECURE_FIELD_SELECTOR)})`, fid).catch(() => undefined),
+      ),
       ...caretCleanups.map((undo) => undo().catch(() => undefined)),
     ]);
   }
@@ -166,6 +232,7 @@ async function adoptHiddenCaret(page: CdpPage, frameId: string): Promise<(() => 
   const session = page.sessionForFrame(frameId);
   try {
     const contextId = page.defaultWorld(frameId);
+    if (frameId !== page.mainFrame() && session === page.session && contextId === undefined) return undefined;
     const { result } = await session.send('Runtime.evaluate', {
       expression: `(${hideCaretInPage.toString()})()`,
       ...(contextId === undefined ? {} : { contextId }),

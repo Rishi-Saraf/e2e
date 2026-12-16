@@ -5,7 +5,7 @@
  * viewport/clock state, and clean context replacement (`reset` / `storage.set`).
  */
 
-import { FIRST_SCREEN, TestError, type EngineEvent, type ViewportSize } from '@e2e-dev/core/engine';
+import { EngineError, FIRST_SCREEN, TestError, type EngineEvent, type ViewportSize } from '@e2e-dev/core/engine';
 import type { ClockCall } from '../clock.ts';
 import type { DialogRouter } from '../dialogs.ts';
 import type { WebMedia } from '../media.ts';
@@ -85,6 +85,9 @@ export class CdpContextSession {
   private readonly initScripts: string[];
   private readonly clockCalls: ClockCall[] = [];
   private readonly ownTargetIds = new Set<string>();
+  private readonly ownAttached = new Map<string, { readonly sessionId: string; readonly waitingForDebugger: boolean }>();
+  private readonly pendingOwnAttach = new Map<string, (attached: { readonly sessionId: string; readonly waitingForDebugger: boolean }) => void>();
+  private creatingOwnCount = 0;
   private unsubs: (() => void)[] = [];
   private closed = false;
 
@@ -107,7 +110,8 @@ export class CdpContextSession {
   /** Acquires the browser and creates the initial isolated `browserContextId`. */
   async start(signal: AbortSignal): Promise<void> {
     this.browser = await this.options.acquireBrowser(signal);
-    await this.openFreshContext(undefined);
+    const created = await this.createCandidateContext(undefined);
+    await this.activateContext(created);
   }
 
   /** Returns the running `ChromiumBrowser` or throws `INVALID_STATE`. */
@@ -231,16 +235,34 @@ export class CdpContextSession {
     }
   }
 
-  /** Replaces the browser context with a fresh one (optionally seeded with `storageState`). */
+  /**
+   * Replaces the browser context with a fresh one (optionally seeded with `storageState`).
+   * For `storage.set`, the candidate context is created and seeded BEFORE closing existing
+   * tabs or disposing the previous context so a rejected storage state leaves the live
+   * context intact.
+   */
   async replaceContext(storageState: CdpStorageState | undefined): Promise<void> {
     const previousId = this.browserContextId;
-    await this.closeAllTabs();
-    this.disposeContextListeners();
-    if (storageState === undefined && previousId !== undefined) {
-      await this.disposeBrowserContext(previousId);
+    if (storageState === undefined) {
+      await this.closeAllTabs();
+      this.disposeContextListeners();
+      this.browserContextId = undefined;
+      if (previousId !== undefined) await this.disposeBrowserContext(previousId);
+      const created = await this.createCandidateContext(undefined);
+      await this.activateContext(created);
+      return;
     }
-    await this.openFreshContext(storageState);
-    if (storageState !== undefined && previousId !== undefined) {
+    const candidate = await this.createCandidateContext(storageState);
+    try {
+      await this.closeAllTabs();
+      this.disposeContextListeners();
+      await this.activateContext(candidate);
+    } catch (cause) {
+      candidate.downloads.dispose();
+      await this.disposeBrowserContext(candidate.browserContextId);
+      throw cause;
+    }
+    if (previousId !== undefined) {
       await this.disposeBrowserContext(previousId);
     }
   }
@@ -279,9 +301,17 @@ export class CdpContextSession {
     const initSource = clockInitScript(this.clockCalls);
     await Promise.all(
       this.openTabs().map(async (tab) => {
-        await tab.page.addInitScript(initSource);
+        await tab.page.setClockInitScript(initSource);
         for (const frame of tab.page.allFrames()) {
-          await tab.page.evaluateMainWorld(expr, frame.frameId);
+          try {
+            await tab.page.evaluateMainWorld(expr, frame.frameId);
+          } catch (cause) {
+            // Skip child frames whose execution context has not arrived or was detached.
+            if (cause instanceof EngineError && cause.code === 'NODE_STALE' && frame.frameId !== tab.page.mainFrame()) {
+              continue;
+            }
+            throw cause;
+          }
         }
       }),
     );
@@ -316,33 +346,59 @@ export class CdpContextSession {
 
   // --- Internal context setup & popup tracking ---
 
-  private async openFreshContext(storageState: CdpStorageState | undefined): Promise<void> {
+  private async createCandidateContext(
+    storageState: CdpStorageState | undefined,
+  ): Promise<{ readonly browserContextId: string; readonly downloads: CdpDownloadManager }> {
     const browser = this.requireBrowser();
     const { browserContextId } = await browser.connection.root.send('Target.createBrowserContext', {
       disposeOnDetach: true,
     });
+    const ownsFrame = (frameId: string): boolean =>
+      this.openTabs().some((t) => t.page.mainFrame() === frameId || t.page.frameInfo(frameId) !== undefined);
+    const downloads = new CdpDownloadManager(browser.connection, browserContextId, this.options.videoDir, this.options.emit, ownsFrame);
+    try {
+      if (this.options.grantedPermissions.length > 0) {
+        await grantCdpPermissions(browser.connection, browserContextId, this.options.grantedPermissions, this.options.permissionsAll);
+      }
+      if (storageState !== undefined) {
+        await restoreStorageIntoContext(browser.connection, browserContextId, storageState);
+      }
+      await downloads.start();
+      return { browserContextId, downloads };
+    } catch (cause) {
+      downloads.dispose();
+      await this.disposeBrowserContext(browserContextId);
+      throw cause;
+    }
+  }
+
+  private async activateContext(candidate: { readonly browserContextId: string; readonly downloads: CdpDownloadManager }): Promise<void> {
+    const browser = this.requireBrowser();
+    const { browserContextId, downloads } = candidate;
     this.browserContextId = browserContextId;
+    this.downloads = downloads;
 
-    if (this.options.grantedPermissions.length > 0) {
-      await grantCdpPermissions(browser.connection, browserContextId, this.options.grantedPermissions, this.options.permissionsAll);
-    }
-    if (storageState !== undefined) {
-      await restoreStorageIntoContext(browser.connection, browserContextId, storageState);
-    }
-
-    this.downloads = new CdpDownloadManager(browser.connection, browserContextId, this.options.videoDir, this.options.emit);
-    await this.downloads.start();
-
-    await browser.connection.root.send('Target.setDiscoverTargets', { discover: true }).catch(() => undefined);
-
-    // Watch for app-opened popups and target closures inside this browserContextId.
-    this.unsubs.push(
-      browser.connection.root.on('Target.targetCreated', ({ targetInfo }) => {
-        if (targetInfo.browserContextId !== browserContextId || targetInfo.type !== 'page') return;
-        if (this.ownTargetIds.has(targetInfo.targetId) || this.byTarget.has(targetInfo.targetId)) return;
-        void this.attachPopupTarget(targetInfo.targetId, targetInfo.url, targetInfo.openerId);
-      }),
-    );
+    const unregister = await browser.registerContext(browserContextId, async (sessionId, targetId, url, openerId, waitingForDebugger) => {
+      const waiter = this.pendingOwnAttach.get(targetId);
+      if (waiter !== undefined) {
+        this.pendingOwnAttach.delete(targetId);
+        waiter({ sessionId, waitingForDebugger });
+        return;
+      }
+      // `Target.attachedToTarget` can arrive before `Target.createTarget` resolves; hold it for `createOwnTab` to claim.
+      if (this.creatingOwnCount > 0 && openerId === undefined) {
+        this.ownAttached.set(targetId, { sessionId, waitingForDebugger });
+        return;
+      }
+      if (this.ownTargetIds.has(targetId) || this.byTarget.has(targetId)) {
+        if (waitingForDebugger) {
+          void browser.connection.session(sessionId).send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
+        }
+        return;
+      }
+      await this.attachPopupSession(sessionId, targetId, url, openerId, waitingForDebugger);
+    });
+    this.unsubs.push(unregister);
 
     this.unsubs.push(
       browser.connection.root.on('Target.targetDestroyed', ({ targetId }) => {
@@ -358,16 +414,37 @@ export class CdpContextSession {
   private async createOwnTab(origin: 'attempt' | 'first' | 'blank', activate: boolean): Promise<CdpTab> {
     const browser = this.requireBrowser();
     const browserContextId = this.requireContextId();
-    const { targetId } = await browser.connection.root.send('Target.createTarget', {
-      url: 'about:blank',
-      browserContextId,
-      ...(this.requestedViewport === null ? {} : { width: this.requestedViewport.width, height: this.requestedViewport.height }),
-    });
-    this.ownTargetIds.add(targetId);
-    const { sessionId } = await browser.connection.root.send('Target.attachToTarget', { targetId, flatten: true });
+    this.creatingOwnCount += 1;
+    let targetId: string;
+    try {
+      const created = await browser.connection.root.send('Target.createTarget', {
+        url: 'about:blank',
+        browserContextId,
+        ...(this.requestedViewport === null ? {} : { width: this.requestedViewport.width, height: this.requestedViewport.height }),
+      });
+      targetId = created.targetId;
+      this.ownTargetIds.add(targetId);
+    } finally {
+      this.creatingOwnCount -= 1;
+    }
+    const already = this.ownAttached.get(targetId);
+    let sessionId: string;
+    let waitingForDebugger: boolean;
+    if (already !== undefined) {
+      this.ownAttached.delete(targetId);
+      sessionId = already.sessionId;
+      waitingForDebugger = already.waitingForDebugger;
+    } else {
+      const attached = await browser.connection.root.send('Target.attachToTarget', { targetId, flatten: true });
+      sessionId = attached.sessionId;
+      waitingForDebugger = false;
+    }
     const session = browser.connection.session(sessionId);
     const page = this.buildPage(targetId, session, 'about:blank', undefined);
-    await page.initialize(false);
+    await page.initialize(waitingForDebugger);
+    if (this.clockCalls.length > 0) {
+      await page.setClockInitScript(clockInitScript(this.clockCalls));
+    }
     const tab = this.registerTab(page, undefined, origin);
     if (activate) {
       this.activeTab = tab;
@@ -377,27 +454,43 @@ export class CdpContextSession {
     return tab;
   }
 
-  private async attachPopupTarget(targetId: string, url: string, openerId: string | undefined): Promise<void> {
-    if (this.closed || this.browser === undefined || !this.browser.isConnected()) return;
+  private async attachPopupSession(
+    sessionId: string,
+    targetId: string,
+    url: string,
+    openerId: string | undefined,
+    waitingForDebugger: boolean,
+  ): Promise<void> {
+    if (this.closed || this.browser === undefined || !this.browser.isConnected()) {
+      if (waitingForDebugger && this.browser !== undefined) {
+        void this.browser.connection.session(sessionId).send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
+      }
+      return;
+    }
     try {
-      const { sessionId } = await this.browser.connection.root.send('Target.attachToTarget', { targetId, flatten: true });
-      if (this.byTarget.has(targetId) || this.ownTargetIds.has(targetId)) return;
+      if (this.byTarget.has(targetId) || this.ownTargetIds.has(targetId)) {
+        if (waitingForDebugger) {
+          void this.browser.connection.session(sessionId).send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
+        }
+        return;
+      }
       const session = this.browser.connection.session(sessionId);
       const opener = openerId === undefined ? undefined : this.byTarget.get(openerId);
       const page = this.buildPage(targetId, session, url, openerId);
-      await page.initialize(false);
+      if (this.clockCalls.length > 0) {
+        await page.setClockInitScript(clockInitScript(this.clockCalls));
+      }
+      await page.initialize(waitingForDebugger);
       this.registerTab(page, opener, 'app');
     } catch {
-      // Popup may have closed immediately (e.g. download link).
+      if (waitingForDebugger) {
+        void this.browser.connection.session(sessionId).send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
+      }
     }
   }
 
   private buildPage(targetId: string, session: CdpSession, url: string, openerTargetId: string | undefined): CdpPage {
     const browser = this.requireBrowser();
-    const allScripts = [
-      ...this.initScripts,
-      ...(this.clockCalls.length > 0 ? [clockInitScript(this.clockCalls)] : []),
-    ];
     return new CdpPage(targetId, session, browser.connection, url, openerTargetId, {
       viewport: this.requestedViewport,
       deviceScaleFactor: this.options.deviceScaleFactor,
@@ -407,7 +500,7 @@ export class CdpContextSession {
       media: this.media,
       offline: this.offline,
       bypassServiceWorker: this.options.headers !== undefined,
-      initScripts: allScripts,
+      initScripts: this.initScripts,
       onDialog: (dialog: CdpDialogLike) => {
         void this.options.dialogs.dispatch(dialog as never);
       },
@@ -433,7 +526,7 @@ export class CdpContextSession {
       refs: new CdpRefStore(),
       opener,
       shownAt: 0,
-      needsNavigation: false,
+      needsNavigation: origin === 'attempt' || origin === 'first',
     };
     if (origin === 'first' || (origin === 'attempt' && (this.firstTab === undefined || this.openTabs().length === 0))) {
       this.firstTab = tab;

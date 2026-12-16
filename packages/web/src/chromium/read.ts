@@ -190,7 +190,11 @@ export async function observePage(
       root: captured.tree,
       viewport,
       ...(captured.truncated ? { truncated: true } : {}),
-      ...(pixels === undefined ? {} : { pixels: pixels.pixels, maskedRegionCount: pixels.maskedRegionCount }),
+      ...(pixels === undefined
+        ? {}
+        : pixels.maskingProven
+          ? { pixels: pixels.pixels, maskedRegionCount: pixels.maskedRegionCount }
+          : { maskedRegionCount: pixels.maskedRegionCount }),
     };
   } catch (cause) {
     if (options?.pixelFallback !== true || !(cause instanceof EngineError) || cause.code !== 'OPERATION_TIMEOUT') {
@@ -451,7 +455,17 @@ function extractFrameChain(expression: LocatorExpression): string[] {
     }
     case 'query':
       return expression.scope === undefined ? [] : extractFrameChain(expression.scope);
-    case 'filter':
+    case 'filter': {
+      const source = extractFrameChain(expression.source);
+      for (const nested of [expression.has, expression.hasNot]) {
+        if (nested === undefined) continue;
+        const inner = extractFrameChain(nested);
+        if (inner.length > 0 && (inner.length !== source.length || inner.some((s, i) => s !== source[i]))) {
+          throw unsupported('locator.filter({ has / hasNot }) requires both expressions in the same document');
+        }
+      }
+      return source;
+    }
     case 'index':
       return extractFrameChain(expression.source);
     case 'custom':
@@ -490,7 +504,12 @@ function stripFrameChain(expression: LocatorExpression): LocatorExpression {
     case 'query':
       return expression.scope === undefined ? expression : { ...expression, scope: stripFrameChain(expression.scope) };
     case 'filter':
-      return { ...expression, source: stripFrameChain(expression.source) };
+      return {
+        ...expression,
+        source: stripFrameChain(expression.source),
+        ...(expression.has === undefined ? {} : { has: stripFrameChain(expression.has) }),
+        ...(expression.hasNot === undefined ? {} : { hasNot: stripFrameChain(expression.hasNot) }),
+      };
     case 'index':
       return { ...expression, source: stripFrameChain(expression.source) };
     case 'union':

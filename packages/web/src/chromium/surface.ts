@@ -91,6 +91,7 @@ import { ChromiumBrowserConnection } from './browser-process.ts';
 import { captureArtifactScreenshot } from './capture.ts';
 import { CdpContextSession, type CdpTab } from './context-session.ts';
 import { stale, translateCdpError, translateInputError, translateReadError } from './errors.ts';
+import { PredicateFailure } from './network.ts';
 import type { CdpPage } from './page-target.ts';
 import { locateInPage, observePage } from './read.ts';
 import { captureStorageEnvelope, clearCdpCookies, getCdpCookies, parseStorageEnvelope, setCdpCookies } from './storage.ts';
@@ -458,7 +459,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
         { name: 'context.waitForResponse', label: (pattern) => patternLabel(pattern), timeout: (_p, options) => timeoutOption(options) },
         (call, pattern, options) => {
           rejectUnknownOptions('context.waitForResponse', options, ['timeout']);
-          return this.guard(call, 'waitForResponse', (current) => this.requireSession().network.waitForResponse(pattern, current), (cause) => cause instanceof Error ? cause : translateCdpError(cause, 'waitForResponse'));
+          return this.guard(call, 'waitForResponse', (current) => this.requireSession().network.waitForResponse(pattern, current), translateWaitError);
         },
       ),
       waitForRequest: step<
@@ -468,7 +469,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
         { name: 'context.waitForRequest', label: (pattern) => patternLabel(pattern), timeout: (_p, options) => timeoutOption(options) },
         (call, pattern, options) => {
           rejectUnknownOptions('context.waitForRequest', options, ['timeout']);
-          return this.guard(call, 'waitForRequest', (current) => this.requireSession().network.waitForRequest(pattern, current), (cause) => cause instanceof Error ? cause : translateCdpError(cause, 'waitForRequest'));
+          return this.guard(call, 'waitForRequest', (current) => this.requireSession().network.waitForRequest(pattern, current), translateWaitError);
         },
       ),
       cookies: step({ name: 'context.cookies', label: cookieUrlsLabel }, (call, urls?: string | readonly string[]) => {
@@ -936,6 +937,11 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     }
     return this.session;
   }
+}
+
+function translateWaitError(cause: unknown, label: string): Error {
+  if (cause instanceof PredicateFailure) throw cause.thrown;
+  return translateCdpError(cause, label);
 }
 
 function requireSelector(method: string, selector: unknown): string {

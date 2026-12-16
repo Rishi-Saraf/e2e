@@ -340,7 +340,7 @@ export async function restoreStorageIntoContext(
         await session.send('Page.navigate', { url: `${originEntry.origin}/` });
         await Promise.race([waitLoad, new Promise<void>((r) => setTimeout(r, 3_000))]);
         offLoad();
-        await session.send('Runtime.evaluate', {
+        const evalResult = await session.send('Runtime.evaluate', {
           expression: `(async (entry) => {
             for (const item of entry.localStorage) localStorage.setItem(item.name, item.value);
             for (const dbDef of entry.indexedDB ?? []) {
@@ -377,6 +377,9 @@ export async function restoreStorageIntoContext(
           })(${JSON.stringify(originEntry)})`,
           awaitPromise: true,
         });
+        if (evalResult.exceptionDetails !== undefined) {
+          throw new ConfigurationError('SESSION_INVALID', 'the browser rejected the saved storage state');
+        }
       } finally {
         offFetch();
       }
@@ -421,6 +424,52 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isHttpOrigin(value: unknown): boolean {
+  if (typeof value !== 'string' || !URL.canParse(value)) return false;
+  const parsed = new URL(value);
+  return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin === value;
+}
+
+function isKeyPath(entry: Readonly<Record<string, unknown>>): boolean {
+  const { keyPath, keyPathArray } = entry;
+  return (
+    (keyPath === undefined || typeof keyPath === 'string') &&
+    (keyPathArray === undefined || (Array.isArray(keyPathArray) && keyPathArray.every((part) => typeof part === 'string')))
+  );
+}
+
+function isStore(entry: unknown): boolean {
+  return (
+    isRecord(entry) &&
+    typeof entry['name'] === 'string' &&
+    typeof entry['autoIncrement'] === 'boolean' &&
+    isKeyPath(entry) &&
+    Array.isArray(entry['records']) &&
+    entry['records'].every(isRecord) &&
+    Array.isArray(entry['indexes']) &&
+    entry['indexes'].every(
+      (idx) =>
+        isRecord(idx) &&
+        typeof idx['name'] === 'string' &&
+        typeof idx['multiEntry'] === 'boolean' &&
+        typeof idx['unique'] === 'boolean' &&
+        isKeyPath(idx),
+    )
+  );
+}
+
+function isDatabase(entry: unknown): boolean {
+  return (
+    isRecord(entry) &&
+    typeof entry['name'] === 'string' &&
+    typeof entry['version'] === 'number' &&
+    Number.isInteger(entry['version']) &&
+    entry['version'] > 0 &&
+    Array.isArray(entry['stores']) &&
+    entry['stores'].every(isStore)
+  );
+}
+
 function isValidStorageState(data: unknown): data is CdpStorageState {
   if (!isRecord(data)) return false;
   const { cookies, origins } = data;
@@ -442,9 +491,10 @@ function isValidStorageState(data: unknown): data is CdpStorageState {
     origins.every(
       (o) =>
         isRecord(o) &&
-        typeof o['origin'] === 'string' &&
+        isHttpOrigin(o['origin']) &&
         Array.isArray(o['localStorage']) &&
-        o['localStorage'].every((item) => isRecord(item) && typeof item['name'] === 'string' && typeof item['value'] === 'string'),
+        o['localStorage'].every((item) => isRecord(item) && typeof item['name'] === 'string' && typeof item['value'] === 'string') &&
+        (o['indexedDB'] === undefined || (Array.isArray(o['indexedDB']) && o['indexedDB'].every(isDatabase))),
     )
   );
 }

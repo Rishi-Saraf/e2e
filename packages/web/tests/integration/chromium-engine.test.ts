@@ -89,8 +89,26 @@ async function startTestServer(): Promise<TestServer> {
       case '/frame':
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         res.end(`<!doctype html><html><head><title>Inner Frame</title></head><body>
-          <button id="frame-btn" onclick="this.textContent = 'Frame Clicked'">In Frame</button>
+          <div role="row"><span>Active</span><button id="frame-btn" onclick="this.textContent = 'Frame Clicked'">In Frame</button></div>
         </body></html>`);
+        return;
+      case '/closed-pwd':
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><head><title>Closed Password</title></head><body>
+          <x-pwd></x-pwd>
+          <script>
+            const host = document.querySelector('x-pwd');
+            const root = host.attachShadow({ mode: 'closed' });
+            const input = document.createElement('input');
+            input.type = 'password';
+            input.value = 'topsecret';
+            root.appendChild(input);
+          </script>
+        </body></html>`);
+        return;
+      case '/api/404':
+        res.writeHead(404, { 'content-type': 'text/plain' });
+        res.end('missing');
         return;
       case '/api/data':
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -612,6 +630,81 @@ describe('chromiumEngine (pure CDP)', () => {
       }
     } finally {
       await worker.dispose({ signal: AbortSignal.timeout(15_000) });
+    }
+  });
+
+  it('enforces fail-closed masking, history semantics, clock replay, frame filter({ has }), waitFor errors, transactional storage.set, and network log events', async () => {
+    const cdp = await bootCdp(server.url);
+    try {
+      // Closed shadow root password masking succeeds when tracking is intact
+      await cdp.handle.navigate({ url: '/closed-pwd' }, op());
+      const obs = await cdp.handle.observe({ pixels: true }, op());
+      expect(obs.pixels?.mediaType).toBe('image/png');
+      expect(obs.maskedRegionCount).toBeGreaterThanOrEqual(1);
+      const shot = await cdp.handle.artifacts.screenshot!({}, op());
+      expect(shot.size).toBeGreaterThan(0);
+
+      // Empty history throws NOT_ACTIONABLE, pushState path changes traverse cleanly
+      await expect(cdp.screenExt.forward()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      if ((await cdp.screenExt.evaluate(() => history.length)) > 1) await cdp.handle.back(op());
+      await expect(cdp.handle.back(op())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      await cdp.screenExt.forward();
+      await cdp.screenExt.evaluate(() => {
+        history.pushState({}, '', '/pushed-path?x=1');
+        return null;
+      });
+      expect(await cdp.handle.screens.url(op())).toBe(`${server.url}/pushed-path?x=1`);
+      await cdp.handle.back(op());
+      expect(await cdp.handle.screens.url(op())).toBe(`${server.url}/closed-pwd`);
+      await cdp.screenExt.forward();
+      expect(await cdp.handle.screens.url(op())).toBe(`${server.url}/pushed-path?x=1`);
+
+      // Frame filter({ has }) inside frameLocator
+      await cdp.handle.navigate({ url: '/' }, op());
+      const filteredInFrame: LocatorExpression = {
+        kind: 'filter',
+        source: frameNode('#child', { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'row', exact: true } } }),
+        has: frameNode('#child', { kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Active', exact: true } } }),
+      };
+      expect(await cdp.handle.locate(filteredInFrame, op())).toHaveLength(1);
+
+      // Repeated clock calls do not replay O(N^2) times across navigations
+      const t0 = Date.parse('2026-06-01T00:00:00.000Z');
+      await cdp.ext.context!.clock.pauseAt(t0);
+      await cdp.ext.context!.clock.runFor(1_000);
+      await cdp.ext.context!.clock.runFor(2_000);
+      await cdp.handle.navigate({ url: '/second' }, op());
+      expect(await cdp.screenExt.evaluate(() => Date.now())).toBe(t0 + 3_000);
+
+      // waitForRequest timeout rejects with OPERATION_TIMEOUT; non-Error predicate throws are preserved
+      await expect(cdp.ext.context!.waitForRequest('**/never-happens', { timeout: 150 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      let nonErrorCaught: unknown;
+      const waitResp = cdp.ext.context!.waitForResponse(() => {
+        throw 'plain-string-error';
+      });
+      void cdp.screenExt.evaluate(() => fetch('/api/data').then(() => null));
+      try {
+        await waitResp;
+      } catch (err) {
+        nonErrorCaught = err;
+      }
+      expect(nonErrorCaught).toBe('plain-string-error');
+
+      // 4xx responses emit network events rather than synthetic console errors
+      const beforeEvents = cdp.events.length;
+      await cdp.screenExt.evaluate(() => fetch('/api/404').then(() => null));
+      await new Promise((r) => setTimeout(r, 100));
+      const added = cdp.events.slice(beforeEvents);
+      expect(added.some((e) => e.type === 'network' && e.url.endsWith('/api/404') && e.status === 404)).toBe(true);
+      expect(added.some((e) => e.type === 'console' && e.text.includes('/api/404'))).toBe(false);
+
+      // Invalid storage.set rejects with SESSION_INVALID and leaves live context intact
+      await cdp.ext.context!.setCookies([{ name: 'keep', value: 'yes', url: server.url }]);
+      const badBlob = new Blob([JSON.stringify({ format: 'playwright-storage-state', version: 1, state: { cookies: [], origins: [{ origin: 'file://', localStorage: [] }] } })], { type: 'application/json' });
+      await expect(cdp.handle.storage.set({ data: badBlob }, op())).rejects.toThrow(ConfigurationError);
+      expect((await cdp.ext.context!.cookies(server.url)).find((c) => c.name === 'keep')?.value).toBe('yes');
+    } finally {
+      await cdp.dispose();
     }
   });
 });

@@ -63,10 +63,21 @@ export interface ChromiumLaunchOptions {
   readonly launch?: BrowserLaunchOptions | undefined;
 }
 
+/** Handler invoked when a browser context receives an auto-attached page target. */
+export type ContextTargetHandler = (
+  sessionId: string,
+  targetId: string,
+  url: string,
+  openerId: string | undefined,
+  waitingForDebugger: boolean,
+) => Promise<void>;
+
 /** One running local Chromium browser process and its CDP connection. */
 export class ChromiumBrowser {
   private closed = false;
   private readonly exited: Promise<void>;
+  private readonly contextHandlers = new Map<string, ContextTargetHandler>();
+  private autoAttachReady: Promise<void> | undefined;
 
   constructor(
     readonly connection: CdpConnection,
@@ -86,6 +97,42 @@ export class ChromiumBrowser {
       connection.close();
       void rm(userDataDir, { recursive: true, force: true }).catch(() => undefined);
     });
+    connection.root.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }) => {
+      if (targetInfo.type !== 'page') {
+        if (waitingForDebugger) {
+          void connection.session(sessionId).send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
+        }
+        return;
+      }
+      const ctxId = targetInfo.browserContextId;
+      const handler = ctxId === undefined ? undefined : this.contextHandlers.get(ctxId);
+      if (handler === undefined) {
+        if (waitingForDebugger) {
+          void connection.session(sessionId).send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
+        }
+        return;
+      }
+      void handler(sessionId, targetInfo.targetId, targetInfo.url, targetInfo.openerId, waitingForDebugger);
+    });
+  }
+
+  /** Registers an auto-attach handler for page targets created in `browserContextId`, pausing popups before scripts run. */
+  async registerContext(browserContextId: string, handler: ContextTargetHandler): Promise<() => void> {
+    this.contextHandlers.set(browserContextId, handler);
+    this.autoAttachReady ??= this.connection.root
+      .send('Target.setAutoAttach', {
+        autoAttach: true,
+        waitForDebuggerOnStart: true,
+        flatten: true,
+        filter: [{ type: 'page' }],
+      })
+      .catch(() => undefined);
+    await this.autoAttachReady;
+    return () => {
+      if (this.contextHandlers.get(browserContextId) === handler) {
+        this.contextHandlers.delete(browserContextId);
+      }
+    };
   }
 
   /** Whether the Chromium process is still alive and its CDP pipe is open. */
