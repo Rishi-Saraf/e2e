@@ -676,6 +676,7 @@ describe('e2e init argument parsing', () => {
     process.chdir(tmp);
     try {
       vi.stubEnv('npm_command', 'exec');
+      vi.stubEnv('npm_package_json', undefined);
       vi.stubEnv('INIT_CWD', sub);
       await invoke('init', '--yes');
       expect(initMock).toHaveBeenLastCalledWith(sub, expect.objectContaining({ yes: true }));
@@ -864,6 +865,7 @@ describe('e2e explore without a config', () => {
     const sub = path.join(dir, 'e2e');
     mkdirSync(sub);
     vi.stubEnv('npm_command', 'exec');
+    vi.stubEnv('npm_package_json', undefined);
     vi.stubEnv('INIT_CWD', sub);
     initMock.mockImplementation(async (targetDir: string) => {
       writeFileSync(
@@ -896,6 +898,7 @@ describe('e2e explore without a config', () => {
       `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'child', engine: defineEngine({ name: 'stub', version: '1.0.0', platform: 'test', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`,
     );
     vi.stubEnv('npm_command', 'exec');
+    vi.stubEnv('npm_package_json', undefined);
     vi.stubEnv('INIT_CWD', sub);
     try {
       await invoke('explore');
