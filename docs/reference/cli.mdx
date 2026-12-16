@@ -1470,7 +1470,7 @@ By default, doctor prints one line per check: a mark, the check id, the
 target or agent in brackets, and the details. The last line says whether a
 run can start, and counts the warnings.
 
-With `--json`, it prints the `doctor-1` report to stdout: `{ "schemaVersion": "doctor-1", "version", "ok", "checks": [...] }`. Each check carries `id`, `status` (`pass`, `warn`, `fail`, `skip`, or `unknown`), and, when they apply, `target`, `agent`, `code`, `message`, and the fields in the table above. The JSON Schema ships in the package as `schema/doctor-v1.schema.json`.
+With `--json`, it prints the `doctor-1` report to stdout: `{ "schemaVersion": "doctor-1", "version", "ok", "checks": [...] }`. Each check carries `id`, `status` (`pass`, `warn`, `fail`, `skip`, or `unknown`), and, when they apply, `target`, `agent`, `code`, `message`, and check-specific fields defined in `schema/doctor-v1.schema.json`.
 
 | Exit code | When |
 | --- | --- |
