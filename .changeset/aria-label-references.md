@@ -1,5 +1,4 @@
 ---
-'@e2e-dev/dom': minor
 '@e2e-dev/web': minor
 '@e2e-dev/electron': minor
 ---
