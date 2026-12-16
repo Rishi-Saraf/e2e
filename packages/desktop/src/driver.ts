@@ -282,9 +282,12 @@ async function awaitCutOffCleanup<T>(
  * reports is thrown as `DriverFailure`, untranslated, so a caller can try
  * another way when nothing was sent; `translate` turns it into the engine
  * contract. A call cut off by the budget or the signal keeps running on its
- * thread, and its answer is dropped: an input may still land, which is why
- * it is reported as one that may have committed. `onCutOff` then stops what
- * the driver can stop, such as any input an action had yet to send.
+ * thread: `onCutOff` stops what the driver can stop, such as any input an
+ * action had yet to send. When `settleOnCutOffMs` is set, the call waits for
+ * the native cleanup answer (extending while `isCleanupPending` reports a
+ * button still held) and surfaces a failed mouse-up (`details.buttonStuck`)
+ * instead of dropping the answer; otherwise the answer is dropped and a
+ * cut-off input is reported as one that may have committed.
  */
 export async function call<T>(start: () => Promise<Envelope<T>>, options: DriverCall): Promise<T> {
   if (options.signal.aborted) throw abortError(options.signal, options.label);

@@ -464,10 +464,10 @@ and your mouse and keyboard stay free. Apps that don't open a window in the
 background, like document-based apps, need `--headed` or
 `physicalInput: true`.
 
-- A `tap`, `doubleTap`, `secondaryTap`, `check`, `uncheck`, `fill`, `clear`,
-  or `selectOption` on a disabled control waits within the action's timeout
-  for the app to enable it, then fails with `ACTION_FAILED`. Nothing was
-  sent.
+- A `tap`, `doubleTap`, `secondaryTap`, `dragTo`, `check`, `uncheck`, `fill`,
+  `clear`, or `selectOption` on a disabled control waits within the action's
+  timeout for the app to enable it, then fails with `ACTION_FAILED`. Nothing
+  was sent.
 - On Windows, a control in a window that a Win32, Windows Forms, or WPF
   modal dialog has disabled reads as disabled. Any action on it but a hover
   or a scroll waits for the dialog to close the same way.

@@ -1066,6 +1066,59 @@ describe('DesktopSurface: drag', () => {
       target: { pid: reverse.fake.pid, windowId: 'w-mine', sheet: false, content: true },
     });
     expect((last(reverse.fake, 'drag') as { sourceRef?: string }).sourceRef).toBeUndefined();
+
+    // A destination that gains a ref on refresh forwards that new targetRef to the native driver.
+    const initiallyRefless = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        { role: 'statictext', value: 'Card A', bounds: { x: 10, y: 10, width: 60, height: 20 } },
+        { role: 'group', name: 'Done', native_id: { kind: 'identifier', value: 'drop-zone' }, bounds: { x: 150, y: 10, width: 80, height: 40 } },
+      ],
+    });
+    const refreshedWithRef = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        { role: 'statictext', value: 'Card A', bounds: { x: 10, y: 10, width: 60, height: 20 } },
+        { role: 'group', name: 'Done', ref_id: '@s:e12', available_actions: ['Click'], native_id: { kind: 'identifier', value: 'drop-zone' }, bounds: { x: 150, y: 10, width: 80, height: 40 } },
+      ],
+    });
+    const gained = await launched({ snapshot: [initiallyRefless, initiallyRefless, refreshedWithRef], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [gainedCard, gainedZone] = (await gained.surface.observe(operation(), undefined)).root.children!;
+    await gained.surface.perform(gainedCard!.ref, { kind: 'dragTo', target: gainedZone!.ref }, operation());
+    expect(last(gained.fake, 'drag')).toMatchObject({ targetRef: '@s:e12' });
+
+    // Raising an unfocused window re-measures ref-less endpoints in case focusing reflowed the layout.
+    const unfocusedThenFocused = [
+      windows(() => [{ id: 'w-mine', is_focused: false, bounds: { x: 0, y: 0, width: 300, height: 200 } }]),
+      windows(() => [{ id: 'w-mine', is_focused: false, bounds: { x: 0, y: 0, width: 300, height: 200 } }]),
+      windows(() => [{ id: 'w-mine', is_focused: false, bounds: { x: 0, y: 0, width: 300, height: 200 } }]),
+      windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 0, y: 0, width: 300, height: 200 } }]),
+    ];
+    const beforeFocus = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        { role: 'statictext', value: 'Card A', native_id: { kind: 'identifier', value: 'card-a' }, bounds: { x: 10, y: 10, width: 60, height: 20 } },
+        { role: 'group', name: 'Done', native_id: { kind: 'identifier', value: 'done-col' }, bounds: { x: 120, y: 10, width: 60, height: 40 } },
+      ],
+    });
+    const afterFocus = screen('w-mine', {
+      name: 'Board',
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+      children: [
+        { role: 'statictext', value: 'Card A', native_id: { kind: 'identifier', value: 'card-a' }, bounds: { x: 10, y: 10, width: 60, height: 20 } },
+        { role: 'group', name: 'Done', native_id: { kind: 'identifier', value: 'done-col' }, bounds: { x: 220, y: 10, width: 60, height: 40 } },
+      ],
+    });
+    const reflowed = await launched(
+      { snapshot: [beforeFocus, beforeFocus, afterFocus], listWindows: unfocusedThenFocused },
+      { observe: false, options: { physicalInput: true } },
+    );
+    const [reflowCard, reflowDone] = (await reflowed.surface.observe(operation(), undefined)).root.children!;
+    await reflowed.surface.perform(reflowCard!.ref, { kind: 'dragTo', target: reflowDone!.ref }, operation());
+    expect(last(reflowed.fake, 'drag')).toMatchObject({ fromX: 40, fromY: 20, toX: 250, toY: 30 });
   });
 
   it('drags between two viewport points in the raised window, validates bounds, and cancels on abort', async () => {
