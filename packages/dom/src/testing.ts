@@ -8,7 +8,6 @@ import {
   ConfigurationError,
   TestError,
   describePattern,
-  matchesText,
   toTextPattern,
   urlMatches,
   type TextMatch,
@@ -82,14 +81,26 @@ export function createUrlMatcher(
  */
 export function createClassMatcher(expected: TextMatch): DomClassMatcher {
   const pattern = toTextPattern(expected, { exact: true });
+  let test: ((input: string) => boolean) | undefined;
+  if (pattern.kind === 'string') {
+    const expectedClasses = pattern.value.trim().split(/\s+/).join(' ');
+    test = (input: string) => input === expectedClasses;
+  }
   return {
     expected: `class ${describePattern(pattern)}`,
     evaluate(classAttribute: string | null): DomMatcherResult {
       // An absent attribute is no class list at all, which '' does not match.
       if (classAttribute === null) return { matches: false, observed: 'no class attribute' };
       const normalized = classAttribute.trim().split(/\s+/).join(' ');
+      if (test === undefined && pattern.kind === 'regexp') {
+        const regexp = new RegExp(pattern.source, pattern.flags);
+        test = (input: string) => {
+          regexp.lastIndex = 0;
+          return regexp.test(input);
+        };
+      }
       return {
-        matches: matchesText(normalized, pattern),
+        matches: test!(normalized),
         observed: `class ${JSON.stringify(classAttribute)}`,
       };
     },

@@ -1,5 +1,6 @@
 import { describe, expect as vexpect, it } from 'vitest';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
+import { createClassMatcher } from '@e2e-dev/dom/testing';
 import { expect as expectFixture } from '../../src/expect/index.ts';
 import { createScreenFixture } from '../helpers/screen-fixture.ts';
 import { useFakeTime } from '../helpers/fake-time.ts';
@@ -101,5 +102,24 @@ describe('toHaveValue', () => {
     await expectFixture(locator).toHaveAccessibleName(/^Apple 계정$/);
     await expectFixture(locator).toHaveValue(valueNfd);
     await vexpect(expectFixture(locator).toHaveValue('무제 7')).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
+  });
+
+  it('does not NFC-fold identifier-bearing DOM attributes or CSS classes', async () => {
+    const link: SemanticNode = {
+      ref: { id: 'link-1', revision: '' },
+      role: 'link',
+      name: 'Menu',
+      attributes: { href: '/cafe\u0301', class: '  btn  cafe\u0301  ' },
+    };
+    const locator = (await createScreenFixture([link])).getByRole('link');
+    await expectFixture(locator).toHaveAttribute('href', '/cafe\u0301');
+    await vexpect(expectFixture(locator).toHaveAttribute('href', '/café')).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
+    await vexpect(expectFixture(locator).toHaveAttribute('href', /^\/café$/)).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
+
+    const classMatcher = createClassMatcher('btn café');
+    vexpect(classMatcher.evaluate('  btn  cafe\u0301  ').matches).toBe(false);
+    vexpect(classMatcher.evaluate('  btn  café  ').matches).toBe(true);
+    vexpect(createClassMatcher(/^btn café$/).evaluate('btn cafe\u0301').matches).toBe(false);
+    vexpect(createClassMatcher('btn cafe\u0301').evaluate('  btn  cafe\u0301  ').matches).toBe(true);
   });
 });
