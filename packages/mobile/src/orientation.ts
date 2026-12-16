@@ -32,7 +32,7 @@ export type FixedToUserRotationMode = 'default' | 'disabled' | 'enabled' | 'enab
 export type AdbShellRunner = (serial: string, args: readonly string[], signal: AbortSignal) => Promise<string>;
 
 /** Android `ActivityInfo.SCREEN_ORIENTATION_*` constants that follow the device sensor instead of `user_rotation`. */
-type SensorOrientationName = 'sensor' | 'sensorLandscape' | 'sensorPortrait' | 'fullSensor';
+export type SensorOrientationName = 'sensor' | 'sensorLandscape' | 'sensorPortrait' | 'fullSensor';
 
 const SENSOR_ORIENTATIONS: ReadonlyMap<number, SensorOrientationName> = new Map([
   [4, 'sensor'],
@@ -105,6 +105,13 @@ function parseDisplayRotation(output: string): DisplayRotationState {
   };
 }
 
+/** Whether a sensor-driven `screenOrientation` allows rotating to `requested`. */
+function sensorOrientationMatches(name: SensorOrientationName, requested: DeviceOrientation): boolean {
+  if (name === 'sensor' || name === 'fullSensor') return true;
+  const landscape = requested === 'landscape-left' || requested === 'landscape-right';
+  return name === 'sensorLandscape' ? landscape : !landscape;
+}
+
 /**
  * Returns the sensor-driven `screenOrientation` name when `lastOrientation`
  * follows the device sensor for `requested`, or `undefined` when the activity
@@ -114,10 +121,7 @@ function sensorOrientationFor(lastOrientation: number | undefined, requested: De
   if (lastOrientation === undefined) return undefined;
   const name = SENSOR_ORIENTATIONS.get(lastOrientation);
   if (name === undefined) return undefined;
-  if (name === 'sensor' || name === 'fullSensor') return name;
-  const landscape = requested === 'landscape-left' || requested === 'landscape-right';
-  if (name === 'sensorLandscape') return landscape ? name : undefined;
-  return landscape ? undefined : name;
+  return sensorOrientationMatches(name, requested) ? name : undefined;
 }
 
 /** Parses the mode printed by `adb shell wm fixed-to-user-rotation`, or `undefined` when unrecognized. */
@@ -144,16 +148,26 @@ export async function prepareAndroidOrientation(
   adbShell: AdbShellRunner,
   signal: AbortSignal,
   options: {
-    readonly alreadyManaged?: boolean;
+    readonly managedSensorOrientation?: SensorOrientationName | undefined;
     readonly trackEnable?: (pending: Promise<FixedToUserRotationMode>) => void;
   } = {},
 ): Promise<PreparedAndroidOrientation> {
-  const managed = options.alreadyManaged === true;
+  const managedSensor = options.managedSensorOrientation;
+  const managed = managedSensor !== undefined;
   let state: DisplayRotationState;
   try {
     state = parseDisplayRotation(await adbShell(serial, ['dumpsys', 'window', 'displays'], signal));
   } catch {
-    return { sensorOrientation: undefined, previousMode: undefined, fixedToUserRotationActive: managed, ineligibleActivity: false };
+    return { sensorOrientation: managedSensor, previousMode: undefined, fixedToUserRotationActive: managed, ineligibleActivity: false };
+  }
+  // On Android 12-16, DisplayContent.getOrientation() reports UNSPECIFIED (-1)
+  // while fixed-to-user-rotation is active, so do not classify activity
+  // eligibility from mLastOrientation=-1 while our override is still enabled.
+  if (managed && state.fixedToUserRotation !== false && (state.lastOrientation === undefined || state.lastOrientation === -1)) {
+    if (sensorOrientationMatches(managedSensor, orientation)) {
+      return { sensorOrientation: managedSensor, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: false };
+    }
+    return { sensorOrientation: undefined, previousMode: undefined, fixedToUserRotationActive: true, ineligibleActivity: true };
   }
   const sensorOrientation = sensorOrientationFor(state.lastOrientation, orientation);
   if (sensorOrientation === undefined) {

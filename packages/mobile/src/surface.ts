@@ -79,6 +79,7 @@ import {
   restoreFixedToUserRotation,
   type AdbShellRunner,
   type FixedToUserRotationMode,
+  type SensorOrientationName,
 } from './orientation.ts';
 import { ambientDaemonIsLocal, isLocal, type DevicePool } from './pool.ts';
 import { bootRequest, untilAborted } from './warm.ts';
@@ -568,7 +569,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * `'enabled'`. Kept until a restore succeeds, so a failed one is tried again
    * before the next attempt starts.
    */
-  private fixedToUserRotationToRestore: { readonly serial: string; readonly mode: FixedToUserRotationMode } | undefined;
+  private fixedToUserRotationToRestore: { readonly serial: string; readonly mode: FixedToUserRotationMode; readonly sensorOrientation?: SensorOrientationName } | undefined;
   /** `wm fixed-to-user-rotation` changes still pending, including one its caller abandoned past its budget. */
   private readonly orientationModeChanges = new Set<Promise<unknown>>();
   /** Serializes orientation preparation, restoration, and command dispatch so concurrent calls cannot race over `fixedToUserRotationToRestore`. */
@@ -936,7 +937,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
       if (canProbeLocalAdb) {
         const prepared = await prepareAndroidOrientation(serial, orientation, this.adbShell, signal, {
-          alreadyManaged: this.fixedToUserRotationToRestore !== undefined,
+          managedSensorOrientation: this.fixedToUserRotationToRestore?.sensorOrientation,
           trackEnable: (pending) => {
             const tracked = pending.then((previousMode) => {
               this.fixedToUserRotationToRestore ??= { serial, mode: previousMode };
@@ -951,7 +952,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         sensorOrientation = prepared.sensorOrientation;
         fixedToUserRotationActive = prepared.fixedToUserRotationActive;
         if (prepared.previousMode !== undefined) {
-          this.fixedToUserRotationToRestore ??= { serial, mode: prepared.previousMode };
+          this.fixedToUserRotationToRestore = {
+            serial,
+            mode: this.fixedToUserRotationToRestore?.mode ?? prepared.previousMode,
+            ...(prepared.sensorOrientation === undefined ? {} : { sensorOrientation: prepared.sensorOrientation }),
+          };
         } else if (prepared.ineligibleActivity && this.fixedToUserRotationToRestore !== undefined) {
           // The foreground activity no longer follows the sensor for this orientation: restore strictly before rotating so axis-locked activities never run under our override.
           await this.restoreFixedToUserRotationUnlocked(signal, true);

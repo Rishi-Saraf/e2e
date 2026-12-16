@@ -76,7 +76,8 @@ describe('Android sensor-driven setOrientation', () => {
     let fixed = false;
     const adb = scriptedAdb((_serial, args) => {
       timeline.push(`adb:${args.join(' ')}`);
-      if (args[0] === 'dumpsys') return dumpsysDisplays(lastOrientation, fixed);
+      // Android 12-16 DisplayContent.getOrientation() reports mLastOrientation=-1 while fixed-to-user-rotation is active.
+      if (args[0] === 'dumpsys') return dumpsysDisplays(fixed ? -1 : lastOrientation, fixed);
       if (args.length === 2 && args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') return `${fixed ? 'enabled' : priorMode}\n`;
       if (args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') fixed = args[2] === 'enabled';
       return '';
@@ -361,13 +362,15 @@ describe('Android sensor-driven setOrientation', () => {
     expect((failure as Error).message).not.toContain('wm fixed-to-user-rotation');
   });
 
-  it('restores wm fixed-to-user-rotation mid-handle when the foreground activity changes to a locked orientation', async () => {
-    let currentOrientation = 10;
+  it('restores wm fixed-to-user-rotation mid-handle when rotating to an ineligible orientation or activity', async () => {
+    let currentOrientation = 6;
+    let fixed = false;
     const timeline: string[] = [];
     const adb = scriptedAdb((_serial, args) => {
       timeline.push(`adb:${args.join(' ')}`);
-      if (args[0] === 'dumpsys') return dumpsysDisplays(currentOrientation, false);
-      if (args.length === 2 && args[0] === 'wm') return 'default\n';
+      if (args[0] === 'dumpsys') return dumpsysDisplays(fixed ? -1 : currentOrientation, fixed);
+      if (args.length === 2 && args[0] === 'wm') return `${fixed ? 'enabled' : 'default'}\n`;
+      if (args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') fixed = args[2] === 'enabled';
       return '';
     });
     const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
@@ -379,9 +382,8 @@ describe('Android sensor-driven setOrientation', () => {
     await openHandle(h);
 
     await contextFor(h).setOrientation('landscape-left');
-    // App navigates to a portrait-locked activity (1): prior mode is restored before rotating.
-    currentOrientation = 1;
-    await contextFor(h).setOrientation('landscape-right');
+    // Requesting portrait on a sensorLandscape (6) activity restores prior mode before rotating even when dumpsys reports mLastOrientation=-1.
+    await contextFor(h).setOrientation('portrait');
     expect(timeline).toEqual([
       'adb:dumpsys window displays',
       'adb:wm fixed-to-user-rotation',
@@ -488,7 +490,7 @@ describe('Android sensor-driven setOrientation', () => {
             releaseFirstDump = resolve;
           });
         }
-        return dumpsysDisplays(6, fixed);
+        return dumpsysDisplays(fixed ? -1 : 6, fixed);
       }
       if (args.length === 2 && args[0] === 'wm') return fixed ? 'enabled\n' : 'default\n';
       if (args[2] === 'enabled') fixed = true;
