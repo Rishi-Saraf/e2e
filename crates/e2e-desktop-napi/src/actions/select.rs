@@ -175,9 +175,15 @@ pub(super) const MENU_CLOSE_GLANCE: Duration = Duration::from_millis(100);
 /// Closes a menu nothing was chosen from, and answers whether it closed. It runs after the action's deadline too: each
 /// way of closing gets a wait of its own, so an `AXCancel` that used its wait still leaves Escape time to be seen.
 pub(super) fn close_menu(pid: i32, menu: &Element) -> bool {
+    close_menu_until(pid, menu, || true)
+}
+
+/// `close_menu`, where the menu is closed only once `collapsed` says so too: listing the windows on screen can fail, and
+/// then lists no menu.
+fn close_menu_until(pid: i32, menu: &Element, collapsed: impl Fn() -> bool) -> bool {
     close_menu_with(
         cancelled,
-        || windows::open_menus(pid) == 0,
+        || windows::open_menus(pid) == 0 && collapsed(),
         || menu.perform("AXCancel").is_ok(),
         || {
             // Escape goes to the process, which may have closed this menu and opened another: it is sent only while this
@@ -289,15 +295,20 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
             Delivery::NotDelivered => unchosen(failure),
             Delivery::Unknown => failure,
         })?;
-        // Chromium keeps a `<select>`'s menu open after the press that chose, and says so in `AXExpanded`: it is closed,
-        // whether the choice shows or not, as an open menu covers the window for the next action. A read the app did not
-        // answer in time is no proof it closed.
-        let expanded = || match element.attribute("AXExpanded") {
-            Ok(expanded) => expanded.boolean() == Some(true),
-            Err(error) => error == ax::AX_CANNOT_COMPLETE,
+        // Chromium keeps a web page's `<select>` menu open after the press that chose, and says so in `AXExpanded`: it is
+        // closed, whether the choice shows or not, as an open menu covers the window for the next action, and it is
+        // closed once the button says so. A read the app did not answer in time is no proof it closed. A native pop-up
+        // closes its menu itself: an Escape sent to it could reach a sheet under it.
+        let expanded = || {
+            entry.web_content
+                && match element.attribute("AXExpanded") {
+                    Ok(expanded) => expanded.boolean() == Some(true),
+                    Err(error) => error == ax::AX_CANNOT_COMPLETE,
+                }
         };
+        let collapse = || close_menu_until(entry.pid, &menu, || !expanded());
         if until(deadline, || value_text(element).as_deref() == Some(label)) {
-            if expanded() && !close_menu(entry.pid, &menu) {
+            if expanded() && !collapse() {
                 return Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list's menu stayed open after \"{label}\" was chosen"))
                     .with_details(serde_json::json!({ "menu": "open" })));
             }
@@ -308,7 +319,7 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         // A change handler can put the choice back: the press landed, so the failure is delivered whether the menu closed
         // or not, and says when it stayed open.
         let failure = Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen"));
-        return Err(if expanded() && !close_menu(entry.pid, &menu) { failure.with_details(serde_json::json!({ "menu": "open" })) } else { failure });
+        return Err(if expanded() && !collapse() { failure.with_details(serde_json::json!({ "menu": "open" })) } else { failure });
     }
     // An editable combo box is refused before this (a fill sets it); one that takes no typed value shows its list only
     // when opened.
