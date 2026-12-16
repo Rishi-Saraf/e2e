@@ -1061,6 +1061,156 @@ describe('projectSnapshot', () => {
     const tl1 = projectSnapshot(textless('t1'), mint4);
     const tl2 = projectSnapshot(textless('t2'), mint4);
     expect(tl2.root.children?.[1]?.children?.[0]?.ref.id).not.toBe(tl1.root.children?.[1]?.children?.[0]?.ref.id);
+    // Unnamed cards differing by named image, list-wrapped text, or section heading + static text + action buttons
+    // must use full content signatures so replacing Alice/Order A with Carol/Order B never inherits control ids.
+    const imageCards = (snap: string, firstContact: string): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Contacts',
+        children: [
+          {
+            role: 'group',
+            ref_id: `@${snap}:c1`,
+            children: [
+              { role: 'image', name: firstContact, ref_id: `@${snap}:i1` },
+              { role: 'button', name: 'Archive', ref_id: `@${snap}:a1`, available_actions: ['Click'] },
+              { role: 'button', name: 'Delete', ref_id: `@${snap}:d1`, available_actions: ['Click'] },
+            ],
+          },
+          {
+            role: 'group',
+            ref_id: `@${snap}:c2`,
+            children: [
+              { role: 'image', name: 'Bob', ref_id: `@${snap}:i2` },
+              { role: 'button', name: 'Delete', ref_id: `@${snap}:d2`, available_actions: ['Click'] },
+            ],
+          },
+        ],
+      },
+    });
+    const mint5 = minter();
+    const img1 = projectSnapshot(imageCards('i1', 'Alice'), mint5);
+    const img2 = projectSnapshot(imageCards('i2', 'Carol'), mint5);
+    expect(img2.root.children?.[0]?.children?.find((node) => node.name === 'Delete')?.ref.id).not.toBe(
+      img1.root.children?.[0]?.children?.find((node) => node.name === 'Delete')?.ref.id,
+    );
+    expect(img2.root.children?.[1]?.children?.find((node) => node.name === 'Delete')?.ref.id).toBe(
+      img1.root.children?.[1]?.children?.find((node) => node.name === 'Delete')?.ref.id,
+    );
+    const headingActionCards = (snap: string, order: string): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Orders',
+        children: [
+          {
+            role: 'group',
+            ref_id: `@${snap}:c1`,
+            children: [
+              { role: 'heading', name: 'Order details', level: 2 },
+              { role: 'statictext', value: order },
+              { role: 'button', name: 'Delete', ref_id: `@${snap}:d1`, available_actions: ['Click'] },
+            ],
+          },
+          {
+            role: 'group',
+            ref_id: `@${snap}:c2`,
+            children: [
+              { role: 'heading', name: 'Summary', level: 2 },
+              { role: 'statictext', value: 'Total' },
+              { role: 'button', name: 'Export', ref_id: `@${snap}:e2`, available_actions: ['Click'] },
+            ],
+          },
+        ],
+      },
+    });
+    const mint6 = minter();
+    const ord1 = projectSnapshot(headingActionCards('o1', 'Order A'), mint6);
+    const ord2 = projectSnapshot(headingActionCards('o2', 'Order B'), mint6);
+    expect(ord2.root.children?.[0]?.children?.find((node) => node.name === 'Delete')?.ref.id).not.toBe(
+      ord1.root.children?.[0]?.children?.find((node) => node.name === 'Delete')?.ref.id,
+    );
+    // Named headings with nested children (nested static text or interactive links) are traversed in display and content signatures.
+    const nestedHeadingCards = (snap: string, person: string, linkLabel: string): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Nested',
+        children: [
+          {
+            role: 'group',
+            name: 'Card',
+            ref_id: `@${snap}:c1`,
+            children: [
+              { role: 'heading', name: 'Contact', children: [{ role: 'statictext', value: person }] },
+              { role: 'button', name: 'Delete', ref_id: `@${snap}:d1`, available_actions: ['Click'] },
+            ],
+          },
+          {
+            role: 'group',
+            name: 'Card',
+            ref_id: `@${snap}:c2`,
+            children: [{ role: 'heading', name: 'Order updated', children: [{ role: 'link', name: linkLabel, ref_id: `@${snap}:l2`, available_actions: ['Click'] }] }],
+          },
+        ],
+      },
+    });
+    const mint7 = minter();
+    const nh1 = projectSnapshot(nestedHeadingCards('n1', 'Alice', 'Open order A'), mint7);
+    const nh2 = projectSnapshot(nestedHeadingCards('n2', 'Carol', 'Open order B'), mint7);
+    expect(nh2.root.children?.[0]?.children?.find((node) => node.name === 'Delete')?.ref.id).not.toBe(
+      nh1.root.children?.[0]?.children?.find((node) => node.name === 'Delete')?.ref.id,
+    );
+    expect(nh2.root.children?.[1]?.ref.id).not.toBe(nh1.root.children?.[1]?.ref.id);
+  });
+
+  it('disambiguates named text siblings by displayed value without positional fallback and preserves whitespace in display labels', () => {
+    const texts = (snap: string, values: readonly string[]): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Files',
+        children: values.map((value, index) => ({
+          role: 'statictext',
+          name: 'Filename',
+          value,
+          bounds: { x: 10, y: 10 + index * 24, width: 100, height: 20 },
+        })),
+      },
+    });
+    const mint = minter();
+    const first = projectSnapshot(texts('s1', ['Alice', 'Bob']), mint);
+    const shifted = projectSnapshot(texts('s2', ['Bob', 'Carol']), mint);
+    expect(shifted.root.children?.[0]?.ref.id).toBe(first.root.children?.[1]?.ref.id);
+    expect(shifted.root.children?.[0]?.ref.id).not.toBe(first.root.children?.[0]?.ref.id);
+    expect(shifted.root.children?.[1]?.ref.id).not.toBe(first.root.children?.[0]?.ref.id);
+    // Identical statictext siblings (same name and value) get fresh ids instead of positional nth keys.
+    const dup1 = projectSnapshot(texts('d1', ['Same', 'Same']), mint);
+    const dup2 = projectSnapshot(texts('d2', ['Same', 'Same']), mint);
+    expect((dup2.root.children ?? []).map((n) => n.ref.id).some((id) => (dup1.root.children ?? []).map((n) => n.ref.id).includes(id))).toBe(false);
+    // Leading whitespace distinguishes display-only item containers verbatim.
+    const tiles = (snap: string, firstFile: string): RawSnapshot => ({
+      snapshot_id: snap,
+      complete: true,
+      tree: {
+        role: 'window',
+        name: 'Finder',
+        children: [
+          { role: 'group', ref_id: `@${snap}:t1`, children: [{ role: 'image', name: firstFile }, { role: 'statictext', value: firstFile }] },
+          { role: 'group', ref_id: `@${snap}:t2`, children: [{ role: 'image', name: 'Other' }, { role: 'statictext', value: 'Other' }] },
+        ],
+      },
+    });
+    const mint2 = minter();
+    const draft1 = projectSnapshot(tiles('w1', 'Draft'), mint2);
+    const draft2 = projectSnapshot(tiles('w2', ' Draft'), mint2);
+    expect(draft2.root.children?.[0]?.ref.id).not.toBe(draft1.root.children?.[0]?.ref.id);
+    expect(draft2.root.children?.[1]?.ref.id).toBe(draft1.root.children?.[1]?.ref.id);
   });
 
   it('invalidates non-interactive leaf nth keys when any sibling in the same group is added or removed', () => {

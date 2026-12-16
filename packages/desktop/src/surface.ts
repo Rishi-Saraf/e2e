@@ -177,6 +177,7 @@ function isDisambiguatedKey(childKey: string): boolean {
   return (
     childKey.startsWith('["nth",') ||
     childKey.startsWith('["content",') ||
+    childKey.startsWith('["text",') ||
     childKey.startsWith('["landmarks",') ||
     childKey.startsWith('["content-sig",')
   );
