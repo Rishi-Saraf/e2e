@@ -1118,19 +1118,23 @@ timeout.
 
 ### Text matching
 
-- Text comparison is normalized: leading and trailing whitespace is trimmed
-  and each run of whitespace collapses to one space.
+- Text comparison for `toHaveText`, `toContainText`, `toHaveAccessibleName`,
+  and `toHaveTitle` is normalized: leading and trailing whitespace is trimmed,
+  each run of whitespace (including non-breaking spaces) collapses to one ASCII
+  space, and Unicode is normalized to NFC.
 - `toHaveText` and `toContainText` read the same rendered text as
   [`textContent()`](/reference/screen#locator-reads), `innerText` on the web.
 - A `TextMatch` string matches exactly. A `RegExp` uses its own source and
-  flags. Anything else, such as a predicate function, is `INVALID_ARGUMENT`.
+  flags, testing the whitespace-normalized text and its NFC form. Anything
+  else, such as a predicate function, is `INVALID_ARGUMENT`.
 - `ignoreCase: true` on `toHaveText`, `toContainText`, `toHaveAccessibleName`,
   and the value form of `toHaveAttribute` compares a string case-insensitively
   and adds the `i` flag to a `RegExp`; `ignoreCase: false` removes it.
-- `toHaveAttribute(name, value)` compares like `toHaveText`, after
-  normalization.
-- [`toHaveValue`](#tohavevalue) is the exception: it compares a value as it
-  is.
+- `toHaveAttribute(name, value)` and `toHaveClass` normalize whitespace only,
+  without Unicode NFC folding, so distinct URLs, IDs, and CSS class names stay
+  distinct.
+- [`toHaveValue`](#tohavevalue) is the exception: it compares a value as it is,
+  without whitespace or Unicode normalization.
 
 ### Secure fields
 

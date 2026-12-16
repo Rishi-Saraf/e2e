@@ -47,9 +47,12 @@ option key the query does not take (`{ nam: 'Save' }`) throws
 
 A string passed to `getByRole` as the name, `getByLabel`, `getByPlaceholder`,
 `getByText`, or `getByDisplayValue` matches the whole text, case-sensitive,
-after whitespace normalization: `getByRole('button', 'Save')` does not match
-`Save changes`. `{ exact: false }` makes it a case-insensitive substring
-match, and a `RegExp` matches as written.
+after whitespace and Unicode NFC normalization (collapsing runs of whitespace,
+including non-breaking spaces, to single ASCII spaces so decomposed text from
+platforms such as macOS matches composed queries): `getByRole('button', 'Save')`
+does not match `Save changes`. `{ exact: false }` makes it a case-insensitive
+substring match, and a `RegExp` uses its own source and flags, testing the
+whitespace-normalized text and its NFC form.
 
 Every query accepts `visible: true`; see
 [Hidden duplicates](#hidden-duplicates).
@@ -1380,7 +1383,8 @@ On a secure field, `textContent`, `inputValue`, `getAttribute`, and
 
 #### `textContent`
 
-Reads the node's rendered text with whitespace collapsed to single spaces.
+Reads the node's rendered text with whitespace collapsed to single spaces,
+keeping the platform's original Unicode form.
 
 ```ts
 textContent(): Promise<string | null>;
