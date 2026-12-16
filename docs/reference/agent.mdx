@@ -375,7 +375,7 @@ click, as a Shift-click extends a selection.
 | `long_press({ target })` | `longPress` | Presses one node and holds, for a long-press menu or action. |
 | `right_click({ target, modifiers? })` | `secondaryTap` | Right-clicks one node to open its context menu. |
 | `hover({ target })` | `hover` | Moves the pointer over one node without pressing: hover menus, flyouts, tooltips, controls revealed on mouse-over. |
-| `type({ target?, value, replace? })` | `fill`; with `target` and `replace: false`, `tap` and `keyboard`; without `target`, `keyboard` | Replaces the node's value by default (`replace` omitted or `true`). `replace` is offered only on engines with `keyboard`; with `target` and `replace: false`, taps the node's center by id and inserts where the tap places the caret (failing with `UNSUPPORTED_CAPABILITY` if `tap` is missing). Without a target, types into whatever has focus. |
+| `type({ target?, value, replace? })` | `fill` (plus `tap` and `keyboard` with `target` and `replace: false`); without `target`, `keyboard` | Replaces the node's value by default (`replace` omitted or `true`). `replace` is offered only on engines with `keyboard`; with `target` and `replace: false`, taps the node's center by id and inserts where the tap places the caret (failing with `UNSUPPORTED_CAPABILITY` if `tap` is missing). Without a target, types into whatever has focus. |
 | `type_secret({ target, name })` | `fill` | Fills a secret declared in the step's params. On a step that declares none, it fills nothing. |
 | `press({ target?, key, times? })` | `press`; without `target`, `keyboard` | Sends one key to a node or to the focused control, up to 20 times in one call. Each press is one action; with a target, the first press addresses the node and the rest go to whatever has focus, so a repeated `Tab` walks on. |
 | `select({ target, value })` | `selectOption` | Picks an option by its visible label. |
@@ -418,8 +418,8 @@ passing `replace: false` taps the target's center by id and inserts where the
 tap places the caret instead, requiring `tap` support (`UNSUPPORTED_CAPABILITY`
 otherwise). Because tapping by id lands at the node's center (which may fall
 mid-text in a long or multi-line field), omit `target` to keep the current
-caret without re-tapping, or call `tap_at` followed by `type` without `target`
-for exact caret placement. The browser engine rejects typing when no editable
+caret without re-tapping, or, on engines with bare-point tap support, call
+`tap_at` followed by `type` without `target` for exact caret placement. The browser engine rejects typing when no editable
 field has focus, inside shadow roots and frames too.
 
 When the engine reports text selected inside the focused field, the screen
