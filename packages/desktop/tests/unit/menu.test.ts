@@ -668,4 +668,41 @@ describe('app.menu.click()', () => {
     await pending;
     expect(fake.of('menuClick')[0]?.args[0]).toMatchObject({ path: ['View', 'Scientific'] });
   });
+
+  it('refuses items() and click() if the app restarts during the initial liveness lookup', async () => {
+    for (const action of ['items', 'click'] as const) {
+      const { fake, handle, menu } = await openDesktop({
+        scenario: { menuBar: [{ ok: true, data: BAR }], menuLevel: [menuLevels([BAR])], menuClick: [{ ok: true, data: {} }] },
+      });
+      fake.startsUnreadable = true;
+      let releaseLookup!: () => void;
+      let lookupStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        lookupStarted = resolve;
+      });
+      const held = new Promise<void>((resolve) => {
+        releaseLookup = resolve;
+      });
+      const original = fake.processesCarrying.bind(fake);
+      let first = true;
+      fake.processesCarrying = async (token) => {
+        const result = await original(token);
+        if (first) {
+          first = false;
+          lookupStarted();
+          await held;
+        }
+        return result;
+      };
+
+      const pending = action === 'items' ? menu.items() : menu.click(['View', 'Scientific']);
+      await started;
+      await handle.openApp!({ restart: true }, { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' });
+      releaseLookup();
+      await expect(pending).rejects.toMatchObject({ code: 'INVALID_STATE' });
+      expect(fake.of('menuBar')).toHaveLength(0);
+      expect(fake.of('menuLevel')).toHaveLength(0);
+      expect(fake.of('menuClick')).toHaveLength(0);
+    }
+  });
 });
