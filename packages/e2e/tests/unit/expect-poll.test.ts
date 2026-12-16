@@ -391,6 +391,37 @@ describe('expect.poll', () => {
       }
     });
 
+    it('keeps the last sample of a sleeping poll when another step ends the attempt one millisecond early', async () => {
+      const live = attempt({ assertionTimeout: 1_000, deadlineMs: 11 });
+      const steps = new StepRecorder('a');
+      const timeout = new AttemptTimeout(live.budget, 11, steps);
+      const scope = new PollScope('the test body');
+      const deadline = live.budget.clock;
+      try {
+        const work = runInPollScope(scope, () => Promise.all([
+          e2eExpect.poll(() => 'pending', { intervals: [100], timeout: 0 }).toBe('paid'),
+          steps.run('locator', 'locator.waitFor', 'button', async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            throw new TestError('ACTION_FAILED', 'operation timed out');
+          }),
+        ]));
+        const race = timeout.race(work, () => {
+          live.cancel();
+          return new TestTimeoutError('test timed out');
+        });
+        await vexpect(race).rejects.toMatchObject({ code: 'TEST_TIMEOUT' });
+        await vexpect(work).rejects.toBeDefined();
+        vexpect(deadline.remaining()).toBe(1);
+        vexpect(live.secondary).toHaveBeenCalledExactlyOnceWith(vexpect.objectContaining({
+          code: 'ASSERTION_FAILED',
+          message: vexpect.stringContaining('last: expected "pending" to be "paid"'),
+        }));
+      } finally {
+        scope.close();
+        live.end();
+      }
+    });
+
     it('caps the poll at the attempt deadline', async () => {
       const live = attempt({ assertionTimeout: 5000, deadlineMs: 80 });
       try {

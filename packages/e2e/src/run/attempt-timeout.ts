@@ -115,6 +115,9 @@ export class AttemptTimeout {
       if (timedOut || workSettled) return;
       timedOut = true;
       stop();
+      // An engine timer can win a millisecond early. A sleeping poll sees the
+      // abort before its scope closes and must see that its phase has expired.
+      if (!this.budget.clock.expired()) this.budget.clock = new Deadline(0);
       fail(onTimeout());
     };
     const check = (): void => {
