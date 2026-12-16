@@ -141,6 +141,37 @@ describe('foldListing', () => {
     );
     expect(dashboard.text.split('\n')).toContain('  #apply button "Apply filters"');
     expect(dashboard.text.split('\n')).toContain('   … 14 more listitems like these (42 lines folded)');
+
+    // Mobile screen -> application -> window -> list -> listitem is NOT a depth-0 desktop window, so mobile content lists still fold at 12.
+    const mobileSection = (prefix: string): string[] => [
+      `   #${prefix}c list "Section ${prefix}"`,
+      ...Array.from(
+        { length: 21 },
+        (_, index) =>
+          `    #${prefix}i${String(index)} listitem\n     #${prefix}a${String(index)} text "Ticker ${prefix}${String(index)}"\n     #${prefix}b${String(index)} text "$${String(index)}"\n     #${prefix}d${String(index)} text "+1%"`,
+      ),
+    ];
+    const mobileApp = foldListing(
+      ['#s1 screen', ' #a1 application "Stocks"', '  #w1 window', ...mobileSection('a'), ...mobileSection('b'), ...mobileSection('c'), '   #trade button "Trade"'].join('\n'),
+    );
+    expect(mobileApp.text.split('\n')).toContain('   #trade button "Trade"');
+    expect(mobileApp.text.split('\n')).toContain('    … 13 more listitems like these (52 lines folded)');
+
+    // Multiple compact web <main> trees and multiple desktop trees cannot exceed the shared nav budget or hide trailing controls.
+    const permTree = (prefix: string): string[] => [
+      `  #${prefix}t tree "Permissions ${prefix}"`,
+      ...Array.from(
+        { length: 23 },
+        (_, index) =>
+          `   #${prefix}i${String(index)} treeitem "Role ${prefix}${String(index)}"\n    #${prefix}a${String(index)} text "Read"\n    #${prefix}b${String(index)} text "Write"\n    #${prefix}c${String(index)} text "Admin"`,
+      ),
+    ];
+    const webTrees = foldListing(['#d1 document "Admin"', ' #m1 main', ...permTree('a'), ...permTree('b'), ...permTree('c'), '  #apply button "Apply filters"'].join('\n'));
+    expect(webTrees.text.split('\n')).toContain('  #apply button "Apply filters"');
+    expect(webTrees.text.split('\n')).toContain('   … 15 more treeitems like these (60 lines folded)');
+
+    const desktopMultiTrees = foldListing(['#w1 window "Admin"', ' #g1 group', ...permTree('a'), ...permTree('b'), ...permTree('c'), '  #apply button "Apply filters"'].join('\n'));
+    expect(desktopMultiTrees.text.split('\n')).toContain('  #apply button "Apply filters"');
   });
 
   it('keeps a short run and a run broken by another role whole', () => {

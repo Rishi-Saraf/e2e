@@ -204,9 +204,10 @@ current path and revision. Takes no arguments.
 
 On a large screen, hidden nodes and long lists, such as table rows, fold
 into one line that counts them: `… 94 more rows like these`. Compact,
-distinctly labeled `treeitem` runs and navigation `listitem` runs (under a
-`navigation` or `complementary` landmark, or in a desktop window without
-content-feed roles) stay unfolded up to 30 items before folding. Folded nodes
+distinctly labeled `treeitem` and `listitem` navigation runs (under a
+`navigation` or `complementary` landmark, or in a root desktop `window` without
+content-feed roles in `listitem` runs) stay unfolded up to 30 items within a
+shared 120-line budget before folding. Folded nodes
 keep their ids, [`locate`](#locate) finds them, and `run_code` reads them.
 Folding can keep focused or selected nodes visible in long lists. Hidden
 nodes and their descendants do not count toward the limit for preserving

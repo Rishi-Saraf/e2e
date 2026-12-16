@@ -659,8 +659,8 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
 - Cells inside a table, grid, or outline carry their column header name as
   `column="..."` in observations (matched by horizontal overlap with column
   headers or header sort buttons, with positional fallback when bounds are
-  missing). This attribute is observation-only: `getByText` and other locators
-  still match only the header itself.
+  missing). This attribute is observation-only: `locate()`, `getAttribute()`,
+  and `getByText()` do not read or match it.
 - Observations reorder out-of-order non-interactive static-text summary groups
   into top-to-bottom, left-to-right visual row order so paired labels and values
   appear adjacent. Locators keep the app's accessibility order.
