@@ -82,6 +82,12 @@ export interface ScreenUpdateOptions {
    * for a plain look, which acted on nothing.
    */
   readonly keyboardNote?: boolean | undefined;
+  /**
+   * Keep the previous screenshot digest when this observation carries no
+   * pixels. Use only for a refusal that did not touch the app, so the next
+   * screenshot can still compare against the frame taken before the refusal.
+   */
+  readonly preservePixelBaseline?: boolean | undefined;
 }
 
 /** The screenshot the model holds newest, and the viewport it was taken of. */
@@ -312,7 +318,7 @@ export class ScreenPresenter {
    * model is told only that no listed node changed.
    */
   present(observation: ExecutorObservation, options: ScreenUpdateOptions = {}): ScreenOutput {
-    const compared = this.attach(observation);
+    const compared = this.attach(observation, options.preservePixelBaseline === true);
     const pixels = compared === 'none' && this.pixelsDenied ? 'unavailable' : compared;
     const text = this.render(
       observation,
@@ -329,16 +335,23 @@ export class ScreenPresenter {
    * Records that a screenshot is going to the model; from here on the step is
    * in pixel mode. Returns what it says against the screenshot the model
    * held, which is how an unchanged tree is kept from being read as no effect.
+   * When an observation omits pixels after an action that may have mutated the
+   * app, clears the stored digest so a later screenshot is never compared
+   * against a stale pre-action frame.
    */
-  private attach(observation: ExecutorObservation): PixelEvidence {
+  private attach(observation: ExecutorObservation, preserveBaseline = false): PixelEvidence {
     // Masking can be proven again on the next screen; an engine without capture never captures.
     if (observation.pixelsWithheld === 'UNSUPPORTED_CAPABILITY') this.pixelsDenied = true;
-    if (observation.pixels === undefined) return 'none';
+    if (observation.pixels === undefined) {
+      if (!preserveBaseline) this.screenshotDigest = undefined;
+      return 'none';
+    }
     const digest = pixelDigest(observation.pixels.data);
     const previous = this.screenshotDigest;
+    const hadScreenshot = this.screenshot !== undefined;
     this.screenshot = { pixels: observation.pixels, viewport: observation.viewport };
     this.screenshotDigest = digest;
-    if (previous === undefined) return 'none';
+    if (previous === undefined) return hadScreenshot ? 'uncompared' : 'none';
     return digest === previous ? 'unchanged' : 'changed';
   }
 
@@ -391,10 +404,12 @@ function describeScreen(observation: ExecutorObservation): string {
 
 /**
  * What the screenshot going out with an update says against the one the
- * model held: `none` when there is no pair to compare (no screenshot, or the
- * step's first), `unavailable` when the step can get no screenshot at all.
+ * model held: `none` when there is no screenshot (or the step's first),
+ * `uncompared` when a fresh screenshot arrived after an earlier update
+ * invalidated the baseline digest, and `unavailable` when the step can get no
+ * screenshot at all.
  */
-type PixelEvidence = 'changed' | 'unchanged' | 'none' | 'unavailable';
+type PixelEvidence = 'changed' | 'unchanged' | 'uncompared' | 'none' | 'unavailable';
 
 /**
  * How each update that reports an action as having no visible effect opens
@@ -422,6 +437,8 @@ function renderUnchanged(since: string, observation: ExecutorObservation, expect
       return `${SCREEN_DID_NOT_CHANGE} (${looked}); the ids you have stay valid. If a change was expected and the control commits something (a save, a submit), it may still have gone through: check before you commit again by any route. Otherwise, if a change was expected, the control had no visible effect here: look for another way rather than repeating it.`;
     case 'unavailable':
       return `${NO_LISTED_NODE_CHANGED} (${looked}); the ids you have stay valid. No screenshot can be taken in this step, so the listing is the only evidence. If a change was expected and the control commits something (a save, a submit), it may still have gone through: check before you commit again by any route. Otherwise, if a change was expected, look for another way rather than repeating it.`;
+    case 'uncompared':
+      return `${NO_LISTED_NODE_CHANGED} (${looked}); the ids you have stay valid. No prior screenshot baseline was available to compare against: read the attached screenshot to verify any drawn change.`;
     case 'none':
       return `${NO_LISTED_NODE_CHANGED} (${looked}); the ids you have stay valid. The listing shows only what the tree describes: a drawn change needs a screenshot to see.`;
   }
