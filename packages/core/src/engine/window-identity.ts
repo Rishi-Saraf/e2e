@@ -43,7 +43,9 @@ export class WindowStore {
   // A call still in flight when a listing returns can observe either side of a close.
   private observedThrough = 0;
   private closedThrough = 0;
+  // A close can overlap both an open still navigating and one that already replied.
   private opening = 0;
+  private completedOpens = 0;
   private primary: string | undefined;
   private refresh: AbortController | undefined;
 
@@ -91,31 +93,38 @@ export class WindowStore {
     }
   }
 
-  /** A successful close, reset or storage restore leaves the app closed. */
+  /** Nothing started before the handle ended can introduce another live window. */
   clear(): void {
-    // A queued open can expose a replacement before its promise settles. Let
-    // the confirming read distinguish these discoveries from stale snapshots.
-    this.closedThrough = this.opening === 0 ? this.issued : 0;
+    this.closedThrough = this.issued;
     this.retire(this.memories.keys());
   }
 
-  /** Queued restarts can expose both old windows and replacements before navigation finishes. */
-  async openApp(operation: EngineCall, restart: boolean, open: () => Promise<void>): Promise<void> {
-    // An earlier request can discover the new app's windows after it reopens.
+  /** A queued open can expose its replacement before either operation replies. */
+  async changeApp(operation: EngineCall, change: 'open' | 'restart' | 'close', run: () => Promise<void>): Promise<void> {
+    if (change === 'close') return this.replace(operation, change, run);
     this.closedThrough = 0;
     this.opening++;
     try {
-      if (!restart) return await open();
-      const previous = [...this.memories.keys()];
-      const inFlight = this.pending.size !== 0;
-      const before = this.issued;
-      const startedMs = Date.now();
-      await open();
-      this.retire(previous);
-      if (inFlight || before !== this.issued) this.reconcile(operation, startedMs);
+      if (change === 'restart') await this.replace(operation, change, run);
+      else await run();
     } finally {
       this.opening--;
+      this.completedOpens++;
     }
+  }
+
+  /** Only windows known at the start of a replacement are certain to belong to the old app. */
+  private async replace(operation: EngineCall, change: 'restart' | 'close', run: () => Promise<void>): Promise<void> {
+    const completed = this.completedOpens;
+    const previous = [...this.memories.keys()];
+    const inFlight = this.pending.size !== 0;
+    const before = this.issued;
+    const startedMs = Date.now();
+    await run();
+    // Without an overlapping open, close, reset and storage restore leave the app closed.
+    if (change === 'close' && this.opening === 0 && this.completedOpens === completed) return this.clear();
+    this.retire(previous);
+    if (inFlight || before !== this.issued) this.reconcile(operation, startedMs);
   }
 
   /** A result can predate a close even when delivered after a newer listing. */

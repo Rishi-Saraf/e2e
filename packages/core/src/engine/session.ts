@@ -451,14 +451,11 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     async open(operation, openOptions) {
       const restart = typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true;
-      await windows.openApp(operation, restart, () => openApp(operation, openOptions));
+      await windows.changeApp(operation, restart ? 'restart' : 'open', () => openApp(operation, openOptions));
     },
-    async close(operation) {
-      await closeApp(operation);
-      windows.clear();
-    },
+    close: (operation) => windows.changeApp(operation, 'close', () => closeApp(operation)),
     // Like app.open(), navigating the primary screen can reopen a closed app.
-    navigate: (url, operation, extra) => windows.openApp(operation, false, () => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra })),
+    navigate: (url, operation, extra) => windows.changeApp(operation, 'open', () => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra })),
     back: guard('back navigation', onHandle, (h) => h.back),
     resize: (size, operation) => resizeRaw(operation, size),
     async switchTab(index, operation) {
@@ -467,10 +464,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       await focusScreenRaw(leftSince(operation, startedMs), { id });
     },
     closeTab,
-    async reset(operation) {
-      await resetApp(operation);
-      windows.clear();
-    },
+    reset: (operation) => windows.changeApp(operation, 'close', () => resetApp(operation)),
   };
 
   let screenshots = 0;
@@ -662,10 +656,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const listWindows = (operation: SessionCall): Promise<EngineScreenList> => retryListing((call) => windows.list(call, 'primary'), operation);
 
   const captureState = (operation: EngineCall): Promise<EngineStorageData> => storageGetRaw(operation);
-  const restoreState = async (state: EngineStorageData, operation: SessionCall): Promise<void> => {
-    await storageSetRaw(operation, state);
-    windows.clear();
-  };
+  const restoreState = (state: EngineStorageData, operation: SessionCall): Promise<void> =>
+    windows.changeApp(operation, 'close', () => storageSetRaw(operation, state));
 
   const session: TargetSession = {
     get verbs() {

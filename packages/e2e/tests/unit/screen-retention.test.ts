@@ -845,15 +845,23 @@ it.each([
   ['screen.navigate', 'queued'],
   ['app.open', 'during navigation'],
   ['screen.navigate', 'during navigation'],
+  ['app.open', 'before close reply'],
+  ['screen.navigate', 'after close reply'],
+  ['app.open', 'before either reply'],
+  ['app.open', 'opening first'],
 ] as const)('preserves a replacement discovered across app close and %s (%s)', async (method, timing) => {
   const started = gate();
   const resume = gate();
   const closing = gate();
   const releaseClose = gate();
+  const closed = gate();
+  const acknowledge = gate();
+  const delayed = timing === 'before close reply' || timing === 'after close reply' || timing === 'before either reply';
   const opening = gate();
   const create = gate();
   const visible = gate();
   const finish = gate();
+  let builds = 0;
   let current = 'old';
   /** A queued open can expose the new tab before navigation finishes. */
   const reopen = async () => {
@@ -869,6 +877,7 @@ it.each([
     version: '1.0.0',
     start: startWith({
       observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      extend: () => ({ screen: () => ({ serial: ++builds }) }),
       screens: {
         async list() {
           started.open();
@@ -882,6 +891,8 @@ it.each([
         closing.open();
         await releaseClose.promise;
         current = '';
+        closed.open();
+        await acknowledge.promise;
       },
       openApp: reopen,
       navigate: reopen,
@@ -894,31 +905,44 @@ it.each([
   const discover = async () => {
     const pending = context.screens();
     await started.promise;
+    const reopenApp = () => method === 'app.open' ? session.app.open(operation, {}) : context.screen.navigate('https://example.test/next');
+    const early = timing === 'opening first' ? reopenApp() : undefined;
+    if (early) await opening.promise;
     const close = session.app.close(operation);
     await closing.promise;
+    if (!delayed) acknowledge.open();
     if (timing === 'sequential') {
       releaseClose.open();
       await close;
     }
-    const open = method === 'app.open' ? session.app.open(operation, {}) : context.screen.navigate('https://example.test/next');
+    const open = early ?? reopenApp();
     await opening.promise;
     releaseClose.open();
-    await close;
+    await closed.promise;
+    if (!delayed) await close;
     create.open();
     await visible.promise;
-    if (timing !== 'during navigation') {
+    if (timing !== 'during navigation' && timing !== 'before either reply') {
       finish.open();
       await open;
     }
+    if (timing === 'after close reply') {
+      acknowledge.open();
+      await close;
+    }
     resume.open();
-    const result = new WeakRef((await pending)[0]!);
+    const screen = (await pending)[0] as WindowScreen & { serial: number };
+    acknowledge.open();
+    await close;
     finish.open();
     await open;
-    return result;
+    return { ref: new WeakRef(screen), serial: screen.serial };
   };
-  const ref = await discover();
+  const { ref, serial } = await discover();
   await collect();
   expect(current).toBe('new');
   expect(ref.deref()).toBeDefined();
-  expect((await context.screens())[0]).toBe(ref.deref());
+  const next = (await context.screens())[0] as WindowScreen & { serial: number };
+  expect(next.serial).toBe(serial);
+  expect(next).toBe(ref.deref());
 });
