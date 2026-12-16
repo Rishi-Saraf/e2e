@@ -435,7 +435,12 @@ function compileKindMatcher(
       return (node) => node.value !== undefined && matches(node.value);
     }
     case 'testId': {
-      const matches = compileTextMatcher(query.value);
+      // DOM-backed engines (`textQuery: 'text'`, such as Electron) read `testId` from a DOM
+      // attribute (`data-testid`), where distinct NFC/NFD spellings identify separate elements.
+      const matches = compileTextMatcher(
+        query.value,
+        textQuery === 'text' ? { mode: 'equals', normalize: true, normalizeUnicode: false } : undefined,
+      );
       return (node) => node.testId !== undefined && matches(node.testId);
     }
   }

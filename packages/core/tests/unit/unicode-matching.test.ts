@@ -260,4 +260,18 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
 
     expect(await context.screens({ title: /  Q1 $/ })).toHaveLength(1);
   });
+
+  it('keeps distinct NFC and NFD DOM testIds separate under textQuery: "text" while normalizing native testIds', () => {
+    const nfcBtn = node('btn-nfc', { role: 'button', text: 'First', testId: 'café' });
+    const nfdBtn = node('btn-nfd', { role: 'button', text: 'Second', testId: 'cafe\u0301' });
+    const byString = { kind: 'query', query: { kind: 'testId', value: toTextPattern('café') } } as const;
+    const byRegexp = { kind: 'query', query: { kind: 'testId', value: toTextPattern(/^café$/u) } } as const;
+
+    // DOM-backed engines (such as Electron) keep distinct data-testid spellings separate.
+    expect(resolveExpression(byString, [nfcBtn, nfdBtn], { textQuery: 'text' }).map((m) => m.ref.id)).toEqual(['btn-nfc']);
+    expect(resolveExpression(byRegexp, [nfcBtn, nfdBtn], { textQuery: 'text' }).map((m) => m.ref.id)).toEqual(['btn-nfc']);
+
+    // Native accessibility trees (desktop, mobile) normalize Unicode NFC on testId.
+    expect(resolveExpression(byString, [nfcBtn, nfdBtn]).map((m) => m.ref.id)).toEqual(['btn-nfc', 'btn-nfd']);
+  });
 });
