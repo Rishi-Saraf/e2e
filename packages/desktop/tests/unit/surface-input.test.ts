@@ -1,4 +1,4 @@
-import { EngineError, type EngineCall, type SemanticNode } from '@e2e-dev/core/engine';
+import { EngineError, FIRST_SCREEN, type EngineCall, type SemanticNode } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alive, failure, snapshotAnswer, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
 import { cleanUp, last, launched, operation, signal, gone, ok, windows, renamed, screen, testId, inputs } from '../helpers/surface.ts';
@@ -1184,5 +1184,89 @@ describe('DesktopSurface: mouse', () => {
     await surface.mouseMove(50, 60, undefined, { ...operation(), screenId: 'w-b' });
     await surface.mouseUp('left', { ...operation(), screenId: 'w-8032' });
     expect(fake.of('mouseUp')).toHaveLength(1);
+  });
+
+  it('blocks mouseDown during app restart, preserves FIRST_SCREEN release across window replacement, and retries unresolved held releases before fresh input', async () => {
+    // 1. Restart blocks new presses while releasing and quitting the old process.
+    let finishRestartRelease!: () => void;
+    const restartGate = new Promise<void>((resolve) => {
+      finishRestartRelease = resolve;
+    });
+    const restarting = await launched(
+      { listWindows: [win()], releasePointer: [{ ok: true, data: { released: 0 }, until: restartGate }] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await restarting.surface.mouseMove(40, 40, undefined, operation());
+    const restart = restarting.surface.openApp(operation(), true);
+    while (restarting.fake.of('releasePointer').length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const midRestartDown = expect(restarting.surface.mouseDown('left', operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    finishRestartRelease();
+    await restart;
+    await midRestartDown;
+    expect(restarting.fake.of('mouseDown')).toHaveLength(0);
+
+    // 2. FIRST_SCREEN keeps release ownership when the app closes its only window and opens a replacement.
+    const replaced = await launched(
+      { listWindows: [windows(() => [{ id: 'w-8032', is_focused: true, bounds: { x: 100, y: 200, width: 400, height: 300 } }])] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await replaced.surface.mouseMove(40, 40, undefined, { ...operation(), screenId: FIRST_SCREEN });
+    await replaced.surface.mouseDown('left', { ...operation(), screenId: FIRST_SCREEN });
+    replaced.fake.rescript({ listWindows: [windows(() => [])] });
+    await replaced.surface.screens(operation());
+    replaced.fake.rescript({ listWindows: [windows(() => [{ id: 'w-new', is_focused: true, bounds: { x: 100, y: 200, width: 400, height: 300 } }])] });
+    await replaced.surface.screens(operation());
+    await replaced.surface.mouseUp('left', { ...operation(), screenId: FIRST_SCREEN });
+    expect(replaced.fake.of('mouseUp')).toHaveLength(1);
+
+    // 3. After restart fails to release a held button, subsequent physical input retries cleanup first (and refuses if still stuck).
+    const stuck = await launched(
+      {
+        listWindows: [win()],
+        releasePointer: [
+          failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
+          failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
+          failure('ACTION_FAILED', 'not_delivered', 'secure desktop'),
+          failure('ACTION_FAILED', 'not_delivered', 'still locked'),
+          ok({ released: 1 }),
+        ],
+      },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await stuck.surface.mouseMove(40, 40, undefined, operation());
+    await stuck.surface.mouseDown('left', operation());
+    await stuck.surface.openApp(operation(), true);
+    // 4th attempt still fails -> tapAt refuses without sending pointer input.
+    await expect(stuck.surface.performAt({ x: 50, y: 50 }, { kind: 'tap' }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/could not be released/),
+    });
+    expect(stuck.fake.of('pointer')).toHaveLength(0);
+    // 5th attempt succeeds -> tapAt now runs cleanly.
+    await stuck.surface.performAt({ x: 50, y: 50 }, { kind: 'tap' }, operation());
+    expect(stuck.fake.of('pointer')).toHaveLength(1);
+  });
+
+  it('rotates holder on non-drag move to a different window and checks sheet identity on a second button press', async () => {
+    const pair = windows(() => [
+      { id: 'w-a', is_focused: true, bounds: { x: 100, y: 100, width: 300, height: 200 } },
+      { id: 'w-b', is_focused: true, bounds: { x: 500, y: 100, width: 300, height: 200 } },
+    ]);
+    const { surface, fake } = await launched({ listWindows: [pair] }, { observe: false, options: { physicalInput: true } });
+    await surface.mouseMove(50, 60, undefined, { ...operation(), screenId: 'w-a' });
+    const holderA = (last<{ pointerHolder: number }>(fake, 'mouseMove')!).pointerHolder;
+    await surface.mouseMove(50, 60, 5, { ...operation(), screenId: 'w-b' });
+    const holderB = (last<{ pointerHolder: number }>(fake, 'mouseMove')!).pointerHolder;
+    expect(holderB).not.toBe(holderA);
+
+    // Press left on w-b, then a sheet opens on w-b -> pressing right on w-b must be refused.
+    await surface.mouseDown('left', { ...operation(), screenId: 'w-b' });
+    fake.rescript({
+      listWindows: [windows(() => [{ id: 'w-b', is_focused: true, sheet_focused: true, sheet_id: 's-new', bounds: { x: 500, y: 100, width: 300, height: 200 } }])],
+    });
+    await expect(surface.mouseDown('right', { ...operation(), screenId: 'w-b' })).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/sheet opened/),
+    });
   });
 });

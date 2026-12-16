@@ -38,7 +38,7 @@ import {
   type SemanticNode,
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
-import { abortError, call, DriverFailure, loadNativeDriver, translate, type ActOptions, type DesktopDriver, type Envelope, type MouseMoveOptions, type PointerTarget, type PressOptions, type RawWindow, type Reopened, type RunningCopy } from './driver.ts';
+import { abortError, call, DriverFailure, loadNativeDriver, translate, type ActOptions, type DesktopDriver, type Envelope, type Launched, type MouseMoveOptions, type PointerTarget, type PressOptions, type RawWindow, type Reopened, type RunningCopy } from './driver.ts';
 import type { DesktopMouseButton } from './fixtures.ts';
 import { toCombo } from './keys.ts';
 import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './launch-ownership.ts';
@@ -366,6 +366,31 @@ export class DesktopSurface {
   }
 
   /**
+   * Retries any previously failed held-button releases before new physical
+   * pointer input runs, refusing the action if a held button still cannot be
+   * released so conflicting input never lands while a button stays down.
+   */
+  private async drainPendingHeld(signal: AbortSignal, timeoutMs: number): Promise<void> {
+    if (this.pendingHeldHolders.size === 0) return;
+    const driver = this.driver;
+    if (driver === undefined) return;
+    const deadline = Date.now() + Math.min(timeoutMs, 5_000);
+    for (const id of Array.from(this.pendingHeldHolders)) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || signal.aborted) break;
+      try {
+        await call(() => driver.releasePointer(id), { label: 'release held mouse buttons', input: false, signal, timeoutMs: remaining });
+        this.pendingHeldHolders.delete(id);
+      } catch {
+        // Keep `id` in `pendingHeldHolders` so the refusal below reports it and later cleanup retries it.
+      }
+    }
+    if (this.pendingHeldHolders.size > 0) {
+      throw notActionable('a previously held mouse button could not be released yet; retry screen.mouse.up() or check desktop input permissions');
+    }
+  }
+
+  /**
    * Releases any physical mouse buttons still held by this session and clears
    * native pointer tracker entries so a test that fails, times out, or quits
    * mid-drag never leaves the host's mouse button stuck down or leaks a prior
@@ -516,24 +541,31 @@ export class DesktopSurface {
   private async launchFresh(operation: EngineCall): Promise<void> {
     const target = this.launchTarget;
     if (target === undefined) throw unsupported("launching the app needs the target's app.bundleId or app.appPath");
-    await this.releasePointer(operation.signal, operation.timeoutMs);
-    if (this.options.attach) {
-      const copy = await this.appProcess.attach(target, operation);
-      this.forget();
-      if (copy !== undefined) {
-        // The copy runs with the arguments the user started it with: a session that needs its own cannot have them, so it fails rather than drive a copy set up otherwise.
-        if (launchArgumentList(this.app, this.platform).length > 0) {
-          this.appProcess.drop();
-          throw invalidState(`${copy.app || target.label} is already running (process ${copy.pid}), and desktop({ attach: true }) cannot give a running copy the target's launchArguments; quit the app, or remove launchArguments`);
+    // Block new pointer presses across pointer cleanup and the old-process quit inside `attach`/`launch` so no press slips in mid-restart.
+    this.closingApp = true;
+    let launched: Launched | undefined;
+    try {
+      await this.releasePointer(operation.signal, operation.timeoutMs);
+      if (this.options.attach) {
+        const copy = await this.appProcess.attach(target, operation);
+        this.forget();
+        if (copy !== undefined) {
+          // The copy runs with the arguments the user started it with: a session that needs its own cannot have them, so it fails rather than drive a copy set up otherwise.
+          if (launchArgumentList(this.app, this.platform).length > 0) {
+            this.appProcess.drop();
+            throw invalidState(`${copy.app || target.label} is already running (process ${copy.pid}), and desktop({ attach: true }) cannot give a running copy the target's launchArguments; quit the app, or remove launchArguments`);
+          }
+          this.notice(`attached to the copy of ${this.appProcess.appName ?? target.label} the user already runs (process ${copy.pid}), with the user's own documents and accounts; closing the session leaves it open`);
+          await this.reopenAttached(copy, operation);
+          await this.waitReadable(operation, target.label, { attached: true, runningBefore: [] });
+          return;
         }
-        this.notice(`attached to the copy of ${this.appProcess.appName ?? target.label} the user already runs (process ${copy.pid}), with the user's own documents and accounts; closing the session leaves it open`);
-        await this.reopenAttached(copy, operation);
-        await this.waitReadable(operation, target.label, { attached: true, runningBefore: [] });
-        return;
       }
+      launched = await this.appProcess.launch(target, { arguments: launchArgumentList(this.app, this.platform), macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
+      this.forget();
+    } finally {
+      this.closingApp = false;
     }
-    const launched = await this.appProcess.launch(target, { arguments: launchArgumentList(this.app, this.platform), macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
-    this.forget();
     // A checkout's addon built before the driver reported them answers without the list.
     await this.waitReadable(operation, target.label, { attached: false, runningBefore: launched.running_before ?? [] });
   }
@@ -1144,6 +1176,7 @@ export class DesktopSurface {
         // refuses one it cannot reach), and counts a failure after that scroll as delivered: the observed actions may be
         // from a read that stalled, which proves no menu absent. Opening a context menu interrupts an active physical drag.
         await this.runPointer(async () => {
+          await this.drainPendingHeld(operation.signal, operation.timeoutMs);
           this.ensureNoHeldButtons('secondaryTap');
           await this.refCommand('rightClick', binding, operation);
         }, operation.signal, 'secondaryTap');
@@ -1152,6 +1185,7 @@ export class DesktopSurface {
         // A double click needs the real pointer; declared with `physicalInput` alone. A node with no ref (a plain view, text) takes it at its center.
         if (binding.ref === undefined) return await this.pointAtNode(binding, 'doubleTap', where, operation);
         await this.runPointer(async () => {
+          await this.drainPendingHeld(operation.signal, operation.timeoutMs);
           this.ensureNoHeldButtons('doubleTap');
           this.invalidatePointerPosition();
           await this.refCommand('doubleClick', binding, operation);
@@ -1179,6 +1213,7 @@ export class DesktopSurface {
       case 'hover':
         if (binding.ref === undefined) return await this.pointAtNode(binding, 'hover', where, operation);
         await this.runPointer(async () => {
+          await this.drainPendingHeld(operation.signal, operation.timeoutMs);
           this.ensureNoHeldButtons('hover');
           this.invalidatePointerPosition();
           await this.refCommand('hover', binding, operation);
@@ -1367,6 +1402,7 @@ export class DesktopSurface {
       throw unsupported(`the desktop engine cannot perform ${action.kind} at a point`);
     }
     await this.runPointer(async () => {
+      await this.drainPendingHeld(operation.signal, operation.timeoutMs);
       this.ensureNoHeldButtons(action.kind);
       // The point is in the observed window's coordinates: find that window where it is now (it may have moved), or the app's own window before any observation.
       const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'lenient' : 'appMustRun');
@@ -1467,9 +1503,11 @@ export class DesktopSurface {
     if (screenId === undefined) return true;
     if (screenId === FIRST_SCREEN) {
       const firstId = this.openWindows.firstId;
-      return firstId === undefined
-        ? owner.pressedFirstScreen || owner.currentFirstScreen
-        : firstId === owner.pressedWindowId || firstId === owner.currentWindowId;
+      return (
+        owner.pressedFirstScreen ||
+        owner.currentFirstScreen ||
+        (firstId !== undefined && (firstId === owner.pressedWindowId || firstId === owner.currentWindowId))
+      );
     }
     return screenId === owner.pressedWindowId || screenId === owner.currentWindowId;
   }
@@ -1517,6 +1555,10 @@ export class DesktopSurface {
         throw notActionable(`(${x}, ${y}) is outside the ${focused.width}x${focused.height} window; ${what} there would land on another app`);
       }
       bounds = focused;
+    } else if (resolved.expectedSheet !== undefined && !sameSheet(sheetNow, resolved.expectedSheet.sheet)) {
+      const sheetThen = resolved.expectedSheet.sheet;
+      const change = sheetThen === undefined ? 'a sheet opened over the window' : sheetNow === undefined ? 'the sheet the point was taken on closed' : 'another sheet took the place of the one the point was taken on';
+      throw notActionable(`${change} since the point was taken; observe again`);
     }
     const takes: PointerTarget = {
       pid,
@@ -1534,8 +1576,13 @@ export class DesktopSurface {
     await this.runPointer(async () => {
       if (this.closingApp) throw invalidState('the app is closing; open it with app.open()');
       this.requireApp();
+      await this.drainPendingHeld(operation.signal, operation.timeoutMs);
       const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
       const { windowId, screenX, screenY, sheet, takes } = await this.prepareMouseTarget({ x, y }, dragging, operation, 'moving the pointer');
+      // Moving with no button held onto a different window rotates the holder so explicit `steps` never interpolates across the gap between windows.
+      if (!dragging && this.pointerPosition !== undefined && this.pointerPosition.windowId !== windowId) {
+        this.invalidatePointerPosition();
+      }
       const holder = this.requirePointerHolder();
       const inputId = this.requireDriver().inputId();
       let sent = false;
@@ -1590,6 +1637,7 @@ export class DesktopSurface {
     await this.runPointer(async () => {
       if (this.closingApp) throw invalidState('the app is closing; open it with app.open()');
       this.requireApp();
+      await this.drainPendingHeld(operation.signal, operation.timeoutMs);
       if (this.heldButtons.has(button)) {
         throw notActionable(`the ${button} mouse button is already held down; release it with screen.mouse.up() first`);
       }
@@ -1652,6 +1700,7 @@ export class DesktopSurface {
     this.requirePhysicalMouse('up');
     const operation = withDeadline(context);
     await this.runPointer(async () => {
+      await this.drainPendingHeld(operation.signal, operation.timeoutMs);
       const heldOwner = this.heldButtons.get(button) ?? this.uncertainButtons.get(button);
       if (!this.ownsHeldButton(heldOwner, operation.screenId)) {
         this.requireApp();

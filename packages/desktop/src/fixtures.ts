@@ -47,8 +47,9 @@ export interface DesktopMouse {
    */
   down(options?: DesktopMouseButtonOptions): Promise<void>;
   /**
-   * Releases a held mouse button; left button by default. A button that is not
-   * currently held does nothing.
+   * Releases a mouse button held on this screen (the screen that pressed it or
+   * last dragged it); left button by default. A button that is not held on this
+   * screen does nothing.
    */
   up(options?: DesktopMouseButtonOptions): Promise<void>;
 }

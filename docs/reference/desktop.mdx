@@ -408,9 +408,9 @@ await expect(screen.getByTestId('committed')).toHaveText('50%');
 | `up(options?)` | `Promise<void>` |
 
 - Requires [`desktop({ physicalInput: true })`](#physicalinput). Coordinates are in window points from the screen's top-left corner, the same coordinate space as `locator.boundingBox()`.
-- `move(x, y, { steps?, timeout? })` moves the real pointer inside the screen's window. While a button is held down, it sends drag events and interpolates intermediate points along the path by default so AppKit and SwiftUI drag handlers update while the button stays down. Pass `steps` (a whole number from `1` to `1000`) to choose the event count when moving from a previous `move()` position; the first `move()` in a session, or one after another physical pointer action, jumps directly to `(x, y)` in one event.
+- `move(x, y, { steps?, timeout? })` moves the real pointer inside the screen's window. While a button is held down, it sends drag events and interpolates intermediate points along the path by default so AppKit and SwiftUI drag handlers update while the button stays down. Pass `steps` (a whole number from `1` to `1000`) to choose the event count when moving from a previous `move()` position in the same window; the first `move()` in a session, a non-drag `move()` onto a different window, or a `move()` after another physical pointer action jumps directly to `(x, y)` in one event.
 - `down({ button?, timeout? })` presses `'left'` (default), `'right'`, or `'middle'` at the pointer's current position in that window without releasing it. Call `move(x, y)` on that screen first (and again after `tapAt`, `doubleTap`, or `hover`).
-- `up({ button?, timeout? })` releases a held button. Calling `up()` for a button that is not held does nothing.
+- `up({ button?, timeout? })` releases a button held on this screen (the screen that pressed it or last dragged it). Calling `up()` for a button not held on this screen does nothing.
 - Any button still held when a test ends, fails, closes the app, or restarts the app is released automatically so the host mouse button does not stay stuck down.
 - While a button is held down, other physical pointer actions (`tapAt`, `doubleTap`, `secondaryTap`, `hover`) fail with `ACTION_FAILED` until you call `up()`.
 
