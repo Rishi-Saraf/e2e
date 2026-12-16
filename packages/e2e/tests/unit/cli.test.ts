@@ -886,29 +886,33 @@ describe('e2e explore without a config', () => {
     }
   });
 
-  it('keeps INIT_CWD for explore when a workspace child already has an e2e.config.ts or ambiguous configs', async () => {
+  it('keeps explore config discovery at process.cwd() when a config already exists in process.cwd() or INIT_CWD', async () => {
     terminal(true);
     const sub = path.join(dir, 'e2e');
     mkdirSync(sub);
+    // Child already has a config while parent has none: do not run init or silently switch explore's cwd from non-TTY behavior.
     writeFileSync(
       path.join(sub, 'e2e.config.ts'),
-      `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'local', engine: defineEngine({ name: 'stub', version: '1.0.0', platform: 'test', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`,
+      `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'child', engine: defineEngine({ name: 'stub', version: '1.0.0', platform: 'test', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`,
     );
     vi.stubEnv('npm_command', 'exec');
     vi.stubEnv('INIT_CWD', sub);
     try {
       await invoke('explore');
       expect(initMock).not.toHaveBeenCalled();
-      expect(written(stderrSpy)).toContain('MODEL_UNAVAILABLE');
-      expect(written(stderrSpy)).not.toContain('CONFIG_NOT_FOUND');
+      expect(written(stderrSpy)).toContain('CONFIG_NOT_FOUND');
 
+      // When the parent (or explicitly selected workspace) also has a config, explore uses the parent's config.
       stderrSpy.mockClear();
       process.exitCode = undefined;
-      writeFileSync(path.join(sub, 'e2e.config.mts'), 'export default { targets: [] };\n');
-      await invoke('explore');
+      writeFileSync(
+        path.join(dir, 'e2e.config.ts'),
+        `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'parent', engine: defineEngine({ name: 'stub', version: '1.0.0', platform: 'test', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`,
+      );
+      await invoke('explore', '--target', 'parent');
       expect(initMock).not.toHaveBeenCalled();
-      expect(written(stderrSpy)).toContain('CONFIG_AMBIGUOUS');
-      expect(written(stderrSpy)).not.toContain('CONFIG_NOT_FOUND');
+      expect(written(stderrSpy)).toContain('MODEL_UNAVAILABLE');
+      expect(written(stderrSpy)).not.toContain('UNKNOWN_TARGET');
     } finally {
       vi.unstubAllEnvs();
     }

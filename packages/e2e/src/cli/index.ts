@@ -431,19 +431,29 @@ function reportFailure(telemetry: Telemetry, cause: unknown): void {
  */
 async function initBeforeExplore(telemetry: Telemetry, command: Command): Promise<{ readonly proceed: boolean; readonly cwd?: string }> {
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return { proceed: true };
-  const cwd = resolveInitBaseDir(process.cwd());
+  const processCwd = process.cwd();
+  // Always let an existing config (or conflict) at process.cwd() govern explore,
+  // so TTY mode and explicit npm workspace selection stay consistent with non-TTY mode.
   try {
-    if (discoverConfig(cwd).configPath !== undefined) return { proceed: true, cwd };
+    if (discoverConfig(processCwd).configPath !== undefined) return { proceed: true };
   } catch {
-    return { proceed: true, cwd };
+    return { proceed: true };
+  }
+  const initDir = resolveInitBaseDir(processCwd);
+  if (initDir !== processCwd) {
+    try {
+      if (discoverConfig(initDir).configPath !== undefined) return { proceed: true };
+    } catch {
+      return { proceed: true };
+    }
   }
   // The invocation as typed, goal and flags included, for the line that tells the user what to run next.
   const continueWith = ['e2e', ...(command.parent?.args ?? [command.name()])];
   const { init } = await import('./init.ts');
-  const { exitCode, ready, ...outcome } = await init(cwd, { interactive: true, continueWith });
+  const { exitCode, ready, ...outcome } = await init(initDir, { interactive: true, continueWith });
   telemetry.record(initCompletedEvent(outcome));
   if (!ready) process.exitCode = exitCode;
-  return ready ? { proceed: true, cwd } : { proceed: false };
+  return ready ? { proceed: true, cwd: initDir } : { proceed: false };
 }
 
 /** `command` and every command below it. */
