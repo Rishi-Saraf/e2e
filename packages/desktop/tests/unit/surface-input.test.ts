@@ -772,6 +772,17 @@ describe('DesktopSurface: typing', () => {
     }
     expect(inputs(lockedCanvas.fake)).toEqual([]);
 
+    const disabledUnnamed = screen('w-mine', {
+      name: 'Canvas',
+      bounds: { x: 0, y: 0, width: 200, height: 200 },
+      children: [{ role: 'group', states: ['focused', 'disabled'], bounds: { x: 10, y: 10, width: 100, height: 100 } }],
+    });
+    const lockedUnnamed = await launched({ snapshot: [disabledUnnamed] });
+    for (const replace of [false, true]) {
+      await expect(lockedUnnamed.surface.typeText('ada', { replace }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/disabled/) });
+    }
+    expect(inputs(lockedUnnamed.fake)).toEqual([]);
+
     const enabledNoRef = screen('w-mine', {
       name: 'Calculator',
       bounds: { x: 0, y: 0, width: 240, height: 320 },

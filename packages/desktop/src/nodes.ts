@@ -124,6 +124,8 @@ export interface ProjectedScreen {
   readonly title?: string;
   /** The first scrollable node along each axis, which the observation root's swipe in that direction scrolls. */
   readonly scrollTargets?: { readonly vertical?: string; readonly horizontal?: string };
+  /** A focused, disabled node dropped as a transparent wrapper during projection, so typing still refuses it. */
+  readonly focusedDisabled?: { readonly role?: string };
 }
 
 /**
@@ -335,6 +337,7 @@ export function projectSnapshot(
   const secureRects: Rect[] = [];
   let unmaskable = false;
   const scrollTargets: { vertical?: string; horizontal?: string } = {};
+  let focusedDisabled: { readonly role?: string } | undefined;
 
   // `hiddenAbove`: an ancestor is hidden, a wrapper left out included, so nothing under it is on screen; the resolver reads each node's own state only. `scrolled` when a scroll area is all that hides it, which a scroll into view of the node can undo, else `other`.
   // `prior`: the id the node held before, which a cut gave it a fresh one in place of; look-alikes under it are reported against that id, which their identities are kept under.
@@ -415,6 +418,10 @@ export function projectSnapshot(
     let wrapperCut = false;
     const collect = (child: RawNode, throughHidden: false | 'scrolled' | 'other'): void => {
       if (transparent(child)) {
+        if (child.states?.includes('focused') === true && child.states?.includes('disabled') === true && focusedDisabled === undefined) {
+          const droppedRole = ROLE_MAP[child.role] ?? (child.role === 'unknown' ? undefined : child.role);
+          focusedDisabled = { ...(droppedRole === undefined ? {} : { role: droppedRole }) };
+        }
         if (childrenCut(child)) wrapperCut = true;
         const hiddenWrapper = throughHidden === 'other' || child.states?.includes('hidden') === true ? 'other' : throughHidden === 'scrolled' || child.states?.includes('offscreen') === true ? 'scrolled' : false;
         for (const grandchild of child.children ?? []) collect(grandchild, hiddenWrapper);
@@ -487,6 +494,7 @@ export function projectSnapshot(
     // The window's accessibility root carries its title; the window server's is the app's name without Screen Recording permission.
     ...(title === undefined ? {} : { title }),
     ...(scrollTargets.vertical === undefined && scrollTargets.horizontal === undefined ? {} : { scrollTargets }),
+    ...(focusedDisabled === undefined ? {} : { focusedDisabled }),
   };
 }
 
@@ -502,11 +510,13 @@ export function withStatusItems(screen: ProjectedScreen, items: ProjectedScreen)
   // An open popover can scroll on an axis the window has nothing for: a swipe on the screen then scrolls it.
   const vertical = screen.scrollTargets?.vertical ?? items.scrollTargets?.vertical;
   const horizontal = screen.scrollTargets?.horizontal ?? items.scrollTargets?.horizontal;
+  const focusedDisabled = screen.focusedDisabled ?? items.focusedDisabled;
   return {
     ...screen,
     ...(vertical === undefined && horizontal === undefined
       ? {}
       : { scrollTargets: { ...(vertical === undefined ? {} : { vertical }), ...(horizontal === undefined ? {} : { horizontal }) } }),
+    ...(focusedDisabled === undefined ? {} : { focusedDisabled }),
     windowRead: screen,
     root: { ...screen.root, children: [...(screen.root.children ?? []), ...(items.root.children ?? [])] },
     bindings,

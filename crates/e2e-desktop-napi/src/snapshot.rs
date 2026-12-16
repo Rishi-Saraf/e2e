@@ -878,6 +878,7 @@ impl Walk {
             && !node.subtree_truncated
             && node.children_count.is_none()
             && !node.states.contains(&"secure")
+            && !(node.states.contains(&"focused") && node.states.contains(&"disabled"))
         {
             return None;
         }

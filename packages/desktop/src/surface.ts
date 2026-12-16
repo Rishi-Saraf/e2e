@@ -1298,6 +1298,9 @@ export class DesktopSurface {
     }
     const focusedBindings = [...screen.bindings.values()].filter((binding) => binding.states?.focused === true);
     const focused = focusedBindings.find((binding) => binding.ref !== undefined) ?? focusedBindings[0];
+    if (focused === undefined && screen.focusedDisabled !== undefined) {
+      throw notActionable(`the ${screen.focusedDisabled.role ?? 'control'} that has keyboard focus is disabled; nothing was typed`);
+    }
     // A read that ran out of time may stop short of the focused field: no proof that none has focus.
     if (focused === undefined && screen.cutShort) throw partialRead('which field has keyboard focus');
     if (focused !== undefined) {
