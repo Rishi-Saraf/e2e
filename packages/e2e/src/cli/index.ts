@@ -34,6 +34,7 @@ import { docsLine, examples, helpSection, pc } from './help.ts';
 import { EXIT_CODES } from './exit-codes.ts';
 import type { DoctorReport } from './doctor.ts';
 import { ERROR_CODE_LIMIT, feedback, FEEDBACK_LIMITS, FEEDBACK_TYPES, type FeedbackReport } from './feedback.ts';
+import { resolveInitBaseDir } from './init/cwd.ts';
 import type { InitFlagValues } from './init/flags.ts';
 import { parseList, parseNames } from './parse-names.ts';
 import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
@@ -421,18 +422,20 @@ function reportFailure(telemetry: Telemetry, cause: unknown): void {
 
 /**
  * `e2e explore` where no config is found: in a terminal, the init wizard runs
- * in the working directory first, and the exploration starts once it has
- * scaffolded with nothing left to do by hand. Returns whether to explore.
+ * in the working directory first (honoring `INIT_CWD` when `npx`/`npm exec`
+ * shifted `process.cwd()` up to a parent package), and the exploration starts
+ * in that directory once it has scaffolded with nothing left to do by hand.
+ * Returns whether to explore and the directory initialized, if any.
  * Without a terminal, or when discovery finds a config or refuses (two configs
  * side by side), nothing is written and the exploration reports what it finds.
  */
-async function initBeforeExplore(telemetry: Telemetry, command: Command): Promise<boolean> {
-  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return true;
-  const cwd = process.cwd();
+async function initBeforeExplore(telemetry: Telemetry, command: Command): Promise<{ readonly proceed: boolean; readonly cwd?: string }> {
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return { proceed: true };
+  const cwd = resolveInitBaseDir(process.cwd());
   try {
-    if (discoverConfig(cwd).configPath !== undefined) return true;
+    if (discoverConfig(cwd).configPath !== undefined) return { proceed: true };
   } catch {
-    return true;
+    return { proceed: true };
   }
   // The invocation as typed, goal and flags included, for the line that tells the user what to run next.
   const continueWith = ['e2e', ...(command.parent?.args ?? [command.name()])];
@@ -440,7 +443,7 @@ async function initBeforeExplore(telemetry: Telemetry, command: Command): Promis
   const { exitCode, ready, ...outcome } = await init(cwd, { interactive: true, continueWith });
   telemetry.record(initCompletedEvent(outcome));
   if (!ready) process.exitCode = exitCode;
-  return ready;
+  return ready ? { proceed: true, cwd } : { proceed: false };
 }
 
 /** `command` and every command below it. */
@@ -548,7 +551,8 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
       .action(async (directory: string | undefined, options: InitFlagValues, command: Command) => {
         const flags = checkInitFlags(options, command);
         const { init } = await import('./init.ts');
-        const { exitCode, ...outcome } = await init(resolvePath(process.cwd(), directory ?? '.'), {
+        const baseDir = resolveInitBaseDir(process.cwd());
+        const { exitCode, ...outcome } = await init(resolvePath(baseDir, directory ?? '.'), {
           ...flags,
           ...(directory === undefined ? {} : { directory }),
           // Prompts need a terminal on both ends; a pipe or a CI log has neither.
@@ -943,11 +947,17 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
         },
         command: Command,
       ) => {
-        if (options.config === undefined && !(await initBeforeExplore(telemetry, command))) return;
+        let exploreCwd: string | undefined;
+        if (options.config === undefined) {
+          const before = await initBeforeExplore(telemetry, command);
+          if (!before.proceed) return;
+          exploreCwd = before.cwd;
+        }
         const output = claimRunnerOutput();
         await runToOutcome(telemetry, command, async (signals) => {
           const { explore } = await import('../explore/index.ts');
           return explore({
+            ...(exploreCwd === undefined ? {} : { cwd: exploreCwd }),
             processOutput: output,
             goal,
             configPath: options.config,
