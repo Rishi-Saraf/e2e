@@ -861,6 +861,13 @@ pub fn type_window(pid: i32, window: u32, text: &str, physical: bool, input_id: 
     type_in_window(pid, window, hwnd, None, text, physical, &guard)
 }
 
+/// How long Windows typing waits after a posted `Tab` or `Return` for the app to process a focus or window change
+/// before resolving the next key's target.
+const FOCUS_KEY_SETTLE: Duration = Duration::from_millis(100);
+
+/// How often `FOCUS_KEY_SETTLE` polls the app's thread focus and foreground window.
+const FOCUS_KEY_POLL: Duration = Duration::from_millis(2);
+
 /// Shared implementation for control-targeted (`element = Some`) and window-level (`element = None`) typing.
 /// Never steals or restores focus with `SetFocus`: when `element` is given, it must still hold keyboard focus before
 /// the first key, and each subsequent key checks key-window/foreground ownership and disabled state.
@@ -901,10 +908,12 @@ fn type_in_window(pid: i32, window: u32, hwnd: HWND, element: Option<&Element>, 
         }
         Ok(())
     };
-    // Tracks whether the first key has already passed its initial validation, and the last observed focus HWND so
-    // UIA enabled state is re-checked whenever focus moves or has no Win32 HWND of its own.
+    // Tracks whether the first key has already passed its initial validation, the last observed focus HWND (so UIA
+    // enabled state is re-checked whenever focus moves or has no Win32 HWND of its own), and the active/focus/foreground
+    // snapshot before each key so a `Tab` or `Return` can wait briefly for the app to apply any focus transition.
     let sent_any = Cell::new(false);
     let last_focus: Cell<Option<Option<HWND>>> = Cell::new(None);
+    let last_state: Cell<(Option<HWND>, Option<HWND>, Option<HWND>)> = Cell::new((None, None, None));
     let resolve_route = |require_initial_focus: bool| -> Outcome<Route> {
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return Err(Failure::refused(codes::WINDOW_NOT_FOUND, "type: the window closed"));
@@ -922,11 +931,13 @@ fn type_in_window(pid: i32, window: u32, hwnd: HWND, element: Option<&Element>, 
             }
         }
         let thread = window_list::owner_thread(hwnd);
+        let active = window_list::active_window(thread);
         let focus = window_list::focus_window(thread);
         let focus_root = focus.map(window_list::root);
         let foreground = window_list::foreground();
         let foreground_root = foreground.map(window_list::root);
         let focus_changed = last_focus.replace(Some(focus)) != Some(focus);
+        last_state.set((active, focus, foreground));
         if physical {
             if !exact_foreground(hwnd, foreground_root) {
                 return Err(Failure::refused(codes::ACTION_FAILED, "type: another window came to the front"));
@@ -941,7 +952,6 @@ fn type_in_window(pid: i32, window: u32, hwnd: HWND, element: Option<&Element>, 
             }
             Ok(Route::Physical)
         } else {
-            let active = window_list::active_window(thread);
             let foreground_pid = foreground.map(window_list::owner_pid);
             match background_key_target(hwnd, pid, active, focus, focus_root, foreground_pid, foreground_root) {
                 WindowKeyTarget::NotKeyWindow => Err(not_key_window()),
@@ -957,6 +967,22 @@ fn type_in_window(pid: i32, window: u32, hwnd: HWND, element: Option<&Element>, 
             }
         }
     };
+    let after_focus_key = || {
+        let (before_active, before_focus, before_foreground) = last_state.get();
+        let settle = guard.deadline.min(Instant::now() + FOCUS_KEY_SETTLE);
+        let thread = window_list::owner_thread(hwnd);
+        while Instant::now() < settle && !guard.run.cancelled() {
+            sleep(FOCUS_KEY_POLL);
+            let changed = !unsafe { IsWindow(Some(hwnd)) }.as_bool()
+                || !window_list::takes_input(hwnd)
+                || window_list::focus_window(thread) != before_focus
+                || window_list::active_window(thread) != before_active
+                || window_list::foreground() != before_foreground;
+            if changed {
+                break;
+            }
+        }
+    };
     // Validate once before the loop so an empty text still refuses stale focus, an inactive window, or a disabled control.
     resolve_route(true).map_err(after)?;
     let still = || -> Outcome<Route> {
@@ -964,7 +990,7 @@ fn type_in_window(pid: i32, window: u32, hwnd: HWND, element: Option<&Element>, 
         sent_any.set(true);
         Ok(route)
     };
-    input::type_text(text, &guard.run, guard.deadline, &still).map_err(after)
+    input::type_text(text, &guard.run, guard.deadline, &still, &after_focus_key).map_err(after)
 }
 
 /// Presses a key combo into a window. A key alone is posted to the control that holds the window's focus, which the
