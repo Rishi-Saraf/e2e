@@ -1083,15 +1083,27 @@ function isStaticSummaryChild(node: RawNode): node is BoundedNode {
   );
 }
 
+/** RTL script characters (Hebrew, Arabic, Syriac, Thaana, NKo) used to recognize intentional single-row RTL layouts. */
+const RTL_SCRIPT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+
 /** Vertical midpoint of a rectangle. */
 function centerY(rect: Rect): number {
   return rect.y + rect.height / 2;
 }
 
-/** Whether two boxes share one visual row (at least half the shorter box's height overlaps vertically). */
+/** Whether two boxes share one visual row (comparable height, at least half the shorter height overlaps vertically, and aligned midpoints). */
 function sameVisualRow(a: Rect, b: Rect): boolean {
+  const minHeight = Math.min(a.height, b.height);
+  const maxHeight = Math.max(a.height, b.height);
+  if (maxHeight > minHeight * 2) return false;
   const overlap = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
-  return overlap >= Math.min(a.height, b.height) * 0.5;
+  return overlap >= minHeight * 0.5 && Math.abs(centerY(a) - centerY(b)) <= minHeight * 0.5;
+}
+
+/** Whether two boxes share one vertical column (horizontal overlap at least half the narrower box's width). */
+function sameVisualColumn(a: Rect, b: Rect): boolean {
+  const overlap = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  return overlap >= Math.min(a.width, b.width) * 0.5;
 }
 
 /** Whether bounded children already sit in top-to-bottom, left-to-right visual reading order. */
@@ -1108,13 +1120,56 @@ function isVisualReadingOrder(nodes: readonly BoundedNode[]): boolean {
   return true;
 }
 
+/** Whether bounded children already sit in top-to-bottom, right-to-left visual reading order (RTL locales). */
+function isRtlReadingOrder(nodes: readonly BoundedNode[]): boolean {
+  let rows = 1;
+  let hasRtlText = false;
+  for (let index = 0; index < nodes.length; index += 1) {
+    const text = shownText(nodes[index]!);
+    if (text !== undefined && RTL_SCRIPT.test(text)) hasRtlText = true;
+    if (index === 0) continue;
+    const prev = nodes[index - 1]!.bounds;
+    const curr = nodes[index]!.bounds;
+    if (sameVisualRow(prev, curr)) {
+      if (curr.x > prev.x) return false;
+    } else if (centerY(curr) < centerY(prev)) {
+      return false;
+    } else {
+      rows += 1;
+    }
+  }
+  return hasRtlText || rows >= 2;
+}
+
+/** Whether bounded children already sit in top-to-bottom, left-to-right column-major order (e.g. stat tiles or multi-column text). */
+function isColumnMajorOrder(nodes: readonly BoundedNode[]): boolean {
+  let columnLeft = nodes[0]!.bounds.x;
+  let columnRight = columnLeft + nodes[0]!.bounds.width;
+  for (let index = 1; index < nodes.length; index += 1) {
+    const prev = nodes[index - 1]!.bounds;
+    const curr = nodes[index]!.bounds;
+    if (sameVisualColumn(prev, curr)) {
+      if (centerY(curr) < centerY(prev)) return false;
+      columnLeft = Math.min(columnLeft, curr.x);
+      columnRight = Math.max(columnRight, curr.x + curr.width);
+    } else if (curr.x >= columnRight - 2 || (curr.x > columnLeft && curr.x > prev.x)) {
+      columnLeft = curr.x;
+      columnRight = curr.x + curr.width;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Reorders a non-interactive static-text summary group into top-to-bottom,
  * left-to-right visual reading order when accessibility order scrambles labels
  * and values (such as Activity Monitor's CPU footer). Text nodes alone decide
- * whether reordering is needed and form the visual row bands so a tall icon
- * cannot collapse multiple rows together. Leaves interactive containers,
- * non-leaf headings, unbounded children, and already-ordered groups untouched.
+ * whether reordering is needed and form the visual row bands so a tall icon or
+ * heading cannot collapse multiple rows together. Leaves interactive
+ * containers, non-leaf headings, unbounded children, and already-ordered
+ * (LTR row, RTL row, or column-major) groups untouched.
  */
 function orderStaticSummaryChildren(nodes: readonly RawNode[]): readonly RawNode[] {
   if (nodes.length < 2) return nodes;
@@ -1126,7 +1181,10 @@ function orderStaticSummaryChildren(nodes: readonly RawNode[]): readonly RawNode
     if (TEXT_ROLES.has(node.role)) texts.push({ node, index });
     else images.push({ node, index });
   }
-  if (texts.length < 2 || isVisualReadingOrder(texts.map((entry) => entry.node))) return nodes;
+  const textNodes = texts.map((entry) => entry.node);
+  if (texts.length < 2 || isVisualReadingOrder(textNodes) || isRtlReadingOrder(textNodes) || isColumnMajorOrder(textNodes)) {
+    return nodes;
+  }
 
   const byY = texts.toSorted(
     (a, b) => centerY(a.node.bounds) - centerY(b.node.bounds) || a.node.bounds.x - b.node.bounds.x || a.index - b.index,

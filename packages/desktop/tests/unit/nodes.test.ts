@@ -1469,5 +1469,90 @@ describe('projectSnapshot', () => {
       { forObservation: true },
     );
     expect(scrambledWithTallIcon.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Disk', 'Capacity:', '500 GB', 'Available:', '200 GB']);
+
+    // Column-major stat tiles and multi-column prose keep their existing order.
+    const statTiles = projectSnapshot(
+      {
+        snapshot_id: 's5',
+        tree: {
+          role: 'window',
+          name: 'Stats',
+          children: [
+            {
+              role: 'group',
+              name: 'Metrics',
+              children: [
+                { role: 'statictext', value: 'Downloads', bounds: { x: 0, y: 0, width: 80, height: 14 } },
+                { role: 'statictext', value: '1,234', bounds: { x: 0, y: 20, width: 80, height: 14 } },
+                { role: 'statictext', value: 'Revenue', bounds: { x: 120, y: 0, width: 80, height: 14 } },
+                { role: 'statictext', value: '$5,678', bounds: { x: 120, y: 20, width: 80, height: 14 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(statTiles.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Downloads', '1,234', 'Revenue', '$5,678']);
+
+    // RTL label/value rows keep their right-to-left reading order.
+    const rtlSummary = projectSnapshot(
+      {
+        snapshot_id: 's6',
+        tree: {
+          role: 'window',
+          name: 'RTL',
+          children: [
+            {
+              role: 'group',
+              name: 'Summary',
+              children: [
+                { role: 'statictext', value: 'מעבד:', bounds: { x: 300, y: 20, width: 45, height: 14 } },
+                { role: 'statictext', value: '12%', bounds: { x: 240, y: 20, width: 40, height: 14 } },
+                { role: 'statictext', value: 'זיכרון:', bounds: { x: 300, y: 40, width: 45, height: 14 } },
+                { role: 'statictext', value: '4 GB', bounds: { x: 240, y: 40, width: 40, height: 14 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(rtlSummary.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['מעבד:', '12%', 'זיכרון:', '4 GB']);
+
+    // A tall heading spanning two short detail rows never merges both rows into one band.
+    const tallHeadingBesidePairs = projectSnapshot(
+      {
+        snapshot_id: 's7',
+        tree: {
+          role: 'window',
+          name: 'Storage',
+          children: [
+            {
+              role: 'group',
+              name: 'Panel',
+              children: [
+                { role: 'statictext', value: '200 GB', bounds: { x: 150, y: 38, width: 60, height: 14 } },
+                { role: 'heading', value: 'Disk Info', bounds: { x: 0, y: 16, width: 50, height: 38 } },
+                { role: 'statictext', value: '500 GB', bounds: { x: 150, y: 20, width: 60, height: 14 } },
+                { role: 'statictext', value: 'Available:', bounds: { x: 60, y: 38, width: 80, height: 14 } },
+                { role: 'statictext', value: 'Capacity:', bounds: { x: 60, y: 20, width: 80, height: 14 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(tallHeadingBesidePairs.root.children?.[0]?.children?.map((child) => child.text)).toEqual([
+      'Disk Info',
+      'Capacity:',
+      '500 GB',
+      'Available:',
+      '200 GB',
+    ]);
   });
 });
