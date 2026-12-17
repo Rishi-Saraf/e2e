@@ -17,6 +17,24 @@ Maintainer: [Vivek Krishna](https://github.com/vivekkrishna). Versi `0.1.0` mend
 
 [npm](https://www.npmjs.com/package/e2e-cige) · [Repositori dan penyiapan](https://github.com/vivekkrishna/cige)
 
+### `e2e-cost`
+
+Reporter ini membaca penggunaan model dan hasil cache replay dari setiap
+langkah agent di `report.json`, menyimpan riwayat antar-eksekusi, lalu
+membuat laporan biaya AI per tes dan langkah, tingkat replay
+`agent.act`, serta langkah yang berulang kali tidak masuk cache. Setiap
+temuan menyertakan saran perbaikan. Paket ini juga menyediakan CLI
+`e2e-cost analyze` untuk laporan yang tersimpan.
+
+```ts
+reporters: ['list', costReporter({ runsPerDay: 30 })],
+```
+
+Maintainer: [Pratik Mahalle](https://github.com/pratik-mahalle). Versi
+`0.1.1`, terbit 9 Desember 2026, mendeklarasikan `e2e >=0.26.0 <1`.
+
+[npm](https://www.npmjs.com/package/e2e-cost) · [Repositori dan penyiapan](https://github.com/pratik-mahalle/e2e-cost)
+
 ### `@appduct/e2e`
 
 Memanggil tool Appduct milik aplikasi dari fixture tes atau langkah agent melalui MCP. Mendukung target web, simulator iOS, dan emulator Android.

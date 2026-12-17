@@ -6,7 +6,7 @@ import path from 'node:path';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { canonicalDigest, sha256Hex } from '@e2e-dev/core/lib/internal/ids';
 import { isStrictlyInside, realpathOfExisting } from '@e2e-dev/core/lib/internal/paths';
-import type { ImageTolerance } from '@e2e-dev/core/lib/internal/image';
+import type { ScreenshotDefaults } from '@e2e-dev/core/lib/config/screenshot-tolerance';
 import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
 import { isRecordingMode, legacyTraceSpelling, RECORDING_MODES, type RecordingKind, type ResolvedRecording } from '../run/recording-modes.ts';
 import { compileGlob, literalPrefix } from '@e2e-dev/core/lib/internal/globs';
@@ -38,8 +38,8 @@ export interface ResolvedConfig extends AutomationConfig {
   readonly ports: PortAssignments;
   readonly tests: readonly string[];
   readonly toPass: Readonly<Required<PassOptions>>;
-  /** The tolerance a `toHaveScreenshot` call starts from: the config's `expect.toHaveScreenshot` over the defaults. */
-  readonly toHaveScreenshot: ImageTolerance;
+  /** The tolerance and scale a `toHaveScreenshot` call starts from: the config's `expect.toHaveScreenshot` over the defaults. */
+  readonly toHaveScreenshot: ScreenshotDefaults;
   readonly retries: number;
   readonly failOnSkippedFailure: boolean;
   /** Milliseconds the run may spend running tests before it stops; undefined for no limit. */

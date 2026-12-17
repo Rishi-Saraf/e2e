@@ -118,7 +118,7 @@ artefatos da tentativa.
 - O app precisa estar acessível a partir da nuvem do Notte, então endereços
   `localhost` não carregam. Aponte `app.url` para a URL de um deploy ou de
   um túnel.
-- `app.clearState()` e [sessões](/authentication) salvas não estão
+- `context.storage.clear()` e [sessões](/authentication) salvas não estão
   disponíveis, como em qualquer reserva por tentativa. Toda tentativa já
   começa em uma sessão nova.
 

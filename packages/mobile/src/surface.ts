@@ -19,10 +19,12 @@ import path from 'node:path';
 import { formatPinnedRef, type CaptureSnapshotResult } from 'agent-device';
 import type { LaunchArguments } from '@e2e-dev/core';
 import {
+  Deadline,
   EngineError,
   OperationQueue,
   raceAbort,
   rejectUnknownKeys,
+  waitDeadline,
   type EngineCall,
   type EngineDisposeOptions,
   type EngineEvent,
@@ -76,6 +78,7 @@ import type { DevicePool } from './pool.ts';
 import { bootRequest, untilAborted } from './warm.ts';
 import { recordLease, travelledLease, type DeviceLease, type RecordingDeviceProvider } from './provider.ts';
 import {
+  cancelled,
   installedIdentity,
   invalidState,
   notActionable,
@@ -349,6 +352,17 @@ interface LeaseRecorder {
   readonly lease: DeviceLease;
   readonly runId: string;
   readonly targetName: string;
+}
+
+/** Pause between readiness snapshot retries after a launch whose snapshot hit a transient startup state. */
+const LAUNCH_READ_RETRY_MS = 200;
+
+/** Cap on repeated `APP_NOT_RUNNING` retries (and default budget for `open_app` tool calls without a budget). */
+const LAUNCH_READ_RETRY_CAP_MS = 10_000;
+
+/** Whether a launch readiness snapshot error is a transient startup state that may clear once the app finishes rendering. */
+function isTransientLaunchRead(error: unknown): error is Error {
+  return error instanceof Error && (isAppNotRunning(error) || isUnreadableCapture(error) || isSnapshotPresentationFailure(error));
 }
 
 /**
@@ -1076,7 +1090,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * navigation rule.
    */
   openApp(app: string, options: StartAppOptions, signal: AbortSignal): Promise<void> {
-    return this.lifecycle(signal, () => this.startApp(app, options, signal));
+    return this.lifecycle(signal, async () => {
+      await this.startApp(app, options, signal);
+      await this.ensureReadable(app, signal);
+    });
   }
 
   /** Queued work belongs to this handle even when the worker reuses the surface. */
@@ -1121,7 +1138,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         client.apps.open({
           app,
           ...this.selection(),
-          // The next read observes the launched screen as it arrives, so the open captures none.
+          // Launch reconciles without the caller signal; `ensureReadable` bounds the initial snapshot right after.
           snapshot: false,
           ...(relaunch ? { relaunch: true } : {}),
           ...(launchArgs === undefined ? {} : { launchArgs: [...launchArgs] }),
@@ -1132,6 +1149,44 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     });
     this.rememberApp(app, result.appBundleId, result.appName);
     this.launched(result.appBundleId ?? result.appName ?? app);
+  }
+
+  /**
+   * Reads the launched app's screen before `app.open()` returns, retrying
+   * while the app is still arriving. Repeated `APP_NOT_RUNNING` errors stop
+   * after `LAUNCH_READ_RETRY_CAP_MS` so a crashing app fails promptly instead
+   * of burning the full timeout.
+   */
+  private async ensureReadable(app: string, signal: AbortSignal, budget?: InputBudget): Promise<void> {
+    const label = `open ${app}`;
+    const handle = this.handle;
+    const deadline = budget === undefined ? new Deadline(LAUNCH_READ_RETRY_CAP_MS) : waitDeadline(budget.remainingMs());
+    let until = deadline;
+    let last: Error | undefined;
+    while (!until.expired()) {
+      if (this.handle !== handle) throw invalidState('the handle has closed');
+      if (signal.aborted) throw cancelled(`${label} cancelled`);
+      const reads = this.inputBudget(label, { signal, timeoutMs: until.remaining() });
+      try {
+        await this.snapshot(signal, true, reads);
+        return;
+      } catch (cause) {
+        if (signal.aborted) throw cause;
+        if (cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') break;
+        if (!isTransientLaunchRead(cause)) throw cause;
+        last = cause;
+        if (isAppNotRunning(cause)) until = Deadline.min(until, new Deadline(LAUNCH_READ_RETRY_CAP_MS));
+        if (until.remaining() <= LAUNCH_READ_RETRY_MS) break;
+        await sleep(LAUNCH_READ_RETRY_MS, signal);
+      }
+    }
+    if (this.handle !== handle) throw invalidState('the handle has closed');
+    if (signal.aborted) throw cancelled(`${label} cancelled`);
+    const detail = last === undefined ? 'could not be read before the timeout' : `stayed unreadable: ${last.message}`;
+    throw new EngineError('ENGINE_FAILURE', `${label} launched the app, but its screen ${detail}`, {
+      retryable: false,
+      ...(last === undefined ? {} : { cause: last }),
+    });
   }
 
   /**
@@ -1279,7 +1334,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * A fresh launch of the pinned app carries the target's launch arguments and permissions
    * unless the call gives its own; a running app takes none.
    */
-  openRequestedApp(options: AppLaunchOptions, signal: AbortSignal): Promise<void> {
+  openRequestedApp(options: AppLaunchOptions, signal: AbortSignal, budget?: InputBudget): Promise<void> {
     return this.lifecycle(signal, async () => {
       const app = options.app ?? this.pinnedApp;
       if (app === undefined) throw unsupported(`app.open() needs the target's \`app.bundleId\`, or ${UNINSTALLED_BUILD}`);
@@ -1289,6 +1344,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         throw new TestError('INVALID_ARGUMENT', `the app is already running; pass { restart: true }${hint}`);
       }
       await this.startApp(app, obj({ relaunch: !running || options.restart === true, launchArguments: options.launchArguments, permissions: options.permissions }), signal);
+      await this.ensureReadable(app, signal, budget);
     });
   }
 
@@ -1302,7 +1358,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const timeout = new AbortController();
     return this.lifecycle(AbortSignal.any([signal, timeout.signal]), async () => {
       const target = app ?? this.pinnedApp;
-      if (target !== undefined && target === this.pinnedApp && this.handle?.launched.has(target) !== true) await this.startApp(target, { relaunch: true }, signal);
+      if (target !== undefined && target === this.pinnedApp && this.handle?.launched.has(target) !== true) {
+        await this.startApp(target, { relaunch: true }, signal);
+      }
       const deliver = () => this.deliverLink(url, app, signal);
       if (input === undefined) return deliver();
 
@@ -1422,6 +1480,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async snapshot(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget): Promise<RawSnapshot> {
+    const handle = this.handle;
     let last: RawSnapshot = {};
     let captureMs = 0;
     for (const backoffMs of SPARSE_RETRY_BACKOFF_MS) {
@@ -1430,10 +1489,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         if (budget !== undefined && budget.remainingMs() <= backoffMs + captureMs) return last;
         await sleep(backoffMs, signal);
       }
+      if (this.handle !== handle) throw invalidState('the handle has closed');
       if (signal.aborted) throw new EngineError('CANCELLED', 'snapshot cancelled', { retryable: false });
       const startedAt = Date.now();
-      last = await this.capture(signal, interactiveOnly, budget);
+      try {
+        last = await this.capture(signal, interactiveOnly, budget);
+      } catch (cause) {
+        if (backoffMs > 0 && !signal.aborted && cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') {
+          if (this.handle !== handle) throw invalidState('the handle has closed');
+          return last;
+        }
+        throw cause;
+      }
       captureMs = Date.now() - startedAt;
+      if (this.handle !== handle) throw invalidState('the handle has closed');
       this.launching = false;
       if (last.appBundleId !== undefined || last.appName !== undefined) {
         this.appIdentity = last.appBundleId ?? last.appName;
@@ -1452,7 +1521,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    */
   private async capture(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget): Promise<RawSnapshot> {
     const take = (): Promise<RawSnapshot> =>
-      budget.read(() => this.timed('snapshot', this.command('snapshot', (client) => client.capture.snapshot({ interactiveOnly }), signal)));
+      budget.read((requestSignal) =>
+        this.timed('snapshot', this.command('snapshot', (client) => client.capture.snapshot({ interactiveOnly, signal: requestSignal }), requestSignal)),
+      );
     try {
       return await take();
     } catch (cause) {

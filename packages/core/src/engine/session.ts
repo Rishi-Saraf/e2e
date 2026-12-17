@@ -737,6 +737,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         ...(observeOptions?.pixelFallback === true ? { pixelFallback: true } : {}),
         ...(observeOptions?.comparable === true ? { comparable: true } : {}),
         ...(observeOptions?.fullPage === true ? { fullPage: true } : {}),
+        ...(observeOptions?.scale === undefined ? {} : { scale: observeOptions.scale }),
       });
       const tabs = observedTabs(snapshot.screens);
       const minted = `${OBSERVE_REVISION_PREFIX}${revision + 1}`;

@@ -102,14 +102,17 @@ export class InputBudget {
    * or `ACTION_MAY_HAVE_COMMITTED` once an input of this operation went out,
    * so the runner never repeats that input.
    */
-  read<T>(dispatch: () => Promise<T>): Promise<T> {
+  read<T>(dispatch: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const remaining = this.remainingMs();
     if (remaining <= 0) return Promise.reject(this.spent());
-    return withTimeout(this.track(dispatch(), 'read'), remaining, () =>
-      this.sent
+    const deadline = new AbortController();
+    const requestSignal = AbortSignal.any([this.signal, deadline.signal]);
+    return withTimeout(this.track(dispatch(requestSignal), 'read'), remaining, () => {
+      deadline.abort();
+      return this.sent
         ? this.maybeCommitted()
-        : new EngineError('OPERATION_TIMEOUT', `${this.label} timed out before the device answered`, { retryable: false }),
-    );
+        : new EngineError('OPERATION_TIMEOUT', `${this.label} timed out before the device answered`, { retryable: false });
+    });
   }
 
   /**

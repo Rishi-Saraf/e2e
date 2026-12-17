@@ -238,8 +238,9 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
   /** Whether the run's turn came; a teardown before then leaves nothing to tear down. */
   let begun = false;
   let tearingDown: Promise<readonly SerializedError[]> | undefined;
-  const serialize = (cause: unknown, phase: ErrorPhase): SerializedError =>
-    serializeError(classifyError(cause), { phase, projectRoot: config.projectRoot, redact: env.redact });
+  /** `stepSource` is the line the step that threw `cause` reported, read off `cause` unless it was classified already. */
+  const serialize = (cause: unknown, phase: ErrorPhase, stepSource = steps.sourceOf(cause)): SerializedError =>
+    serializeError(classifyError(cause), { phase, projectRoot: config.projectRoot, redact: env.redact, stepSource });
   /** What a promise the test left rejected with after its turn ended. */
   const lateErrors: SerializedError[] = [];
   const self = {
@@ -264,6 +265,8 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     const secondaryErrors: SerializedError[] = [];
     let failure: E2EError | undefined;
     let failurePhase: RunPhase = 'beforeAll';
+    /** The line the step that threw `failure` reported, read off what was thrown: classifying a string keeps no trace of it. */
+    let failureSource: SerializedError['source'];
     let skipped: CaughtRuntimeSkip | undefined;
     let expectedFailure = pair.options.expectedFailure;
     let timedOut = false;
@@ -273,14 +276,16 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     let implicatesUnconfirmed = false;
     const fail = (cause: unknown, phase: RunPhase): void => {
       const classified = classifyError(cause);
+      const stepSource = steps.sourceOf(cause);
       if (!isModelUnreachable(classified)) implicatesUnconfirmed = true;
       if (failure !== undefined) {
-        secondaryErrors.push(serialize(classified, phase));
+        secondaryErrors.push(serialize(classified, phase, stepSource));
         return;
       }
       lastVerifiedAtFailure = steps.lastVerifiedStepIndex;
       failure = classified;
       failurePhase = phase;
+      failureSource = stepSource;
     };
     let phase: RunPhase = 'beforeAll';
     /** How many steps the test had recorded when its body ended; a body cut short that runs on records more. */
@@ -441,7 +446,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     budget.end();
     const verdict: { status: StandaloneTestOutcome['status']; error?: SerializedError; skip?: string; secondaryErrors: SerializedError[]; expectedFailure?: ExpectedFailureInfo } = {
       status,
-      ...(failure === undefined ? {} : { error: serialize(failure, failurePhase) }),
+      ...(failure === undefined ? {} : { error: serialize(failure, failurePhase, failureSource) }),
       ...(skipped === undefined ? {} : { skip: skipped.reason }),
       secondaryErrors,
     };

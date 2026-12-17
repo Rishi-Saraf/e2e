@@ -139,10 +139,10 @@ Anda dapat memakai `services` di tes, hook, dan fixture dengan scope apa pun:
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('signing up sends one welcome email', async ({ app, screen, services }) => {
+test('signing up sends one welcome email', async ({ screen, services }) => {
   const inbox = await services.email.createInbox();
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Email' }).fill(inbox.address);
   await screen.getByRole('button', { name: 'Sign up' }).click();
 
@@ -167,6 +167,12 @@ pada saat yang sama. Sebagai gantinya, minta service memberi setiap tes ID
 unik dan pisahkan data setiap tes berdasarkan ID itu. Pada tes di atas,
 `createInbox()` mengembalikan inbox dengan alamat unik, dan tes hanya membaca
 email yang dikirim ke alamat tersebut.
+
+## Gunakan service pada tool agent
+
+Tool agent juga dapat memanggil service. Jadikan entri `tools` sebagai fungsi
+yang menerima `{ services }`, seperti dijelaskan
+di bagian [Gunakan service dari tool](/tools#use-a-service-from-a-tool).
 
 ## Apa yang dapat di-yield service
 
@@ -220,11 +226,13 @@ Saat startup dibatalkan atau batas waktunya habis, `signal` yang diteruskan ke
 
 ## Saat service gagal
 
-| Kode | Kapan |
-| --- | --- |
-| [`SERVICE_START_FAILED`](/reference/errors#runner-codes) | `start` melempar error, selesai tanpa melakukan yield, bukan async generator, atau tidak melakukan yield dalam `startupTimeout`-nya. Service yang sudah dimulai dihentikan, dan eksekusi gagal. Di `e2e mcp`, `open_session` yang gagal. |
-| [`INVALID_SERVICE_VALUE`](/reference/errors#runner-codes) | Nilai yang di-yield bukan objek biasa, atau berisi nilai yang tidak dapat disalin. |
-| [`SERVICE_STOP_FAILED`](/reference/errors#runner-codes) | Kode setelah `yield` melempar error, melakukan yield kedua kalinya, atau tidak selesai dalam `shutdownTimeout` service. Eksekusi gagal dengan error pembersihan. Di `e2e mcp`, ringkasan penutupan sesi terakhir menyertakannya sebagai baris pembersihan. |
+[Referensi error](/reference/errors#runner-codes) mencantumkan kode kegagalan:
+
+- `SERVICE_START_FAILED`: e2e menghentikan service yang sudah dimulai. Eksekusi
+  gagal, atau `e2e mcp` menggagalkan `open_session`.
+- `INVALID_SERVICE_VALUE`: lihat [apa yang dapat di-yield service](#what-a-service-can-yield).
+- `SERVICE_STOP_FAILED`: eksekusi gagal dengan error pembersihan. Di `e2e mcp`,
+  ringkasan penutupan sesi terakhir menyertakannya sebagai baris pembersihan.
 
 ## Service di e2e mcp
 

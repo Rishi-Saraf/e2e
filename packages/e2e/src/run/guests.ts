@@ -18,7 +18,7 @@ import type { TestArtifacts } from './screenshots.ts';
 import type { AttemptRecord } from './records.ts';
 import type { StepRecorder, StepRecorderOptions } from '@e2e-dev/core/lib/run/steps';
 
-/** Where an attempt's videos go, beside its own `video.webm`; a report path, so POSIX. */
+/** Shared by the main recording and client videos. Report paths use POSIX separators. */
 const VIDEO_DIR = 'video';
 /** Where each context's own artifact directory goes, under the attempt's; a report path, so POSIX. */
 const CONTEXT_DIR = 'contexts';
@@ -161,8 +161,9 @@ export class AttemptGuestSessions {
       }
       const part = (parts.get(video.key) ?? 0) + 1;
       parts.set(video.key, part);
-      // `~` is in no context's name, so a part's file is no other context's: one named `guest-part2` keeps `guest-part2.webm`.
-      const file = path.posix.join(VIDEO_DIR, `${this.options.videoPrefix}${video.key}${part === 1 ? '' : `~part${part}`}${path.extname(video.file)}`);
+      // Main video segments start at 001. No client name contains the escape or part marker `~`.
+      const stem = /^\d{3,}$/.test(video.key) ? `~${video.key}` : video.key;
+      const file = path.posix.join(VIDEO_DIR, `${this.options.videoPrefix}${stem}${part === 1 ? '' : `~part${part}`}${path.extname(video.file)}`);
       try {
         // Moved beside the test's own video, where a context's has always been kept.
         await mkdir(path.join(sink.dir, VIDEO_DIR), { recursive: true });

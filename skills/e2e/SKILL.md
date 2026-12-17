@@ -32,13 +32,14 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 | CLI flags, CI, reporters, filtering | `reference/cli.mdx`, `ci.mdx`, `reference/reporters.mdx` |
 | Debugging failures & error codes | `debugging.mdx`, `reference/errors.mdx` |
 | Migrating from Playwright, Cypress, etc. | `migrate/<runner>.mdx` (e.g. `migrate/playwright.mdx`, `migrate/cypress.mdx`) |
-| Live MCP sessions, explore, engines | `reference/mcp.mdx`, `explore.mdx`, `web.mdx`, `mobile.mdx`, `desktop.mdx`, `electron.mdx` |
+| Live MCP sessions, explore, engines | `reference/mcp.mdx`, `explore.mdx`, `web.mdx`, `reference/web.mdx`, `mobile.mdx`, `desktop.mdx`, `electron.mdx` |
 
 ## Rules
 
-- **No unsolicited setup:** ask before adding e2e if not requested, naming any existing runner. Inspect `e2e.config.ts`, `package.json`, and existing tests/fixtures first and reuse them.
+- **Setup:** Reuse the config, dependencies, tests and fixtures. Unless asked to add e2e, name the existing runner and ask first.
+- **Provider choice:** For setup or migration, honor an explicit choice, including locators only. Otherwise reuse the configured provider. If none is set, ask which login to use for agent steps (Claude Code, Codex, GitHub Copilot, ChatGPT, OpenCode Console or SuperGrok) before offering a local model or API access. Stop and wait for the answer before running init, editing config or writing tests. Silence and missing API keys aren't opt-outs. Never request secrets.
 - **Open the app first:** nothing launches automatically. Start every UI test with `await app.open()` (or `await screen.navigate('/path')`). Any `screen.*` call before that fails with `APP_NOT_OPEN`.
-- **Prefer `agent.act` when an agent is configured:** when `e2e.config.ts` configures a model or executor on `agents.default` (or a named agent), write normal user flows (forms, CRUD mutations, navigation, auth) with `agent.act`, pass dynamic values in `params` (wrapped in `unique()` for run-unique values), and end with a verifying `expect(...)` locator matcher or `agent.assert` so the replay cache records the step. Reserve `screen.*` actions for low-level mechanics (keyboard shortcuts, drag offsets, empty submits), `test.setup`/fixture login helpers, or model-less configs.
+- **User flows:** With a model or executor on `agents.default` or a named agent, prefer `agent.act` for forms, CRUD, navigation and auth. Pass values in `params`, wrapping run-unique ones in `unique()`. End with a locator assertion or `agent.assert` so the replay cache can save the step. Use `screen.*` for low-level actions, setup or agent-free tests.
 - **Structure (arrange -> act -> assert):** one top-level `describe` per feature, one behavior per test, and every `expect` / `agent.assert` at the end with no actions after them. For mid-test readiness, use `await locator.waitFor()` - never `expect` mid-test and never sleep.
 - **List mutations target the second item shown:** when testing edit, toggle, or delete on a list, arrange two items (`A`, then `B`), act on the **second item shown** (never the first), and assert the first item is unchanged.
 - **Every test runs alone, twice:** never depend on state left by an earlier test. Own shared server data and cleanup in a `test.extend` fixture (`try`/`finally`), never at the end of a test body, and prefer `test.setup` sessions and API calls (`request`) for fast setup and teardown.

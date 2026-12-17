@@ -27,10 +27,15 @@ if (unsupported !== undefined) {
   process.exit(2);
 }
 
-if (!onBun) nodeModule.enableCompileCache?.();
+if (process.argv.length === 3 && (process.argv[2] === '--version' || process.argv[2] === '-v')) {
+  const version = packageVersion(import.meta.url, '../../package.json', '0.0.0');
+  process.stdout.write(`${version}\n`);
+} else {
+  if (!onBun) nodeModule.enableCompileCache?.();
 
-const { main } = await import('./index.ts');
-await main(process.argv);
-const { exitAfterGrace, exitIfStopped } = await import('./run-output.ts');
-await exitIfStopped();
-exitAfterGrace();
+  const { main } = await import('./index.ts');
+  await main(process.argv);
+  const { exitAfterGrace, exitIfStopped } = await import('./run-output.ts');
+  await exitIfStopped();
+  exitAfterGrace();
+}

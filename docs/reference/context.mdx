@@ -341,6 +341,9 @@ The CLI report labels each client's steps with its name. Screenshots, downloads
 and manual recordings go under `contexts/<name>/` in the attempt directory.
 The test's video policy also applies to each client's video, saved as
 `video/<name>.webm` with later parts named `video/<name>~part<n>.webm`.
+When a client name consists of three or more digits, the runner inserts
+`~` before the client name in the filename. For example, `001` normally
+records to `video/~001.webm`. Serial tests keep the attempt ID prefix.
 Read paths from the report because the runner escapes names such as `CON`
 and trailing dots on disk. Replay uses the name, both targets and the
 engine's replay settings, so skipping a launch leaves other clients'

@@ -404,7 +404,7 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | Before the screen is read: a name with a path separator, an option the matcher does not take (Playwright's `animations`, `caret`, `scale`), `fullPage` or `clip` on a locator, or a value out of range. After the first read: a `clip` with nothing of the viewport inside it |
+| `INVALID_ARGUMENT` | Before the screen is read: a name with a path separator, an option the matcher does not take (Playwright's `animations`, `caret`), `fullPage` or `clip` on a locator, or a value out of range. After the first read: a `clip` with nothing of the viewport inside it |
 | `UNSUPPORTED_CAPABILITY` | `fullPage` on an engine that can't capture beyond the viewport, such as mobile and desktop |
 | `ASSERTION_FAILED` | A missing, different, or same-run stored screenshot, as in the table above |
 | `POLICY_DENIED` | The engine can't prove every secure field on screen is masked |
@@ -416,6 +416,7 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 | `threshold` | `number` | `0.2` |
 | `maxDiffPixels` | `number` | `0` |
 | `maxDiffPixelRatio` | `number` | `0` |
+| `scale` | `'css' \| 'device'` | `'css'` |
 | `mask` | `readonly Locator[]` | - |
 | `maskColor` | `string` | `#ff00ff` |
 | `timeout` | `number` | `config.expect.timeout` |
@@ -426,8 +427,13 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
   same, from 0 (exact) to 1.
 - `maxDiffPixels` is how many pixels may differ.
 - `maxDiffPixelRatio` is the share of the pixels that may differ, from 0 to 1.
+- `scale` chooses the captured pixel density. `'css'` (the default) captures
+  one image pixel per CSS pixel or logical point, downscaling high-density
+  captures (1x points on iOS; Android captures at device pixels while it uses
+  pixel coordinates). `'device'` keeps native device pixels without
+  downscaling on every platform whose observations capture at device scale.
 - [`config.expect.toHaveScreenshot`](/reference/config#expect-tohavescreenshot) sets the
-  default `threshold`, and the default `maxDiffPixels` and `maxDiffPixelRatio`
+  default `threshold` and `scale`, and the default `maxDiffPixels` and `maxDiffPixelRatio`
   of a call that sets neither.
 - `mask` lists locators painted over before comparing, for content that
   changes from run to run.
@@ -1238,10 +1244,13 @@ export interface ScreenExpectation {
 
 export interface ScreenshotAssertionOptions extends ScreenshotOptions, ScreenScreenshotOptions {}
 
+export type ScreenshotScale = 'css' | 'device';
+
 export interface ScreenshotOptions {
   threshold?: number;
   maxDiffPixels?: number;
   maxDiffPixelRatio?: number;
+  scale?: ScreenshotScale;
   mask?: readonly Locator[];
   maskColor?: string;
   timeout?: number;

@@ -191,13 +191,12 @@ function checkClient(options: ContextOptions): ContextOptions {
   };
 }
 
-/** Refuses an app `launch` cannot drive. The rest is the engine's `validate`'s to check, when the app is resolved. */
+/** Standalone launches leave app startup to the caller. */
 function checkLaunchApp(app: unknown): void {
   if (typeof app !== 'object' || app === null || Array.isArray(app)) {
     throw new TestError('INVALID_ARGUMENT', `launch app must be an object, got ${app === null ? 'null' : Array.isArray(app) ? 'an array' : typeof app}`);
   }
-  const refused = ['command', 'readyUrl', 'environment'].find((key) => Object.hasOwn(app, key));
-  if (refused === 'environment') throw new TestError('INVALID_ARGUMENT', 'launch app does not take environment: launch writes no report to label');
+  const refused = ['command', 'readyUrl'].find((key) => Object.hasOwn(app, key));
   if (refused !== undefined) throw new TestError('INVALID_ARGUMENT', `launch app does not take ${refused}: launch runs no app process, so start the app before launch()`);
 }
 

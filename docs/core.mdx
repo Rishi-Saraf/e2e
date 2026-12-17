@@ -377,6 +377,12 @@ each flow. Unnamed contexts share the default name. The cache also uses
 the app, effective engine settings, agent name, instruction, params and
 occurrence within the context.
 
+To replay a local recording on a preview host, pass the same
+[`identity` and `environment`](/reference/core#app) to `launch()` or `prepare()`
+on both hosts, for example `app: { url, identity: 'shop', environment: 'test' }`.
+Set `cache: 'read-only'` on the preview so it can't replace or delete the
+shared recording.
+
 Recordings are saved when the context closes if a passing check like
 `locator.waitFor()`, `agent.assert()`, or `agent.waitFor()` followed the
 step. A failed agent step drops unconfirmed recordings. See [Caching](/cache)

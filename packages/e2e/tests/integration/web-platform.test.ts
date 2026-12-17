@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -676,12 +676,16 @@ test('resize', async ({ app, context, screen }) => {
   size.width = 800;
   await resize;
   expect(await screen.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])).toEqual([640, 480, 2]);
+  await expect(screen).toHaveScreenshot('css-1x.png');
+  await expect(screen).toHaveScreenshot('device-2x.png', { scale: 'device' });
+  await expect(screen).toHaveScreenshot('full-device-2x.png', { fullPage: true, scale: 'device' });
   await expect(context.setViewport(null as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 });`,
     }, {
       appUrl: app.url,
       configSource: `import { web } from '@e2e-dev/web';
 export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 }), app: { url: process.env.APP_URL } }] };`,
+      runOptions: { updateSnapshots: true },
     });
     try {
       const result = resultByTitle(scaled.outcome, 'resize');
@@ -691,6 +695,19 @@ export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 
         ['passed', { width: 640, height: 480, scale: 2 }],
         ['failed', undefined],
       ]);
+      const snapshotsDir = path.join(scaled.project.dir, 'tests', 'resize.e2e.ts-snapshots');
+      const snapshotFiles = readdirSync(snapshotsDir);
+      const pngSize = (prefix: string): [number, number] => {
+        const file = snapshotFiles.find((entry) => entry.startsWith(`${prefix}-`) && entry.endsWith('.png'));
+        expect(file, `missing snapshot ${prefix} in ${snapshotFiles.join(', ')}`).toBeDefined();
+        const bytes = readFileSync(path.join(snapshotsDir, file!));
+        return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+      };
+      expect(pngSize('css-1x')).toEqual([640, 480]);
+      expect(pngSize('device-2x')).toEqual([1280, 960]);
+      const [fullWidth, fullHeight] = pngSize('full-device-2x');
+      expect(fullWidth).toBe(1280);
+      expect(fullHeight).toBeGreaterThanOrEqual(960);
     } finally {
       scaled.project.cleanup();
     }

@@ -961,18 +961,32 @@ export interface APIRequest {
   head(url: string, options?: APIRequestOptions): Promise<WebResponse>;
 }
 
+type RequestHeaderValue = string | number | boolean | bigint | null | undefined;
+
 /** What one `request` call sends beside its URL. */
 export interface APIRequestOptions {
-  /** Request headers. */
-  readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * Request headers as a plain object, a `Headers` instance, or an iterable of `[name, value]` pairs.
+   * Values become strings, including `null` and `undefined`. Omit a key to leave it out.
+   * Header names are case-insensitive. Fetch joins repeated values in order with `, `
+   * or with `; ` for `cookie`.
+   */
+  readonly headers?: Readonly<Record<string, RequestHeaderValue>> | Headers | Iterable<readonly [string, RequestHeaderValue]>;
+  /** Query parameters, added after the query the URL already has: an object, a `URLSearchParams`, or a query string, added as text after one leading `?` is dropped: `%20` and `+` stay, while a space, a `#`, or a non-ASCII character is percent-encoded. A step label never shows a query. */
+  readonly params?: Readonly<Record<string, string | number | boolean>> | URLSearchParams | string;
   /** A body sent as JSON, with `content-type: application/json` unless `headers` sets one. Not with `body`. */
   readonly json?: unknown;
-  /** A body sent as is. Not with `json`. */
-  readonly body?: string;
+  /**
+   * A body sent as is: text, a form (`URLSearchParams`), a multipart form (`FormData`), or
+   * bytes (a `Blob`, an `ArrayBuffer`, a `DataView`, or a typed array such as a `Buffer`). Not with `json`.
+   */
+  readonly body?: string | URLSearchParams | FormData | Blob | ArrayBuffer | ArrayBufferView;
   /** Timeout in milliseconds; defaults to `actionTimeout`. 0 sets none of its own, so only the running test's or hook's budget bounds the call. */
   readonly timeout?: number;
   /** How redirects are handled; `'follow'` by default. `'manual'` returns the 3xx response as is; `'error'` fails the call with `ACTION_FAILED`. */
   readonly redirect?: 'follow' | 'manual' | 'error';
+  /** Ends the call when it aborts: the call fails with `ACTION_FAILED`. The timeout and the running test's or hook's budget still bound the call. */
+  readonly signal?: AbortSignal;
 }
 
 /** `request.fetch` options: the method beside the rest. */
@@ -996,6 +1010,13 @@ export interface WebResponse {
   readonly url: string;
   /** HTTP status. */
   readonly status: number;
+  /**
+   * Whether the status is 2xx (200 to 299), the statuses `toBeOK` passes on. `request` always sets it.
+   * Optional in the type because an `@e2e-dev/web` from before this field sets none on what it returns.
+   */
+  readonly ok?: boolean;
+  /** The status text the server sent, such as `Not Found`; empty when it sent none, as over HTTP/2. Set where `ok` is. */
+  readonly statusText?: string;
   /** Response headers, lower-cased names; `request` and `route.fetch()` join several `set-cookie` values with `\n`, `waitForResponse` leaves cookie headers out. */
   readonly headers: Readonly<Record<string, string>>;
   /**
@@ -1030,6 +1051,12 @@ export type PassOptions = {
   intervals?: readonly number[];
 };
 
+/**
+ * Pixel density of a `toHaveScreenshot` capture: `'css'` for one image pixel
+ * per CSS pixel or coordinate unit, `'device'` for native device pixels.
+ */
+export type ScreenshotScale = 'css' | 'device';
+
 /** Options of `toHaveScreenshot`. */
 export interface ScreenshotOptions {
   /** How far one pixel's color may drift and still count as the same, from 0 (exact) to 1. Default `config.expect.toHaveScreenshot.threshold`, else `0.2`. */
@@ -1038,6 +1065,12 @@ export interface ScreenshotOptions {
   maxDiffPixels?: number;
   /** What share of the pixels may differ, from 0 to 1. Default `0`, or `config.expect.toHaveScreenshot`'s when the call sets no `maxDiffPixels` either. */
   maxDiffPixelRatio?: number;
+  /**
+   * Pixel density of the captured image: `'css'` captures one image pixel per
+   * CSS pixel or coordinate unit, `'device'` keeps native device pixels without
+   * downscaling. Default `config.expect.toHaveScreenshot.scale`, else `'css'`.
+   */
+  scale?: ScreenshotScale;
   /** Locators painted over before comparing, for content that changes from run to run. */
   mask?: readonly Locator[];
   /** Color of the `mask` boxes, `#rrggbb`. Default `#ff00ff`. */
@@ -1116,6 +1149,12 @@ export interface AppConfig {
    * across them.
    */
   identity?: string | undefined;
+  /**
+   * Separates replay recordings and sessions for the same app. Defaults to
+   * `test` for loopback, `.localhost` and `.test` hosts, a file URL or no URL,
+   * and `production` otherwise. The runner also shows it in the report.
+   */
+  environment?: 'test' | 'staging' | 'production' | undefined;
   /**
    * Arguments a device app is launched with on every fresh launch
    * (`app.open()`, `app.open({ restart: true })`). Arguments that

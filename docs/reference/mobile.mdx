@@ -477,7 +477,11 @@ await app.open(); // return to the pinned app
 - `launchArguments` and `permissions` replace the target's
   `app.launchArguments` and `app.permissions` for a fresh launch. With the
   app running, they need `restart: true`.
-- `timeout` bounds the launch. Without it, [`timeout`](/reference/config#timeout) does.
+- `timeout` bounds the launch and the initial accessibility snapshot that
+  confirms the app is readable before `app.open()` returns. Without it,
+  [`timeout`](/reference/config#timeout) does. An app whose screen cannot be
+  read within that budget fails `app.open()`; repeated not-running errors
+  stop retrying after 10 seconds so a crashing app fails promptly.
 - To open a path or deep link, use `screen.navigate(path)`. Passing a
   string to `app.open()` throws `INVALID_ARGUMENT`.
 - To start with cleared data, call `await context.storage.clear()`, then
@@ -494,7 +498,7 @@ await app.open(); // return to the pinned app
 | `INVALID_ARGUMENT` | Any other link as the app ID, launch options while the app runs without `restart: true`, an invalid permission name or state, or invalid [launch arguments](#launch-arguments-and-permissions). |
 | `UNSUPPORTED_CAPABILITY` | No `app.bundleId` pinned and the build not installed yet, or setting permissions on a physical iPhone. |
 | `TEST_SETUP_FAILED` | The device reports the app missing. See [The app under test](#the-app-under-test) for platform differences. |
-| `ENGINE_FAILURE` | Launching a missing dotted iOS bundle ID without an installation check, for example on a simulator with no permissions to set. |
+| `ENGINE_FAILURE` | Launching a missing dotted iOS bundle ID without an installation check, or the device failing to read a usable accessibility tree after launch. |
 
 <a id="closeapp" />
 

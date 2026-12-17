@@ -4,6 +4,7 @@ import type {
   ScreenshotOptions, SecretsConfig, AppConfig,
 } from '@e2e-dev/core/lib/types';
 import type { ArtifactsConfig } from './artifacts.ts';
+import type { ServiceNeeds } from './services.ts';
 
 /**
  * The function form of `CommandConfig.env`.
@@ -64,14 +65,8 @@ export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
   reuseExisting?: boolean;
 }
 
-/** A test target can label the app and start its server with the project's services. */
+/** A test target can start the app's server with the project's services. */
 export interface TargetApp<Services = Readonly<Record<string, unknown>>> extends AppConfig {
-  /**
-   * Labels the target in the report and joins the cache and session identity
-   * digest; never gates a run. Defaults to `test` for loopback, `.localhost`,
-   * and `.test` hosts and for an app without a URL, `production` otherwise.
-   */
-  environment?: 'test' | 'staging' | 'production' | undefined;
   /**
    * Process the runner starts before the first test and stops at the end of
    * the run (a dev server, Metro for a debug build). Structured, never
@@ -109,11 +104,11 @@ export interface ExpectConfig {
   /** Default timeout and pauses for `expect(fn).toPass()`. */
   toPass?: PassOptions;
   /**
-   * Default tolerance of every `toHaveScreenshot` call. A call's `threshold`
-   * replaces the config's, and a call that sets `maxDiffPixels` or
-   * `maxDiffPixelRatio` uses neither of the config's.
+   * Default tolerance and scale of every `toHaveScreenshot` call. A call's
+   * `threshold` and `scale` replace the config's, and a call that sets
+   * `maxDiffPixels` or `maxDiffPixelRatio` uses neither of the config's.
    */
-  toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
+  toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio' | 'scale'>;
 }
 
 /**
@@ -137,11 +132,13 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   /** The app under test: what it is, where it is served, and the command that starts it. */
   app?: TargetApp<Services>;
   /**
-   * Names of configured services the target requires. A service with
-   * `autoStart: false` starts only when a target that runs tests lists it
-   * here, and only the targets that list it see its value.
+   * Configured services the target requires, keyed by the names they have
+   * in `services`, like `needs: { payments }`. A service with
+   * `autoStart: false` starts when a target that runs tests needs it, or a
+   * service that starts needs it. Only the targets that list it here see
+   * its value.
    */
-  needs?: readonly string[];
+  needs?: ServiceNeeds;
   /**
    * Which attempts on this target keep a trace, in place of the config's
    * `trace`; `--trace` and a test's own `trace` win over it.
