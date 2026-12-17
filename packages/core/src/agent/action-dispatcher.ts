@@ -14,8 +14,8 @@ import { isKeyModifier, KEY_MODIFIERS, SCROLL_STEP, type KeyModifier } from '../
 import type { LocatorAction, LocatorActionKind, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
 import { asEngineError, ConfigurationError, TestError } from '../internal/errors.ts';
 import { requireKey } from '../internal/keys.ts';
-import { SWIPE } from '../internal/swipe.ts';
-import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, sleep } from '../internal/time.ts';
+import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, SWIPE } from '../internal/swipe.ts';
+import { sleep } from '../internal/time.ts';
 import { clampToViewport, requireFinitePoint, requireViewportSize, viewportShare } from '../internal/geometry.ts';
 import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue, ScrollDirection, Secret } from '../types.ts';
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
@@ -742,6 +742,9 @@ export class ActionDispatcher {
       let previous: PageReading | undefined;
       let still = 0;
       let stale = 0;
+      // Once a scroll into view gives up, as on a row that keeps moving, the
+      // search reads and pages as it does on an engine without the action.
+      let intoViewGaveUp = false;
       let within = list;
       let screens = 0;
       // Only the list being paged is read while it is on screen; once it is
@@ -760,17 +763,19 @@ export class ActionDispatcher {
           // windowed list renders a row a little before it is visible. If
           // the engine doesn't support `scrollIntoView`, the loop pages once
           // more when the row is still past the edge.
-          if (!this.verbs.has('scrollTo')) {
+          if (!this.verbs.has('scrollTo') || intoViewGaveUp) {
             if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
           } else {
             const operation = this.accounting.actionOperation();
             try {
               await this.session.perform(found.ref, { kind: 'scrollIntoView' }, { ...operation, timeoutMs: Math.min(operation.timeoutMs, SCROLL_INTO_VIEW_LIMIT_MS) });
             } catch (cause) {
+              // A cancelled or expired step ends here, whatever the scroll reports.
+              this.accounting.checkpoint(cause);
               // A row a windowed list remounted between the look and the
-              // scroll is read again from a fresh look. A scroll that runs
-              // out of time, or that the engine refuses because the row keeps
-              // moving, leaves the row where the viewport check finds it.
+              // scroll is read again from a fresh look, and so is a row whose
+              // scroll ran out of time or that the engine refused because it
+              // keeps moving: it may have been hidden since the look.
               const engineError = asEngineError(cause);
               if (engineError?.code === 'NODE_STALE' && engineError.retryable && stale < MAX_STALE_RELOCATIONS) {
                 stale += 1;
@@ -778,6 +783,9 @@ export class ActionDispatcher {
                 continue;
               }
               if (!scrollIntoViewGaveUp(cause)) throw cause;
+              intoViewGaveUp = true;
+              observation = await this.feed.look('raw');
+              continue;
             }
             if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
             // A browser brings in a row it rendered past the edge, but a

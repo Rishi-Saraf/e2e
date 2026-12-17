@@ -1124,5 +1124,4 @@ describe('CdpPage regressions on real Chromium', () => {
       await own.close();
     }
   });
-
 });

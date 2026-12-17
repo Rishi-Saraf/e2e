@@ -11,7 +11,7 @@ import { isPercentage, requireFinitePoint } from '../internal/geometry.ts';
 import { isCheckable, isValueControl } from '../internal/roles.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
-import { SWIPE, swipeAction, validateSwipeDuration } from '../internal/swipe.ts';
+import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, SWIPE, swipeAction, validateSwipeDuration } from '../internal/swipe.ts';
 import { obj } from '../internal/objects.ts';
 import { isTextMatch, normalizeText } from '../internal/text.ts';
 import type {
@@ -49,7 +49,7 @@ import {
   testIdQuery,
   textQuery,
 } from './expression.ts';
-import { Deadline, isInputBudgetTimeout, isOperationTimeout, POLL_INTERVAL_MS, pollReads, SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp } from '../internal/time.ts';
+import { abortError, cancelledError, type Deadline, isInputBudgetTimeout, isOperationTimeout, POLL_INTERVAL_MS, pollReads } from '../internal/time.ts';
 import { SampleHistory } from '../expect/samples.ts';
 import type { ArtifactSink } from '../run/client.ts';
 
@@ -374,6 +374,9 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
       });
     const reads = engine.reads(deadline);
     let swiped = false;
+    // A scroll into view that gave up leaves the next read to decide: the
+    // node counts as found only if it still reads as visible.
+    let gaveUp: { readonly cause: unknown } | undefined;
     for (;;) {
       let node: SemanticNode | null;
       try {
@@ -391,10 +394,11 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
         // scroll then could only fail on a node that moved since the read.
         // The scroll has a shorter limit of its own, so a node that never
         // stops moving doesn't hold the search for the whole deadline.
-        if (engine.supports('scrollIntoView') && !deadline.expired()) {
+        if (engine.supports('scrollIntoView') && !deadline.expired() && gaveUp === undefined) {
           try {
-            await engine.session.perform(node.ref, { kind: 'scrollIntoView' }, engine.operationWithin(Deadline.min(deadline, new Deadline(SCROLL_INTO_VIEW_LIMIT_MS))));
+            await engine.session.perform(node.ref, { kind: 'scrollIntoView' }, engine.readOperation(Math.min(deadline.remaining(), SCROLL_INTO_VIEW_LIMIT_MS)));
           } catch (cause) {
+            if (engine.signal.aborted) throw abortError(engine.signal, () => cancelledError());
             // A node that left the screen before the scroll reached it must
             // be read as visible again.
             const engineError = asEngineError(cause);
@@ -406,13 +410,19 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
             // or that the engine refuses because the node keeps moving,
             // doesn't fail the search. A scroll cut off after its input went
             // out may have committed, which an engine reports with an
-            // `OPERATION_TIMEOUT` cause.
+            // `OPERATION_TIMEOUT` cause. The node may have been hidden since
+            // the read, so with time left it is read once more.
             if (!scrollIntoViewGaveUp(cause)) throw translateLocatorError(cause, internals.expression);
+            if (!deadline.expired()) {
+              gaveUp = { cause };
+              continue;
+            }
           }
         }
         return;
       }
-      if (deadline.expired()) throw notVisible();
+      if (deadline.expired()) throw notVisible(gaveUp?.cause);
+      gaveUp = undefined;
       try {
         await swipeStep(deadline, swiped);
         swiped = true;

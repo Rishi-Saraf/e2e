@@ -1,7 +1,8 @@
 /** The swipe a test's options and core's own scrolls send to an engine. */
 
 import type { ScrollDirection, SwipeAction } from '../engine/contract.ts';
-import { TestError } from './errors.ts';
+import { asEngineError, TestError } from './errors.ts';
+import { isInputBudgetTimeout, isOperationTimeout } from './time.ts';
 
 /** The swipe used when a test doesn't set `distance` or `duration`: half the scroll container, each drag in Maestro's 400 ms. */
 export const SWIPE = { distance: 0.5, durationMs: 400 } as const;
@@ -44,4 +45,20 @@ export function validateSwipeDuration(api: string, duration: number | undefined)
     throw new TestError('INVALID_ARGUMENT', `${api} duration must be an integer from 16 through 10000, got ${String(duration)}`);
   }
   return duration;
+}
+
+/**
+ * The longest the scroll into view at the end of a search runs. It is best
+ * effort: within it a device waits out a transition, reads the screen until
+ * it holds still, then drags once or twice for 800 ms each and settles.
+ */
+export const SCROLL_INTO_VIEW_LIMIT_MS = 10_000;
+
+/**
+ * Whether a scroll into view of a node already read as visible failed in a
+ * way that leaves the search to read the node again: the time ran out, or the
+ * engine refused it (`NOT_ACTIONABLE`), as it does for a node that keeps moving.
+ */
+export function scrollIntoViewGaveUp(cause: unknown): boolean {
+  return isOperationTimeout(cause) || isInputBudgetTimeout(cause) || asEngineError(cause)?.code === 'NOT_ACTIONABLE';
 }

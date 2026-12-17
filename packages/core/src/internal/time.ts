@@ -213,18 +213,6 @@ export function isInputBudgetTimeout(cause: unknown): boolean {
   return (code === 'OPERATION_TIMEOUT' || code === 'ACTION_MAY_HAVE_COMMITTED') && asEngineError(failure.cause)?.code === 'OPERATION_TIMEOUT';
 }
 
-/** The longest a search's scroll into view of a node it read as visible runs: a device's 800 ms drag and its settle fit with room to spare. */
-export const SCROLL_INTO_VIEW_LIMIT_MS = 5_000;
-
-/**
- * Whether a scroll into view of a node already read as visible failed in a
- * way that leaves that reading the answer: the time ran out, or the engine
- * refused it (`NOT_ACTIONABLE`), as it does for a node that keeps moving.
- */
-export function scrollIntoViewGaveUp(cause: unknown): boolean {
-  return isOperationTimeout(cause) || isInputBudgetTimeout(cause) || asEngineError(cause)?.code === 'NOT_ACTIONABLE';
-}
-
 export interface PollConditionOptions {
   readonly deadline: Deadline;
   readonly signal: AbortSignal;

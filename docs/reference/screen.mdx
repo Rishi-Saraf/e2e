@@ -752,14 +752,15 @@ await feed.scrollUntilVisible(feed.getByText('Design review'));
   supports it, even on the first check. On a device, it may drag the element
   toward the middle of its container
   ([Mobile scrolling](/reference/mobile#scrolling)). If the element keeps
-  moving, the search returns once it reads it as visible, even if it couldn't
-  scroll it into view.
+  moving, the search stops trying to bring it into view after 10 seconds and
+  returns once it still reads as visible. On the web, a moving element can
+  then stay outside the viewport.
 
 | Throws | When |
 | --- | --- |
 | `INVALID_LOCATOR` | `target` isn't a runner locator, or came from another target's screen. |
 | `INVALID_ARGUMENT` | An unsupported option, a `direction` other than `'up'`, `'down'`, `'left'`, or `'right'`, a `distance` not greater than `0` and up to `1`, or an out-of-range `duration`. |
-| `LOCATOR_NOT_FOUND` | The timeout expires before a match appears. |
+| `LOCATOR_NOT_FOUND` | The timeout expires before a match appears, a swipe it cut short included. On a device, a `timeout` too short for one drag fails without swiping. |
 
 #### `screen.scrollTo`
 

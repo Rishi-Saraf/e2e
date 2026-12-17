@@ -73,10 +73,17 @@ interface ScrollScript {
    * deadline left it runs out, as a device does for a drag that never
    * answered, `committed` with no cause at once, for a reason other
    * than the time left, `moving` with a NOT_ACTIONABLE for a target that
-   * keeps moving, and `hang` with an OPERATION_TIMEOUT once the time it
-   * was given runs out, as an engine waiting for that target does.
+   * keeps moving, `hidden` the same for a target that is hidden from then
+   * on, `hang` with an OPERATION_TIMEOUT once the time it was given runs
+   * out, as an engine waiting for that target does, and `aborted` with an
+   * OPERATION_TIMEOUT after aborting `abort`, as a test cancelled during
+   * the scroll does.
    */
-  readonly intoViewFails?: 'timeout' | 'budget' | 'stale' | 'gone' | 'cancelled' | 'cut' | 'committed' | 'moving' | 'hang';
+  readonly intoViewFails?: 'timeout' | 'budget' | 'stale' | 'gone' | 'cancelled' | 'cut' | 'committed' | 'moving' | 'hidden' | 'hang' | 'aborted';
+  /** The attempt's controller, which `aborted` aborts. */
+  readonly abort?: AbortController;
+  /** The attempt's deadline in milliseconds; default 10000. */
+  readonly attemptMs?: number;
   /** How long a swipe takes to resolve; default `SWIPE_MS`. */
   readonly swipeMs?: number;
   /** The action timeout of the locator engine; default 1000 ms. */
@@ -90,8 +97,11 @@ async function scrollScreen(script: ScrollScript) {
   const located: string[] = [];
   let staleOnce = script.intoViewFails === 'stale';
   let gone = false;
+  let hidden = false;
   const current = (): readonly SemanticNode[] =>
-    (script.screens[Math.min(swipes.length, script.screens.length - 1)] ?? []).filter((node) => !gone || node.ref.id !== TARGET.ref.id);
+    (script.screens[Math.min(swipes.length, script.screens.length - 1)] ?? [])
+      .filter((node) => !gone || node.ref.id !== TARGET.ref.id)
+      .map((node) => (hidden && node.ref.id === TARGET.ref.id ? HIDDEN_TARGET : node));
   /** The failure an engine gives a step that the time left can't fit, as a device does for its drags. */
   const tooShort = (code: 'OPERATION_TIMEOUT' | 'ACTION_MAY_HAVE_COMMITTED', text: string) =>
     new EngineError(code, text, { retryable: false, cause: new EngineError('OPERATION_TIMEOUT', 'the drags take longer than the time left', { retryable: false }) });
@@ -118,6 +128,14 @@ async function scrollScreen(script: ScrollScript) {
               }
               if (script.intoViewFails === 'committed') throw new EngineError('ACTION_MAY_HAVE_COMMITTED', 'the window closed while the input was sent', { retryable: false });
               if (script.intoViewFails === 'moving') throw new EngineError('NOT_ACTIONABLE', 'the element cannot be scrolled into view: it is still moving', { retryable: false });
+              if (script.intoViewFails === 'hidden') {
+                hidden = true;
+                throw new EngineError('NOT_ACTIONABLE', 'the element cannot be scrolled into view: it is still moving', { retryable: false });
+              }
+              if (script.intoViewFails === 'aborted') {
+                script.abort?.abort();
+                throw new EngineError('OPERATION_TIMEOUT', 'the scroll was cut short', { retryable: false });
+              }
               if (script.intoViewFails === 'hang') {
                 await sleep(operation.timeoutMs);
                 throw new EngineError('OPERATION_TIMEOUT', 'the element was still moving when the time ran out', { retryable: false });
@@ -152,6 +170,8 @@ async function scrollScreen(script: ScrollScript) {
           },
         }),
     timeoutMs: script.actionTimeout ?? 1_000,
+    ...(script.attemptMs === undefined ? {} : { attemptMs: script.attemptMs }),
+    ...(script.abort === undefined ? {} : { signal: script.abort.signal }),
   });
   return { screen, steps, swipes, broughtIntoView, located };
 }
@@ -255,11 +275,29 @@ describe('screen.scrollUntilVisible', () => {
     expect(swipes).toEqual([{ ref: 'root', direction: 'down', ...STEP }]);
   });
 
-  it('passes well before its timeout once the target is visible, when bringing it into view waits on a target that never stops moving', async () => {
-    const { screen } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'hang' });
+  it('gives up bringing a visible target that never stops moving into view after 10 seconds, and passes', async () => {
+    const { screen } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'hang', attemptMs: 60_000 });
     const started = Date.now();
     await screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 30_000 });
-    expect(Date.now() - started).toBeLessThan(30_000);
+    expect(Date.now() - started).toBe(10_000);
+  });
+
+  it('gives up bringing a visible target that never stops moving into view when a shorter timeout ends, and passes', async () => {
+    const { screen } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'hang', attemptMs: 60_000 });
+    const started = Date.now();
+    await screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 3_000 });
+    expect(Date.now() - started).toBe(3_000);
+  });
+
+  it('keeps searching for a target hidden after it was read visible, when bringing it into view fails', async () => {
+    const { screen, swipes } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'hidden' });
+    await expect(screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 250 })).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
+    expect(swipes.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('fails as CANCELLED when the test is cancelled while the visible target is brought into view', async () => {
+    const { screen } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'aborted', abort: new AbortController() });
+    await expect(screen.scrollUntilVisible(screen.getByText('Accept'))).rejects.toMatchObject({ code: 'CANCELLED' });
   });
 
   it('keeps bringing the target into view that may have committed for another reason as the failure it is', async () => {

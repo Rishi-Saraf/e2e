@@ -1102,11 +1102,15 @@ and `scroll_to` default to `SCROLL_STEP`.
 When a `swipe` or `scrollIntoView` runs out of time before any input went
 out, throw `OPERATION_TIMEOUT`. If input may have gone out, throw
 `ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` `cause`. If you refuse
-early because the time left can't fit the gesture, set an `OPERATION_TIMEOUT`
-`cause` on the error you throw. On a `swipe`, `scrollUntilVisible()` treats
-these as its timeout expiring. On `scrollIntoView`, `scrollUntilVisible()` and
-`scroll_to` keep the target they found as visible on these errors and on
-`NOT_ACTIONABLE`.
+early because the time left can't fit the gesture, throw `OPERATION_TIMEOUT`
+when nothing went out, or `ACTION_MAY_HAVE_COMMITTED` when some input did,
+either with an `OPERATION_TIMEOUT` `cause`. On a `swipe`,
+`scrollUntilVisible()` treats these as its timeout expiring.
+
+The `scrollIntoView` call of `scrollUntilVisible()` and `scroll_to` gets a
+`timeoutMs` of at most 10 seconds. On these errors and on `NOT_ACTIONABLE`,
+they read the target again and count it as found if it still reads as
+visible.
 
 `scrollUntilVisible()` and the agent's `scroll_to` call `scrollIntoView` once
 they find the target, even if it was already visible. Leave a node that is

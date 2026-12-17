@@ -117,8 +117,15 @@ describe('the look after scrolling to text', () => {
     }
   });
 
-  /** Runs one step that scrolls to "Final row" on `engine` and reports how the scroll ended. */
-  async function scrollToFinalRow(engine: ReturnType<typeof createFakeEngine>['engine']): Promise<string | undefined> {
+  /**
+   * Runs one step that scrolls to "Final row" on `engine` and reports how the
+   * scroll ended. With `stepTimeout`, the step has that timeout, and the run
+   * may fail when it runs out.
+   */
+  async function scrollToFinalRow(
+    engine: ReturnType<typeof createFakeEngine>['engine'],
+    options: { readonly actionTimeout?: number; readonly stepTimeout?: number } = {},
+  ): Promise<string | undefined> {
     let error: string | undefined;
     const executor: StepExecutor = {
       name: 'scroll-to-row',
@@ -132,13 +139,21 @@ describe('the look after scrolling to text', () => {
         return { status: 'passed', summary: 'scrolled' };
       },
     };
-    const project = createProject({ 'tests/scroll.e2e.ts': SUITE.replace(/\n  await expect[^\n]*/u, '') });
+    const suite = SUITE.replace(/\n  await expect[^\n]*/u, '');
+    const project = createProject({
+      'tests/scroll.e2e.ts': options.stepTimeout === undefined ? suite : suite.replace("'reach and tap the final row'", `'reach and tap the final row', { timeout: ${String(options.stepTimeout)} }`),
+    });
     try {
       const outcome = await runExisting(project, {
         appUrl: FAKE_APP_URL,
-        config: { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'surface', engine, app: FAKE_APP }], agents: { default: { executor } } },
+        config: {
+          tests: 'tests/**/*.e2e.ts',
+          targets: [{ name: 'surface', engine, app: FAKE_APP }],
+          agents: { default: { executor } },
+          ...(options.actionTimeout === undefined ? {} : { actionTimeout: options.actionTimeout }),
+        },
       });
-      expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
+      if (options.stepTimeout === undefined) expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
     } finally {
       project.cleanup();
     }
@@ -159,6 +174,59 @@ describe('the look after scrolling to text', () => {
     });
     expect(await scrollToFinalRow(fake.engine)).toBeUndefined();
     expect(intoView).toBe(2);
+  });
+
+  it('gives the scroll into view at most 10 seconds, and finds a row in view whose scroll runs out of time', async () => {
+    const timeouts: number[] = [];
+    const fake = createFakeEngine({
+      platform: 'web',
+      actions: ['swipe', 'scrollIntoView'],
+      perform: (_ref, action, call) => {
+        if (action.kind !== 'scrollIntoView') return;
+        timeouts.push(call.timeoutMs);
+        throw engineFailure('OPERATION_TIMEOUT', 'the element was still moving when the time ran out');
+      },
+      scene: () => [{ id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } }],
+    });
+    expect(await scrollToFinalRow(fake.engine, { actionTimeout: 30_000 })).toBeUndefined();
+    expect(timeouts).toHaveLength(1);
+    expect(timeouts[0]).toBeLessThanOrEqual(10_000);
+  });
+
+  it('fails with the step timeout when the step runs out of time during the scroll into view', async () => {
+    const fake = createFakeEngine({
+      platform: 'web',
+      actions: ['swipe', 'scrollIntoView'],
+      perform: async (_ref, action, call) => {
+        if (action.kind !== 'scrollIntoView') return;
+        await new Promise((resolve) => setTimeout(resolve, call.timeoutMs));
+        throw engineFailure('OPERATION_TIMEOUT', 'the element was still moving when the time ran out');
+      },
+      scene: () => [{ id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } }],
+    });
+    expect(await scrollToFinalRow(fake.engine, { stepTimeout: 1_500 })).toBe('STEP_TIMEOUT');
+  });
+
+  it('scrolls a moving row into view only once while paging toward it from below the viewport', async () => {
+    let intoView = 0;
+    let swipes = 0;
+    const row: ScriptedNode = { id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 1_200, width: 100, height: 40 } };
+    const fake = createFakeEngine({
+      platform: 'web',
+      actions: ['swipe', 'scrollIntoView'],
+      perform: (_ref, action) => {
+        if (action.kind === 'scrollIntoView') {
+          intoView += 1;
+          throw engineFailure('NOT_ACTIONABLE', 'the element cannot be scrolled into view: it is still moving');
+        }
+        swipes += 1;
+        row.rect = { x: 0, y: swipes >= 2 ? 20 : 900, width: 100, height: 40 };
+      },
+      scene: () => [row],
+    });
+    expect(await scrollToFinalRow(fake.engine)).toBeUndefined();
+    expect(intoView).toBe(1);
+    expect(swipes).toBe(2);
   });
 
   it('finds a row in view that keeps moving, when the engine refuses to scroll it into view', async () => {
