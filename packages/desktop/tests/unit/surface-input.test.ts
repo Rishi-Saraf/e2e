@@ -248,7 +248,7 @@ describe('DesktopSurface: acting', () => {
 
   it('reports an action still running when its budget ran out as possibly committed, and a cancelled one as cancelled', async () => {
     const { surface, byTestId } = await launched({ act: [{ ok: true, data: {}, sleepMs: 3_000 }] });
-    await expect(surface.perform(byTestId('sign-in'), { kind: 'tap' }, { ...operation(), timeoutMs: 600 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.perform(byTestId('sign-in'), { kind: 'tap' }, { ...operation(), timeoutMs: 600 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', cause: expect.objectContaining({ code: 'OPERATION_TIMEOUT' }) });
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 200);
     await expect(surface.perform(byTestId('sign-in'), { kind: 'tap' }, { ...operation(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
