@@ -2262,7 +2262,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           // The drags start where `scrollRegion` would let them: on the
           // screen and above the soft keyboard. A side the screen or the
           // keyboard cuts off has content hidden past it.
-          const viewport = projected.viewport ?? this.knownViewport;
+          const viewport = this.knownViewport ?? projected.viewport;
           const region = aboveKeyboard(viewport === undefined ? container : clipTo(container, viewport), raw, viewport);
           if (region === undefined || region.width < 1 || region.height < 1) return undefined;
           const visible = {
@@ -2272,7 +2272,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           };
           const drags = centringDrags(rect, visible, action.found === 'scrolled');
           if (drags.length === 0) return undefined;
-          await this.pan(client, drags, SCROLL_STEP.durationMs, settle, input, operation.signal);
+          // A test's centring pan waits for the screen to settle too: a
+          // positioned tap reads the node's box once right after it and taps
+          // a bare point, which skips the check that a node action makes for
+          // a list still moving.
+          await this.pan(client, drags, SCROLL_STEP.durationMs, this.settleOptions, input, operation.signal);
           this.noteGesture(operation);
           return undefined;
         }
@@ -2370,7 +2374,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * area, and a keyboard that is up with bounds the capture does not give.
    */
   private scrollRegion(entry: NodeBinding | undefined, raw: RawSnapshot, projected: ProjectedScreen, swipeDirection?: ScrollDirection): Rect {
-    const viewport = projected.screen ?? this.knownViewport;
+    // The screen the session confirmed, since a capture can report the
+    // smaller bounds of the app's window (see `viewportFor`).
+    const viewport = this.knownViewport ?? projected.screen;
     let rect: Rect | undefined;
     if (entry === undefined) {
       const screen = viewport === undefined ? undefined : { x: 0, y: 0, width: viewport.width, height: viewport.height };

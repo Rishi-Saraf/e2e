@@ -199,11 +199,11 @@ export function isOperationTimeout(cause: unknown): boolean {
 }
 
 /**
- * Whether an engine failed `cause` because what was left of the operation's
- * timeout couldn't fit its input, such as a device swipe's drags: an
- * `OPERATION_TIMEOUT` or `ACTION_MAY_HAVE_COMMITTED` whose own cause is an
- * `OPERATION_TIMEOUT`, bare or wrapped by the locator failure it was
- * translated into.
+ * Whether an engine failed `cause` because the operation's timeout ran out
+ * or what was left of it couldn't fit its input, such as a device swipe's
+ * drags: an `OPERATION_TIMEOUT` or `ACTION_MAY_HAVE_COMMITTED` whose own
+ * cause is an `OPERATION_TIMEOUT`, bare or wrapped by the locator failure it
+ * was translated into.
  */
 export function isInputBudgetTimeout(cause: unknown): boolean {
   if (!(cause instanceof Error)) return false;

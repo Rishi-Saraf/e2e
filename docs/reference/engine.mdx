@@ -1126,10 +1126,10 @@ because the node was already confirmed visible, so continuously animated
 nodes don't hang the scroll. The mobile engine still waits for transitions
 and moving controls as it does for other actions. Both searches re-read the
 target on a retryable `NODE_STALE`. In `scrollUntilVisible()`, the search
-still succeeds if `scrollIntoView` fails with `OPERATION_TIMEOUT`,
-`ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` cause, or
-`ACTION_MAY_HAVE_COMMITTED` within 100 ms of the deadline, and fails on any
-other error. The agent's `scroll_to` retries only on a retryable
+still succeeds if `scrollIntoView` fails with `OPERATION_TIMEOUT` or
+`ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` cause, and fails on
+any other error. An engine whose timeout cuts off input that may have gone
+out reports `ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` cause. The agent's `scroll_to` retries only on a retryable
 `NODE_STALE` and fails on all other errors.
 
 On a viewport swipe, `continuation: true` signals that the same

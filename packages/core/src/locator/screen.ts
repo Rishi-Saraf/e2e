@@ -403,10 +403,8 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
             // The node is visible, so a scroll that can't finish before the
             // deadline doesn't fail the search. A scroll the deadline cut off
             // after its input went out may have committed, which an engine
-            // reports without saying the timeout caused it, so one within a
-            // poll interval of the deadline is the deadline too.
-            const cutOff = engineError?.code === 'ACTION_MAY_HAVE_COMMITTED' && deadline.remaining() < POLL_INTERVAL_MS;
-            if (!isOperationTimeout(cause) && !isInputBudgetTimeout(cause) && !cutOff) throw translateLocatorError(cause, internals.expression);
+            // reports with an `OPERATION_TIMEOUT` cause.
+            if (!isOperationTimeout(cause) && !isInputBudgetTimeout(cause)) throw translateLocatorError(cause, internals.expression);
           }
         }
         return;

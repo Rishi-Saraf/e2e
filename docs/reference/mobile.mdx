@@ -260,9 +260,10 @@ mobile({ platform: 'ios', settle: 300 }); // default: 150
   scroll, or back before the agent observes again. `false` skips the wait.
 - Raise it for slow devices or apps that settle in stages, or lower it to `0`
   to keep only the first re-observation.
-- A test's steps do not settle, except `screen.back()`: `expect` verifies
-  their outcome, and [`transition`](#transition) covers a control that is
-  still arriving.
+- A test's steps do not settle, except `screen.back()` and the drag that
+  moves a node cut off at its list's edge into view before an action:
+  `expect` verifies their outcome, and [`transition`](#transition) covers a
+  control that is still arriving.
 
 #### `transition`
 

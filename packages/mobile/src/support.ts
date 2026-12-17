@@ -170,6 +170,7 @@ export class InputBudget {
   private maybeCommitted(): EngineError {
     return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${this.label} timed out before the device answered; its input may have been dispatched`, {
       retryable: false,
+      cause: new EngineError('OPERATION_TIMEOUT', `${this.label} timed out`, { retryable: false }),
     });
   }
 }

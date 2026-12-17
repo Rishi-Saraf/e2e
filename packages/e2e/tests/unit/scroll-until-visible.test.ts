@@ -69,9 +69,10 @@ interface ScrollScript {
    * fit after the first went out, `stale` once with a retryable NODE_STALE,
    * `gone` with a NODE_STALE for a target that left the screen for good,
    * `cancelled` as a cancelled test does, `cut` with an
-   * `ACTION_MAY_HAVE_COMMITTED` and no cause once the deadline left it runs
-   * out, as a device does for a drag that never answered, and `committed`
-   * with the same error at once, for a reason other than the time left.
+   * `ACTION_MAY_HAVE_COMMITTED` and an `OPERATION_TIMEOUT` cause once the
+   * deadline left it runs out, as a device does for a drag that never
+   * answered, and `committed` with no cause at once, for a reason other
+   * than the time left.
    */
   readonly intoViewFails?: 'timeout' | 'budget' | 'stale' | 'gone' | 'cancelled' | 'cut' | 'committed';
   /** How long a swipe takes to resolve; default `SWIPE_MS`. */
@@ -111,7 +112,7 @@ async function scrollScreen(script: ScrollScript) {
               if (script.intoViewFails === 'cancelled') throw new EngineError('CANCELLED', 'scrollIntoView cancelled', { retryable: false });
               if (script.intoViewFails === 'cut') {
                 await sleep(operation.timeoutMs);
-                throw new EngineError('ACTION_MAY_HAVE_COMMITTED', 'the drag never answered; its input may have been dispatched', { retryable: false });
+                throw tooShort('ACTION_MAY_HAVE_COMMITTED', 'the drag never answered; its input may have been dispatched');
               }
               if (script.intoViewFails === 'committed') throw new EngineError('ACTION_MAY_HAVE_COMMITTED', 'the window closed while the input was sent', { retryable: false });
               if (script.intoViewFails === 'gone') {
