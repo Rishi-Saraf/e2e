@@ -278,6 +278,62 @@ test('reads ${fragment}', ({ value }) => {
     }
   }, 30_000);
 
+  it.each(['require.resolve', 'next'])('reloads a fragment registrar after a hook probes with %s', (probe) => {
+    const project = createProject({
+      'e2e.config.ts': `import './instrument.mjs';\n${workerFakeConfigSource(1)}`,
+      'lookup.cts': "module.exports = () => require.resolve('./ordinary.ts');",
+      'instrument.mjs': `
+import lookup from './lookup.cts';
+import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, next) {
+  const selected = next(specifier, context);
+  if (specifier === '../shared.ts#primary') {
+    ${probe === 'require.resolve' ? 'lookup();' : "next('../ordinary.ts', context);"}
+  }
+  return selected;
+} });
+`,
+      'shared.ts': "import { test } from 'e2e'; test('shared', () => {});",
+      'ordinary.ts': 'export const value = 1;',
+      'tests/a.e2e.ts': "import '../shared.ts#primary';",
+      'tests/b.e2e.ts': "import '../shared.ts#primary';",
+    });
+    try {
+      const report = runFixtureCLI(project.dir);
+      expect(report.run.results.map((result) => result.titlePath.at(-1))).toEqual(['shared', 'shared']);
+    } finally {
+      project.cleanup();
+    }
+  }, 30_000);
+
+  it('does not reload an ordinary module when a hook probes a fragment registrar', () => {
+    const project = createProject({
+      'e2e.config.ts': `import './instrument.mjs';\n${workerFakeConfigSource(1)}`,
+      'instrument.mjs': `
+import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, next) {
+  const selected = next(specifier, context);
+  if (specifier === '../ordinary.ts') next('../shared.ts#probe', context);
+  return selected;
+} });
+`,
+      'shared.ts': "import { test } from 'e2e'; test.beforeEach(() => {});",
+      'ordinary.ts': "if (new URL(import.meta.url).search) throw new Error('inherited the probe reload key');",
+      ...Object.fromEntries(['a', 'b'].map((file) => [`tests/${file}.e2e.ts`, `
+import { test } from 'e2e';
+import '../shared.ts';
+import '../ordinary.ts';
+test('local ${file}', () => {});
+`])),
+    });
+    try {
+      const report = runFixtureCLI(project.dir);
+      expect(report.run.results).toHaveLength(2);
+    } finally {
+      project.cleanup();
+    }
+  }, 30_000);
+
   it('collects the tests of a redirected fragment import in each importing file', () => {
     const project = createProject({
       'e2e.config.ts': `import './instrument.mjs';\n${workerFakeConfigSource(1)}`,

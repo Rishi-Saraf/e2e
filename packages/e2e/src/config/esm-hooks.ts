@@ -507,7 +507,8 @@ function writtenIn(url: string | undefined): Written | undefined {
  * so the final fragment alone cannot tell us which fixture to reuse.
  */
 interface FragmentResolution {
-  key: string | undefined;
+  /** The copy that registered the loader owns the registrar and first-load maps. */
+  inFreshLoad?: typeof inFreshLoad;
 }
 
 /** Node passes the import attributes from resolve to load. Keep only that request's pair of URLs. */
@@ -522,23 +523,24 @@ const loadFragment: LoadHookSync = (url, context, next) => {
 /** Each synchronous resolve chain has its own slot, including nested resolutions. */
 const finishFragment: ResolveHookSync = (specifier, context, next) => {
   const previous = freshness.resolvingFragment;
-  const current: FragmentResolution = { key: undefined };
+  const current: FragmentResolution = {};
   freshness.resolvingFragment = current;
   try {
     const result = next(specifier, context);
-    if (current.key === undefined || !result.url.startsWith('file:') || writtenIn(result.url)) return result;
-    // A hook can redirect the import. The final file still needs the registrar's reload key.
-    const keyed = appendQuery(new URL(result.url), FRESH_PARAM, current.key);
-    fragmentLoads.set(result.importAttributes ?? context.importAttributes, { keyed, resolved: result.url });
-    return { ...result, url: keyed };
+    if (!current.inFreshLoad || writtenIn(result.url)) return result;
+    // A hook can probe several candidates or redirect the import. Only its final choice determines freshness.
+    const key = writtenIn(context.parentURL)?.key ?? atWork.getStore();
+    const fresh = current.inFreshLoad(context.parentURL, result, key);
+    if (fresh !== result) {
+      fragmentLoads.set(result.importAttributes ?? context.importAttributes, { keyed: fresh.url, resolved: result.url });
+    }
+    return fresh;
   } finally {
     freshness.resolvingFragment = previous;
   }
 };
 
 export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
-  // A project hook can discard a result and call next() again for another file.
-  if (freshness.resolvingFragment) freshness.resolvingFragment.key = undefined;
   const importer = compiledSource(context.parentURL);
   const parent = writtenIn(context.parentURL);
   const graph = parent?.graph ?? null;
@@ -555,15 +557,14 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   const reused = reuseLoadedConfig(specifier, context.parentURL, graph, resolution);
   if (reused !== resolution) return reused;
   const key = parent?.key ?? atWork.getStore();
-  const fresh = inFreshLoad(context.parentURL, inGraph(how, graph, resolution), key);
-  if (graph === null && fresh !== resolution && key !== undefined && freshness.resolvingFragment) {
+  if (graph === null && freshness.resolvingFragment && resolution.url.startsWith('file:')) {
     const hashAt = resolution.url.indexOf('#');
     if (hashAt !== -1 && !resolution.url.slice(0, hashAt).includes('?')) {
-      freshness.resolvingFragment.key = key;
+      freshness.resolvingFragment.inFreshLoad = inFreshLoad;
       return resolution;
     }
   }
-  return fresh;
+  return inFreshLoad(context.parentURL, inGraph(how, graph, resolution), key);
 };
 
 export const load: LoadHookSync = (url, context, nextLoad) => {
