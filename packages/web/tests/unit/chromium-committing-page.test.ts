@@ -140,4 +140,17 @@ describe('CdpPage history and reload during RenderDocument commit', () => {
       connection.close();
     }
   });
+
+  it('fails with OPERATION_TIMEOUT when the budget expires while the page keeps reporting -32000', async () => {
+    const { page, counts, connection } = await attachScriptedPage((command) => {
+      if (command.method === 'Page.getNavigationHistory') return COMMITTING_ERROR;
+      return undefined;
+    });
+    try {
+      await expect(page.back({ waitUntil: 'load', timeoutMs: 35 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      expect(counts.get('Page.getNavigationHistory')).toBeGreaterThanOrEqual(2);
+    } finally {
+      connection.close();
+    }
+  });
 });

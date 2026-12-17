@@ -1423,7 +1423,9 @@ export class CdpPage {
       } catch (cause) {
         if (!(cause instanceof ProtocolError) || !COMMITTING_PAGE.test(cause.message)) throw cause;
         const remaining = deadline - Date.now();
-        if (remaining <= 0) throw cause;
+        if (remaining <= 0) {
+          throw new EngineError('OPERATION_TIMEOUT', `${what} timed out waiting for the page to finish committing`, { retryable: false, cause });
+        }
         await sleep(Math.min(COMMIT_RETRY_MS, remaining), signal);
       }
     }

@@ -96,7 +96,7 @@ describe('Electron history and reload during RenderDocument commit', () => {
     });
     windows.add(new PageTarget('1', session, 'http://127.0.0.1/b'));
 
-    await expect(surface.back(call(35))).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(surface.back(call(35))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
     expect(counts.get('Page.navigateToHistoryEntry')).toBeGreaterThanOrEqual(2);
   });
 

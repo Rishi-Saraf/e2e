@@ -4,7 +4,7 @@
  * and its keyboard and mouse.
  */
 
-import { sleep, type Deadline } from '@e2e-dev/core/engine';
+import { EngineError, sleep, type Deadline } from '@e2e-dev/core/engine';
 import { ProtocolError, type Session } from './cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, type InputTarget } from './cdp/input.ts';
 import { callForPlainData } from './evaluate.ts';
@@ -44,7 +44,9 @@ export async function retryWhileCommitting<T>(
       if (!(cause instanceof ProtocolError) || !COMMITTING_PAGE.test(cause.message)) throw cause;
       onRefused?.();
       const remaining = deadline.remaining();
-      if (remaining <= 0) throw cause;
+      if (remaining <= 0) {
+        throw new EngineError('OPERATION_TIMEOUT', 'timed out waiting for the page to finish committing', { retryable: false, cause });
+      }
       await sleep(Math.min(COMMIT_RETRY_MS, remaining), signal);
     }
   }
