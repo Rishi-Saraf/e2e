@@ -450,12 +450,8 @@ async function runSerialAttempt(
       finishMember(skippedMember(attemptId, memberIndex, member.test.id, skipRemaining));
       continue;
     }
+    // Once announced, even a member interrupted by test-started needs an attempt.
     await host.pairStarted(member);
-    if (host.interruptSignal.aborted) {
-      skipRemaining = interruptedMemberSkip(host.interruptSignal);
-      finishMember(skippedMember(attemptId, memberIndex, member.test.id, skipRemaining));
-      continue;
-    }
     const memberAttempt = await host.runAttempt(member, registered, realm, attemptIndex, {
       kind: 'serial',
       shared,
@@ -479,7 +475,8 @@ async function runSerialAttempt(
     record.artifacts.push(...memberAttempt.artifacts);
     if (memberAttempt.environment !== undefined) record.environment = memberAttempt.environment;
     // A member that skipped itself decided nothing about the shared state; the rest run on.
-    if (isFailedStatus(memberAttempt.status)) skipRemaining = predecessorFailed(memberIndex);
+    if (memberAttempt.status === 'interrupted') skipRemaining = interruptedMemberSkip(host.interruptSignal);
+    else if (isFailedStatus(memberAttempt.status)) skipRemaining = predecessorFailed(memberIndex);
     // Nested scopes close when their last member is done, as for ordinary
     // tests. A failed afterAll discards the suite instance, and the group
     // attempt is that instance: remaining members skip, as after a failed

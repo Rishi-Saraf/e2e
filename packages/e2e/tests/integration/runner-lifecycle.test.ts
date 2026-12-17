@@ -1234,6 +1234,40 @@ test('never started either', async () => {});
     120_000,
   );
 
+  it('interrupts the serial member announced by test-started and skips only later members', async () => {
+    const controller = new AbortController();
+    const { outcome, project } = await runProject({
+      'tests/flow.e2e.ts': `import { writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+test.describe('flow', { serial: true }, () => {
+  test('first', async () => {});
+  test('stop', () => writeFileSync(new URL('./ran', import.meta.url), ''));
+  test('queued', async () => {});
+});
+`,
+    }, {
+      runOptions: {
+        interruptSignal: controller.signal,
+        onEvent: (event) => {
+          if (event.type === 'test-started' && event.title === 'flow > stop') controller.abort();
+        },
+      },
+    });
+    expect(outcome.exitCode).toBe(130);
+    expect(outcome.report.run.serialGroups[0]).toMatchObject({
+      status: 'interrupted',
+      attempts: [{ members: [
+        { status: 'passed' },
+        { status: 'interrupted', error: { code: 'INTERRUPTED' }, steps: [] },
+        { status: 'skipped', skip: { cause: 'infrastructure-unavailable' } },
+      ] }],
+    });
+    expect(outcome.results.map((result) => result.status)).toEqual(['passed', 'interrupted', 'skipped']);
+    expect(existsSync(path.join(project.dir, 'tests', 'ran'))).toBe(false);
+    assertValidReport(outcome.report);
+    project.cleanup();
+  });
+
   it(
     'an interrupt during a serial group retry keeps each member\'s verdict from the attempt before it',
     async () => {
