@@ -466,9 +466,7 @@ web({ touchscreen: true }); // default: false
   element to appear and scrolls it into view, but `tap({ position })`,
   `screen.tapAt()`, and `screen.doubleTapAt()` don't wait for movement to stop
   or check for covering elements.
-- Touch taps don't wait for navigations they trigger; wait with
-  [`toHaveURL`](/reference/expect#tohaveurl). `click()` without `position`
-  still waits for navigation, while `click({ position })` doesn't.
+- Touch taps and `click({ position })` both wait for a navigation they start.
 - A touch `dragTo()` sends touch events and doesn't trigger HTML drag-and-drop
   on `draggable="true"` elements.
 - Taps, `longPress()`, `dragTo()`, swipes, `screen.tapAt()`, and
