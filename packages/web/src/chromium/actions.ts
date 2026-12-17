@@ -1002,23 +1002,47 @@ async function wheel(page: CdpPage, budget: CallBudget, box: { readonly width: n
  * points a label at another control, as a modifier goes down is touched as
  * it is then. The gesture puts its finger down with `touch`, which counts
  * the finger as down once its touchStart is sent, since a send that failed
- * may still have reached the page: any failure from then on cancels the
- * touch, so the app never reads the failed gesture as a tap. A tab that
- * closes once a modifier went down closed because of the gesture.
+ * may still have reached the page: any failure from then on, the call's
+ * cancellation, and `RELEASE_MARGIN_MS` before its deadline cancel the
+ * touch, so the app never reads the failed gesture as a tap. The finger
+ * lifts once, as the mouse's button does in `holding`, and the cancel goes
+ * out before the call fails: a touchStart whose reply comes after the call
+ * ended cannot cancel the touch of a later gesture. A tab that closes once
+ * a modifier went down closed because of the gesture.
  */
 async function touchGesture(page: CdpPage, budget: CallBudget, modifiers: readonly KeyModifier[], run: (touch: Touch) => Promise<void>): Promise<void> {
+  const { signal } = budget.call;
+  const cut = (): EngineError => new EngineError('OPERATION_TIMEOUT', 'the touch was cancelled before it ended: the step timed out', { retryable: false });
   const touch: Touch = async (at, held) => {
     let down = false;
+    let stopped = false;
+    let lifting: Promise<void> | undefined;
+    const lift = (cancel: boolean): Promise<void> => {
+      if (lifting === undefined && down) lifting = cancel ? page.touchscreen.cancel() : page.touchscreen.end();
+      return lifting ?? Promise.resolve();
+    };
+    const stop = (): void => {
+      stopped = true;
+      void lift(true).catch(() => undefined);
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    const timer = setTimeout(stop, Math.max(0, budget.deadline.remaining() - RELEASE_MARGIN_MS));
     try {
+      if (stopped) throw cut();
       await budget.send(() => {
         down = true;
         return page.touchscreen.start(at.x, at.y);
       });
       await held?.();
-      await budget.send(() => page.touchscreen.end());
+      budget.check();
+      if (stopped) throw cut();
+      await lift(false);
     } catch (cause) {
-      if (down) await page.touchscreen.cancel().catch(() => undefined);
+      await lift(true).catch(() => undefined);
       throw cause;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
     }
   };
   let pressed = false;

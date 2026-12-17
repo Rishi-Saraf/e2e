@@ -242,6 +242,7 @@ const ROUTES: Record<string, string> = {
     document.querySelector('[role=list]').scrollTop = 500;
   </script>`,
   '/frame-drawer': `<!doctype html><style>body{margin:0}iframe{position:fixed;left:0;top:0;width:300px;height:400px;border:0;transform:translateX(300px);transition:transform 450ms linear}iframe.open{transform:none}</style><iframe srcdoc="<style>body{margin:0}</style><div role='list' ontouchstart='parent.frameAt = parent.document.querySelector(&quot;iframe&quot;).getBoundingClientRect().x' style='height:400px;overflow:auto'><div style='height:3000px'>Rows</div></div>"></iframe>`,
+  '/blocking-touch': `<!doctype html><style>body{margin:0}button{display:block;width:200px;height:100px;border:0}</style><script>window.heard = []</script><button ontouchstart="if (!window.blocked) { window.blocked = true; const end = Date.now() + 1500; while (Date.now() < end); }">Block</button><button onclick="heard.push('Other')" ontouchcancel="heard.push('cancelled')">Other</button>`,
   '/drawer': `<!doctype html><style>body{margin:0}#drawer{position:fixed;left:0;top:0;width:300px;height:400px;transform:translateX(-300px);transition:transform 450ms linear}#drawer.open{transform:none}</style><div id="drawer"><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div></div>`,
   '/inner-list': `<!doctype html><style>body{margin:0}</style><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div><script>
     const list = document.querySelector('[role=list]');
@@ -619,6 +620,14 @@ describe('web({ touchscreen })', () => {
     expect(swipeLog[0]).toEqual(['touchstart', 40, 120]);
     expect(swipeLog.some(([type]) => type === 'touchmove')).toBe(true);
     expect(swipeLog.at(-1)).toEqual(['touchend', 240, 120]);
+  });
+
+  it('lifts the finger of a tap whose touch the page holds past its timeout before a later tap, so the later tap lands', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/blocking-touch');
+    await expect(session.screen.getByRole('button', 'Block').tap({ timeout: 500 })).rejects.toThrow();
+    await session.screen.tapAt({ x: 100, y: 150 });
+    expect(await session.screen.evaluate('window.heard')).toEqual(['Other']);
   });
 
   it('fails a paced swipe that outlasts the step timeout as a timeout, with the finger lifted', async () => {
