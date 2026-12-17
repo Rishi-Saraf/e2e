@@ -1268,12 +1268,10 @@ export const test = base.extend<{}, { database: Database }>({
 - On Node.js, another module `resolve` hook that changes a module's URL
   differently from one load to the next can set the fixture up again while
   the earlier instance is still active. Each worker fixture that names it is
-  set up again too. The runner adds a query parameter of its own when it
-  reloads a module, so a hook registered after the runner's loader that
-  appends `?name=1` to a URL without a query and `&name=1` to one with a
-  query changes the fragment of `./db.ts#primary` between loads. Set
-  parameters through `URL.searchParams`, which keeps them before the
-  fragment.
+  set up again too. A hook that appends `?name=1` or `&name=1` based on
+  whether the URL contains `?` can reuse the fixture for `./db.ts#primary`.
+  On reload, the runner can add its own tag to the fragment, so avoid
+  comparing the entire `new URL(import.meta.url).hash` to identify a fixture.
 - On Bun, declare worker fixtures in an imported helper. A worker fixture
   declared in a test file gets a new instance each time Bun reloads the file,
   and the old instance stays set up until the worker ends.

@@ -51,6 +51,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import nodeModule, { type LoadHookSync, type ResolveHookContext, type ResolveHookSync } from 'node:module';
 import path from 'node:path';
@@ -71,8 +72,10 @@ type NextResolve = Parameters<ResolveHookSync>[2];
 const URL_SCHEME = /^[a-z][\d+.a-z-]*:/i;
 /** The query parameter a fresh module graph carries on every project file. */
 const GRAPH_PARAM = 'e2e-graph';
-/** The query parameter a fresh load carries: the key of the load. */
+/** The parameter a fresh load carries: the key of the load. */
 const FRESH_PARAM = 'e2e';
+/** A private delimiter so a user's fragment can itself contain a load key. */
+const FRAGMENT_TAG = `#${randomUUID()}#`;
 /** The project files that import each project file, by path. */
 const importers = new Map<string, Set<string>>();
 /** The registrars and the files that import them, by path; see "Registrars" above. */
@@ -180,13 +183,19 @@ function inFreshLoad(parentURL: string | undefined, resolution: Resolution, key:
   return { ...resolution, url: appendQuery(child, FRESH_PARAM, key) };
 }
 
-/** Adds a loader query parameter without re-encoding any user query or fragment. */
+/** Adds a loader parameter without re-encoding any user query or fragment. */
 function appendQuery(url: URL, name: string, value: string): string {
   const fragment = url.href.indexOf('#');
+  const parameter = new URLSearchParams([[name, value]]);
+  // A later resolver may append '?' or '&' based on the entire URL. Introducing
+  // the first '?' on reload would change the text it appends to the fragment.
+  if (name === FRESH_PARAM && fragment !== -1 && !url.href.includes('?')) {
+    return `${url.href}${FRAGMENT_TAG}${parameter}#`;
+  }
   const end = fragment === -1 ? url.href.length : fragment;
   const beforeHash = url.href.slice(0, end);
   const separator = beforeHash.includes('?') ? '&' : '?';
-  return `${beforeHash}${separator}${new URLSearchParams([[name, value]])}${url.href.slice(end)}`;
+  return `${beforeHash}${separator}${parameter}${url.href.slice(end)}`;
 }
 
 /**
@@ -462,6 +471,15 @@ function loaderParameter(parameter: string): { readonly name: string; readonly v
 function writtenIn(url: string | undefined): Written | undefined {
   if (url === undefined) return undefined;
   const hashAt = url.indexOf('#');
+  const tag = hashAt === -1 ? -1 : url.indexOf(FRAGMENT_TAG, hashAt);
+  if (tag !== -1) {
+    const start = tag + FRAGMENT_TAG.length;
+    const stop = url.indexOf('#', start);
+    const parameter = stop === -1 ? undefined : loaderParameter(url.slice(start, stop));
+    if (parameter?.name === FRESH_PARAM) {
+      return { key: parameter.value, graph: undefined, original: url.slice(0, tag) + url.slice(stop + 1) };
+    }
+  }
   const end = hashAt === -1 ? url.length : hashAt;
   const queryAt = url.indexOf('?');
   if (queryAt === -1 || queryAt > end) return undefined;

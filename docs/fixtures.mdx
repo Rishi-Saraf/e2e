@@ -206,10 +206,8 @@ runtime handles these reloads differently:
   value.
 - On Node.js, ES module imports with different URL queries or fragments each
   get their own fixture instance.
-- On Node.js, another module `resolve` hook that changes a module's URL
-  differently from one load to the next can set the fixture up again while
-  the earlier instance is still active.
-  [Worker fixtures](/reference/test#worker-fixtures) has the case to avoid.
+- If you use a Node.js `resolve` hook, keep the module URL stable across
+  reloads to [reuse worker fixtures](/reference/test#worker-fixtures).
 - On Bun, a worker fixture declared in a test file gets a new instance each
   time Bun reloads the file. The old instance stays set up until the worker
   ends.
