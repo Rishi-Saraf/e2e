@@ -21,7 +21,7 @@ import { TargetRouter } from '../../src/chromium/targets.ts';
 import { VideoRecorder } from '../../src/chromium/video.ts';
 import * as install from '../../src/install.ts';
 import { selectorNode } from '../../src/locators.ts';
-import { parseStorageState, serializeStorageState } from '../../src/storage-state.ts';
+import { parseStorageState, restoreStorage, serializeStorageState } from '../../src/storage-state.ts';
 import { BackgroundHandlers } from '../../src/support.ts';
 import { appAt, chromiumOf, driverOf, openHandle, startWorker, testPage } from '../helpers/harness.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
@@ -957,6 +957,16 @@ describe('direct Chromium services', () => {
       propagated: true,
       tail: [99, 30],
     });
+    // Translates extended view and sparse-hole records to Playwright v1 wire format in restoreStorage().
+    let forwarded: unknown;
+    await restoreStorage(
+      { setStorageState: async (payload: unknown) => { forwarded = payload; } } as never,
+      parseStorageState(await serializeStorageState(saved).text()),
+    );
+    const json = JSON.stringify(forwarded);
+    expect(json).not.toContain('"buf"');
+    expect(json).not.toContain('"hole"');
+    expect(json).toContain(`"b":"${Buffer.from([20, 30]).toString('base64')}"`);
   });
 
   it('excludes a third-party frame when it is the only live frame for its origin', async () => {

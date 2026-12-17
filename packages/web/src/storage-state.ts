@@ -72,10 +72,85 @@ export function storageOf(surface: PlaywrightSurface): EngineStorage {
   };
 }
 
+/** Translates Chromium's extended IndexedDB tags (sliced/shared views, sparse holes) into Playwright v1 wire records. */
+function normalizeEncodedForPlaywright(root: unknown): unknown {
+  const buffers = new Map<number, Buffer>();
+  const views = new Map<number, { readonly k: string; readonly b: string }>();
+  const rewrite = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(rewrite);
+    if (!isRecord(node)) return node;
+    if (typeof node.ref === 'number') {
+      const ab = buffers.get(node.ref);
+      if (ab !== undefined) return { ab: { b: ab.toString('base64') } };
+      const view = views.get(node.ref);
+      if (view !== undefined) return { ta: view };
+      return node;
+    }
+    if (node.v === 'hole') return { v: 'undefined' };
+    if (isRecord(node.ab) && typeof node.ab.b === 'string') {
+      const raw = Buffer.from(node.ab.b, 'base64');
+      if (typeof node.id === 'number') buffers.set(node.id, raw);
+      return { ab: { b: node.ab.b } };
+    }
+    if (isRecord(node.ta) && typeof node.ta.k === 'string') {
+      if (node.ta.buf !== undefined) {
+        const resolved = rewrite(node.ta.buf);
+        if (isRecord(resolved) && isRecord(resolved.ab) && typeof resolved.ab.b === 'string') {
+          const full = Buffer.from(resolved.ab.b, 'base64');
+          const offset = typeof node.ta.o === 'number' ? node.ta.o : 0;
+          const length = typeof node.ta.l === 'number' ? node.ta.l : full.byteLength - offset;
+          const b = full.subarray(offset, offset + length).toString('base64');
+          const view = { k: node.ta.k, b };
+          if (typeof node.id === 'number') views.set(node.id, view);
+          return { ta: view };
+        }
+      }
+      if (typeof node.ta.b === 'string') {
+        const view = { k: node.ta.k, b: node.ta.b };
+        if (typeof node.id === 'number') views.set(node.id, view);
+        return { ta: view };
+      }
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node)) out[key] = rewrite(value);
+    return out;
+  };
+  return rewrite(root);
+}
+
+/** Downgrades Chromium-extended IndexedDB encodings inside `state` so Playwright's `setStorageState` accepts them. */
+function toPlaywrightStorageState(state: StorageState): StorageState {
+  const snapshot = state as StorageSnapshot;
+  if (!snapshot.origins.some((origin) => origin.indexedDB?.some((db) => db.stores.some((store) => store.records.some((r) => r.keyEncoded !== undefined || r.valueEncoded !== undefined))))) {
+    return state;
+  }
+  return {
+    ...snapshot,
+    origins: snapshot.origins.map((origin) =>
+      origin.indexedDB === undefined
+        ? origin
+        : {
+          ...origin,
+          indexedDB: origin.indexedDB.map((db) => ({
+            ...db,
+            stores: db.stores.map((store) => ({
+              ...store,
+              records: store.records.map((record) => ({
+                ...record,
+                ...(record.keyEncoded === undefined ? {} : { keyEncoded: normalizeEncodedForPlaywright(record.keyEncoded) }),
+                ...(record.valueEncoded === undefined ? {} : { valueEncoded: normalizeEncodedForPlaywright(record.valueEncoded) }),
+              })),
+            })),
+          })),
+        },
+    ),
+  } as StorageState;
+}
+
 /** Seed only the unpublished context so a provider refusing a new context remains an engine error. */
 export async function restoreStorage(context: BrowserContext, state: StorageState): Promise<void> {
   try {
-    await context.setStorageState(state);
+    await context.setStorageState(toPlaywrightStorageState(state));
   } catch {
     // Playwright's message and cause can contain credentials from the blob.
     throw new ConfigurationError('SESSION_INVALID', 'the browser rejected the saved storage state');
