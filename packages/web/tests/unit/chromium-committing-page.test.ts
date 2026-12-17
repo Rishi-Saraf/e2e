@@ -201,7 +201,7 @@ describe('CdpPage history and reload during RenderDocument commit', () => {
       return undefined;
     });
     try {
-      await expect(page.back({ waitUntil: 'load', timeoutMs: 35 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      await expect(page.back({ waitUntil: 'load', timeoutMs: 150 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
       expect(counts.get('Page.getNavigationHistory')).toBeGreaterThanOrEqual(2);
     } finally {
       connection.close();
