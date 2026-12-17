@@ -133,4 +133,34 @@ describe('Electron history and reload during RenderDocument commit', () => {
     await surface.reloadWindow(window, call(1_000));
     expect(counts.get('Page.reload')).toBe(2);
   });
+
+  it('does not let a pre-retry navigation finishing during the retry wait satisfy reload()', async () => {
+    const surface = testSurface();
+    const windows = surface['windowList'];
+    let page!: PageTarget;
+    let reloadedDocCommitted = false;
+    const { session } = scriptedSession((method, count) => {
+      if (method === 'Page.reload') {
+        if (count === 1) {
+          // Simulate the earlier navigation committing and loading during the 10ms retry wait.
+          queueMicrotask(() => {
+            page.documentChanged();
+            page.markLoaded();
+          });
+          return COMMITTING_ERROR;
+        }
+        setTimeout(() => {
+          reloadedDocCommitted = true;
+          page.documentChanged();
+          page.markLoaded();
+        }, 20);
+      }
+      return { result: {} };
+    });
+    page = new PageTarget('1', session, 'http://127.0.0.1/a');
+    const window = windows.add(page)!;
+
+    await surface.reloadWindow(window, call(1_000));
+    expect(reloadedDocCommitted).toBe(true);
+  });
 });

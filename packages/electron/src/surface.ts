@@ -703,9 +703,14 @@ export class ElectronSurface {
       const previous = entries[currentIndex - 1];
       if (previous === undefined) throw notActionable('the window has no page to go back to');
       const { page } = window;
-      const before = { document: page.generation, withinDocument: page.sameDocumentNavigations, inChildFrames: page.childFrameNavigations };
+      let before = { document: page.generation, withinDocument: page.sameDocumentNavigations, inChildFrames: page.childFrameNavigations };
       await retryWhileCommitting(
-        () => budget.send(() => session.send('Page.navigateToHistoryEntry', { entryId: previous.id })),
+        () =>
+          budget.send(() => {
+            // Re-read before each attempt so an earlier navigation finishing during a commit-gap retry cannot satisfy back().
+            before = { document: page.generation, withinDocument: page.sameDocumentNavigations, inChildFrames: page.childFrameNavigations };
+            return session.send('Page.navigateToHistoryEntry', { entryId: previous.id });
+          }),
         budget.waits,
         operation.signal,
         () => budget.withdraw(),

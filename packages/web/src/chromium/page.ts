@@ -1348,10 +1348,20 @@ export class CdpPage {
   /** Reloads the main frame's document and waits for the new one to reach `waitUntil`. */
   async reload(options: Omit<NavigateOptions, 'checkRouteAbort' | 'appUnreachable' | 'referrer'>): Promise<void> {
     const deadline = Date.now() + options.timeoutMs;
-    const before = this.live(this.mainFrameId).loaderId;
-    const beforeCommit = this.documents;
+    let before = this.live(this.mainFrameId).loaderId;
+    let beforeCommit = this.documents;
     options.signal?.throwIfAborted();
-    await this.sendActivePage(() => this.session.send('Page.reload', {}), deadline, options.signal, 'reload');
+    await this.sendActivePage(
+      () => {
+        // Re-read before each attempt so a navigation finishing during a commit-gap retry cannot satisfy this reload.
+        before = this.live(this.mainFrameId).loaderId;
+        beforeCommit = this.documents;
+        return this.session.send('Page.reload', {});
+      },
+      deadline,
+      options.signal,
+      'reload',
+    );
     await this.settle(before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), options.signal, 'reload', undefined, beforeCommit);
     this.throwIfErrorPage();
   }
@@ -1385,11 +1395,16 @@ export class CdpPage {
     const entry = entries[currentIndex + delta];
     if (entry === undefined) throw new EngineError('NOT_ACTIONABLE', `the tab has no page to go ${direction} to`, { retryable: false });
     options.signal?.throwIfAborted();
-    const before = this.live(this.mainFrameId).loaderId;
-    const documents = this.documents;
-    const within = this.withinDocument;
+    let before = this.live(this.mainFrameId).loaderId;
+    let documents = this.documents;
+    let within = this.withinDocument;
     await this.sendActivePage(
-      () => this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id }),
+      () => {
+        before = this.live(this.mainFrameId).loaderId;
+        documents = this.documents;
+        within = this.withinDocument;
+        return this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id });
+      },
       deadline,
       options.signal,
       'navigation',
@@ -1417,11 +1432,21 @@ export class CdpPage {
     signal: AbortSignal | undefined,
     what: string,
   ): Promise<T> {
-    for (;;) {
+    let lastCause: unknown;
+    for (let attempt = 0; ; attempt += 1) {
+      if (signal?.aborted) throw callAborted(signal, what);
+      const beforeSend = deadline - Date.now();
+      if (attempt > 0 && beforeSend <= 0) {
+        throw new EngineError('OPERATION_TIMEOUT', `${what} timed out waiting for the page to finish committing`, {
+          retryable: false,
+          cause: lastCause,
+        });
+      }
       try {
-        return await this.raceWait(send(), Math.max(1, deadline - Date.now()), signal, what);
+        return await this.raceWait(send(), Math.max(1, beforeSend), signal, what);
       } catch (cause) {
         if (!(cause instanceof ProtocolError) || !COMMITTING_PAGE.test(cause.message)) throw cause;
+        lastCause = cause;
         const remaining = deadline - Date.now();
         if (remaining <= 0) {
           throw new EngineError('OPERATION_TIMEOUT', `${what} timed out waiting for the page to finish committing`, { retryable: false, cause });

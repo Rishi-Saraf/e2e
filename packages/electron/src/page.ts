@@ -37,11 +37,19 @@ export async function retryWhileCommitting<T>(
   signal?: AbortSignal,
   onRefused?: () => void,
 ): Promise<T> {
-  for (;;) {
+  let lastCause: unknown;
+  for (let attempt = 0; ; attempt += 1) {
+    if (attempt > 0 && deadline.remaining() <= 0) {
+      throw new EngineError('OPERATION_TIMEOUT', 'timed out waiting for the page to finish committing', {
+        retryable: false,
+        cause: lastCause,
+      });
+    }
     try {
       return await send();
     } catch (cause) {
       if (!(cause instanceof ProtocolError) || !COMMITTING_PAGE.test(cause.message)) throw cause;
+      lastCause = cause;
       onRefused?.();
       const remaining = deadline.remaining();
       if (remaining <= 0) {
@@ -343,7 +351,7 @@ export class PageTarget implements InputTarget {
     budget?: { readonly send: <T>(input: () => Promise<T>) => Promise<T>; readonly withdraw: () => void; readonly waits: Deadline },
     signal?: AbortSignal,
   ): Promise<void> {
-    const before = this.documents;
+    let before = this.documents;
     const stopRetry = new AbortController();
     const onSignalAbort = (): void => stopRetry.abort(signal?.reason);
     if (signal?.aborted) stopRetry.abort(signal.reason);
@@ -359,7 +367,11 @@ export class PageTarget implements InputTarget {
     });
     ended.catch(() => undefined);
     try {
-      const sendReload = (): Promise<unknown> => this.session.send('Page.reload');
+      const sendReload = (): Promise<unknown> => {
+        // Re-read before each attempt so an earlier navigation that finished during a commit-gap retry cannot satisfy this reload.
+        before = this.documents;
+        return this.session.send('Page.reload');
+      };
       const reload =
         budget === undefined
           ? sendReload()

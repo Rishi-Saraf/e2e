@@ -153,4 +153,49 @@ describe('CdpPage history and reload during RenderDocument commit', () => {
       connection.close();
     }
   });
+
+  it('does not let a pre-retry navigation finishing during the retry wait satisfy reload()', async () => {
+    let reloadedCommitted = false;
+    const { page, connection } = await attachScriptedPage((command, count, emit) => {
+      if (command.method === 'Page.reload') {
+        if (count === 1) {
+          // Earlier navigation commits and loads while the retry is sleeping.
+          queueMicrotask(() => {
+            emit({
+              sessionId: 'S1',
+              method: 'Page.frameNavigated',
+              params: { frame: { id: 'F1', loaderId: 'L-prev', url: 'http://127.0.0.1/b' } },
+            });
+            emit({
+              sessionId: 'S1',
+              method: 'Page.lifecycleEvent',
+              params: { frameId: 'F1', loaderId: 'L-prev', name: 'load', timestamp: 2 },
+            });
+          });
+          return COMMITTING_ERROR;
+        }
+        setTimeout(() => {
+          reloadedCommitted = true;
+          emit({
+            sessionId: 'S1',
+            method: 'Page.frameNavigated',
+            params: { frame: { id: 'F1', loaderId: 'L-reload', url: 'http://127.0.0.1/b' } },
+          });
+          emit({
+            sessionId: 'S1',
+            method: 'Page.lifecycleEvent',
+            params: { frameId: 'F1', loaderId: 'L-reload', name: 'load', timestamp: 3 },
+          });
+        }, 20);
+        return { result: {} };
+      }
+      return undefined;
+    });
+    try {
+      await page.reload({ waitUntil: 'load', timeoutMs: 1_000 });
+      expect(reloadedCommitted).toBe(true);
+    } finally {
+      connection.close();
+    }
+  });
 });
