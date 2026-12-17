@@ -612,6 +612,86 @@ it.each(['unsupported', 'restart', 'navigation', 'navigation still pending', 'na
   expect(popup.deref()).toBeUndefined();
 });
 
+it.each([
+  ['restart', true],
+  ['restart', false],
+  ['open', true],
+] as const)('keeps a replacement seen before %s reports an unsupported window read (cleanup hook: %s)', async (method, cleanup) => {
+  const started = gate();
+  const deliver = gate();
+  const launched = gate();
+  const finish = gate();
+  const window = (id: string) => ({ id, title: id });
+  let id = 'old';
+  let reads = 0;
+  const engine = defineEngine({
+    name: 'reader',
+    platform: 'reader',
+    version: '1.0.0',
+    start: startWith({
+      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      reset: async () => { id = ''; },
+      openApp: async () => {
+        id = 'new';
+        launched.open();
+        await finish.promise;
+        throw new EngineError('UNSUPPORTED_CAPABILITY', 'replacement read refused', { retryable: false });
+      },
+      screens: {
+        async list() {
+          if (++reads > 1) return { screens: [window(id)] };
+          const old = window(id);
+          started.open();
+          await deliver.promise;
+          return { screens: [old, window(id)] };
+        },
+        ...(cleanup ? { listForCleanup: async () => ({ screens: [window(id)] }) } : {}),
+        focus: async () => undefined,
+        close: async () => undefined,
+      },
+    }),
+  });
+  const { fixtures } = await attemptFixtures(engine);
+  const context = fixtures.context as TestWindowContext;
+  const listing = context.screens().then(([old, fresh]) => ({ old: new WeakRef(old!), fresh: new WeakRef(fresh!) }));
+  await started.promise;
+  await context.storage.clear();
+  const restart = context.app.open({ restart: method === 'restart' });
+  await launched.promise;
+  deliver.open();
+  const { old, fresh } = await listing;
+  finish.open();
+  await expect(restart).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('replacement read refused') });
+  await collect();
+  expect(reads).toBe(1);
+  expect(fresh.deref()).toBeDefined();
+  if (cleanup) expect(old.deref()).toBeUndefined();
+  expect((await context.screens())[0]).toBe(fresh.deref());
+  await collect();
+  expect(old.deref()).toBeUndefined();
+});
+
+it.each(['ok', 'ENGINE_FAILURE', 'UNSUPPORTED_CAPABILITY'] as const)('checks the old windows after an ordinary open relaunches a stopped app (%s)', async (outcome) => {
+  let stopped = false;
+  const fake = createFakeEngine({
+    screens: {},
+    navigation: true,
+    onNavigate() {
+      stopped = true;
+      if (outcome !== 'ok') throw new EngineError(outcome, 'cannot read the replacement', { retryable: false });
+    },
+  });
+  fake.screens!.relist((open) => stopped ? [] : open);
+  const { fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  const prior = new WeakRef((await context.screens())[0]!);
+  const opening = context.app.open();
+  if (outcome === 'ok') await opening;
+  else await expect(opening).rejects.toMatchObject({ code: outcome });
+  await collect();
+  expect(prior.deref()).toBeUndefined();
+});
+
 it('leaves screens alone when the engine does not support resetting storage', async () => {
   const fake = createFakeEngine({ screens: {} });
   const { fixtures } = await attemptFixtures(fake.engine);

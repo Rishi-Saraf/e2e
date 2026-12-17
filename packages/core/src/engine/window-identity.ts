@@ -169,7 +169,7 @@ export class WindowStore {
   }
 
   /** A queued open can expose its replacement before either operation replies. */
-  async changeApp(operation: EngineCall, change: 'open' | 'restart' | 'close', run: () => Promise<void>): Promise<void> {
+  async changeApp(operation: EngineCall, change: 'open' | 'launch' | 'restart' | 'close', run: () => Promise<void>): Promise<void> {
     const completed = this.completedOpens;
     // An overlapping open may expose its new windows before the close replies.
     const previous = change === 'open' ? [] : [...this.memories.keys()];
@@ -186,8 +186,9 @@ export class WindowStore {
       if (change === 'open' && this.unconfirmed.size > 0) this.reconcile(operation, startedMs);
     } catch (error) {
       refused = (isE2EError(error) ? error.code : asEngineError(error)?.code) === 'UNSUPPORTED_CAPABILITY';
-      // A restart may have replaced the app before the driver refused to read its new windows.
-      if (refused && change !== 'restart') throw error;
+      // A launch can fail while reading replacement windows. Those discoveries may still be live.
+      if (change === 'restart' || change === 'launch') refused = false;
+      if (refused) throw error;
       if (inFlight || before !== this.issued || known) {
         this.checkAfterFailure(operation, startedMs);
       }
@@ -196,6 +197,10 @@ export class WindowStore {
       if (change !== 'close') this.finishOpen(refused);
     }
     if (change === 'open') return;
+    if (change === 'launch') {
+      if (known || inFlight || before !== this.issued) this.reconcile(operation, startedMs);
+      return;
+    }
     // Without an overlapping open, close, reset and storage restore leave the app closed.
     if (change === 'close' && this.opening === 0 && this.completedOpens === completed) return this.clear();
     // If the pending reopen is refused, a delayed read still predates the reset.

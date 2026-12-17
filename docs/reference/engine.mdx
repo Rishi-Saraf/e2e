@@ -1491,10 +1491,11 @@ export interface EngineNavigateOptions {
   `INVALID_STATE` and `retryable: false`. Core reports `APP_NOT_OPEN`.
 - Omitting `openApp` or `closeApp` makes the corresponding call fail with
   `UNSUPPORTED_CAPABILITY`.
-- Engines implementing `screens` should refuse unsupported `openApp` or `navigate`
-  operations with `UNSUPPORTED_CAPABILITY` before changing the app or its windows.
-  A restart can fail with `UNSUPPORTED_CAPABILITY` when reading replacement windows
-  after launch. Core can recheck windows in the background and keeps the original error.
+- Engines that implement `screens` should reject unsupported `openApp` or `navigate`
+  calls with `UNSUPPORTED_CAPABILITY` before changing the app or its windows.
+  An open or restart can also fail with `UNSUPPORTED_CAPABILITY` when reading
+  windows after launch. Core keeps the original error and can check which windows
+  survived in the background with `screens.listForCleanup`.
 
 ### Screens
 

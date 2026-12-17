@@ -452,8 +452,11 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return handle?.openApp !== undefined;
     },
     async open(operation, openOptions) {
+      if (handle?.openApp === undefined) return openApp(operation, openOptions);
       const restart = typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true;
-      await windows.changeApp(operation, restart ? 'restart' : 'open', () => openApp(operation, openOptions));
+      // Even a plain open can launch a new process if the old one quit on its own.
+      const change = restart ? 'restart' : handle.screens?.listForCleanup ? 'launch' : 'open';
+      await windows.changeApp(operation, change, () => openApp(operation, openOptions));
     },
     close: (operation) => windows.changeApp(operation, 'close', () => closeApp(operation)),
     // Like app.open(), navigating the primary screen can reopen a closed app.
