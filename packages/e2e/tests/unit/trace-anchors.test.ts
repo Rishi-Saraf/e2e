@@ -220,6 +220,8 @@ describe('describeDelta', () => {
   it('keeps volatile anchors when nothing stable appeared, so the replay hands off rather than passing blind', () => {
     const end = nodes([heading, node('k', { text: 'sk_b1bccf4e03c5_...' })]);
     expect(appeared(nodes([heading]), end)).toEqual([{ text: 'sk_b1bccf4e03c5_...' }]);
+    const symbolEnd = nodes([heading, node('s', { text: 'aB3!kQ9#xZ2$mN7%' })]);
+    expect(appeared(nodes([heading]), symbolEnd)).toEqual([{ text: 'aB3!kQ9#xZ2$mN7%' }]);
   });
 
   it('skips server-generated secrets containing punctuation symbols while stable anchors remain', () => {
