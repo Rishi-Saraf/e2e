@@ -100,7 +100,7 @@ export class ObservationFeed {
    * a tap on a link reads the old page, stable and wrong, and the model
    * repairs what already worked.
    */
-  private pendingChange: PendingChange | undefined;
+  private pendingChange: (PendingChange & { readonly targetTab: number | undefined }) | undefined;
   /** The last pixel decision recorded on this step: `allowed`, or the withheld reason. */
   private pixelsDecided: string | undefined;
   /** Why requested pixels did not become model input, when they did not. */
@@ -228,12 +228,19 @@ export class ObservationFeed {
   /**
    * Gives the screen `waitMs` from this completed action to leave the newest
    * observation's shape. Captures and time before the next observation count
-   * toward the window. Nothing is armed without a comparable shape.
+   * toward the window. Nothing is armed without a comparable shape. During
+   * replay, the requested tab can be the only visible change. Switching
+   * to a new popup and back between captures leaves the same tree but
+   * adds a tab report where there was none.
    */
-  armChange(waitMs: number): void {
+  armChange(waitMs: number, targetTab?: number): void {
     if (this.newest === undefined) return;
     const shape = changeShape(this.newest);
-    this.pendingChange = shape === undefined ? undefined : { shape, deadlineMs: Date.now() + waitMs };
+    this.pendingChange = shape === undefined ? undefined : {
+      shape,
+      deadlineMs: Date.now() + waitMs,
+      targetTab: targetTab === this.newest.tabs?.active ? undefined : targetTab,
+    };
   }
 
   /**
@@ -371,6 +378,7 @@ export class ObservationFeed {
   ): Promise<AgentObservation> {
     if (mode === 'raw') return this.capture(pixels, diagnostic);
     const changedFrom = this.pendingChange;
+    const targetTab = changedFrom?.targetTab;
     this.pendingChange = undefined;
     return settleObservation(
       () => this.capture(pixels, diagnostic),
@@ -387,6 +395,8 @@ export class ObservationFeed {
         stableWaitMs: mode === 'held-still' ? HELD_STILL_MS : 0,
         ...(mode === 'held-still' && settledWhen !== undefined ? { settledWhen } : {}),
         changeShapeOf: changeShape,
+        confirmsChange: targetTab === undefined ? undefined : (previous, current) =>
+          previous.tabs?.active === targetTab && current.tabs?.active === targetTab && previous.tabs.count === current.tabs.count,
         transitional: isTransitionalObservation,
       },
     );
