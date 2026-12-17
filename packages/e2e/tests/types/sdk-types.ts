@@ -2758,6 +2758,11 @@ test('request', async ({ request }) => {
   const created = await request.post('/api/orders', { json: { sku: 'A1' }, headers: { authorization: 'Bearer t' } });
   void (created satisfies WebResponse);
   void (created.status satisfies number);
+  void (created.ok satisfies boolean | undefined);
+  void (created.statusText satisfies string | undefined);
+  // A response built by hand before `ok` and `statusText` is still one, for `toBeOK` too.
+  const byHand: WebResponse = { url: 'https://api.test/', status: 200, headers: {}, body: async () => Buffer.from(''), json: async <T>() => ({}) as T, text: async () => '' };
+  expect(byHand).toBeOK();
   void ((await created.body()) satisfies Buffer);
   // @ts-expect-error json() is unknown unless the caller names a type
   void (await created.json()).id;
@@ -2775,8 +2780,29 @@ test('request', async ({ request }) => {
   await request.get('/api/export', { timeout: '45s' });
   // @ts-expect-error the method goes in request.fetch's options, not a shorthand's
   await request.get('/api/orders', { method: 'POST' });
-  // @ts-expect-error a body is a string; an object goes in json
+  // @ts-expect-error a body is text, a form, or bytes; an object goes in json
   await request.post('/api/orders', { body: { sku: 'A1' } });
+  await request.post('/api/upload', { body: new FormData() });
+  await request.post('/api/sign-in', { body: new URLSearchParams({ user: 'ada' }) });
+  await request.put('/api/avatar', { body: Buffer.from('png') });
+  await request.put('/api/avatar', { body: new Uint8Array(2) });
+  await request.put('/api/avatar', { body: new ArrayBuffer(2) });
+  await request.put('/api/avatar', { body: new Blob(['png'], { type: 'image/png' }) });
+  await request.get('/api/orders', { params: { page: 2, open: true, q: 'a b' } });
+  await request.get('/api/orders', { params: new URLSearchParams([['id', '1'], ['id', '2']]) });
+  await request.get('/api/orders', { params: 'page=2&open=true' });
+  await request.fetch('/api/orders', { headers: new Map([['x-n', 'm']]) });
+  await request.get('/api/orders', { headers: { 'x-n': 1, flag: false, empty: null, missing: undefined } });
+  await request.get('/api/orders', { headers: [['x-n', 1], ['flag', false]] });
+  await request.get('/api/orders', { headers: new Headers({ accept: 'application/json' }) });
+  await request.get('/api/orders', { headers: [['accept', 'text/a'], ['accept', 'text/b']] });
+  await request.get('/api/orders', { signal: new AbortController().signal });
+  // @ts-expect-error a param is a string, a number, or a boolean
+  await request.get('/api/orders', { params: { page: null } });
+  // @ts-expect-error a header entry is a [name, value] pair
+  await request.get('/api/orders', { headers: [['accept']] });
+  // @ts-expect-error a signal is an AbortSignal, not its controller
+  await request.get('/api/orders', { signal: new AbortController() });
   // toBeOK takes a response, on every expect form, and not a union that may hold something else.
   const maybe = created as WebResponse | undefined;
   // @ts-expect-error a response or undefined is not a response

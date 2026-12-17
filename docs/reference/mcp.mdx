@@ -281,7 +281,7 @@ call {tool: "run_code", args: {code: "const rows = screen.getByRole('listitem');
 
 | Input | Does |
 | --- | --- |
-| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. |
+| `code` | The body of an async function. `screen`, `app`, `request`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. |
 | `timeout` | Optional. How long each action, matcher, `screen.navigate()`, and `screen.back()` waits by default, in ms, 1 through 120000. |
 
 ```txt
@@ -309,7 +309,9 @@ Test lines: 2, 1 failed.
 - `return` a JSON value to get it back. `console.log` lines come back too.
 - A line that fails throws the error a test gets, with its `code`. Uncaught,
   it stops the code and the result is an error result. The app stays where
-  the passing lines left it.
+  the lines that ran left it. A line that failed may have acted before it
+  failed: a `request` call that timed out may have reached the server, so
+  check the app before you send a write again.
 - `await` each line. Lines without `await` don't run in order, so a read
   can finish before the tap above it. A failure nothing awaited, a promise
   the code left to reject, or an error a `setTimeout` callback throws fails
@@ -317,7 +319,9 @@ Test lines: 2, 1 failed.
   the server's log.
 - Code still running after the call returns, such as an async function the
   code started and didn't await, keeps acting on the app. Those actions are
-  not in the result or the draft.
+  not in the result or the draft. Await the entire chain, for example
+  `await request.get('/first').then(() => request.post('/second'))`.
+  Without `await`, the POST can reach the server without appearing in `test_lines`.
 - `expect.soft` keeps its failures for the end of the call, which then fails
   with them.
 - The result lists the lines that ran. A read shows its value there when the
@@ -330,9 +334,13 @@ Test lines: 2, 1 failed.
   returns without a promise, such as `app.logs.subscribe()`, leaves no line, so
   add it to the test yourself. A subscription the code makes ends when the
   call returns. An object a call
-  resolves with, such as a new tab, gets a `const` line that names it. A
-  line that passes a function the server calls, such as a route handler, is
-  drafted with the function's text and a comment: declare the variables it
+  resolves with, such as a new tab or a `request` call's response, gets a
+  `const` line that names it, and that response's `json()`, `text()`, and
+  `body()` are reads. An argument a line can't write, such as a `FormData`,
+  bytes, a `Map`, or a one-shot header iterator, is drafted as an expression
+  that throws when the test runs and names what to build. A line that
+  passes a function the server calls, such as a route handler, is drafted with
+  the function's text and a comment: declare the variables it
   uses in the test. A passing `expect(value)` leaves no line.
 - Each action or matcher on `screen`, `screen.navigate()`, and
   `screen.back()` waits `timeout` by default. A `timeout` in a line's own
@@ -344,6 +352,7 @@ Test lines: 2, 1 failed.
   follow the same rule. Members with a `lifecycle` budget keep their test
   timeouts, as do `app.open()`, `app.close()`, and `context.storage`. Members
   with a `test` budget share the call's 5-minute limit.
+  A `request` call waits for `actionTimeout` or its own `timeout`.
 - `await import()` takes a Node built-in or a file's absolute path. A
   relative path resolves from e2e's own install, not the project.
 - The whole call may run 5 minutes, the lines it left running included. Code that never yields, such as
@@ -779,7 +788,9 @@ as a normal session's code does, so a desktop window's `activate()` there
 changes the window the test reads after it resumes. It shares the held
 test's `app.logs` and `app.errors`, so your code sees entries logged before
 the hold, and the test sees entries logged during your call after it
-resumes.
+resumes. Its `request` is the
+built-in one, even when the held test overrides `request` with
+`test.extend()`: the code's calls are the session's, not the test's.
 
 The report and trace record the test's own steps. App logs and screen
 updates from an attached call can appear in the trace if they arrive after
