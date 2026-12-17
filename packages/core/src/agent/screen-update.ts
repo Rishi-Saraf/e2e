@@ -46,8 +46,10 @@ interface ShownScreen {
   readonly nodes: number;
   /** The listing is cut short (byte limit or engine cap): nodes beyond it exist but are not listed. */
   readonly truncated: boolean;
-  /** Measured keyboard visibility, falling back to the listing when unavailable. */
+  /** An on-screen keyboard is among the nodes. */
   readonly keyboard: boolean;
+  /** A change in the engine's separate measurement rules out a predicted tap result. */
+  readonly measuredKeyboard: ExecutorObservation['keyboardVisible'];
   /** The open tabs when there was more than one, the shown one numbered from 1. */
   readonly tabs: ExecutorObservation['tabs'];
   /** Where the surface was, as the update reports it. */
@@ -76,7 +78,7 @@ export interface ScreenUpdateOptions {
    */
   readonly expectChange?: boolean | undefined;
   /** A tap can finish only when the screen confirms the exact status the model predicted. */
-  readonly finish?: { readonly status: string; readonly accept: (status: string) => void } | undefined;
+  readonly finish?: { readonly status: string; readonly accept: () => void } | undefined;
   /**
    * Whether an on-screen keyboard leaving with the action is pointed out,
    * since on a touch screen the tap that closes it may have done nothing
@@ -487,18 +489,27 @@ function tabNote(previous: ShownScreen['tabs'], next: ShownScreen['tabs']): { re
 /** A changed button, navigation or a pending message alone cannot confirm the requested result. */
 function confirmTap(finish: ScreenUpdateOptions['finish'], previous: ShownScreen, next: ShownScreen, changes: number): void {
   if (finish === undefined || changes !== 1 || previous.truncated || next.truncated) return;
-  if (previous.keyboard !== next.keyboard || previous.path !== next.path || previous.tabs?.count !== next.tabs?.count) return;
-  if (statusChangedTo(previous, next, JSON.stringify(finish.status))) finish.accept(finish.status);
+  if (previous.measuredKeyboard !== next.measuredKeyboard || previous.path !== next.path || previous.tabs?.count !== next.tabs?.count) return;
+  if (statusChangedTo(previous, next, JSON.stringify(finish.status))) finish.accept();
 }
+
+// Only the name, text and test id from describeNode are safe here. A state like [busy] needs review.
+const QUOTED = /"(?:[^"\\]|\\.)*"/.source;
+const STATUS_LINE = new RegExp(`^#\\S+ status(?: (${QUOTED}))?(?: text=(${QUOTED}))?(?: testid=(${QUOTED}))?$`);
 
 /** A status can expose its text as its accessible name or separately from a label. */
 function statusChangedTo(previous: ShownScreen, next: ShownScreen, expected: string): boolean {
   for (const [id, line] of next.byId) {
     const before = previous.byId.get(id);
     if (before === line) continue;
-    const prefix = `#${id} status `;
-    if (!before?.startsWith(prefix) || before.includes(expected)) return false;
-    return line === prefix + expected || (line.startsWith(prefix) && line.endsWith(` text=${expected}`));
+    const prior = before?.match(STATUS_LINE);
+    const current = line.match(STATUS_LINE);
+    if (!prior || !current) return false;
+    const [, oldName, oldText, oldTestId] = prior;
+    const [, name, text, testId] = current;
+    if (testId !== oldTestId) return false;
+    if (text !== undefined) return name === oldName && text === expected;
+    return oldText === undefined && name === expected;
   }
   return false;
 }
@@ -539,7 +550,8 @@ function indexScreen(observation: ExecutorObservation): ShownScreen {
     byId,
     nodes: byId.size,
     truncated: observation.truncated,
-    keyboard: observation.keyboardVisible ?? order.some((line) => KEYBOARD_LINE.test(line)),
+    keyboard: order.some((line) => KEYBOARD_LINE.test(line)),
+    measuredKeyboard: observation.keyboardVisible,
     tabs: observation.tabs,
     path: observation.path,
   };

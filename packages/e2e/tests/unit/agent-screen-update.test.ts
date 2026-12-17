@@ -347,6 +347,32 @@ describe('ScreenPresenter', () => {
   });
 });
 
+describe('ScreenPresenter and a predicted status', () => {
+  it.each([
+    ['', 'text="1"', true],
+    ['', '"1"', true],
+    ['"Saved drafts" text="0"', '"Saved drafts" text="1"', true],
+    ['"Saved drafts" text="0"', '"Failed saves" text="1"', false],
+    ['"Saved drafts" text="0"', 'text="1"', false],
+    ['text="0"', '"Failed saves" text="1"', false],
+    ['"Saved drafts" text="0"', '"1"', false],
+    ['"0" testid="counter"', '"1" testid="counter"', true],
+    ['text="0" testid="1"', 'text="1" testid="1"', true],
+    ['text="0" testid="counter"', 'text="1" testid="counter" [busy]', false],
+    ['text="0" testid="counter"', 'text="1" testid="other"', false],
+    ['text="0" testid="counter"', 'text="1"', false],
+    ['text="0" testid="counter"', 'text="0" testid="1"', false],
+  ] as const)('compares %s with %s', (before, after, confirmed) => {
+    const presenter = new ScreenPresenter();
+    let accepted = false;
+    presenter.open(screen('b1', [`#n4 status ${before}`.trimEnd()]));
+    presenter.present(screen('b2', [`#n4 status ${after}`]), {
+      lead: 'Tapped #n3.', finish: { status: '1', accept: () => { accepted = true; } },
+    });
+    expect(accepted).toBe(confirmed);
+  });
+});
+
 describe('ScreenPresenter and the on-screen keyboard', () => {
   const KEYBOARD = [
     ' #n20 keyboard "Padding-Left"',
@@ -363,6 +389,15 @@ describe('ScreenPresenter and the on-screen keyboard', () => {
     ' #n7 button "Log in"',
     ' #n8 text "No account yet?"',
   ];
+
+  it('keeps retry advice tied to a listed keyboard when a device reading is lost', () => {
+    const presenter = new ScreenPresenter();
+    const tap = { lead: 'Tapped #n7.', expectChange: true };
+    presenter.initial(screen('b1', FORM, { keyboardVisible: true }));
+    expect(presenter.update(screen('b2', FORM), tap)).not.toContain('keyboard closed');
+    presenter.initial(screen('b3', [...FORM, ...KEYBOARD], { keyboardVisible: true }));
+    expect(presenter.update(screen('b4', FORM), tap)).toContain('keyboard closed');
+  });
 
   it('tells the model when an action closed the keyboard, so a swallowed tap is retried', () => {
     const presenter = new ScreenPresenter();

@@ -26,7 +26,10 @@ describe('conditional verdict on the last tap', () => {
         actions: { kinds: LOCATOR_ACTION_KINDS },
         observe: async () => snapshot([
           { ref: { id: 'save', revision: '' }, role: 'button', name: 'Save draft', states: { disabled: disabled && clicks > 0 } },
-          { ref: { id: 'notice', revision: '' }, role: 'status', text: clicks === 0 || disabled ? 'Unsaved changes' : result },
+          {
+            ref: { id: 'notice', revision: '' }, role: 'status', name: 'Progress', testId: 'save-status',
+            text: clicks === 0 || disabled ? 'Unsaved changes' : result,
+          },
         ]),
         perform: async () => { clicks += 1; },
       }),
@@ -38,7 +41,7 @@ describe('conditional verdict on the last tap', () => {
     const { fixtures } = await attemptFixtures(engine, { config: { agents: { default: { model, maxModelCalls: 3 } } } });
     const step = fixtures.agent.act('Click "Save draft".');
     if (confirmed) {
-      await step;
+      await expect(step).resolves.toMatchObject({ summary: 'Tapped the button. The status now reads "Draft saved".' });
       expect(loopCalls).toHaveLength(1);
     } else {
       await expect(step).rejects.toMatchObject({ code: 'ACTION_FAILED' });
@@ -76,13 +79,15 @@ describe('conditional verdict on the last tap', () => {
   });
 
   it.each([
-    'keyboard closed', 'measured keyboard closed', 'truncated before', 'truncated after',
+    'keyboard closed', 'measured keyboard closed', 'lost keyboard reading', 'truncated before', 'truncated after',
     'failed after updating', 'action limit', 'blank summary', 'long summary', 'requested outcome', 'system verification',
-    'wrong button', 'more actions', 'different role', 'additional change', 'already visible',
+    'wrong button', 'more actions', 'different role', 'additional change', 'already visible', 'changed status label',
   ])('does not pass on a tap alone with %s', async (scenario) => {
     let taps = 0;
     const limited = scenario === 'action limit';
     const verify = scenario === 'requested outcome' || scenario === 'system verification';
+    const count = scenario === 'long summary' ? 'x'.repeat(1_980) : '1';
+    const finalText = verify ? 'Request rejected' : count;
     const engine = defineEngine({
       name: 'counter',
       version: '1',
@@ -95,7 +100,8 @@ describe('conditional verdict on the last tap', () => {
             {
               ref: { id: 'count', revision: '' },
               role: scenario === 'different role' ? 'heading' : 'status',
-              text: verify && taps > 0 ? 'Request rejected' : String(taps),
+              ...(scenario === 'changed status label' ? { name: taps === 0 ? 'Saved drafts' : 'Failed saves' } : {}),
+              text: taps === 0 ? '0' : finalText,
             },
           ];
           if (scenario === 'keyboard closed' && taps === 0) nodes.push({ ref: { id: 'keys', revision: '' }, role: 'keyboard' });
@@ -104,6 +110,7 @@ describe('conditional verdict on the last tap', () => {
           return snapshot(nodes, {
             truncated: scenario === (taps === 0 ? 'truncated before' : 'truncated after'),
             ...(scenario === 'measured keyboard closed' ? { keyboardVisible: taps === 0 } : {}),
+            ...(scenario === 'lost keyboard reading' && taps === 0 ? { keyboardVisible: true } : {}),
           });
         },
         perform: async () => {
@@ -118,11 +125,9 @@ describe('conditional verdict on the last tap', () => {
       if (turn === (limited ? 2 : 1)) {
         const values: Record<string, string> = {
           'blank summary': '   ',
-          'long summary': 'x'.repeat(2_001),
           'already visible': 'Already here',
-          'requested outcome': 'Request rejected',
         };
-        const finish = values[scenario] ?? '1';
+        const finish = values[scenario] ?? finalText;
         return [{ toolName: 'tap', input: { target, finish } }];
       }
       return [{ toolName: 'complete_step', input: { status: 'failed', summary: 'Check the result.' } }];
@@ -143,6 +148,7 @@ describe('conditional verdict on the last tap', () => {
     });
     expect(loopCalls).toHaveLength(2);
     if (verify) expect(loopCalls[1]!.toolResults.join(' ')).toContain('Request rejected');
+    if (scenario === 'changed status label') expect(loopCalls[1]!.toolResults.join(' ')).toContain('Failed saves');
     if (scenario === 'system verification') {
       expect(loopCalls[0]!.system).toContain(system);
       expect(loopCalls[0]!.system).not.toContain('finish field');

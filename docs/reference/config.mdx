@@ -1292,7 +1292,7 @@ export default {
   agents: {
     default: { model: gateway('openai/gpt-6-luna-fast') },
     ux: { model: gateway('openai/gpt-6-luna-fast'), system: 'Check labels, contrast, and keyboard access.' },
-    thorough: { model: gateway('anthropic/claude-opus-5'), context: 'Verify every claim on screen.' },
+    thorough: { model: gateway('anthropic/claude-opus-5'), system: 'Verify every claim on screen.' },
     buyer: {
       model: gateway('openai/gpt-6-luna-fast'),
       system: 'You are a first-time buyer.',

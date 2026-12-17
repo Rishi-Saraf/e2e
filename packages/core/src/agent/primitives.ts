@@ -352,6 +352,13 @@ const POINT_TOOLS: readonly {
   },
 ];
 
+/** Keep the confirmed result useful in the next step's ledger and within the verdict budget. */
+function predictedTap(status: string | undefined, accept: ((summary: string) => void) | undefined): ScreenUpdateOptions['finish'] {
+  if (accept === undefined || status === undefined || status.trim() === '') return undefined;
+  const summary = `Tapped the button. The status now reads ${JSON.stringify(status)}.`;
+  return summary.length <= MAX_VERDICT_SUMMARY_CHARS ? { status, accept: () => accept(summary) } : undefined;
+}
+
 /** Gestures on a listed node. Only a plain tap in the built-in act loop can carry a verdict. */
 function createNodeTools(
   context: ActionContext,
@@ -385,9 +392,7 @@ function createNodeTools(
           isTapActionName(verb) && held !== undefined ? context.actions[verb]({ id }, { modifiers: held }) : context.actions[verb]({ id });
         return acting({ done: `${lead} #${id}.`, attempt: `${tool} #${id}` }, run, {
           expectChange,
-          finish: accept !== undefined && finish !== undefined && finish.length <= MAX_VERDICT_SUMMARY_CHARS && finish.trim() !== ''
-            ? { status: finish, accept }
-            : undefined,
+          finish: predictedTap(finish, accept),
         });
       },
     });
