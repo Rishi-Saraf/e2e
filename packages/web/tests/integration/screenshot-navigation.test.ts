@@ -115,7 +115,7 @@ describe.runIf(hasWebKit)('Playwright screenshot retries during navigation', () 
       });
       return screenshot(options);
     });
-    await expectMaskedShot();
+    await expectMaskedShot(surface);
     expect(capture).toHaveBeenCalledOnce();
   });
 
@@ -125,7 +125,7 @@ describe.runIf(hasWebKit)('Playwright screenshot retries during navigation', () 
       await page.reload();
       return Buffer.from([99]);
     });
-    await expectMaskedShot();
+    await expectMaskedShot(surface);
     expect(capture).toHaveBeenCalledTimes(2);
   });
 
