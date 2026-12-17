@@ -16,8 +16,8 @@ import { storedRecordingsFor, type StoredRecordings } from '@e2e-dev/core/lib/ca
 import { inLoadOf } from '../collect/collect-file.ts';
 import type { ModuleRegistration, RegisteredTest } from '../collect/registry.ts';
 import { consumedSessions, pairRecordings, type TestTargetPair } from '../collect/select.ts';
-import type { ArtifactStore } from '@e2e-dev/core/lib/types';
-import { createAttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import type { ArtifactStore } from '../types/artifacts.ts';
+import { createAttemptArtifacts } from './artifacts.ts';
 import { attemptSegments, resultSegment } from './result-paths.ts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { AttemptTimeout } from './attempt-timeout.ts';
@@ -30,6 +30,8 @@ import { testArtifacts, WrittenScreenshots } from './screenshots.ts';
 import { publishAttempt } from '../expect/attempt.ts';
 import { PollScope, runInPollScope } from '../expect/poll-scope.ts';
 import { SoftFailures } from '../expect/soft.ts';
+import { preloadVitestExpectIfNeeded } from '../expect/vitest-expect.ts';
+import { preloadAgentIfNeeded } from '@e2e-dev/core/lib/run/client';
 import { findRegistered, RealmManager, runHook, type FileRef, type Realm } from './realm.ts';
 import { SuiteHooks, type SuiteHooksContext } from './suite-hooks.ts';
 import type {
@@ -52,7 +54,7 @@ import { SessionStaging, type SessionStore } from './sessions.ts';
 import { isOwnStep, StepRecorder, type StepHoldRequest } from '@e2e-dev/core/lib/run/steps';
 import { reportProgress, type StepProgress } from './records.ts';
 import { holdAttemptSteps, readHeldScreen, type AttemptHolds, type HoldReads, type StepHold } from './step-hold.ts';
-import { HeldTestTools } from './worker/held-test-tools.ts';
+import type { HeldTestTools } from './worker/held-test-tools.ts';
 import { ModelAdapters } from '@e2e-dev/core/lib/run/model-adapters';
 import { videoDisposition, type AttemptRecordings, type RecordingSource } from './recording-modes.ts';
 import { EngineHost, type EngineHostOptions } from '@e2e-dev/core/lib/run/engine-host';
@@ -91,6 +93,8 @@ export interface ExecutionEvents {
    * recorded once for the run, not against the test that met it.
    */
   onRunAbort?(error: RunError): void;
+  /** Report a failed worker fixture before another teardown can stall shutdown. */
+  onWorkerFixtureError?(error: RunError): void | Promise<void>;
 }
 
 /** Options for holding an attempt at steps and pauses. */
@@ -273,7 +277,7 @@ export class TargetExecutor implements SerialHost {
   async dispose(options: { readonly reuseSignal?: AbortSignal } = {}): Promise<void> {
     await Promise.all([
       this.activeGuests && waitAtMost(this.activeGuests.closeAll(), this.config.cleanupTimeout),
-      this.suiteHooks.tearDownWorkerFixtures().then(() => this.disposeEngine(options)),
+      this.suiteHooks.tearDownWorkerFixtures(this.options.events?.onWorkerFixtureError).then(() => this.disposeEngine(options)),
     ]);
   }
 
@@ -386,6 +390,7 @@ export class TargetExecutor implements SerialHost {
     freshRegistration: ModuleRegistration | undefined,
     keepRealm: boolean,
   ): Promise<void> {
+    await preloadVitestExpectIfNeeded();
     const executedSerialUnits = new Set<string>();
     const ordered = filePairs.toSorted((a, b) => a.test.declarationIndex - b.test.declarationIndex);
     let realm: Realm | null =
@@ -506,6 +511,7 @@ export class TargetExecutor implements SerialHost {
 
   /** Runs one setup pair to completion, persisting staged sessions on success. */
   async runSetupUnit(pair: TestTargetPair, freshRegistration?: ModuleRegistration): Promise<void> {
+    await preloadVitestExpectIfNeeded();
     this.pairStarted(pair);
     const file: FileRef = { file: pair.test.file, absolutePath: path.resolve(this.config.projectRoot, pair.test.file) };
     const attempts: AttemptRecord[] = [];
@@ -895,6 +901,7 @@ export class TargetExecutor implements SerialHost {
         models: this.models,
         services: this.services,
       };
+      await preloadAgentIfNeeded();
       const engine = this.engine;
       const { fixtures: builtIns, agentRuntime } = createFixtures({
         ...environment,
@@ -913,17 +920,21 @@ export class TargetExecutor implements SerialHost {
         }),
       });
       if (hold !== undefined) {
-        const tools = new HeldTestTools({
-          output: this.config.output,
-          runtime: { ...agentRuntime, artifacts: artifacts.sink },
-          runId: this.runId,
-          target: this.target,
-          headed: this.options.headed,
-          runRecordsVideo: video !== undefined,
-          notice,
-          services: this.services,
-        });
-        heldTools = tools;
+        const loadTools = async (): Promise<HeldTestTools> => {
+          const { HeldTestTools } = await import('./worker/held-test-tools.ts');
+          return heldTools ??= new HeldTestTools({
+            output: this.config.output,
+            runtime: { ...agentRuntime, artifacts: artifacts.sink },
+            runId: this.runId,
+            target: this.target,
+            headed: this.options.headed,
+            runRecordsVideo: video !== undefined,
+            notice,
+            services: this.services,
+          });
+        };
+        // Stepped runs must send the hold before a body that omitted await can cancel it.
+        if (hold.steps) await loadTools();
         const screens = {
           ledger: sessionLedger(session, this.config.allSecrets),
           maxBytes: this.config.limits.maxObservationBytes,
@@ -941,14 +952,14 @@ export class TargetExecutor implements SerialHost {
             repeat: pair.repeat,
             title: pair.test.titlePath.join(' › '),
           },
-          ask: (step, signal, readScreen) => hold.ask(
+          ask: async (step, signal, readScreen) => hold.ask(
             step,
             signal,
             {
               readScreen,
               readLogs: () => Promise.resolve(numberedAppLogLines(steps.all(), steps.appLog(), 'text').map(({ line }) => line)),
             },
-            tools,
+            heldTools ?? await loadTools(),
           ),
           readScreen: (signal: AbortSignal) => readHeldScreen(session, { signal, timeoutMs: this.config.actionTimeout, origin: 'test' }, screens),
         });
@@ -1018,6 +1029,7 @@ export class TargetExecutor implements SerialHost {
       const mainWork = async (): Promise<void> => {
         try {
           await fixtures.run((next, owner) => {
+            timeout.checkSetup();
             enter(next);
             steps.owner = owner;
           }, attemptAbort.signal);
@@ -1125,7 +1137,8 @@ export class TargetExecutor implements SerialHost {
       // that overruns has its own operations cancelled, not the next hook's.
       // Only a run interrupt still cuts cleanup short. Fixture teardowns
       // follow the hooks, last set up first, and fail the attempt like them.
-      for (const teardown of fixtures.cleanup()) {
+      const teardowns = fixtures.cleanup();
+      for (const teardown of teardowns) {
         const hookAbort = budget.enter(this.interruptSignal, this.config.cleanupTimeout);
         try {
           await runHook(teardown.label, teardown.run, new AttemptTimeout(budget, this.config.cleanupTimeout, steps), () =>
@@ -1135,7 +1148,9 @@ export class TargetExecutor implements SerialHost {
           recordFailure(cause, 'afterEach');
         }
       }
-      for (const cause of await guests.settlePhase(this.engine.settleAttempt(session))) recordFailure(cause, 'afterEach');
+      // Flush callbacks twice even with no teardown. Only user code between the flushes calls for another environment read.
+      const settled = this.engine.settleAttempt(session, { refreshFacts: teardowns.length > 0 });
+      for (const cause of await guests.settlePhase(settled)) recordFailure(cause, 'afterEach');
     } catch (cause) {
       recordFailure(cause, phase);
     } finally {

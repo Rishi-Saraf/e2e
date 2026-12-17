@@ -13,8 +13,8 @@ description: "Teste um app web no Chromium, Firefox ou WebKit com @e2e-dev/web, 
 
 ## Iniciar seu app
 
-Defina a URL do seu app no `app` do alvo. `app.open('/path')` é resolvido em
-relação a ela:
+Defina a URL do seu app no `app` do alvo. `screen.navigate('/path')` é resolvido
+em relação a ela:
 
 ```ts title="Target fragment"
 engine: web(),
@@ -223,15 +223,15 @@ continua funcionando.
 ### Redimensionar dentro de um teste
 
 `context.setViewport` redimensiona a página pelo resto da tentativa, inclusive
-depois de `app.restart()` e `app.clearState()`. Use quando um teste verifica um
-layout antes e depois de um redimensionamento:
+depois de `app.open({ restart: true })` e `context.storage.clear()`. Use quando
+um teste verifica um layout antes e depois de um redimensionamento:
 
 ```ts
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('the menu collapses on a narrow screen', async ({ app, screen, context }) => {
-  await app.open('/');
+test('the menu collapses on a narrow screen', async ({ screen, context }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('navigation')).toBeVisible();
 
   await context.setViewport({ width: 390, height: 844 });
@@ -240,8 +240,8 @@ test('the menu collapses on a narrow screen', async ({ app, screen, context }) =
 });
 ```
 
-Chame antes de `app.open` para carregar a primeira página nesse tamanho, sem
-uma renderização de desktop antes.
+Chame antes de `screen.navigate` para carregar a primeira página nesse
+tamanho, sem uma renderização de desktop antes.
 
 ### O que o agente vê
 
@@ -264,8 +264,8 @@ de navegador tem a plataforma `web`. Em vez disso, indique os alvos em
 [`targets`](/reference/test#targets), em um teste ou em um `describe`:
 
 ```ts
-test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
-  await app.open('/');
+test('the sidebar stays open', { targets: ['desktop'] }, async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('complementary')).toBeVisible();
 });
 ```
@@ -317,8 +317,8 @@ retorna essa tela.
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('pays in the checkout popup', async ({ app, screen, context }) => {
-  await app.open('/cart');
+test('pays in the checkout popup', async ({ screen, context }) => {
+  await screen.navigate('/cart');
   const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
   await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
   await checkout.getByRole('button', 'Confirm').tap();
@@ -328,12 +328,13 @@ test('pays in the checkout popup', async ({ app, screen, context }) => {
 });
 ```
 
-O popup tem todas as consultas e ações da `screen`, além de `title()`,
-`url()`, `goto()`, `evaluate()` e `close()`. Ele roda em segundo plano: nada
-troca de aba. `context.screens()` lista as abas abertas, e
-`context.newScreen()` abre uma aba em branco.
+O popup tem tudo o que a `screen` tem, como `navigate()`, `keyboard` e
+`evaluate()`, além de `title()`, `url()` e `close()`. Ele roda em segundo
+plano: nada troca de aba. `context.screens()` lista as abas abertas, e
+`context.newScreen(url)` abre uma aba, em branco quando não há URL.
 
-O agente e o `browser` agem na aba ativa, que continua sendo a primeira.
+Só o agente e a fixture obsoleta `browser` agem na aba ativa.
+Aqui, a aba ativa continua sendo a primeira.
 Chame `checkout.activate()` antes de um `agent.act` que deva trabalhar no
 popup. Veja a [referência de `context`](/reference/context).
 

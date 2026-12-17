@@ -10,19 +10,20 @@ driver native yang berjalan di dalam proses tes. Tes memakai API `agent`,
 `screen`, dan `expect` yang sama seperti tes browser.
 
 <Warning>
-  **Dukungan desktop masih eksperimental.** Opsi `desktop()`, fixture
-  `desktop`, dan perilaku engine dapat berubah di rilis mana pun, termasuk
+  **Dukungan desktop masih eksperimental.** Opsi `desktop()` dan
+  perilaku engine dapat berubah di rilis mana pun, termasuk
   patch, sampai engine ini stabil. Pin `@e2e-dev/desktop` ke versi persis di
   `package.json`, tanpa `^`, dan baca
   [catatan rilis](https://github.com/e2e-inc/e2e/releases) sebelum Anda
   memperbarui.
 </Warning>
 
-Engine ini hanya berjalan di macOS 13 atau yang lebih baru. Konfigurasi dengan
-target desktop tetap dapat dimuat di Windows dan Linux, dan target lainnya
-dapat dijalankan di sana jika dipilih dengan `--target`. Eksekusi yang
-menyertakan target desktop berhenti dengan `UNSUPPORTED_CAPABILITY` sebelum
-tes apa pun dimulai.
+Engine ini berjalan di macOS 13 atau yang lebih baru, serta Windows 10 atau
+yang lebih baru pada x64. Platformnya mengikuti OS tempat konfigurasi dimuat:
+`macos` atau `windows`, sehingga `platforms` pada tes memilih OS tempat tes
+dijalankan. Konfigurasi dengan target desktop tetap dapat dimuat di Linux dan
+target lainnya dapat dijalankan di sana jika dipilih dengan `--target`.
+Eksekusi yang menyertakan target desktop berhenti sebelum tes dimulai.
 
 ## Penyiapan
 
@@ -41,17 +42,27 @@ pnpm add --save-dev e2e @e2e-dev/desktop
 bun add --dev e2e @e2e-dev/desktop
 ```
 </CodeGroup>
-
-Di macOS, aplikasi yang menjalankan e2e memerlukan dua izin di **System
-Settings > Privacy & Security**. Aplikasi itu adalah terminal, IDE, atau agent
-CI Anda.
+<Tabs>
+  <Tab title="macOS">
+Aplikasi yang menjalankan e2e memerlukan dua izin di **System Settings >
+Privacy & Security**. Aplikasi itu adalah terminal, IDE, atau runner CI Anda.
 
 - **Accessibility**, untuk membaca dan mengendalikan aplikasi.
 - **Screen Recording**, untuk screenshot.
 
-npm memasang driver untuk Mac Anda bersama engine, sebagai
+npm memasang driver untuk Mac bersama engine, sebagai
 `@e2e-dev/desktop-darwin-arm64` atau `@e2e-dev/desktop-darwin-x64`. Anda tidak
 memerlukan Rust atau Xcode.
+  </Tab>
+  <Tab title="Windows">
+Windows tidak meminta izin. Jalankan e2e di sesi desktop yang sudah masuk,
+bukan sebagai service: engine membaca dan mengendalikan jendela melalui UI
+Automation.
+
+npm memasang driver bersama engine sebagai `@e2e-dev/desktop-win32-x64`. Anda
+tidak memerlukan Rust atau Visual Studio.
+  </Tab>
+</Tabs>
 
 Periksa penyiapan Anda:
 
@@ -69,10 +80,11 @@ bunx e2e doctor
 ```
 </CodeGroup>
 
-Perintah itu memeriksa driver, kedua izin, dan build `appPath`.
+Perintah itu memeriksa driver, izin macOS, dan build `appPath`.
 
-Pada proyek yang belum punya konfigurasi e2e, `npx e2e init --yes --engine desktop`
-menulis konfigurasi dan tes contoh untuk Anda.
+Di Mac, pada proyek yang belum punya konfigurasi e2e,
+`npx e2e init --yes --engine desktop` menulis konfigurasi dan tes contoh untuk
+Anda. Di Windows, tulis konfigurasi di bawah secara manual.
 Untuk memulai dari aplikasi yang sudah berfungsi, `npx e2e init my-app --example with-swiftui`
 menyalin
 [contoh SwiftUI](https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui),
@@ -80,10 +92,12 @@ yang berjalan di macOS dan iOS.
 
 ## Arahkan ke aplikasi Anda
 
-Atur `app.appPath` pada target ke bundle `.app` yang sudah dibangun. Atau
-atur `app.bundleId` ke bundle id atau nama aplikasi yang terpasang, seperti
-`com.apple.calculator`. Bila keduanya diberikan, build `appPath` yang
-diluncurkan, dan bundle id-nya harus sama dengan `bundleId`.
+Atur `app.appPath` pada target ke bundle `.app` yang sudah dibangun di macOS,
+atau ke `.exe` di Windows. Atau atur `app.bundleId` ke aplikasi yang terpasang:
+bundle id atau nama di macOS, seperti `com.apple.calculator`, atau nama
+executable di Windows, seperti `mspaint`, yang dicari lewat App Paths di
+registry lalu `PATH`. Bila keduanya diberikan, build `appPath` yang
+diluncurkan, dan `bundleId` harus menamai build itu.
 `app.launchArguments` diberikan pada setiap peluncuran. Entri objek menjadi
 `-name value`, seperti di iOS, sehingga `{ AppleLanguages: ['fr'] }` membuka
 aplikasi dalam bahasa Prancis.
@@ -111,19 +125,32 @@ export default {
 } satisfies E2EConfig;
 ```
 
+Di Windows, arahkan `appPath` ke `.exe`, seperti `build/MyApp.exe`. Nama
+target bebas, misalnya `windows`.
+
 ## Tulis tes
 
-Impor `test` dari `@e2e-dev/desktop`. Secara bawaan, `app.open()` membiarkan
-aplikasi di latar belakang. Jalankan dengan `--headed` untuk aplikasi yang
+Impor `test` dari `@e2e-dev/desktop` dan mulai tes dengan `app.open()`.
+Secara bawaan, aplikasi tetap di latar belakang. Jalankan dengan `--headed` untuk aplikasi yang
 perlu maju ke depan sebelum menampilkan jendela. `desktop({ physicalInput: true })`
 juga membawa aplikasi ke depan, dan mengaktifkan input fisik yang dijelaskan di
 bawah. Bila engine pernah meluncurkannya sebelumnya, engine menutup salinan itu
 lebih dulu. Salinan yang Anda buka sendiri dibiarkan, dan engine tidak pernah
 membaca atau menggerakkannya. Aplikasi yang hanya menjalankan satu salinan pada
 satu waktu menyerahkan peluncuran ke salinan yang sudah berjalan, sehingga
-`app.open()` gagal dan menyebutkan salinan itu: tutup dulu. Setiap tes berakhir
-dengan aplikasi ditutup, dan jendela yang disimpan aplikasi saat terakhir
-ditutup tidak kembali.
+peluncuran gagal dan menyebutkan salinan itu: tutup dulu. Setiap tes berakhir
+dengan aplikasi ditutup. Di macOS, jendela yang disimpan aplikasi saat
+terakhir ditutup tidak kembali.
+
+Di macOS, sesi atau tes dapat bekerja pada salinan yang sudah Anda jalankan,
+dengan [`desktop({ attach: true })`](/reference/desktop#attach). Menutup sesi
+membiarkan salinan itu tetap terbuka. Salinan yang sedang berjalan tidak dapat
+diberi argumen peluncuran, sehingga pada target yang mendeklarasikan
+`launchArguments`, peluncuran gagal dengan `INVALID_STATE` selama salinan itu
+berjalan.
+
+Untuk membiarkan coding agent memakai aplikasi desktop tanpa proyek e2e, lihat
+[Gunakan aplikasi desktop](/coding-agents#use-a-desktop-app).
 
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/desktop';
@@ -141,65 +168,85 @@ test('signs in', async ({ app, screen }) => {
 ```
 
 Role memakai nama yang sama seperti di web: `textbox`, `checkbox`, `combobox`,
-`button`. Temukan teks statis dengan `getByText`. macOS menamai field tanpa
+`button`. Temukan teks statis dengan `getByText`. Engine menamai field tanpa
 label dengan placeholder-nya, jadi temukan dengan
 `getByRole('textbox', 'Username')` atau `getByLabel('Username')`;
 `getByPlaceholder` tidak didukung. `getByTestId` menemukan `AXIdentifier`
-milik kontrol (`accessibilityIdentifier` di AppKit dan SwiftUI). Lihat
-[Role dan nama](/reference/desktop#roles-and-names) untuk cara elemen macOS
-dipetakan ke role.
+milik kontrol di macOS (`accessibilityIdentifier` di AppKit dan SwiftUI), dan
+`AutomationId` UI Automation di Windows (`Name` kontrol di Windows Forms,
+`AutomationProperties.AutomationId` di WPF dan WinUI). Lihat
+[Role dan nama](/reference/desktop#roles-and-names) untuk cara elemen dipetakan
+ke role.
 
-## Fixture desktop
+## Kendalikan aplikasi
 
-`desktop` adalah apa yang diminta tes dari desktop itu sendiri: daftar dan
-pindah jendela dengan `windows()`, `waitForWindow()`, dan `window()`, kirim
-tombol dengan `keyboard.press()` dan `keyboard.type()`, dan akhiri aplikasi
-dengan `closeApp()`.
-[Referensi engine desktop](/reference/desktop#context-members) mencantumkan
-setiap anggota beserta parameter, nilai bawaan, dan error-nya.
+Kirim tombol dengan `screen.keyboard.press()` dan `screen.keyboard.type()`,
+lalu akhiri aplikasi dengan `app.close()`. [Referensi engine desktop](/reference/desktop#context-members)
+mencantumkan setiap anggota beserta parameter, nilai bawaan, dan error-nya.
 
 ## Bekerja dengan beberapa jendela
 
-`screen` membaca jendela aktif. Sampai tes memilih satu, jendela itu adalah
-jendela yang sedang fokus pada aplikasi, sehingga dialog yang mengambil fokus
-terbaca tanpa langkah tersendiri. `desktop.waitForWindow()` menjalankan
-langkah yang membuka jendela dan menjadikan jendela itu aktif. Jendela itu lalu
-tetap aktif, jendela mana pun yang memegang fokus, sampai ditutup. Setelah itu,
-`screen` kembali membaca jendela yang sedang fokus.
+Setiap jendela adalah screen milik tes [`context`](/reference/context).
+`screen` adalah jendela pertama aplikasi untuk seluruh tes, beserta sheet dan
+menu yang terbuka. `context.waitForScreen()` menjalankan langkah yang membuka
+jendela lain dan mengembalikannya sebagai screen tersendiri:
 
 ```ts
-const settings = await desktop.waitForWindow(() =>
+const settings = await context.waitForScreen(() =>
   screen.getByRole('button', 'Settings…').tap(),
 );
-await expect(screen.getByRole('checkbox', 'Launch at login')).toBeVisible();
-
-const main = await desktop.window({ title: 'My App' });
-await main.activate();
+await expect(settings.getByRole('checkbox', 'Launch at login')).toBeVisible();
 await settings.close();
 ```
 
-Jendela memiliki `title()`, `isActive()`, `isClosed()`, `activate()`, dan
-`close()`. Masing-masing bertanya kepada macOS, jadi `await` semuanya. `title`
-menerima string persis atau `RegExp`. Gunakan `desktop.window()` untuk jendela
-yang dibuka aplikasi sendiri. Lihat
+Screen memiliki seluruh API `screen`, serta `title()`, `isClosed()`,
+`activate()`, dan `close()`. Pembacaan dan tap dapat menjangkaunya di mana pun
+jendela berada. `settings.keyboard` membawa jendela ke depan lebih dulu karena
+OS mengirim tombol ke jendela terdepan. Untuk jendela yang sudah terbuka,
+seperti dialog yang ditampilkan aplikasi sendiri, pilih melalui
+`context.screens({ title })`.
+
+Keyboard setiap screen mengirim tombol ke jendelanya sendiri:
+`screen.keyboard` ke jendela pertama, jadi setelah `settings.activate()` tutup
+dialog dengan `settings.keyboard.press('Escape')`, bukan
+`screen.keyboard.press('Escape')`. Agent bertindak pada satu jendela aktif:
+jendela yang diaktifkan tes dengan `activate()`, atau jendela aplikasi yang
+sedang fokus. Lihat
 [Jendela dan jendela aktif](/reference/desktop#windows-and-the-active-window)
-untuk jendela mana yang dibaca `screen` ketika tes tidak memilih satu pun.
+untuk detailnya.
+
+## Uji aplikasi menu bar
+
+Di macOS, `screen` membaca status item aplikasi di sisi kanan menu bar,
+beserta jendela aktif. Setiap item adalah `menuitem` di dalam `menubar`.
+Ketuk item untuk membuka menunya, lalu ketuk lagi untuk menutupnya.
+
+```ts
+await screen.getByRole('menuitem', 'Focus').tap();
+await screen.getByRole('menuitem', 'Start focus').tap();
+await expect(screen.getByRole('menuitem', 'Focus 25:00')).toBeVisible();
+```
+
+Aplikasi tanpa ikon Dock hanya membuka status item, tanpa jendela. Lihat
+[Status item](/reference/desktop#status-items) untuk mengetahui cara item
+dinamai dan hal yang tidak dapat dilakukan tanpa jendela.
 
 ## Apa yang berbeda dari web
 
 | Area | Pada target desktop |
 | --- | --- |
-| Input | Aplikasi berjalan di latar belakang. Tindakan memakai API Accessibility macOS, sehingga mouse dan keyboard Anda tetap bebas. Aplikasi yang tidak membuka jendela di latar belakang, seperti aplikasi berbasis dokumen, memerlukan `--headed` atau `physicalInput: true`. Lihat [Input](/reference/desktop#input) |
+| Input | Aplikasi berjalan di latar belakang. Tindakan memakai API Accessibility macOS atau Windows UI Automation, sehingga mouse dan keyboard Anda tetap bebas. Di Windows, sebagian tindakan tetap dapat membawa aplikasi ke depan, seperti pada aplikasi WPF dan WinUI serta aplikasi yang berjalan sebagai administrator. Aplikasi yang tidak membuka jendela di latar belakang, seperti aplikasi berbasis dokumen, memerlukan `--headed` atau `physicalInput: true`. Lihat [Input](/reference/desktop#input) |
 | Input fisik | `doubleTap`, `hover`, dan ketukan koordinat memerlukan `desktop({ physicalInput: true })`, yang membawa aplikasi ke depan dan memakai pointer dan keyboard sungguhan. Lihat [Input fisik](/reference/desktop#physical-input) |
-| Tombol | `press` dan pengetikan hanya mencapai kontrol yang fokus di jendela kunci aplikasi, dan pintasan sistem seperti `ControlOrMeta+q` diblokir: `desktop.closeApp()` mengakhiri aplikasi tanpa menjalankan handler keluarnya. Tanpa `physicalInput`, pintasan `ControlOrMeta` hanya mencapai menu bar aplikasi. Untuk aplikasi tanpa kontrol yang menerima fokus keyboard, seperti Calculator, gunakan `desktop.keyboard.press()`. Lihat [Tombol](/reference/desktop#keys) |
+| Papan klip | Di macOS, e2e mengembalikan papan klip Anda saat tes atau sesi yang menekan Copy atau Cut berakhir. Di Windows, Copy atau Cut menggantikan papan klip Anda. Lihat [Papan klip](/reference/desktop#clipboard) |
+| Tombol | `press` dan pengetikan hanya mencapai kontrol yang fokus di jendela kunci aplikasi. Pintasan yang keluar, mengunci, atau logout, seperti `ControlOrMeta+q` di macOS dan `Alt+F4` di Windows, diblokir: `app.close()` mengakhiri aplikasi sebagai gantinya. `ControlOrMeta` adalah Command di macOS dan Control di Windows, dan sebagian pintasan memerlukan `physicalInput`. Lihat [Tombol](/reference/desktop#keys) |
 | Select | `selectOption` mencocokkan berdasarkan label opsi, bukan indeks. Untuk combo box yang dapat diedit, gunakan `fill()` sebagai gantinya. Lihat [Select](/reference/desktop#select) |
-| Jendela | `screen` membaca [jendela aktif](#work-with-several-windows), beserta sheet dan menu yang terbuka. Jendela yang diminimalkan dan baris yang tergulir keluar dari daftarnya terbaca sebagai tersembunyi, jadi `getByRole` melewatinya. Lihat [Visibilitas](/reference/desktop#visibility) |
+| Jendela | `screen` membaca [jendela pertama aplikasi](#work-with-several-windows), beserta sheet dan menu yang terbuka. Jendela yang diminimalkan dan baris yang tergulir keluar dari daftarnya terbaca sebagai tersembunyi, jadi `getByRole` melewatinya. Lihat [Visibilitas](/reference/desktop#visibility) |
 | Pembacaan | Jika layar terkunci atau jendela terlalu dalam atau terlalu besar untuk dibaca utuh, locator terus mencoba ulang sampai batas waktu alih-alih mengembalikan negatif palsu. Lihat [Membaca jendela](/reference/desktop#reading-a-window) |
-| Menu bar | Menu bar aplikasi belum dapat dibaca; picu item menu dengan pintasan tombol (`press`). |
+| Menu bar | Menu aplikasi (File, Edit) belum dapat dibaca; picu itemnya dengan pintasan tombol (`press`). [Status item](#test-a-menu-bar-app) dapat dibaca. |
 | Konten web | Jendela browser, aplikasi Electron, dan web view tidak didukung. Gunakan `@e2e-dev/web` untuk aplikasi web dan [`@e2e-dev/electron`](/electron) untuk aplikasi Electron. |
 | Worker | Dibatasi satu worker per target desktop. Jika Anda menjalankan dua target desktop dengan `physicalInput: true`, atur `workers: 1` agar keduanya tidak berebut kursor dan keyboard. |
 | Scrolling | `scrollTo(edge)` tidak didukung. Gunakan `scrollUntilVisible` sebagai gantinya. |
-| State | `app.clearState()` dan `app.back()` belum didukung, begitu pula sesi `test.setup` atau `video: 'on'`. |
+| State | `context.storage.clear()` dan `screen.back()` belum didukung, begitu pula sesi `test.setup` atau `video: 'on'`. |
 | Tidak didukung | `getByPlaceholder`, `toBeInViewport`, `toBeEmpty`, `blur`, `longPress`, `dragTo`, `setInputFiles`, `modifiers` pada tap, dan `selectOption({ index })` gagal dengan pesan yang menyatakannya. |
 | Secret | Field kata sandi tidak pernah menampilkan nilainya dan dicat hitam di screenshot. Screenshot yang tidak dapat menutupinya gagal alih-alih disimpan. |
 

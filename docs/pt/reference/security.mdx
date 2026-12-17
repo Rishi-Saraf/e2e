@@ -16,11 +16,11 @@ lista as regras por trás dela, do jeito que o código as aplica.
 | [Chamadas de ferramenta](#tool-calls) | Ferramentas embutidas e do projeto, ids de nós |
 | [Negações de política](#policy-denials) | Chamadas que falham com `POLICY_DENIED` |
 | [Navegação](#navigation) | Esquemas de URL por ponto de entrada |
-| [Credenciais de requisição](#request-credentials) | `headers`, `basicAuth` |
+| [Credenciais de requisição](#request-credentials) | `headers`, `app.basicAuth` |
 | [Verificação de site](#site-check) | Frames filhos |
 | [Preenchimentos de segredo](#secret-fills) | `type_secret`, `fill(secret)` |
 | [Capturas de tela depois de um preenchimento de segredo](#screenshots-after-a-secret-fill) | O que o mascaramento cobre |
-| [Segredos nas opções da engine](#secrets-in-app-basicauth) | `basicAuth` e outras opções da engine |
+| [Segredos em `app.basicAuth`](#secrets-in-app-basicauth) | A senha HTTP Basic do app |
 | [Ocultação](#redaction) | Entrada do modelo, relatórios, downloads, saída |
 | [Onde a ocultação termina](#where-redaction-stops) | Valores transformados, vídeo, `command.log` |
 | [Downloads](#downloads) | Arquivos que o app serviu |
@@ -97,7 +97,7 @@ Estas chamadas falham com `POLICY_DENIED`.
 | Uma ferramenta do projeto que faz alterações e pede uma observação | Observe em uma chamada separada. |
 | `vision: 'only'` quando os pixels são retidos | Não há nada a que recorrer. |
 | O schema de entrada de uma ferramenta, ou um schema de `agent.extract`, aninhado fundo demais para mascarar as descrições dele | Não dá para mostrar que um valor de segredo nele está mascarado, então nada é enviado. |
-| `browser.setCookies` com uma URL de cookie que não é `http:` nem `https:` | Só uma origem web guarda cookies. |
+| `context.setCookies` com uma URL de cookie que não é `http:` nem `https:` | Só uma origem web guarda cookies. |
 | `toHaveScreenshot()` quando a engine não consegue provar que todo campo seguro está mascarado | A captura de tela não é mantida. |
 | Um `upload` do agente, de um executor ou do MCP de um arquivo fora da raiz do projeto, de um arquivo oculto ou de um arquivo sob um diretório oculto | Só os arquivos do projeto, e os arquivos de exemplo que o e2e traz (`sample:photo.png` e os demais), podem sair do computador por um formulário. |
 | Um `screenshot` do MCP cujo `path` fica fora da raiz do projeto, é oculto ou fica sob um diretório oculto | Uma sessão só escreve arquivos do projeto, e nunca sobre `.git` ou `.e2e`. |
@@ -106,20 +106,21 @@ Estas chamadas falham com `POLICY_DENIED`.
 
 | Ponto de entrada | Aceita | Recusa |
 | --- | --- | --- |
-| `app.open`, `browser.goto`, o verbo `navigate` do agente | `http:`, `https:` e o `about:blank` exato | Todos os outros esquemas |
+| `screen.navigate`, o verbo `navigate` do agente em um alvo de navegador | `http:`, `https:` e o `about:blank` exato; para o agente, sem credenciais na URL. A engine aplica a regra | Todos os outros esquemas |
 | A fixture [`request`](/reference/request) | `http:` e `https:`, sem credenciais na URL | Todos os outros esquemas, `about:blank` incluído |
-| `app.open(path)` em um alvo de dispositivo com `app.linkBase` | O link resultante da junção, ou um link absoluto: o esquema personalizado de um app, ou `http:` e `https:` | `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:` |
-| `device.openLink` | Qualquer URL absoluta: o esquema personalizado de um app, ou `http:` e `https:` | `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:` |
+| O verbo `navigate` do agente em um alvo de dispositivo com `app.linkBase` | O link resultante da junção, ou um link absoluto em `http:`, `https:` ou no próprio esquema da base de links, sem credenciais nele | Todos os outros esquemas (`tel:`, `sms:`, o esquema de outro app) |
+| O verbo `navigate` do agente em um alvo de dispositivo sem `app.linkBase` | `http:` e `https:`, sem credenciais na URL | Todos os outros esquemas e um caminho relativo |
+| `screen.navigate` em um alvo de dispositivo | Um caminho juntado a `app.linkBase`, ou qualquer URL absoluta: o esquema personalizado de um app, ou `http:` e `https:` | `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`, `intent:`, `content:` |
 | `device.openApp`, a ferramenta `open_app` | Um id de app | Um link |
 | O navegador que `e2e login` abre | `http:` e `https:` | Todos os outros esquemas; em vez disso, o link é impresso para você mesmo abrir |
 
 - O runner não verifica de novo os redirecionamentos nem se conecta a páginas
-  de popup. Registre `browser.onDialog` para tratar os diálogos do navegador.
+  de popup. Registre `context.onDialog` para tratar os diálogos do navegador.
 - Em um alvo de arquivo, um link ou um script na página pode, mesmo assim,
   levar o navegador a qualquer arquivo que o navegador consegue ler. Ali não
   se captura nenhuma observação para o modelo, nenhuma tela do trace nem texto
   da tela de falha. As leituras do seu próprio teste (`textContent()`,
-  `screen.tree()`, `app.screenshot()`) continuam funcionando, já que o código
+  `screen.tree()`, `screen.screenshot()`) continuam funcionando, já que o código
   de teste é confiável.
 - Nenhuma captura de tela de um app de arquivo é enviada a um modelo nem
   mantida automaticamente. `agent.assert` e uma falha não mantêm nenhuma, e
@@ -143,7 +144,7 @@ extras que `credentialOrigins` lista.
 | Opção | Vai para |
 | --- | --- |
 | `headers` | Toda requisição que começa em uma origem permitida |
-| `basicAuth` | A resposta a um desafio `401` de uma origem permitida |
+| `app.basicAuth` | A resposta a um desafio `401` de uma origem permitida |
 
 - Outra porta no mesmo host, um subdomínio e um host irmão sob um domínio
   compartilhado como `vercel.app` são outras origens. Uma requisição que
@@ -168,7 +169,13 @@ extras que `credentialOrigins` lista.
 As observações deixam de fora frames filhos de outros sites e frames `data:`.
 A engine de navegador compara nomes de host sem uma lista de sufixos
 públicos, então um domínio de hospedagem compartilhado como `vercel.app`
-conta como um único site.
+conta como um único site. Em um alvo cujo `app.url` é um arquivo, que não tem
+site, só são lidos os frames que o navegador mostra em branco ou como
+`srcdoc`, incluindo um frame em branco em que a página escreveu (o Firefox
+mostra esse frame na URL da página, então ali ele fica de fora). A
+verificação vale para o documento que a engine leu e para a URL do frame
+depois da leitura, então um frame que vai para outro arquivo durante a
+leitura fica de fora.
 
 ### Preenchimentos de segredo
 
@@ -180,7 +187,8 @@ declare aceitar essa referência.
 ```ts title="tests/stripe.e2e.ts"
 import { secrets, test } from 'e2e';
 
-test('connect Stripe', async ({ screen, agent }) => {
+test('connect Stripe', async ({ app, screen, agent }) => {
+  await app.open();
   await screen.getByLabel('Secret key').fill(secrets.get('stripe-key'));
   await agent.act('Connect Stripe with the given key', {
     params: { apiKey: secrets.get('stripe-key') },
@@ -209,10 +217,10 @@ provedor do modelo também recebe a imagem. Use credenciais de teste e trate
 as capturas de tela como [vídeos](#where-redaction-stops).
 </Warning>
 
-### Segredos nas opções da engine
+### Segredos em `app.basicAuth`
 
-Um segredo em uma opção da engine, como
-`web({ basicAuth: { password: secrets.get(name) } })`, não é um preenchimento.
+A senha em `app.basicAuth`, uma referência de `secrets.get(name)` ou uma
+string simples, não é um preenchimento.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -222,20 +230,23 @@ import { web } from '@e2e-dev/web';
 export default {
   targets: [
     {
-      engine: web({
+      engine: web(),
+      app: {
+        url: 'https://staging.example.com',
         basicAuth: { username: 'preview', password: secrets.get('previewPassword') },
-      }),
-      app: { url: 'https://staging.example.com' },
+      },
     },
   ],
   secrets: { previewPassword: () => process.env.PREVIEW_PASSWORD ?? '' },
 } satisfies E2EConfig;
 ```
 
-- O runner resolve esse segredo no host quando cada tentativa começa.
+- O runner resolve a senha no host quando o contexto de cada teste abre e
+  entrega o valor à engine.
 - O runner registra o valor para a ocultação, junto com o que a engine deriva
-  dele. Para basic auth, isso é o `user:password` em base64 no cabeçalho
-  `Authorization`.
+  dele. Uma string simples é registrada no carregamento da configuração como
+  `<target>.basicAuth.password`. Para basic auth, o que a engine deriva é o
+  `user:password` em base64 no cabeçalho `Authorization`.
 - O valor é ocultado dos relatórios, de `screen-at-failure.txt`, das páginas
   de trace, do que o modelo e uma sessão do `e2e mcp` leem e dos downloads de
   texto.
@@ -260,7 +271,7 @@ O runner substitui todo valor de segredo registrado por `<secret:name>`:
 
 Ele também oculta um valor passado como string simples em vez de uma
 referência de `secrets.get()`: títulos de testes e de `describe`, rótulos de
-passos (uma URL de `app.open`, o texto de um localizador), um `fill`, uma
+passos (uma URL de `screen.navigate`, o texto de um localizador), um `fill`, uma
 instrução de `agent.act` ou `agent.assert`, as strings nos parâmetros de
 `agent.act`, `agentContext`, o `system` do agente embutido e um objetivo de
 `e2e explore`.
@@ -401,8 +412,9 @@ processo.
 O runner varre downloads de texto UTF-8 (`.txt`, `.csv`, `.json`, `.html` ou
 `.htm`) quando a sessão conhece um segredo do app ou uma [chave de provedor](#provider-keys).
 Quando só chaves de provedor são conhecidas, ele varre arquivos de até 16 MiB.
-A varredura roda depois que o arquivo é salvo, então uma leitura logo após
-`waitForDownload` pode ver os bytes originais. A varredura substitui por
+A varredura roda na cópia do relatório. O arquivo que `waitForDownload`
+retorna é do próprio teste: ele mantém os bytes originais e é apagado quando
+o contexto de navegador do teste fecha. A varredura substitui por
 `<secret:name>`:
 
 - toda ocorrência inteira de um valor,
@@ -436,6 +448,18 @@ envelope guarda os nomes dos segredos, sem criptografia, mas autenticados.
 
 O runner recusa uma sessão inválida, expirada, ausente ou que não corresponde.
 Veja os [erros de sessão](/reference/errors).
+
+Um `Blob` de [`context.storage.get()`](/core#keep-a-signed-in-state) guarda o
+armazenamento em texto puro. Dentro de um processo, o contexto que o
+restaura, por `storage.set()`, `create({ storage })` ou `launch({ storage })`,
+oculta os valores de segredo que o contexto que leu o armazenamento conhecia,
+e recusa um blob que outra engine, outra versão da engine ou outro app leu
+(`SESSION_MISMATCH`) ou um que passou da expiração (`SESSION_EXPIRED`). Só o
+mesmo objeto `Blob` carrega os segredos, a identidade e a expiração: o blob
+não guarda nenhum deles nos bytes, então uma cópia (`blob.slice()`,
+`new Blob([blob])`) ou um blob escrito no disco e carregado de novo é
+restaurado sem eles, sem verificação. Se o app mostra um valor armazenado,
+dê esse segredo também ao contexto que restaura o blob.
 
 ### Confiança no cache
 
@@ -524,15 +548,14 @@ testes, os plugins e o app podem fazer outras conexões.
 ### Apps de desktop conectados
 
 [`desktop({ attach: true })`](/reference/desktop#attach) permite que uma
-sessão do `e2e mcp` controle uma cópia de um app do macOS que você iniciou.
-Uma execução de teste nunca faz isso.
+sessão ou um teste controle uma cópia de um app do macOS que você iniciou.
 
 | Regra | Detalhe |
 | --- | --- |
-| Quem pode se conectar | Só um worker no macOS que atende uma sessão do `e2e mcp` que não roda nenhum teste. Em uma execução de teste (`e2e run`, `open_session {test}`), o worker falha ao iniciar com `INVALID_CONFIG`, então um teste sempre começa de uma cópia que a engine iniciou. |
+| Quem pode se conectar | Um worker no macOS cujo alvo define `attach: true`, em uma sessão do `e2e mcp` ou em uma execução de teste. No Windows, o worker falha ao iniciar com `INVALID_CONFIG`. Um teste que se conecta lê e altera os dados da cópia, então mantenha esse teste fora da CI. |
 | Qual cópia | Só uma que você iniciou. Uma cópia que outra execução ou sessão do e2e iniciou carrega o token de inicialização dessa execução, e a engine nunca se conecta a ela, já que essa execução encerra a cópia no fim. |
-| Encerramento | A engine nunca encerra uma cópia conectada. Fechar a sessão a libera, `desktop.closeApp()` recusa com `UNSUPPORTED_CAPABILITY`, e nenhum registro de inicialização a nomeia, então a limpeza de nenhuma execução posterior a finaliza. |
+| Encerramento | A engine nunca encerra uma cópia conectada. Fechar a sessão a libera, `app.close()` recusa com `UNSUPPORTED_CAPABILITY`, e nenhum registro de inicialização a nomeia, então a limpeza de nenhuma execução posterior a finaliza. |
 | Ambiente | A cópia mantém o ambiente com que você a iniciou. Nada do ambiente da execução chega a ela, então a [regra de ambiente](/reference/desktop#environment) não tem nada para cortar. |
-| Argumentos de inicialização | Uma cópia em execução não pode receber os `launchArguments` do alvo, então `app.open()` falha com `INVALID_STATE` em vez de controlar uma cópia configurada de outro jeito. |
+| Argumentos de inicialização | Uma cópia em execução não pode receber os `launchArguments` do alvo, então iniciar a cópia falha com `INVALID_STATE` em vez de controlar uma cópia configurada de outro jeito. |
 | Entrada do modelo | A mesma de um app iniciado pela engine: a árvore ocultada e capturas de tela com os campos seguros mascarados ou retidos. O que a cópia mostra fora de um campo seguro, como as suas mensagens e documentos, chega ao seu provedor de modelo. |
 | Preenchimentos de segredo | Autorizados como em qualquer sessão. Veja [preenchimentos de segredo](#secret-fills). |

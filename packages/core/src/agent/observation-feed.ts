@@ -404,6 +404,7 @@ export class ObservationFeed {
     if (observation.kind === 'semantic') this.noteShown(observation);
     const metrics = this.accounting.metrics;
     metrics.observationBytes = Math.max(metrics.observationBytes, observation.bytes);
+    this.runtime.steps.attachAgentDetails({ observationRevision: observation.revision });
   }
 
   /**

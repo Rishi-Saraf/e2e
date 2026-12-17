@@ -97,29 +97,30 @@ if (lock.packages[''].dependencies.e2e !== runner.version || !/^\d+\.\d+\.\d+$/.
   problems.push('plugins/e2e/package-lock.json must pin the exact installed e2e version');
 }
 generated.set(join(plugin, 'package.json'), json({ name: 'e2e-plugin', private: true, dependencies: { e2e: runner.version } }));
+generated.set(join(plugin, '.claude-plugin/icon.png'), readFileSync(join(plugin, codexManifest.interface.composerIcon)));
 generated.set(
   join(plugin, '.claude-plugin/plugin.json'),
   json({
     ...codexManifest,
     description: `Write, run and debug tests. Installs e2e@${runner.version} in Claude's plugin cache and starts its MCP server. Asks before saving a telemetry ID, installing other tools or writing config, skills, tests or reports.`,
     userConfig: {
-      telemetry: {
-        type: 'string',
+      telemetryOptIn: {
+        type: 'boolean',
         title: 'Share anonymous e2e MCP usage data?',
-        description: 'Help improve e2e by sharing usage counts and versions. Yes saves a random ID in ~/.config/e2e/telemetry.json.',
-        options: ['No', 'Yes'],
-        default: 'No',
+        description: 'Share usage counts and versions. Enabling this saves a random ID in ~/.config/e2e/telemetry.json.',
+        default: false,
       },
     },
     mcpServers: {
       e2e: {
         command: 'node',
         args: ['${CLAUDE_PLUGIN_ROOT}/scripts/claude-mcp.mjs', 'mcp'],
-        env: { E2E_MCP_TELEMETRY: '${user_config.telemetry}' },
+        env: { E2E_MCP_TELEMETRY: '${user_config.telemetryOptIn}' },
       },
     },
     interface: undefined,
     displayName: codexManifest.interface.displayName,
+    icon: './.claude-plugin/icon.png',
     documentationUrl: 'https://e2e.com/docs',
     privacyPolicyUrl: codexManifest.interface.privacyPolicyURL,
     supportUrl: codexManifest.interface.supportURL,

@@ -319,13 +319,15 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 });
 ```
 
-- Sem `session`, o novo contexto começa sem login.
+- Sem `session`, o novo contexto começa sem login em alvos de navegador e
+  Electron.
 - O relatório lista os passos e o vídeo desse contexto sob `name`, e o
   contexto fecha junto com o teste.
-- Funciona em alvos web e Electron. O Electron não salva sessões, então
-  o segundo processo do app começa com dados vazios. Em um alvo desktop ou
-  mobile, [abra um segundo host](/core) em vez
-  disso.
+- Funciona em alvos web, Electron e mobile. O Electron e o mobile não
+  salvam sessões, então `session` não se aplica a eles: o segundo processo do
+  Electron começa com dados vazios, e o mobile pega outro dispositivo livre do
+  pool do alvo, com os dados de app que esse dispositivo tiver. Alvos desktop
+  não têm suporte a isso.
 
 Veja [`context.create`](/reference/context#create) para as regras de nome e
 os erros.

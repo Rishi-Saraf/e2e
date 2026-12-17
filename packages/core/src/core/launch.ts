@@ -15,6 +15,7 @@ import { preparedBrand as prepared } from '../internal/brands.ts';
 import { classifyErrors, ConfigurationError, E2EError, isE2EError, TestError } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import { MAX_TIMER_MS, NEVER_ABORTS, cancelledError, waitAtMost, withAbort } from '../internal/time.ts';
+import { localArtifacts } from '../run/artifacts.ts';
 import { launchSession } from '../run/automation-session.ts';
 import { createLaunchedContext } from '../run/context.ts';
 import { checkContextName, checkOverrides, checkSignal, checkStorage } from '../run/context-options.ts';
@@ -190,13 +191,12 @@ function checkClient(options: ContextOptions): ContextOptions {
   };
 }
 
-/** Refuses an app `launch` cannot drive. The rest is the engine's `validate`'s to check, when the app is resolved. */
+/** Standalone launches leave app startup to the caller. */
 function checkLaunchApp(app: unknown): void {
   if (typeof app !== 'object' || app === null || Array.isArray(app)) {
     throw new TestError('INVALID_ARGUMENT', `launch app must be an object, got ${app === null ? 'null' : Array.isArray(app) ? 'an array' : typeof app}`);
   }
-  const refused = ['command', 'readyUrl', 'environment'].find((key) => Object.hasOwn(app, key));
-  if (refused === 'environment') throw new TestError('INVALID_ARGUMENT', 'launch app does not take environment: launch writes no report to label');
+  const refused = ['command', 'readyUrl'].find((key) => Object.hasOwn(app, key));
   if (refused !== undefined) throw new TestError('INVALID_ARGUMENT', `launch app does not take ${refused}: launch runs no app process, so start the app before launch()`);
 }
 
@@ -378,10 +378,7 @@ async function openSession(family: Family, own: ContextLifetime, options: Contex
   });
   // An engine's open or storage restore can fail with a cause holding a cookie or a proxy password; none of it leaves core.
   const opened = await redactOpening(() => launchSession(family.host, {
-    output: (id) => ({
-      testId: `core:${id}`, artifactsRoot: path.join(family.output.dir, 'results'),
-      segments: ['core', `host-${family.hostId}-${id}`],
-    }),
+    output: ({ id, ledger }) => localArtifacts(path.join(family.output.dir, 'results', 'core', `host-${family.hostId}-${id}`), id, ledger),
     signal,
     overrides: options.overrides,
     onProgress: failures.onProgress,

@@ -79,7 +79,7 @@ O Revyl instala o `app` ao iniciar cada dispositivo, então não defina
 Sem `app`, cada dispositivo começa sem nenhum app, e o provedor de dispositivos
 faz upload do `app.appPath` do alvo para o dispositivo e instala esse build
 nele: um `.app` de simulador iOS em zip ou um `.apk` Android. Não chame também
-`device.installApp()` para esse build, porque isso faz um segundo upload dele.
+`app.install()` para esse build, porque isso faz um segundo upload dele.
 
 ```ts title="e2e.config.ts"
 {
@@ -106,7 +106,7 @@ test('opens the cart', async ({ app, screen }) => {
   await app.open();
   await screen.getByText('Cart').click();
   await expect(screen.getByText('Your cart is empty')).toBeVisible();
-  await app.screenshot('cart');
+  await screen.screenshot('cart');
 });
 ```
 
@@ -149,10 +149,10 @@ com `INVALID_CONFIG`.
   `https`.
 - Os dispositivos do Revyl não gravam vídeo: uma tentativa que grava vídeo,
   por exemplo com `--video`, falha com `UNSUPPORTED_CAPABILITY`. Use
-  `app.screenshot()` como evidência em vez disso.
+  `screen.screenshot()` como evidência em vez disso.
 - O Revyl insere texto em um ponto da tela. Use `fill`. `pressSequentially` e
   a digitação no campo em foco falham com `UNSUPPORTED_CAPABILITY`.
-- `press('Backspace')` e `device.keyboard.press('Backspace')` falham com
+- `press('Backspace')` e `screen.keyboard.press('Backspace')` falham com
   `UNSUPPORTED_CAPABILITY` nas duas plataformas, já que a tecla de apagar é
   digitada no campo em foco. No Android, o erro vem antes de qualquer envio.
   No iOS, `locator.press('Backspace')` primeiro toca em um campo sem foco, o
@@ -240,7 +240,7 @@ com `INVALID_CONFIG`.
   [limites de uma reserva por tentativa](/reference/web#pick-a-lease-scope)
   se aplicam.
 - O `viewport` da engine web precisa ser `null`. O Revyl se recusa a
-  redimensionar o navegador: `browser.setViewport` falha na hora, e um
+  redimensionar o navegador: `context.setViewport` falha na hora, e um
   `viewport` definido na engine deixa a tentativa esperando até o tempo
   limite do teste.
 - A URL CDP funciona uma única vez. Uma conexão perdida não é reconectada, e
@@ -249,8 +249,8 @@ com `INVALID_CONFIG`.
   gravação da sessão feita pelo próprio Revyl como `video/recording.mp4`. O
   Revyl só publica essa gravação depois que a sessão termina, então
   interromper uma gravação encerra a sessão. Em um teste com `video: 'off'`
-  que chama `app.startRecording()`, a chamada `app.stopRecording()` encerra a
-  sessão, e o resto do teste fica sem navegador.
+  que chama `screen.startRecording()`, a chamada `screen.stopRecording()`
+  encerra a sessão, e o resto do teste fica sem navegador.
 - Downloads não estão disponíveis: o navegador do Revyl os recusa.
 - O site roda na rede do Revyl, então aponte `url` e `app.url` para a URL de
   um deploy, não para `localhost`.
@@ -267,6 +267,6 @@ com `INVALID_CONFIG`.
     Configure a inicialização do app, as permissões e os localizadores mobile.
   </Card>
   <Card title="API mobile" icon="code" href="/reference/mobile">
-    Consulte a fixture de dispositivo e o contrato do provedor.
+    Consulte os métodos de dispositivo em `context` e o contrato do provedor.
   </Card>
 </CardGroup>

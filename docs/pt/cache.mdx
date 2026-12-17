@@ -40,8 +40,8 @@ passou. Uma verificação no fim confirma todo `agent.act` anterior a ela.
 ```ts title="tests/cart.e2e.ts"
 import { expect, test } from 'e2e';
 
-test('adds an item', async ({ app, agent, screen }) => {
-  await app.open('/cart');
+test('adds an item', async ({ agent, screen }) => {
+  await screen.navigate('/cart');
 
   await agent.act('add one item to the cart');
 
@@ -52,8 +52,8 @@ test('adds an item', async ({ app, agent, screen }) => {
 | Conta como verificação | Não conta |
 | --- | --- |
 | `expect(locator).toHaveText(...)` e outros matchers de localizador | `expect(value).toBe(...)` sobre um valor simples |
-| `expect(browser).toHaveURL(...)` e outras asserções da engine | `expect.poll(...)` |
-| `locator.waitFor()`, `browser.waitForURL()` | `locator.textContent()` e outras leituras |
+| `expect(screen).toHaveURL(...)` e outras asserções da engine | `expect.poll(...)` |
+| `locator.waitFor()`, `screen.waitForURL()` | `locator.textContent()` e outras leituras |
 | `agent.assert(...)`, `agent.waitFor(...)` | `agent.extract(...)`, outro `act` ou simplesmente passar |
 
 No relatório JSON, `step.cache.write` registra o que aconteceu com a entrada:
@@ -249,7 +249,9 @@ bunx e2e run --no-cache
 
 Uma gravação é marcada como `truncated` se um passo executou mais de 50 ações,
 digitou uma string com mais de 4.096 caracteres (ou um segredo registrado
-diretamente) ou interagiu com um controle sem uma descrição utilizável.
+diretamente), interagiu com um controle sem uma descrição utilizável ou agiu
+dentro de um contêiner cujo nome contém, nos 80 caracteres que o replay compara,
+um segredo que a execução passou a conhecer depois de ler a tela.
 
 Algumas ações não podem ser reproduzidas com segurança e são marcadas como
 `gap`. A gravação termina na primeira lacuna. O e2e não armazena nada depois

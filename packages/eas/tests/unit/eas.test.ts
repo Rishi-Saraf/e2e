@@ -216,6 +216,30 @@ describe('expoSimulators()', () => {
     expect(eas.calls[0]?.variables['input']).not.toHaveProperty('ios');
   });
 
+  it('boots an Android emulator from a system image, with or without a device profile, trimmed', async () => {
+    const systemImage = 'system-images;android-37.0;google_apis;x86_64';
+    await expoSimulators({ projectId: 'p1', device: 'pixel_9', systemImage }).acquire(request({ platform: 'android' }));
+    expect(eas.calls[0]?.variables['input']).toMatchObject({ platform: 'ANDROID', android: { deviceIdentifier: 'pixel_9', systemImagePackage: systemImage } });
+    eas.calls = [];
+    await expoSimulators({ projectId: 'p1', systemImage: `  ${systemImage}\n` }).acquire(request({ platform: 'android' }));
+    const input = eas.calls[0]?.variables['input'];
+    expect(input).toMatchObject({ android: { systemImagePackage: systemImage } });
+    expect(input).not.toHaveProperty('android.deviceIdentifier');
+    expect(input).not.toHaveProperty('systemImagePackage');
+  });
+
+  it('rejects a blank or non-string systemImage at config load, and an iOS lease with one before calling Expo', async () => {
+    for (const value of ['', '   ', 42, null]) {
+      expect(() => expoSimulators({ projectId: 'p1', systemImage: value as never })).toThrow(
+        expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('`systemImage` must be a non-empty string') }),
+      );
+    }
+    await expect(expoSimulators({ projectId: 'p1', systemImage: 'system-images;android-37.0;google_apis;x86_64' }).acquire(request())).rejects.toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('`systemImage` applies to Android only; target "ios" asks for ios') }),
+    );
+    expect(eas.calls).toHaveLength(0);
+  });
+
   it('leases a session whose queue was brief without a queue line', async () => {
     eas.states = [{ status: 'NEW', turtleJobRun: { status: 'NEW' }, remoteConfig: null }, { status: 'NEW', turtleJobRun: { status: 'IN_PROGRESS' }, remoteConfig: null }, READY];
     const req = request();

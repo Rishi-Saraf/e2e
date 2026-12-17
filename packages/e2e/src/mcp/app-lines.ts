@@ -41,7 +41,7 @@ export function appLines(
   }
 
   if (services.length > 0) {
-    lines.push(`Services: ${services.join(', ')}. Every session open on this config file shares them.`);
+    lines.push(`Services: ${services.join(', ')}. Every session open on this config file that uses one of them shares it.`);
   }
 
   if (app.command !== undefined && app.readyUrl !== undefined) {

@@ -68,7 +68,7 @@ export default {
     },
   ],
   workers: 2,
-  assertionTimeout: 15_000,
+  expect: { timeout: 15_000 },
 } satisfies E2EConfig;
 ```
 
@@ -78,7 +78,7 @@ Revyl menginstal `app` saat menyalakan setiap perangkat, jadi jangan cantumkan
 Tanpa `app`, setiap perangkat menyala tanpa aplikasi, dan provider perangkat
 mengunggah `app.appPath` milik target ke perangkat itu dan menginstalnya di
 sana: `.app` simulator iOS yang di-zip atau `.apk` Android. Jangan juga
-memanggil `device.installApp()` untuk build itu, karena akan mengunggahnya
+memanggil `app.install()` untuk build itu, karena akan mengunggahnya
 untuk kedua kalinya.
 
 ```ts title="e2e.config.ts"
@@ -90,7 +90,7 @@ untuk kedua kalinya.
 ```
 
 Pembacaan layar di perangkat Revyl memakan waktu sekitar 2,5 detik (kadang
-lebih dari 5 detik), jadi atur `assertionTimeout` ke `15_000`. Dengan bawaan 5
+lebih dari 5 detik), jadi atur `expect.timeout` ke `15_000`. Dengan bawaan 5
 detik, `expect` dapat melewati batas waktu sebelum sempat membaca layar satu
 kali pun.
 
@@ -107,7 +107,7 @@ test('opens the cart', async ({ app, screen }) => {
   await app.open();
   await screen.getByText('Cart').click();
   await expect(screen.getByText('Your cart is empty')).toBeVisible();
-  await app.screenshot('cart');
+  await screen.screenshot('cart');
 });
 ```
 
@@ -148,10 +148,15 @@ dengan `INVALID_CONFIG`.
   jaringan Anda. Arahkan ke server yang dapat dijangkaunya melalui `https`.
 - Perangkat Revyl tidak merekam video: percobaan yang merekam video, seperti
   dengan `--video`, gagal dengan `UNSUPPORTED_CAPABILITY`. Gunakan
-  `app.screenshot()` sebagai bukti.
+  `screen.screenshot()` sebagai bukti.
 - Revyl memasukkan teks pada sebuah titik. Gunakan `fill`.
   `pressSequentially` dan mengetik ke field yang difokuskan gagal dengan
   `UNSUPPORTED_CAPABILITY`.
+- `press('Backspace')` dan `screen.keyboard.press('Backspace')` gagal dengan
+  `UNSUPPORTED_CAPABILITY` di kedua platform, karena tombol hapus diketik ke
+  field yang difokuskan. Di Android, error muncul sebelum apa pun dikirim. Di
+  iOS, `locator.press('Backspace')` lebih dulu mengetuk field yang belum
+  difokuskan, yang hanya memfokuskannya. Gunakan `clear()` atau `fill()`.
 - `setAppearance` dan `setPermission` berfungsi di kedua platform, tetapi
   simulator iOS milik Revyl menolak izin `camera` dan `notifications`.
   `setOrientation` memutar perangkat Android ke keempat sisi, dan perangkat iOS
@@ -234,7 +239,7 @@ dengan `INVALID_CONFIG`.
   sesi, dan [batasan lease per percobaan](/reference/web#pick-a-lease-scope)
   berlaku.
 - `viewport` milik engine web harus `null`. Revyl menolak mengubah ukuran
-  browser: `browser.setViewport` langsung gagal, dan `viewport` engine yang
+  browser: `context.setViewport` langsung gagal, dan `viewport` engine yang
   diatur membuat percobaan menunggu sampai tes melewati batas waktu.
 - URL CDP hanya berfungsi sekali. Koneksi yang terputus tidak dihubungkan
   ulang, dan percobaan gagal; percobaan ulang memulai sesi baru.
@@ -242,7 +247,7 @@ dengan `INVALID_CONFIG`.
   sesi dari Revyl sendiri sebagai `video/recording.mp4`. Revyl
   menerbitkannya hanya setelah sesi berakhir, sehingga menghentikan rekaman
   mengakhiri sesi. Pada tes dengan `video: 'off'` yang memanggil
-  `app.startRecording()`, pemanggilan `app.stopRecording()` mengakhiri sesi,
+  `screen.startRecording()`, pemanggilan `screen.stopRecording()` mengakhiri sesi,
   dan sisa tes tidak memiliki browser.
 - Unduhan tidak tersedia: browser Revyl menolaknya.
 - Situs berjalan di jaringan Revyl, jadi arahkan `url` dan `app.url` ke URL

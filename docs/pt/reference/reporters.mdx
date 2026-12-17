@@ -245,8 +245,8 @@ reporters: ['list', 'ctrf'],
   (`$CI_PROJECT_DIR` quando definida). Um arquivo fora dessa raiz, e todo
   download, fica de fora. Um teste em um grupo serial lista só os próprios
   arquivos, mais os arquivos do grupo, como o vídeo do grupo, que não
-  pertencem a nenhum teste. Um vídeo de uma segunda sessão que um teste abriu
-  com `launch()` conta como do grupo. Os arquivos de uma nova tentativa
+  pertencem a nenhum teste. Um vídeo de um contexto que um teste criou com
+  `context.create()` conta como do grupo. Os arquivos de uma nova tentativa
   cortada, ou de uma tentativa do grupo em que nenhum teste rodou, ficam só
   no `report.json`.
 - Todo texto copiado do relatório passa de novo pela ocultação de segredos
@@ -972,8 +972,18 @@ cada resultado com falha guarda:
 | `error` | O código, a mensagem, a linha do código-fonte e os detalhes da asserção |
 | `failure` | Os artefatos de tela e de captura de tela, e quaisquer candidatos do localizador |
 | `steps` | As chamadas que levaram à falha. Os `events` de cada passo guardam o que ele fez (`engine`), o que ele consultou em polling (`poll`) e para onde o app foi (`navigation`). Os passos do agente acrescentam `cache` e os turnos recentes do modelo. `observationTruncated: true` significa que pelo menos uma observação semântica ficou incompleta. |
-| `appLog` | O que o app registrou no log. O `step` de cada linha é o `index` do passo dela, ausente antes do primeiro passo. |
+| `appLog` | Os eventos do app capturados. O `step` de cada linha é o `index` do passo dela, ausente antes do primeiro passo. |
 | `artifacts` | Os arquivos capturados |
+
+Em `web()`, o `appLog` registra como erros as exceções não capturadas, as
+requisições que falharam e as respostas HTTP 5xx. As respostas HTTP 4xx
+aparecem como avisos. O log ignora as respostas 404 para `/favicon.ico` e as
+requisições que o navegador informa como canceladas (`net::ERR_ABORTED`,
+`NS_BINDING_ABORTED` ou um erro que contém `cancelled`).
+
+Na saída do console, `web()` captura `log`, `info`, `warn`, `error` e as
+chamadas de `assert` que falharam. Ele ignora os outros métodos, como `debug`,
+e qualquer mensagem do console que comece com `Failed to load resource:`.
 
 Os testes de um grupo serial não têm `attempts` próprios. Os resultados
 deles ficam em `run.serialGroups`, um membro para cada teste em cada

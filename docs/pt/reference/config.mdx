@@ -355,6 +355,14 @@ workers: 4, // default: 1 in CI, else half the cores
   [arquivos mais prováveis começam primeiro](/filters#start-the-likeliest-first).
 - O e2e avisa quando a máquina está carregada demais para os workers que ele
   roda. Veja [Carga do sistema](/reference/reporters#system-load).
+- Os processos worker do Node.js usam `--max-semi-space-size=8` quando tanto
+  a memória do host quanto qualquer limite de contêiner passam de 1 GiB. Para
+  substituir o limite, defina `--max-semi-space-size` em `NODE_OPTIONS` antes
+  de iniciar o e2e. Por exemplo,
+  `NODE_OPTIONS=--max-semi-space-size=16` define o limite como 16 MiB por
+  semi-space. Nas versões do Node.js que aceitam `--max-heap-size` em
+  `NODE_OPTIONS`, definir essa flag também impede o e2e de aplicar o limite
+  de 8 MiB.
 
 #### `fullyParallel`
 
@@ -486,7 +494,7 @@ targets: [
 | Opção | Tipo | Padrão |
 | --- | --- | --- |
 | [`name`](#name) | `string` | a plataforma |
-| [`engine`](#engine) | `EngineHandle` | obrigatório |
+| [`engine`](#engine) | `Engine` | obrigatório |
 | [`app`](#the-app-under-test) | `TargetApp` | - |
 | [`trace`](#trace) | `RecordingMode` | o `trace` da configuração |
 | [`video`](#video) | `RecordingMode` | o `video` da configuração |
@@ -515,7 +523,7 @@ name: 'chromium', // default: the platform
 #### `engine`
 
 A engine que controla a superfície: `web(...)`, `mobile(...)` ou qualquer
-handle de `defineEngine`.
+`Engine` (como uma criada com `defineEngine`).
 
 ```ts
 engine: web({ browser: 'firefox' }),
@@ -556,6 +564,7 @@ targets: [
 | Opção | Tipo | Padrão |
 | --- | --- | --- |
 | [`url`](#url) | `string` | - |
+| [`basicAuth`](#basicauth) | `{ username: string; password: string \| Secret }` | - |
 | [`bundleId`](#bundleid) | `string` | - |
 | [`appPath`](#apppath) | `string` | - |
 | [`linkBase`](#linkbase) | `string` | - |
@@ -579,7 +588,8 @@ Cada engine verifica as chaves ao carregar a configuração, com um
   de `appPath`, que `bundleId` precisa nomear: o bundle id do build no macOS,
   o nome do executável no Windows (com ou sem `.exe`, em maiúsculas ou
   minúsculas).
-- `app.linkBase` precisa de uma engine que abra links, como `mobile()`.
+- `app.linkBase` só está disponível em `mobile()`. As outras engines
+  embutidas a recusam.
 - Uma chave desconhecida em `app` ou `app.command` falha com uma sugestão do
   tipo “você quis dizer”.
 
@@ -592,8 +602,8 @@ app diretamente no alvo e `app` ou `url` no nível superior.
 
 #### `url`
 
-A URL base: `app.open()` a abre, e a navegação relativa é resolvida em relação
-a ela.
+A URL base: a navegação relativa, como `screen.navigate('/')`, é resolvida
+em relação a ela.
 
 ```ts
 url: 'http://localhost:3000',
@@ -613,8 +623,35 @@ url: 'http://localhost:3000',
 | `INVALID_APP_URL` | Porta `0` em qualquer host que não seja `127.0.0.1` ou `[::1]`, incluindo `localhost`. |
 | `INVALID_APP_URL` | Uma URL `file:` com host, ou uma que indique um diretório. |
 | `INVALID_CONFIG` | Uma `url` com porta 0 sem nada para iniciar nela (sem `app.command`). |
-| `INVALID_CONFIG` | Uma URL `file:` em um alvo `web()` com um provedor de navegadores, `connect`, `headers` ou `basicAuth`, ou em uma engine que não declara `fileApps`. |
+| `INVALID_CONFIG` | Uma URL `file:` em um alvo `web()` com um provedor de navegadores, `connect`, `headers` ou `basicAuth`, ou em uma engine que [recusa um arquivo](/reference/engine#validate). |
 
+#### `basicAuth`
+
+Credenciais HTTP Basic para a origem de `url`. O navegador responde com elas a
+um desafio `401` dessa origem.
+
+```ts
+import { secrets } from 'e2e';
+
+app: {
+  url: 'https://staging.example.com',
+  basicAuth: { username: 'staging', password: secrets.get('stagingPassword') },
+},
+```
+
+- `password` é uma string ou uma referência de
+  [`secrets.get(name)`](#secrets-in-app-basicauth). Uma string simples é
+  registrada como o segredo `<target>.basicAuth.password`, então é ocultada
+  como um segredo configurado.
+- A engine recebe a senha resolvida quando o contexto de cada teste abre, e a
+  credencial em base64 do cabeçalho `Authorization` que ela vira também é
+  ocultada.
+- [`web()`](/reference/web#basicauth) a envia, também para as origens em
+  `credentialOrigins`.
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_CONFIG` | Sem `url`, uma URL `file:`, um `username` vazio ou com `:`, um `password` vazio, uma chave desconhecida, um nome de `secrets.get()` que nenhuma entrada de `secrets` tem, ou uma senha simples curta demais para ser ocultada. |
 #### `bundleId`
 
 O app instalado que um dispositivo inicia: um bundle id, um nome de pacote
@@ -626,7 +663,7 @@ do executável de um app Windows instalado (`mspaint`).
 bundleId: 'com.example.app',
 ```
 
-Um link é `INVALID_CONFIG`: um teste abre um link com `device.openLink`.
+Um link é `INVALID_CONFIG`: um teste abre um link com `screen.navigate`.
 
 #### `appPath`
 
@@ -644,26 +681,27 @@ Sem `bundleId`, o app iniciado é o que esse build instala. Veja
 
 #### `linkBase`
 
-Onde `app.open(path)` abre em um alvo de dispositivo: o caminho se junta à
+Onde `screen.navigate(path)` abre em um alvo de dispositivo: o caminho se junta à
 base do link, e o link abre no app fixado.
 
 ```ts
-linkBase: 'https://shop.example.com', // app.open('/orders/42') opens https://shop.example.com/orders/42
-linkBase: 'shopapp://', // app.open('/orders/42') opens shopapp://orders/42
+linkBase: 'https://shop.example.com', // screen.navigate('/orders/42') opens https://shop.example.com/orders/42
+linkBase: 'shopapp://', // screen.navigate('/orders/42') opens shopapp://orders/42
 ```
 
 - Uma barra une a base e o caminho; nenhuma barra vem depois de um esquema
   sozinho (`shopapp://`).
-- Um link absoluto passado para `app.open` abre como foi dado, incluindo um
-  esquema personalizado de app; links `file:`, `data:`, `javascript:`,
-  `view-source:`, `blob:` e `filesystem:` são `POLICY_DENIED`.
-- Sem `linkBase`, `app.open()` em um dispositivo inicia o app e não aceita
-  caminho (`APP_URL_REQUIRED`).
+- Um link absoluto passado para `screen.navigate` abre como foi dado, em
+  qualquer esquema exceto os que [a engine mobile recusa](/reference/mobile#navigate).
+  O verbo `navigate` do agente aceita só `http:`, `https:` e o próprio
+  esquema da base de links.
+- Sem `linkBase`, `screen.navigate(path)` em um dispositivo aceita só um link
+  absoluto (`APP_URL_REQUIRED` para um caminho).
 
 | Lança | Quando |
 | --- | --- |
-| `INVALID_CONFIG` | A engine não abre links (um alvo `web()`), o valor não é uma URL absoluta nem um esquema, tem query ou fragmento (incluindo um `?` ou `#` vazio), tem espaço em branco no início ou no fim, ou indica `file:`, `data:`, `javascript:`, `view-source:`, `blob:` ou `filesystem:`. |
-| `POLICY_DENIED` | `app.open` recebeu um link absoluto com um desses esquemas. |
+| `INVALID_CONFIG` | A engine não abre links (um alvo `web()`), o alvo declara `app.url`, o valor não é uma URL absoluta nem um esquema, tem query ou fragmento (incluindo um `?` ou `#` vazio), tem espaço em branco no início ou no fim, ou indica `file:`, `data:`, `javascript:`, `view-source:`, `blob:` ou `filesystem:`. |
+| `POLICY_DENIED` | `screen.navigate` recebeu um link em um esquema diferente de `http:`, `https:` ou do próprio esquema da base de links, ou um link com credenciais (`user:pass@`). |
 
 #### `identity`
 
@@ -698,8 +736,8 @@ environment: 'staging', // default: 'test' for a local host or no URL, else 'pro
 
 #### `launchArguments`
 
-Argumentos que toda nova inicialização passa ao app: `app.open()`,
-`app.restart()` e `app.clearState()`. Dê uma lista de strings, os próprios
+Argumentos que toda nova inicialização passa ao app: `app.open()` e
+`app.open({ restart: true })`. Dê uma lista de strings, os próprios
 argumentos, ou um objeto que mapeia o nome do argumento para o valor. No iOS e
 no macOS, uma entrada vira `-name value`. No Android, ela vira um extra de
 `am start` do tipo do valor.
@@ -815,10 +853,9 @@ command: {
   execução, uma vez por sessão do `e2e mcp` e uma vez para todos os alvos que
   a compartilham. Os valores que ela retorna são tratados como os de um objeto
   `env`.
-- Com `reuseExisting` e um processo já rodando, a função ainda roda, mas esse
-  processo não recebe as variáveis retornadas, e um aviso é impresso. Dê
-  portas fixas aos serviços que o app usa e inicie o app com os mesmos
-  valores.
+- Com `reuseExisting` e um processo já rodando, a função roda mesmo assim, mas
+  esse processo não recebe as variáveis retornadas, e um aviso é impresso. Dê
+  portas fixas aos serviços que o app usa e inicie o app com os mesmos valores.
 - `startupTimeout` vale para a função `env` e depois para a verificação de
   [`readyUrl`](#readyurl), cada uma com o tempo inteiro.
 - `shutdownTimeout` é o período de tolerância antes de forçar o encerramento.
@@ -830,15 +867,22 @@ command: {
   arquivo, e é resolvido a partir da raiz do projeto. Ele precisa ficar dentro
   da raiz do projeto.
 - Com um `log`, os erros de tempo limite de inicialização e de saída do comando
-  citam as linhas acrescentadas desde que o comando começou. Um log de até 40
-  linhas dentro de 8 KiB é citado inteiro. Caso contrário, a citação mantém até
-  20 linhas de cada extremidade, com `[startup output omitted]` entre elas, e,
-  para um log acima de 8 KiB, essas linhas vêm dos primeiros e últimos 4 KiB
-  dele. Um log vazio ou ilegível produz `no output in <log>`. Um log
-  compartilhado pode incluir linhas de outros processos. A citação substitui os
-  valores de `command.env` e `inheritEnv` com pelo menos 4 caracteres por
-  marcadores `<secret:NAME>`. Um comando que falha ao iniciar o processo
-  informa o erro de spawn em vez disso.
+  citam as linhas acrescentadas desde que o comando começou. As linhas em branco
+  ficam de fora, e os tamanhos contam o texto citado. Até 40 linhas dentro de 8
+  KiB são citadas inteiras. Caso contrário, a citação mantém até 20 linhas de
+  cada extremidade, com `[startup output omitted]` entre elas, e, acima de 8
+  KiB, cada extremidade também fica dentro de 4 KiB. Um log acima de 2 MiB só é
+  lido no primeiro e no último 1 MiB. Um log vazio ou ilegível produz
+  `no output in <log>`. Um log compartilhado pode incluir linhas de outros
+  processos. A citação substitui os valores de `command.env` e `inheritEnv` com
+  pelo menos 4 caracteres, e os segredos configurados já resolvidos até então,
+  por marcadores `<secret:NAME>`, incluindo um valor que ocupa várias linhas. As
+  cores do terminal e outras sequências de controle são removidas antes. Um log
+  com uma sequência que não pode ser removida, como uma sequência OSC com mais
+  de 1 KiB de conteúdo, é informado como
+  `[startup output withheld: it holds a terminal sequence that could not be stripped]`,
+  já que o que essa sequência esconde poderia revelar um valor. Um comando que
+  falha ao iniciar o processo informa o erro de spawn em vez disso.
 - `reuseExisting`: quando a URL de prontidão já responde antes de o comando
   começar, o runner usa esse processo. Ele não inicia nem encerra nada. A CI
   ignora essa opção, com um aviso, e sempre inicia o comando.
@@ -893,15 +937,19 @@ app: { url: pathToFileURL('dist/index.html').href },
 ```
 
 - A navegação só aceita uma URL `file:` para um arquivo no diretório desse
-  arquivo ou abaixo dele: `app.open('pages/about.html')`. Um arquivo fora
+  arquivo ou abaixo dele: `screen.navigate('pages/about.html')`. Um arquivo fora
   desse diretório e qualquer diretório são `POLICY_DENIED`, com os links
   simbólicos resolvidos. Um caminho que começa com `/` é a raiz do disco,
   então escreva-o relativo.
 - Esse diretório é o que o agente pode ler. Mantenha o arquivo em uma pasta
   que contenha só o app, não na raiz de um projeto ao lado do `.env`. Veja
   [Navegação](/reference/security#navigation).
-- Um arquivo não tem site nem origem. Frames que carregam outro documento
-  ficam de fora das observações, e o `environment` tem `'test'` como padrão.
+- Um arquivo não tem site nem origem, e o `environment` tem `'test'` como
+  padrão. As observações leem um frame só enquanto o navegador o mostra em
+  branco ou como `srcdoc`, o que inclui um frame em branco em que a página
+  escreveu (o Firefox mostra esse frame na URL da página, então ali ele fica
+  de fora); um frame que carrega outro arquivo fica de fora, mesmo quando vai
+  para esse arquivo enquanto a página está sendo lida.
 - O agente trabalha só com a árvore: ele não recebe captura de tela.
   `agent.assert` com `vision: true` julga pela árvore, `vision: 'only'` é
   `POLICY_DENIED`, e nem `agent.assert` nem uma falha mantém uma captura de
@@ -909,13 +957,14 @@ app: { url: pathToFileURL('dist/index.html').href },
 - Um `command` junto com essa URL precisa de um `readyUrl`, já que um arquivo
   não responde a nenhuma consulta.
 - Um alvo `web()` com um provedor de navegadores ou `connect` recusa esse
-  arquivo. Uma engine só abre um app de arquivo quando
-  [declara isso](/reference/engine#capabilities).
+  arquivo, assim como todas as outras engines embutidas. O core aceita um
+  arquivo para qualquer engine, e a engine
+  [recusa um arquivo](/reference/engine#validate) que não consegue abrir.
 - Uma gravação de `agent.act` tem como chave o caminho absoluto do arquivo,
   então ela só é reproduzida onde o arquivo está nesse caminho.
 
 Os [`headers`](/reference/web#headers) e o
-[`basicAuth`](/reference/web#basicauth) da engine de navegador têm um escopo
+[`basicAuth`](#basicauth) da engine de navegador têm um escopo
 mais restrito: a origem de `url` (esquema, host e porta, incluindo a porta
 livre da execução) mais as origens que você listar. Veja
 [credenciais de requisição](/reference/security#request-credentials).
@@ -940,7 +989,7 @@ app: {
 - Cada alvo que pede a porta `0` recebe uma porta e um processo próprios. Dois
   alvos que declaram o mesmo comando em uma porta fixa compartilham um
   processo.
-- Os testes leem a URL alocada em [`app.baseUrl`](/reference/app).
+- Os testes leem a URL alocada em [`app.baseUrl`](/reference/web#baseurl).
 
 ### output
 
@@ -967,9 +1016,9 @@ substitui esse valor em uma execução.
 | `videos/<session>/` | Gravações de sessões do [`e2e mcp`](/reference/mcp#recording) |
 
 - Uma execução que termina antes de os testes começarem não escreve nada
-  aqui: `NO_TESTS`, um erro de coleta, `UNSUPPORTED_ARTIFACT`, `NO_LAST_RUN`,
-  um comando do app que falha ao iniciar ou uma interrupção. Só
-  `since-last-run.json` ainda é escrito. Os `report.json`,
+  aqui: `NO_TESTS`, um erro de coleta, `NO_LAST_RUN`, um comando do app que
+  falha ao iniciar ou uma interrupção. Só `since-last-run.json` ainda é
+  escrito. Os `report.json`,
   `ai-trace.json` e `results/` da execução anterior ficam como estavam, então
   `--last-failed` ainda lê a última execução que rodou.
 - Uma sessão do `e2e mcp` escreve os artefatos da tentativa dela em
@@ -1024,8 +1073,8 @@ artifacts: {
 - Um `put` ou `putLink` que falha nunca faz a execução falhar.
 - A tentativa espera cada chamada por no máximo 5 minutos. Depois disso, ela
   aborta o `signal` da chamada, não registra `ref` e segue em frente, então um
-  armazenamento que trava atrasa o teste em no máximo 5 minutos. Tente
-  novamente dentro desse tempo.
+  armazenamento que trava atrasa o teste em no máximo 5 minutos. Tente novamente
+  dentro desse tempo.
 
 As formas removidas (uma lista de tipos, `artifacts.kinds`, `artifacts.trace`
 e `artifacts.video`) falham com um `INVALID_CONFIG` que nomeia o modo `trace`
@@ -1045,8 +1094,8 @@ async put(artifact, { signal }) {
 ```
 
 - Obrigatório em todo armazenamento.
-- `artifact.file` é o caminho absoluto do arquivo. Faça streaming a partir
-  dali, para que um vídeo longo nunca fique na memória.
+- `artifact.file` é o caminho absoluto do arquivo. Faça streaming a partir dali,
+  para que um vídeo longo nunca fique na memória.
 - `artifact.bytes` está obsoleto: ele lê o arquivo inteiro de forma síncrona
   na primeira vez que você acessa a propriedade. Ele será removido não antes
   de 1º de abril de 2027.
@@ -1085,8 +1134,8 @@ serial compartilham um diretório.
 
 | Artefato | Quando |
 | --- | --- |
-| Capturas de tela | Uma tentativa que falhou captura uma quando a engine consegue. O `agent.assert` embutido captura uma depois de qualquer um dos vereditos, a menos que `screenshot: false`. `app.screenshot('label')` captura uma sob demanda, e `locator.screenshot('label')`, uma de um elemento. Elas mascaram só campos seguros. Veja [capturas de tela depois de um preenchimento de segredo](/reference/security#screenshots-after-a-secret-fill). |
-| Downloads | Arquivos salvos por `browser.waitForDownload`, do tipo `download`, como o app os serviu. [Downloads](/reference/security#downloads) diz quando o runner mascara segredos neles. |
+| Capturas de tela | Uma tentativa que falhou captura uma quando a engine consegue. O `agent.assert` embutido captura uma depois de qualquer um dos vereditos, a menos que `screenshot: false`. `screen.screenshot('label')` captura uma sob demanda, e `locator.screenshot('label')`, uma de um elemento. Elas mascaram só campos seguros. Veja [capturas de tela depois de um preenchimento de segredo](/reference/security#screenshots-after-a-secret-fill). |
+| Downloads | Arquivos salvos por `context.waitForDownload`, do tipo `download`, como o app os serviu. [Downloads](/reference/security#downloads) diz quando o runner mascara segredos neles. |
 | Vídeos | Quando um modo de [`video`](#video) grava a tentativa. Vídeos não mascaram nada. Veja [onde a ocultação termina](/reference/security#where-redaction-stops). |
 | Transcrições do agente | Com [`--debug`](/reference/cli#debug-output), uma por passo planejado do agente. |
 
@@ -1185,16 +1234,14 @@ video: 'retain-on-failure', // default: 'off'
 #### Engines que não conseguem gravar
 
 O lugar onde um modo de `video` foi definido decide o que faz uma engine que
-não consegue gravar vídeo, antes de qualquer teste começar:
+não consegue gravar vídeo, à medida que o handle de cada tentativa abre:
 
 - Definido no nível superior da configuração ou com `--video`: o modo vale
-  para os alvos cuja engine consegue gravá-lo. A execução imprime, no momento
-  do planejamento, um aviso que nomeia os alvos que não conseguem, e roda
-  esses alvos sem vídeo.
+  para os alvos cujo handle grava vídeo; os alvos sem
+  `artifacts.startVideo` rodam sem vídeo, com um aviso por alvo.
 - Definido em um alvo, ou em um teste que vai rodar nesse alvo: o modo é
-  obrigatório. Um alvo cuja engine não consegue gravá-lo faz a execução falhar
-  com `UNSUPPORTED_ARTIFACT`, que nomeia o alvo e, quando o modo vem de um
-  teste, o teste.
+  obrigatório. Um handle sem `artifacts.startVideo` faz a tentativa falhar
+  com `UNSUPPORTED_CAPABILITY`.
 
 Só conta um modo que grava em alguma tentativa: uma execução cujos testes
 resolvem todos para `off`, ou para um modo de nova tentativa com
@@ -1376,10 +1423,10 @@ Com `executor`, é `INVALID_CONFIG`: o executor traz o próprio prompt.
 
 #### `tools`
 
-Ferramentas personalizadas que o agente pode chamar ao lado das ações
-embutidas. Cada entrada é um valor de `defineTool` (`e2e/agent`), ou uma função
-síncrona `({ services }) => defineTool(...)` para ler os
-[serviços](#services) configurados.
+Ferramentas personalizadas que o agente pode chamar ao lado das ações embutidas.
+Cada entrada é um valor de `defineTool` (`e2e/agent`), ou uma função síncrona
+`({ services }) => defineTool(...)` para ler os [serviços](#services)
+configurados.
 
 ```ts
 tools: {
@@ -1478,7 +1525,9 @@ maxInputTokens: 128_000, // default: 64000
 - De 1 a 1000000.
 - Uma tela densa é cortada para caber abaixo desse limite.
 - A instrução e os `params` do passo contam para esse limite e deixam menos
-  espaço para a tela.
+  espaço para a tela. Um passo `agent.act`, e um `agent.assert` que explora ou
+  roda em um executor personalizado, contam tanto a instrução quanto os
+  `params`.
 
 #### `maxContextBytes`
 
@@ -1728,9 +1777,9 @@ await screen.getByLabel('API key').fill(secrets.get('apiKey'));
 ```
 
 - Ela não tem acessor de texto puro e é aceita apenas pelos parâmetros de
-  `locator.fill`, `agent.act`, `agent.assert` e `agent.waitFor`, e por opções
-  da engine que declaram segredos.
-- `locator.fill`, `agent.act` e as opções da engine resolvem a referência
+  `locator.fill`, `agent.act`, `agent.assert` e `agent.waitFor`, e por
+  `app.basicAuth.password`.
+- `locator.fill`, `agent.act` e `app.basicAuth` resolvem a referência
   contra o `config.secrets` da execução ativa, mascarando o valor em toda
   observação e ocultando-o dos logs, dos traces e do relatório. Os parâmetros
   de `agent.assert` e `agent.waitFor` só verificam se o nome está configurado;
@@ -1741,20 +1790,19 @@ await screen.getByLabel('API key').fill(secrets.get('apiKey'));
 - Convertida em string ou JSON (um template literal, `String()`, `+`,
   `JSON.stringify`), a referência lança `INVALID_CONFIG`.
 
-#### Segredos em opções da engine
+#### Segredos em `app.basicAuth`
 
-`secrets.get(name)` pode ser passado diretamente para uma opção da engine que
-aceita uma referência de segredo.
+`secrets.get(name)` retorna uma referência por nome que
+[`app.basicAuth`](#basicauth) pode guardar.
 
 ```ts
-engine: web({ basicAuth: { username, password: secrets.get('previewPassword') } }),
+app: { url, basicAuth: { username, password: secrets.get('previewPassword') } },
 ```
 
-- A engine declara essa referência. Quando nenhuma entrada de `secrets` tem esse nome,
-  o carregamento da configuração falha com `INVALID_CONFIG`. A senha de uma
-  credencial não serve: declare sob `secrets` um valor de que uma opção da
-  engine precise.
-- A engine resolve o valor quando cada tentativa começa, então um provedor
+- Quando nenhuma entrada de `secrets` tem esse nome, o carregamento da
+  configuração falha com `INVALID_CONFIG`. A senha de uma credencial não
+  serve: declare o valor sob `secrets`.
+- O e2e resolve o valor quando o contexto de cada teste abre, então um provedor
   roda de novo a cada vez. O valor então entra na ocultação da tentativa. Ele
   vai para a engine, não para a página, então não traz nenhuma das restrições
   de captura de tela de um preenchimento.
@@ -1844,11 +1892,11 @@ cache: { strict: true }, // default: false
 - A execução então nunca escreve no cache.
 - Com `mode: 'off'`, é `INVALID_CONFIG`. `--no-cache` ainda substitui uma
   configuração que liga o modo estrito.
-- `agent.assert`, `agent.waitFor` e `agent.extract` ainda chamam o modelo
+- `agent.assert`, `agent.waitFor` e `agent.extract` continuam chamando o modelo
   deles.
 - Vale onde o cache vale: `e2e explore` e as sessões do `e2e mcp` (exceto
   [`open_session {test}`](/reference/mcp#running-a-test)) não usam o cache,
-  então ainda rodam `agent.act` ao vivo.
+  então rodam `agent.act` ao vivo mesmo assim.
 - Um [executor](/executors) com `cache: 'off'` faz os passos `act` dele
   falharem com `REPLAY_MISSING`.
 
@@ -1889,7 +1937,7 @@ um segredo, e `CI` troca os padrões abaixo.
 
 | Configuração | Ordem |
 | --- | --- |
-| URL base | o `app.url` do alvo, caso contrário `APP_URL_REQUIRED` na primeira navegação. O runner não lê nenhum `APP_URL`; a configuração gerada ao criar a estrutura do projeto lê essa variável por conta própria |
+| URL base | o `app.url` do alvo, obrigatório no carregamento da configuração para `web()` (`INVALID_CONFIG` se faltar); [`app.linkBase`](#linkbase) para `screen.navigate(path)` em um dispositivo sem `app.url`; um app fixado de mobile, Electron ou desktop é iniciado sem URL antes da primeira operação de tela |
 | Modelo do agente embutido | `agents.<name>.model`, depois `MODEL_UNAVAILABLE` na aquisição de `agent` |
 | Modelo do executor personalizado | `agents.<name>.model`, ou o modelo que o executor trouxe; dois valores diferentes são `INVALID_CONFIG` |
 | Credencial do modelo | a variável do próprio pacote do provedor ou a chave passada na construção, lida pelo provedor na primeira chamada ao modelo |
@@ -2095,7 +2143,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
 ```ts
 export interface Target<Services = Readonly<Record<string, unknown>>> {
   name?: string;
-  engine: EngineHandle;
+  engine: Engine;
   app?: TargetApp<Services>;
   trace?: RecordingMode;
   video?: RecordingMode;

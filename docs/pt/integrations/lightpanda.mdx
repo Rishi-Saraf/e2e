@@ -137,7 +137,7 @@ para uma consulta. `image` busca os cabeçalhos das imagens para que `load` e
 Na suíte local do testbed do e2e, no Lightpanda 1.0.4, estes itens passam
 sem mudanças:
 
-- `app.open`, `app.back`, e também `expect(context).toHaveURL` e `toHaveTitle`.
+- `screen.navigate`, `screen.back`, `expect(screen).toHaveURL` e `toHaveTitle`.
 - Todas as consultas de `screen` (`getByRole`, `getByLabel`, `getByText`,
   `getByTestId`, filtros, `nth`) e as ações sobre elas: `tap`, `fill`,
   `check`, `select`, `press` e entrada de teclado.
@@ -147,7 +147,7 @@ sem mudanças:
 - `context.setCookies` a partir de um teste.
 - [Sessões](/authentication): `test.setup` com `session.save`, e `session:`
   em um teste.
-- `app.screenshot` e a captura de tela de uma falha. O Lightpanda pinta uma
+- `screen.screenshot` e a captura de tela de uma falha. O Lightpanda pinta uma
   renderização simples do DOM, não a página como o Chrome a mostraria.
 - Passos do agente: `agent.act`, `agent.assert`, `agent.extract` e
   `agent.waitFor` leem a árvore da tela, que o Lightpanda fornece por

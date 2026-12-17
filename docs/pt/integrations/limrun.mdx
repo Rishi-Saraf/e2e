@@ -123,9 +123,11 @@ Os vídeos e as capturas de tela ficam em `.e2e/`, junto com os relatórios da e
 | `android.osVersion` | `15` | Versão principal do Android, pedida como dica para o agendamento. |
 
 Cada worker recebe um daemon do agent-device isolado no runner de testes e
-uma instância do Limrun. O daemon usa o driver do Limrun do agent-device para
-controlar o app e gravar. A integração fixa a mesma versão do agent-device
-que a engine mobile e confere essa versão antes da alocação.
+uma instância do Limrun. O daemon carrega o plugin do Limrun do agent-device
+(`@agent-device/limrun`) de um diretório home próprio, para controlar o app e
+gravar, então nada é instalado em `~/.agent-device`. A integração fixa a mesma
+versão do agent-device e do plugin que a engine mobile e confere as duas
+versões antes da alocação.
 
 Um dispositivo precisa ficar pronto e terminar a instalação em até cinco minutos.
 O provedor faz a limpeza depois de uma preparação que falhou, e a engine libera

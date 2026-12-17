@@ -31,11 +31,12 @@ Não repita consultas nem rejeite várias correspondências.
 
 ## A estrutura de uma engine
 
-Retorne uma engine de `defineEngine`. Essa função valida a engine quando a
-configuração carrega. A engine em si guarda apenas fatos estáticos e o ciclo
-de vida; toda operação é um membro do handle que `worker.open()` retorna, e o
-que esse handle declara é o que o alvo consegue fazer enquanto o handle está
-aberto.
+Retorne uma engine de `defineEngine`. Essa função preserva os tipos inferidos da
+engine e verifica em tempo de compilação que os dados de worker do `prepare()`
+sobrevivem à conversão para JSON. A engine em si guarda apenas fatos estáticos e
+o ciclo de vida; toda operação é um membro do handle que `worker.open()`
+retorna, e o que esse handle declara é o que o alvo consegue fazer enquanto o
+handle está aberto.
 
 <Note>
 Importe tipos e funções auxiliares apenas de `@e2e-dev/core/engine`; não existe
@@ -69,7 +70,7 @@ export function hyperdrive(options: { device: string }) {
       return {
         // One isolated app instance per test, and one more per context.create().
         async open({ signal, onEvent }) {
-          const session = await device.launch(bundleId, { signal });
+          const session = await device.createSession({ signal });
           session.onLog((text) => onEvent?.({ type: 'console', level: 'info', text }));
           return {
             async observe() {
@@ -94,7 +95,8 @@ export function hyperdrive(options: { device: string }) {
               }
             },
             async back() { await session.back(); },
-            async restart() { await session.relaunch(); },
+            async openApp(options, call) { await session.open(bundleId, options, { signal: call.signal }); },
+            async closeApp(call) { await session.quit({ signal: call.signal }); },
             async dispose() { await session.close(); },
           };
         },
@@ -140,7 +142,7 @@ sem câmera. Comece por estes:
 | `observe(options, call)` | Observações do agente e o cache de replay |
 | `perform(ref, action, call)` + `actions` | Ações em nós dos tipos declarados, incluindo a rolagem do viewport por `swipe` |
 | `locate(expression, call)` | `screen`, `Locator` e `expect(locator)` |
-| `navigate`, `back`, `resize`, `restart`, `reset` | `app.open()`, `app.back()`, `app.restart()`, `app.clearState()` e os verbos `navigate`, `back` e `resize_viewport` do agente |
+| `navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset` | `screen.navigate()`, `screen.back()`, `app.open()`, `app.close()`, `context.storage.clear()` e os verbos `navigate`, `back` e `resize_viewport` do agente |
 | `info(call)` | Fatos sobre o dispositivo ou o navegador na página de trace, como `{ device: 'iPhone 16' }` |
 
 `validate(app, options)` fica na engine, não no handle: uma verificação do
@@ -160,10 +162,15 @@ As ações do agente e as dos localizadores chegam a `perform` como uma
 
 `navigate` recebe `{ url }` como o teste ou o agente escreveu; a engine
 resolve caminhos relativos em relação a `app.base` (ou à própria base de
-links) e aplica as regras de esquema de URL da plataforma. Depois de `restart`
-ou `reset`, o runner abre de novo o endereço configurado por meio de
-`navigate`. Se a sua engine não tiver `navigate`, inicie o app de novo nesses
-hooks.
+links) e aplica as regras de esquema de URL da plataforma.
+
+Implemente `openApp(options, call)` e `closeApp(call)` no handle para
+`app.open()` e `app.close()`. Deixe o app fechado até o teste abri-lo ou
+navegar. Traga para a frente um app que já está rodando, a menos que
+`options.restart` seja true; nesse caso, inicie o app de novo. Mantenha o
+armazenamento ao fechar e ao reiniciar. Verifique o app em toda leitura de tela
+e em toda ação. Se ele estiver fechado, lance um `EngineError` que não permite
+nova tentativa, com o código `INVALID_STATE`. O core reporta `APP_NOT_OPEN`.
 
 ## Ciclo de vida
 
@@ -175,11 +182,11 @@ com um `dispose`. `prepare` é opcional, e o resultado dele pode conter
 | Hook | Quando | Use para |
 | --- | --- | --- |
 | `prepare(options)` | Uma vez por alvo, no processo do runner, em uma execução com testes a rodar | Instalar runtimes, montar um pool de dispositivos, reservar recursos na nuvem. Retornar uma entrada `WorkerData` por worker, no máximo `maxWorkers` |
-| `start(options)` | Uma vez por processo de worker, por host de `launch()` e por sessão MCP | Fazer o boot do dispositivo ou do processo do navegador. Retornar `{ open, dispose }` |
+| `start(options)` | Uma vez por processo de worker, por chamada de `launch()` e por sessão MCP | Fazer o boot do dispositivo ou do processo do navegador. Retornar `{ open, dispose }` |
 | `worker.open(options)` | Uma vez por tentativa, e de novo a cada `context.create()` | Criar um handle isolado com o próprio armazenamento, um contexto de navegador ou uma instância do app, e as operações sobre ele |
 | `handle.flush(call)` | Antes de o runner capturar as evidências da falha e fixar o veredito | Aguardar handlers em segundo plano ainda em andamento, como um callback de diálogo |
 | `handle.dispose(options)` | Quando o contexto do handle termina | Fechar o que `open` criou. Torne o hook idempotente |
-| `worker.dispose(options)` | Quando o worker ou o host termina | Fechar o que `start` iniciou. Enquanto `reuseSignal` não for abortado, mantenha a reserva para o worker substituto |
+| `worker.dispose(options)` | Quando o worker, ou o contexto que `launch()` retornou, termina | Fechar o que `start` iniciou. Enquanto `reuseSignal` não for abortado, mantenha a reserva para o worker substituto |
 | `dispose(options)` no resultado de `prepare` | Depois que o último worker termina, em todo caminho de saída | Liberar o que `prepare` adquiriu |
 
 O `start` de cada worker recebe só a própria entrada `WorkerData` como
@@ -282,7 +289,9 @@ esse estado por execução, o vincula à engine, à versão da engine, à
 plataforma e ao app, e o apaga depois da execução. Não persista esse estado,
 não o guarde em cache, não o registre em log nem o coloque em erros.
 `storage.set` precisa substituir todo o estado persistido do app, não se
-mesclar a ele.
+mesclar a ele. Os mesmos bytes servem de base para
+[`context.storage.get()`](/reference/context) e `set()`, e para
+`launch({ storage })` no [@e2e-dev/core](/core).
 
 ## Erros
 
@@ -317,11 +326,13 @@ extend(step) {
 },
 ```
 
-Os membros de `context` ficam no `context` do teste ao lado dos membros do
-core, então um teste chama `context.home()`. `metadata` é um valor simples que
-os testes leem como `context.metadata`, como o nome do dispositivo. Os testes
-restringem o tipo por `context.platform` para alcançar os membros de uma
-engine quando um projeto tem várias.
+Os membros de `context` ficam no `context` do teste ao lado dos membros do core,
+então um teste chama `context.home()`. `screen` em `extend(step, screen)` é um
+`ScreenScope`: as consultas e a entrada da tela em foco, sem `navigate`, `back`
+e `screenshot`. `metadata` é um valor simples que os testes leem como
+`context.metadata`, como o nome do dispositivo. Os testes restringem o tipo por
+`context.platform` para alcançar os membros de uma engine quando um projeto tem
+várias.
 
 Os membros são tipados a partir do tipo de retorno do `extend` do handle. Um
 teste escrito com base na configuração do projeto recebe esses membros sem
@@ -340,10 +351,16 @@ export const test = base.extend<{}, {}, typeof config>();
 | --- | --- |
 | `expectable(target, matchers)` | Fazer `expect(member)` retornar matchers que você constrói com `step({ kind: 'assertion' })` |
 | `customLocator(screen, expression)` | Retornar um `Locator` para a sua própria consulta, uma expressão `{ kind: 'custom', type, value }` que chega a `locate` sem alterações |
-| `scopeScreen(screen, wrap)` | Retornar uma `Screen` em que toda consulta roda dentro de algo, como uma WebView, envolvendo a consulta em uma expressão personalizada |
+| `scopeScreen(screen, wrap)` | Retornar um `ScreenScope` em que toda consulta roda dentro de algo, como uma WebView, envolvendo a consulta em uma expressão personalizada |
 
-Um membro não pode encobrir um membro do core, e `agentTools` é um objeto de
-valores `defineTool` indexado pelo nome que o modelo chama. Veja
+Só `navigate` e `back` podem substituir membros do core. `agentTools` é um
+objeto de valores `defineTool` indexado pelo nome que o modelo chama. Uma
+engine com teclas próprias retorna um hook `keyboard(core, info, step)` que
+monta o `screen.keyboard` de cada tela, como o do core com `isShown` ao lado,
+ou o de um navegador, que aceita qualquer nome de tecla. Adicione membros do
+app, como o `install` de um dispositivo, por meio de `app`. Tipe opções de
+inicialização personalizadas pelo parâmetro `AppType` de `EngineExtension` e
+valide essas opções em `openApp`. Veja
 [`extend` em `e2e/engine`](/reference/engine#extensions).
 
 ## Abas, janelas e um segundo usuário

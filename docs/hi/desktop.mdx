@@ -1,0 +1,245 @@
+---
+title: डेस्कटॉप
+description: "@e2e-dev/desktop से नेटिव macOS या Windows डेस्कटॉप ऐप टेस्ट करें, जो वेब टेस्ट वाले ही API के साथ ऐक्सेसिबिलिटी ट्री के ज़रिए ऐप को पढ़ता और चलाता है।"
+keywords: [macOS, Mac, Windows, native app]
+---
+
+`@e2e-dev/desktop` नेटिव डेस्कटॉप ऐप्स पर टेस्ट चलाता है। यह टेस्ट प्रोसेस में
+चलने वाले नेटिव ड्राइवर की मदद से OS के ऐक्सेसिबिलिटी ट्री के ज़रिए ऐप को पढ़ता
+और चलाता है। टेस्ट में वही `agent`, `screen`, और `expect` API इस्तेमाल होते हैं
+जो ब्राउज़र टेस्ट में होते हैं।
+
+<Warning>
+  **डेस्कटॉप सपोर्ट एक्सपेरिमेंटल है।** इसके स्टेबल होने तक `desktop()` के ऑप्शन,
+  `desktop` फ़िक्स्चर, और इंजन का व्यवहार किसी भी रिलीज़ में बदल सकता है, पैच रिलीज़ में
+  भी। `package.json` में `@e2e-dev/desktop` को बिना `^` के सटीक वर्ज़न पर पिन करें, और
+  अपग्रेड करने से पहले [रिलीज़ नोट्स](https://github.com/e2e-inc/e2e/releases) पढ़ें।
+</Warning>
+
+यह इंजन macOS 13 या उसके बाद के वर्ज़न पर, और x64 वाले Windows 10 या उसके बाद के
+वर्ज़न पर चलता है। इसका प्लेटफ़ॉर्म वही OS होता है जिस पर कॉन्फ़िग लोड होता है,
+`macos` या `windows`, इसलिए किसी टेस्ट का `platforms` तय करता है कि वह किस OS
+पर चलेगा। डेस्कटॉप टारगेट वाला कॉन्फ़िग Linux पर भी लोड हो जाता है, और `--target`
+से चुनने पर उसके बाकी टारगेट वहाँ चल जाते हैं। जिस रन में डेस्कटॉप टारगेट शामिल
+हो, वह कोई भी टेस्ट शुरू होने से पहले ही रुक जाता है।
+
+## सेट अप
+
+रनर और इंजन इंस्टॉल करें:
+
+<CodeGroup>
+```bash npm
+npm install --save-dev e2e @e2e-dev/desktop
+```
+
+```bash pnpm
+pnpm add --save-dev e2e @e2e-dev/desktop
+```
+
+```bash bun
+bun add --dev e2e @e2e-dev/desktop
+```
+</CodeGroup>
+
+<Tabs>
+  <Tab title="macOS">
+  जो ऐप e2e शुरू करता है, उसे **System Settings > Privacy & Security** में दो
+  परमिशन चाहिए। यह ऐप आपका टर्मिनल, IDE, या CI एजेंट होता है।
+
+  - **Accessibility**, ऐप को पढ़ने और चलाने के लिए।
+  - **Screen Recording**, स्क्रीनशॉट के लिए।
+
+  इंजन के साथ npm आपके Mac का ड्राइवर इंस्टॉल कर देता है,
+  `@e2e-dev/desktop-darwin-arm64` या `@e2e-dev/desktop-darwin-x64` के रूप में।
+  आपको Rust या Xcode की ज़रूरत नहीं है।
+  </Tab>
+  <Tab title="Windows">
+  Windows कोई परमिशन नहीं माँगता। e2e को सर्विस के तौर पर नहीं, बल्कि साइन इन किए हुए
+  डेस्कटॉप सेशन में चलाएँ: इंजन UI Automation के ज़रिए विंडो को पढ़ता और चलाता
+  है।
+
+  इंजन के साथ npm ड्राइवर भी इंस्टॉल कर देता है, `@e2e-dev/desktop-win32-x64` के
+  रूप में। आपको Rust या Visual Studio की ज़रूरत नहीं है।
+  </Tab>
+</Tabs>
+
+अपना सेटअप चेक करें:
+
+<CodeGroup>
+```bash npm
+npx e2e doctor
+```
+
+```bash pnpm
+pnpm exec e2e doctor
+```
+
+```bash bun
+bunx e2e doctor
+```
+</CodeGroup>
+
+यह ड्राइवर, macOS परमिशन, और `appPath` वाले बिल्ड को चेक करता है।
+
+Mac पर, अगर प्रोजेक्ट में अभी कोई e2e कॉन्फ़िग नहीं है, तो
+`npx e2e init --yes --engine desktop` आपके लिए कॉन्फ़िग और एक उदाहरण टेस्ट लिख
+देता है। Windows पर नीचे दिया गया कॉन्फ़िग खुद लिखें। इसकी जगह किसी तैयार, काम करने वाले
+ऐप से शुरुआत करने के लिए `npx e2e init my-app --example with-swiftui`
+[SwiftUI उदाहरण](https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui)
+कॉपी करता है, जो macOS और iOS पर चलता है।
+
+## अपने ऐप को टारगेट करें
+
+टारगेट के `app.appPath` में macOS पर एक बिल्ट `.app` बंडल, या Windows पर एक
+`.exe` सेट करें। या किसी इंस्टॉल हुए ऐप के लिए `app.bundleId` सेट करें: macOS पर
+उसका बंडल id या नाम, जैसे `com.apple.calculator`, या Windows पर एक्ज़ीक्यूटेबल का
+नाम, जैसे `mspaint`, जिसे पहले रजिस्ट्री के App Paths में और फिर `PATH` में ढूँढा
+जाता है। दोनों दिए होने पर `appPath` वाला बिल्ड लॉन्च होता है, और `bundleId`
+में उसी बिल्ड का नाम होना चाहिए। `app.launchArguments` हर लॉन्च के साथ जाते हैं। ऑब्जेक्ट की
+एंट्री iOS की तरह `-name value` बनती है, इसलिए macOS पर
+`{ AppleLanguages: ['fr'] }` ऐप को फ़्रेंच में खोलता है।
+
+लॉन्च हुए ऐप को सिर्फ़ गिने-चुने एनवायरनमेंट वेरिएबल मिलते हैं, ताकि आपके सीक्रेट,
+मॉडल की API key, और CI टोकन उसमें कभी लीक न हों। रेफ़रेंस में
+[उसे मिलने वाले वेरिएबल](/reference/desktop#environment) और कुछ ऐप्स को उनके
+साथ मिलने वाले लॉन्च आर्ग्युमेंट की लिस्ट है।
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { desktop } from '@e2e-dev/desktop';
+
+export default {
+  targets: [
+    {
+      name: 'mac',
+      engine: desktop(),
+      app: { appPath: 'build/MyApp.app' },
+    },
+  ],
+  credentials: {
+    ada: { username: 'ada', password: process.env.ADA_PASSWORD ?? '' },
+  },
+} satisfies E2EConfig;
+```
+
+Windows पर `appPath` को `.exe` की तरफ़ पॉइंट करें, जैसे `build/MyApp.exe`।
+टारगेट का नाम आप कुछ भी रख सकते हैं, जैसे `windows`।
+
+## टेस्ट लिखें
+
+`@e2e-dev/desktop` से `test` इम्पोर्ट करें। डिफ़ॉल्ट रूप से `app.open()` ऐप को
+बैकग्राउंड में ही रखता है। जिन ऐप्स को विंडो दिखाने से पहले आगे आने की ज़रूरत
+होती है, उनके लिए `--headed` के साथ चलाएँ। `desktop({ physicalInput: true })`
+भी ऐप को आगे ले आता है, और नीचे बताया गया फ़िज़िकल इनपुट चालू कर देता है। अगर
+इंजन ने इसे पहले लॉन्च किया था, तो वह पहले उस कॉपी को बंद करता है। जो कॉपी आपने
+खुद खोली है उसे छेड़ा नहीं जाता, और इंजन उसे कभी पढ़ता या चलाता नहीं। जो ऐप एक
+समय में एक ही कॉपी चलाता है, वह नए लॉन्च को पहले से चल रही कॉपी को सौंप देता है,
+जिससे `app.open()` उस कॉपी का नाम बताते हुए फ़ेल हो जाता है: पहले उसे बंद करें।
+हर टेस्ट के अंत में ऐप बंद कर दिया जाता है। macOS पर, ऐप ने पिछली बार बंद होते
+समय जो विंडो सेव की थीं, वे वापस नहीं खुलतीं।
+
+macOS पर, एक `e2e mcp` सेशन इसके बजाय आपकी पहले से चल रही कॉपी में काम कर सकता
+है, [`desktop({ attach: true })`](/reference/desktop#attach) के साथ। सेशन बंद
+करने पर वह कॉपी खुली रहती है। टेस्ट रन इस ऑप्शन को मना कर देते हैं। पहले से चल
+रही कॉपी को लॉन्च आर्ग्युमेंट नहीं दिए जा सकते, इसलिए जिस टारगेट में
+`launchArguments` डिक्लेयर हों, उस पर कोई कॉपी चल रही होने पर `app.open()`
+`INVALID_STATE` के साथ फ़ेल हो जाता है।
+
+बिना किसी e2e प्रोजेक्ट के किसी कोडिंग एजेंट को अपने लिए डेस्कटॉप ऐप इस्तेमाल करने
+देने के लिए [डेस्कटॉप ऐप इस्तेमाल करें](/coding-agents#use-a-desktop-app) देखें।
+
+```ts title="tests/sign-in.e2e.ts"
+import { test } from '@e2e-dev/desktop';
+import { credentials, expect } from 'e2e';
+
+test('signs in', async ({ app, screen }) => {
+  const ada = credentials.user('ada');
+  await app.open();
+  await screen.getByRole('textbox', 'Username').fill(ada.username);
+  await screen.getByRole('textbox', 'Password').fill(ada.password);
+  await screen.getByRole('combobox', 'Plan').selectOption('Team');
+  await screen.getByRole('button', 'Sign in').tap();
+  await expect(screen.getByTestId('status')).toContainText('Signed in as ada');
+});
+```
+
+रोल्स के वही नाम इस्तेमाल होते हैं जो वेब पर होते हैं: `textbox`, `checkbox`,
+`combobox`, `button`। स्टैटिक टेक्स्ट को `getByText` से ढूँढें। इंजन बिना लेबल
+वाले फ़ील्ड को उसके प्लेसहोल्डर से नाम देता है, इसलिए उसे
+`getByRole('textbox', 'Username')` या `getByLabel('Username')` से ढूँढें;
+`getByPlaceholder` सपोर्टेड नहीं है। `getByTestId` macOS पर कंट्रोल का
+`AXIdentifier` (AppKit और SwiftUI में `accessibilityIdentifier`), और Windows पर
+उसका UI Automation `AutomationId` (Windows Forms में कंट्रोल का `Name`, WPF और
+WinUI में `AutomationProperties.AutomationId`) ढूँढता है। एलिमेंट रोल्स पर कैसे
+मैप होते हैं, इसके लिए [रोल्स और नाम](/reference/desktop#roles-and-names) देखें।
+
+## desktop फ़िक्स्चर
+
+`desktop` वे काम करता है जो टेस्ट डेस्कटॉप से ही माँगता है: `keyboard.press()`
+और `keyboard.type()` से कीबोर्ड के बटन भेजना, और `closeApp()` से ऐप बंद करना।
+इसके विंडो मेथड डेप्रिकेटेड हैं: विंडो [`context`](/reference/context) की स्क्रीन
+होती हैं। [डेस्कटॉप इंजन रेफ़रेंस](/reference/desktop#context-members) में
+हर मेंबर की लिस्ट है, उसके पैरामीटर, डिफ़ॉल्ट, और एरर के साथ।
+
+## कई विंडो के साथ काम करें
+
+`e2e` 0.27.0 और `@e2e-dev/desktop` 0.2.0 से उपलब्ध: इससे पहले के रिलीज़ में
+`screen` एक्टिव विंडो को पढ़ती थी।
+
+हर विंडो टेस्ट के [`context`](/reference/context) की एक स्क्रीन होती है। पूरे
+टेस्ट के दौरान `screen` ऐप की पहली विंडो होती है, उसकी शीट और खुले मेन्यू के
+साथ। `context.waitForScreen()` दूसरी विंडो खोलने वाला स्टेप चलाता है, और उस
+विंडो को उसकी अपनी स्क्रीन के रूप में लौटाता है:
+
+```ts
+const settings = await context.waitForScreen(() =>
+  screen.getByRole('button', 'Settings…').tap(),
+);
+await expect(settings.getByRole('checkbox', 'Launch at login')).toBeVisible();
+await settings.close();
+```
+
+किसी स्क्रीन में वह सब होता है जो `screen` में होता है, और इसके साथ `title()`,
+`isClosed()`, `activate()`, और `close()` भी। विंडो कहीं भी हो, रीड और टैप उस
+तक पहुँच जाते हैं। `settings.keyboard` पहले विंडो को सामने लाता है, क्योंकि OS
+कीबोर्ड के बटन सबसे आगे वाली विंडो को भेजता है। जो विंडो पहले से खुली हो, जैसे
+ऐप का अपने आप दिखाया हुआ डायलॉग, उसे `context.screens({ title })` से चुनें।
+
+इसके बजाय `desktop` फ़िक्स्चर और एजेंट एक एक्टिव विंडो पर काम करते हैं: वह विंडो
+जिसे टेस्ट ने `activate()` से एक्टिव बनाया हो, वरना ऐप की फ़ोकस्ड विंडो।
+[विंडो और एक्टिव विंडो](/reference/desktop#windows-and-the-active-window) देखें।
+
+## वेब से क्या अलग है
+
+| हिस्सा | डेस्कटॉप टारगेट पर |
+| --- | --- |
+| इनपुट | ऐप बैकग्राउंड में चलता है। एक्शन macOS Accessibility API या Windows UI Automation का इस्तेमाल करते हैं, इसलिए आपका माउस और कीबोर्ड खाली रहते हैं। Windows पर कुछ एक्शन फिर भी ऐप को आगे ला सकते हैं, जैसे WPF और WinUI ऐप्स में और एडमिनिस्ट्रेटर के रूप में चल रहे ऐप में। जो ऐप्स बैकग्राउंड में विंडो नहीं खोलते, जैसे डॉक्यूमेंट-आधारित ऐप्स, उन्हें `--headed` या `physicalInput: true` चाहिए होता है। [इनपुट](/reference/desktop#input) देखें। |
+| फ़िज़िकल इनपुट | `doubleTap`, `hover`, और कोऑर्डिनेट टैप के लिए `desktop({ physicalInput: true })` चाहिए होता है, जो ऐप को आगे ले आता है और असली पॉइंटर और कीबोर्ड इस्तेमाल करता है। [फ़िज़िकल इनपुट](/reference/desktop#physical-input) देखें। |
+| कीबोर्ड के बटन | `press` और टाइपिंग सिर्फ़ ऐप की key विंडो के फ़ोकस्ड कंट्रोल तक ही पहुँचते हैं। जो शॉर्टकट ऐप क्विट करते हैं, या सेशन लॉक या लॉग आउट करते हैं, जैसे macOS पर `ControlOrMeta+q` और Windows पर `Alt+F4`, वे ब्लॉक रहते हैं: ऐप बंद करने के लिए `desktop.closeApp()` इस्तेमाल करें। `ControlOrMeta` macOS पर Command और Windows पर Control होता है, और कुछ शॉर्टकट को `physicalInput` चाहिए होता है। [कीबोर्ड के बटन](/reference/desktop#keys) देखें। |
+| सेलेक्ट | `selectOption` इंडेक्स से नहीं, बल्कि ऑप्शन के लेबल से मैच करता है। एडिट हो सकने वाले कॉम्बो बॉक्स के लिए इसकी जगह `fill()` इस्तेमाल करें। [सेलेक्ट](/reference/desktop#select) देखें। |
+| विंडो | `screen` ऐप की [पहली विंडो](#work-with-several-windows) को पढ़ती है, उसकी शीट और खुले मेन्यू के साथ। मिनिमाइज़ की गई विंडो और अपनी लिस्ट से स्क्रॉल करके बाहर जा चुकी रो छिपी हुई पढ़ी जाती हैं, इसलिए `getByRole` उन्हें छोड़ देता है। [विज़िबिलिटी](/reference/desktop#visibility) देखें। |
+| पढ़ना | अगर रीड के समय स्क्रीन लॉक मिले, तो रीड तुरंत फ़ेल हो जाता है। अगर विंडो इतनी गहरी या इतनी बड़ी हो कि पूरी न पढ़ी जा सके, तो लोकेटर गलत नेगेटिव नतीजा देने के बजाय टाइमआउट तक रीट्राई करते रहते हैं। [विंडो पढ़ना](/reference/desktop#reading-a-window) देखें। |
+| मेन्यू बार | ऐप का मेन्यू बार अभी पढ़ा नहीं जा सकता; किसी मेन्यू आइटम को चलाने के लिए कीबोर्ड शॉर्टकट (`press`) इस्तेमाल करें। |
+| वेब कंटेंट | ब्राउज़र विंडो, Electron ऐप्स, और वेब व्यू सपोर्टेड नहीं हैं। वेब ऐप्स के लिए `@e2e-dev/web` और Electron ऐप्स के लिए [`@e2e-dev/electron`](/electron) इस्तेमाल करें। |
+| वर्कर | हर डेस्कटॉप टारगेट के लिए एक वर्कर की सीमा है। अगर आप `physicalInput: true` के साथ दो डेस्कटॉप टारगेट चलाते हैं, तो `workers: 1` सेट करें ताकि वे कर्सर और कीबोर्ड के लिए आपस में न लड़ें। |
+| स्क्रॉलिंग | `scrollTo(edge)` सपोर्टेड नहीं है। इसकी जगह `scrollUntilVisible` इस्तेमाल करें। |
+| स्टेट | `app.clearState()` और `app.back()` अभी सपोर्टेड नहीं हैं, और न ही `test.setup` सेशन या `video: 'on'`। |
+| जो सपोर्टेड नहीं है | `getByPlaceholder`, `toBeInViewport`, `toBeEmpty`, `blur`, `longPress`, `dragTo`, `setInputFiles`, टैप `modifiers`, और `selectOption({ index })` यह बताते हुए फ़ेल होते हैं कि वे सपोर्टेड नहीं हैं। |
+| सीक्रेट | पासवर्ड फ़ील्ड कभी अपनी वैल्यू नहीं दिखाते और स्क्रीनशॉट में काले रंग से ढक दिए जाते हैं। जो स्क्रीनशॉट किसी पासवर्ड फ़ील्ड को न ढक पाए, वह सेव होने के बजाय फ़ेल हो जाता है। |
+
+`desktop()` चार ऑप्शन लेता है: `snapshot`, `physicalInput`, `settle`, और
+`maxDepth`। [ऑप्शन](/reference/desktop#options) देखें।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="डेस्कटॉप इंजन रेफ़रेंस" icon="book" href="/reference/desktop">
+    हर ऑप्शन और `desktop` फ़िक्स्चर का हर मेंबर, डिफ़ॉल्ट और एरर के साथ।
+  </Card>
+  <Card title="मोबाइल" icon="mobile" href="/mobile">
+    वही टेस्ट iOS सिम्युलेटर और Android एम्युलेटर पर चलाएँ।
+  </Card>
+  <Card title="एजेंट स्टेप" icon="robot" href="/agent-steps">
+    एजेंट से फ़ॉर्म भरवाएँ या स्क्रीन चेक करवाएँ।
+  </Card>
+</CardGroup>

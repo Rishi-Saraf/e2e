@@ -20,7 +20,7 @@ import { z } from 'zod';
 import type { StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import { asEngineError, classifyError, codedMessage, isE2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
-import { cancelledError, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
+import { cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { contextMembers } from './engine-context.ts';
 import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import { credentialIn, secrets } from '@e2e-dev/core/lib/secrets';
@@ -36,6 +36,13 @@ const RUN_CODE_TIMEOUT_MS = 5_000;
 const MAX_TIMEOUT_MS = 120_000;
 /** The longest one call's code may run, waits on the app included. */
 const PROGRAM_TIMEOUT_MS = 300_000;
+/**
+ * How far past `PROGRAM_TIMEOUT_MS` the deadline of the code's lines falls. It stays above the engine's wait
+ * margin (250 ms), which gives up a wait that much before its line's deadline, so no wait gives up before the
+ * limit; and below the recorder's `CUT_GRACE_MS`, so a line the limit cut off reaches its deadline while the
+ * call still waits for it.
+ */
+const PROGRAM_DEADLINE_MARGIN_MS = 1_000;
 /** The name a syntax error's position is reported against. */
 const FILENAME = 'run_code';
 
@@ -197,31 +204,29 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   let thrown: { readonly cause: unknown } | undefined;
   let end = (): void => undefined;
   // The limit holds for the lines the code left running too, which the call waits for after the code returned.
-  const deadline = setTimeout(() => stop.abort(), PROGRAM_TIMEOUT_MS);
+  const deadline = setTimeout(() => stop.abort(new TestError('ACTION_FAILED', `run_code: the code did not finish within ${String(PROGRAM_TIMEOUT_MS)} ms`)), PROGRAM_TIMEOUT_MS);
   const { engine, config } = attempt.agentRuntime;
   const wait = (configured: number): number => args.timeout ?? Math.min(configured, RUN_CODE_TIMEOUT_MS);
   const restore = engine.setDefaultTimeouts({ action: wait(config.actionTimeout), assertion: wait(config.assertionTimeout), navigation: wait(config.timeout) });
   try {
     const body = compile(args.code, Object.keys(scope));
-    const call = asRunCodeCall(
-      (cause) => {
-        stray.push({ cause });
-        strayed(cause);
-      },
-      () => body(scope),
-    );
-    end = call.end;
     // The code is left behind at a cancel, the timeout, or a stray error: it may never settle.
     const run = (): Promise<unknown> => {
-      const result = Promise.race([call.result, firstStray]);
-      return signal === undefined ? result : withAbort(result, signal, cancelledError);
-    };
-    const timedOut = (): Error => {
-      stop.abort();
-      return new TestError('ACTION_FAILED', `run_code: the code did not finish within ${String(PROGRAM_TIMEOUT_MS)} ms`);
+      // Started under the cap, so a line before the code's first await gets the deadline the lines after it get.
+      const call = asRunCodeCall(
+        (cause) => {
+          stray.push({ cause });
+          strayed(cause);
+        },
+        () => body(scope),
+      );
+      end = call.end;
+      return Promise.race([call.result, firstStray]);
     };
     // The cap ends with the race, so the session's budget is its own again whatever the code does.
-    value = await attempt.budget.capped(PROGRAM_TIMEOUT_MS, () => withTimeout(run(), PROGRAM_TIMEOUT_MS, timedOut), cut);
+    // Its deadline falls a margin after the limit: a step on the code's time then fails only once the limit has
+    // stopped the call, so the code cannot catch that step's timeout and return as if it had finished.
+    value = await attempt.budget.capped(PROGRAM_TIMEOUT_MS + PROGRAM_DEADLINE_MARGIN_MS, () => withAbort(run, cut, cancelledError), cut);
   } catch (cause) {
     thrown = { cause };
     if (stray.length > 0 && stray[0]?.cause === cause) stop.abort();

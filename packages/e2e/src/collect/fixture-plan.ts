@@ -6,8 +6,7 @@
  * fail at collection, and again in the worker before anything is set up.
  */
 
-import { HELD_FIXTURES } from '../run/test-context.ts';
-import { BUILT_IN_NAMES, builtInScope, unknownFixtureMessage, type BuiltInTarget } from './built-ins.ts';
+import { BUILT_IN_NAMES, HELD_FIXTURES, builtInScope, unknownFixtureMessage, type BuiltInTarget } from './built-ins.ts';
 import type { FixtureScope } from '../types/fixtures.ts';
 import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
 import { FixtureUseError } from './fixture-errors.ts';

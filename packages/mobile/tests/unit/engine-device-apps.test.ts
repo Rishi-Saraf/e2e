@@ -269,9 +269,11 @@ describe('context apps and settings', () => {
       ['settings.update', { platform: 'ios', setting: 'fingerprint', state: 'nonmatch' }],
       ['settings.update', { platform: 'ios', setting: 'touchid', state: 'enroll' }],
       ['apps.open', { snapshot: false, app: 'Reminders', platform: 'ios', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       // The close names the app the session observed, so agent-device terminates it before the session ends.
       ['apps.close', { platform: 'ios', app: 'Settings' }],
       ['apps.open', { snapshot: false, app: 'Settings', platform: 'ios', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['command.appState', {}],
       ['command.home', { platform: 'ios' }],
       ['command.back', { settle: true, settleQuietMs: 150 }],
@@ -300,6 +302,7 @@ describe('context apps and settings', () => {
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['settings.update', { setting: 'permission', permission: 'microphone', state: 'reset', platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
       ['apps.open', { snapshot: false, app: 'com.other', platform: 'ios', device: 'iPhone 16e', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['apps.close', { platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
       ['settings.update', { setting: 'permission', permission: 'camera', state: 'grant', platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
     ]);
@@ -327,6 +330,7 @@ describe('context apps and settings', () => {
     expect(h.fake.calls.map((call) => [call.method, call.args])).toEqual([
       ['devices.boot', selection],
       ['apps.open', { snapshot: false, ...selection, app: 'Settings', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['apps.close', { ...selection, app: 'Settings' }],
       ['settings.update', { ...selection, setting: 'reset-keychain', state: 'clear' }],
       ['settings.update', { ...selection, setting: 'appearance', state: 'dark' }],
@@ -334,6 +338,7 @@ describe('context apps and settings', () => {
       // A state clear leaves the app closed.
       ['settings.update', { ...selection, setting: 'clear-app-state', state: 'clear', app: 'Settings' }],
       ['apps.open', { snapshot: false, ...selection, app: 'Settings', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['command.appState', {}],
       ['capture.snapshot', { interactiveOnly: false }],
       ['sessions.close', undefined],
@@ -492,6 +497,7 @@ describe('context apps and settings', () => {
     await h.handle.openApp!({ app: 'com.apple.mobilesafari' }, operation());
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['apps.open', { snapshot: false, app: 'com.apple.mobilesafari', platform: 'ios', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
     ]);
   });
 
@@ -574,7 +580,10 @@ describe('context apps and settings', () => {
     await h.handle.openApp!({ app: 'com.other', restart: true }, operation());
     await h.handle.closeApp!(operation());
     await h.handle.openApp!({ restart: true }, operation());
-    const open = (extra: Record<string, unknown>): [string, unknown] => ['apps.open', { snapshot: false, platform: 'ios', ...extra }];
+    const open = (extra: Record<string, unknown>): [string, unknown][] => [
+      ['apps.open', { snapshot: false, platform: 'ios', ...extra }],
+      ['capture.snapshot', { interactiveOnly: true }],
+    ];
     const permission = (name: string, state: string): [string, unknown] => [
       'settings.update',
       { setting: 'permission', permission: name, state, platform: 'ios', app: 'com.example.app' },
@@ -584,22 +593,22 @@ describe('context apps and settings', () => {
       // The permissions name the app, so they go in before the first launch with no open to bind the session.
       permission('camera', 'grant'),
       permission('location', 'deny'),
-      fresh,
+      ...fresh,
       permission('camera', 'grant'),
       permission('location', 'deny'),
-      fresh,
+      ...fresh,
       // A state clear leaves the app closed: the next fresh launch puts the permissions back.
       ['settings.update', { platform: 'ios', setting: 'clear-app-state', state: 'clear', app: 'com.example.app' }],
       permission('camera', 'grant'),
       permission('location', 'deny'),
-      fresh,
+      ...fresh,
       // A foreground-only open, and another app, take none of the engine's options.
-      open({ app: 'com.example.app' }),
-      open({ app: 'com.other', relaunch: true }),
+      ...open({ app: 'com.example.app' }),
+      ...open({ app: 'com.other', relaunch: true }),
       ['apps.close', { platform: 'ios', app: 'com.example.app' }],
       permission('camera', 'grant'),
       permission('location', 'deny'),
-      fresh,
+      ...fresh,
     ]);
   });
 
@@ -615,13 +624,17 @@ describe('context apps and settings', () => {
       await h.handle.openApp!({ app: 'com.other', restart: true, permissions: 'all' }, operation());
       // agent-device expands `all` itself: the app's declared permissions on Android, each privacy service on iOS.
       const all = (app: string): [string, unknown][] => [['settings.update', { setting: 'permission', permission: 'all', state: 'grant', platform, app }]];
-      const fresh: [string, unknown] = ['apps.open', { snapshot: false, platform, app: 'com.example.app', relaunch: true }];
+      const fresh: [string, unknown][] = [
+        ['apps.open', { snapshot: false, platform, app: 'com.example.app', relaunch: true }],
+        ['capture.snapshot', { interactiveOnly: true }],
+      ];
       expect(h.fake.calls.slice(before).map((call) => [call.method, call.args]), platform).toEqual([
         ...all('com.example.app'),
-        fresh,
+        ...fresh,
         ['settings.update', { platform, setting: 'clear-app-state', state: 'clear', app: 'com.example.app' }],
         ...all('com.other'),
         ['apps.open', { snapshot: false, platform, app: 'com.other', relaunch: true }],
+        ['capture.snapshot', { interactiveOnly: true }],
       ]);
     }
   });
@@ -651,10 +664,14 @@ describe('context apps and settings', () => {
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['settings.update', { setting: 'permission', permission: 'photos', state: 'reset', platform: 'ios', app: 'com.other' }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true, launchArgs: ['--reset-onboarding'] }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true, launchArgs: ['-AppleLocale', 'fr_FR', '-resetOnboarding', 'YES'] }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['settings.update', { setting: 'permission', permission: 'photos', state: 'reset', platform: 'ios', app: 'com.other' }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
     ]);
   });
 

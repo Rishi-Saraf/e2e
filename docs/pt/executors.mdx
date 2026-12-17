@@ -304,7 +304,7 @@ const own: StepExecutor = {
   version: '1',
   cache: 'off',
   async runStep(ctx) {
-    const page = surfaceOf(engine)!.page();   // the page app.open() navigated
+    const page = surfaceOf(engine)!.page();   // the page screen.navigate() opened
     await ctx.budgets.runTool({ name: 'click', mutates: true }, () =>
       page.getByRole('button', { name: 'Save' }).click(),
     );

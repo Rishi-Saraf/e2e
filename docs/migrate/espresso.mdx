@@ -7,16 +7,16 @@ import { SetupPrompt } from '../snippets/setup-prompt-card.jsx';
 
 export const migrationPrompt = `Migrate this project's Android Espresso tests to e2e, one test class at a time. Docs: \`https://e2e.com/docs/migrate/espresso.md\` and \`https://e2e.com/docs/mobile.md\`
 
-1. Read the migration guide above. It maps Gradle instrumentation options, Espresso matchers, actions, assertions, and JUnit rules to e2e, and lists what e2e doesn't have yet. The mobile guide covers Android emulators and app builds.
+1. Read the migration guide and mobile guide.
 2. e2e tests run in Node, in TypeScript by default or in JavaScript. Create the test project in an \`e2e/\` folder beside the Android project.
-3. If \`e2e/\` has no e2e config (\`e2e.config.ts\`, \`.mts\`, \`.js\`, or \`.mjs\`), run \`npx e2e init --yes --engine mobile\` (or the pnpm or bun equivalent) there. It writes a mobile config with one target for the host OS (iOS on macOS) and an example test against the Settings app, and installs nothing yet. Rewrite \`tests/example.e2e.ts\` for your app or delete it.
-4. Read the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\`, or \`node_modules/e2e/skills/e2e/SKILL.md\`; if none exist yet, run \`npx skills add e2e-inc/e2e\` or install dependencies first) and follow it for every step below.
-5. If you ran init, ask me which model to use for agent steps: a ChatGPT, GitHub Copilot, OpenCode Console, or SuperGrok subscription, an API key, or a local model. Configure it with its provider package. If it needs a sign-in, give me the \`npx e2e login\` command and wait until I confirm.
+3. If I chose locators only, skip agent setup. Otherwise keep my provider or ask about Claude Code, Codex, GitHub Copilot or another subscription before offering a local model, API access or locators only.
+4. For a new config, run \`npx e2e init --yes --engine mobile\` in the test project (or the pnpm or bun equivalent). Choose \`--gateway <id>\` from \`e2e init --help\` or \`--gateway none\` for locators only. Adapt or remove the generated example.
+5. Follow the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` or \`node_modules/e2e/skills/e2e/SKILL.md\`). For a new provider, configure it and show any required login command. Wait for me to sign in if prompted.
 6. Port the Android build and instrumentation setup into \`e2e/e2e.config.ts\`: replace the scaffolded target with an Android target using \`mobile({ platform: 'android' })\` and \`app: { bundleId, appPath, launchArguments, permissions }\`. Move passwords and tokens into \`credentials\` or \`secrets\`.
 7. Install dependencies, then run \`npx e2e doctor\` (e2e 0.23.0 or newer) and fix what it reports.
 8. List the Espresso test classes under \`androidTest/\` and ask me which one to move first. Suggest an end-to-end user flow that relies on \`IdlingResource\` or fragile matcher chains.
 9. Check each Espresso call in that class against "What e2e doesn't have yet". Use the "Use today" or "Use instead" entry, or leave white-box tests (such as \`FragmentScenario\`, in-process DI fakes, or \`espresso-intents\`) in Espresso and tell me why. Rewrite the test as a \`.e2e.ts\` file under \`e2e/tests/\`, starting with \`app.open()\`.
-10. Keep the launch and the final assertions deterministic, with \`app.open()\` and locator assertions. Where a run of scripted taps breaks often, propose an \`agent.act\` goal for it instead.
+10. Start with \`app.open()\`. When using agent steps, prefer \`agent.act\` for user flows. End with locator assertions.
 11. Build and install the debug APK with \`./gradlew installDebug\`, run the new file with \`npx e2e run <file>\`, and fix it until it passes. Keep the Espresso test until I confirm it can go.
 12. Summarize which tests moved, which stayed in Espresso, and why.`;
 

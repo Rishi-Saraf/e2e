@@ -120,7 +120,7 @@ own `SIGINT` handler and close each context with `await using` or in `finally`.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | An invalid engine or name, unknown option, invalid or non-JSON `overrides`, invalid `storage` or `signal`, or `app` with `command`, `readyUrl` or `environment`. A prepared launch also rejects settings that belong to `prepare()`. |
+| `INVALID_ARGUMENT` | An invalid engine or name, unknown option, invalid or non-JSON `overrides`, invalid `storage` or `signal`, or `app` with `command` or `readyUrl`. A prepared launch also rejects settings that belong to `prepare()`. |
 | `POLICY_DENIED` | `overrides` contains a `Secret`. |
 | `CANCELLED` | The signal aborted or the prepared engine is closed. |
 | `UNSUPPORTED_CAPABILITY` | The engine can't open another context alongside the open ones. |
@@ -128,7 +128,7 @@ own `SIGINT` handler and close each context with `await using` or in `finally`.
 | `SESSION_MISMATCH` | `storage` is a `Blob` this process read on another engine, engine version, or app. |
 | `SESSION_EXPIRED` | `storage` is a `Blob` this process read whose storage has expired. |
 | `SESSION_INVALID` | `storage` holds no storage the engine wrote. |
-| `INVALID_CONFIG` | The engine rejects the app, such as `web()` without `app.url`, `mobile()` or `desktop()` without `app.bundleId` or `app.appPath`, `desktop()` with `app.url`, `app.permissions`, or an `app.appPath` that isn't a macOS `.app` or Windows `.exe`, or an `app` key the engine doesn't take. |
+| `INVALID_CONFIG` | `app.environment` is invalid or the engine rejects the app, such as `web()` without `app.url`, `mobile()` or `desktop()` without `app.bundleId` or `app.appPath`, `desktop()` with `app.url`, `app.permissions`, or an `app.appPath` that isn't a macOS `.app` or Windows `.exe`, or an `app` key the engine doesn't take. |
 
 <a id="app" />
 
@@ -145,6 +145,7 @@ a computer.
 | `appPath` | `mobile()`, `desktop()`, `electron()` | A mobile build, a macOS `.app` or Windows `.exe` on desktop, or an Electron app directory or entry file. See [config](/reference/config#apppath). |
 | `linkBase` | `mobile()` | What `screen.navigate(path)` joins the path to and opens as a link. See [config](/reference/config#linkbase). |
 | `identity` | all | The app's name for recordings. Default: for an HTTP(S) `url`, its origin and base path; for a `file:` `url`, the file's URL; with no `url`, `bundleId`, else `appPath`. See [config](/reference/config#identity). |
+| [`environment`](/reference/config#environment) | all | Separates recordings and sessions by environment. Accepts `'test'`, `'staging'` or `'production'`. Defaults to `'test'` for local hosts, a file URL or no URL, and `'production'` otherwise. |
 | `launchArguments` | `mobile()`, `desktop()`, `electron()` | Arguments the app launches with. Electron takes a list of strings. See [config](/reference/config#launcharguments). |
 | `permissions` | `web()`, `mobile()` | Permissions to grant or deny, or `'all'` to grant every one the engine can. See [config](/reference/config#permissions). |
 
@@ -239,10 +240,6 @@ several parallel launches fails.
 `secrets.get(name)` returns the handle of a secret passed to `launch`, for
 `fill`, `app.basicAuth`, or an agent's params. A step given a name `launch`
 didn't get throws `SECRET_UNAVAILABLE`.
-
-Every context redacts the values a secret provider returns on that launch.
-The values stay in the shared set until the engine closes. A long-running
-prepared engine can accumulate values as a provider rotates them.
 
 ```ts
 import { secrets } from '@e2e-dev/core';

@@ -11,13 +11,13 @@ export const migrationPrompt = `Migre os testes do Detox deste projeto para o e2
 
 1. Leia o guia de migração acima. Ele mapeia o \`.detoxrc.js\` e a API do Detox para o e2e, e lista o que o e2e ainda não tem. O guia mobile cobre dispositivos e builds do app.
 2. Se o projeto não tiver uma configuração do e2e (\`e2e.config.ts\`, \`.mts\`, \`.js\` ou \`.mjs\`), rode \`npx e2e init --yes --engine mobile\` (ou o equivalente em pnpm ou bun). Ele escreve uma configuração mobile com um alvo para a plataforma desta máquina e um teste de exemplo contra o app Settings, e ainda não instala nada. Reescreva \`tests/example.e2e.ts\` para o seu app ou apague esse arquivo.
-3. Leia a skill do e2e (\`npx e2e guide\` a exibe, \`npx e2e guide <topic>\` exibe um tópico) e siga-a em todos os passos abaixo.
+3. Leia a skill do e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` ou \`node_modules/e2e/skills/e2e/SKILL.md\`; se nenhum existir ainda, rode \`npx skills add e2e-inc/e2e\` ou instale as dependências primeiro) e siga-a em todos os passos abaixo.
 4. Se você rodou o init, me pergunte qual modelo usar nos passos do agente: uma assinatura do ChatGPT, GitHub Copilot, OpenCode Console ou SuperGrok, uma chave de API ou um modelo local. Configure o modelo com o pacote do provedor dele. Se o modelo exigir login, me passe o comando \`npx e2e login\` e espere até eu confirmar.
 5. Porte o \`.detoxrc.js\` para a configuração do e2e: um alvo por plataforma com \`mobile({ platform })\`, o \`bundleId\` e o \`appPath\` do app no alvo, e o tipo de dispositivo como \`mobile({ device })\`. O e2e usa o build normal de debug ou de release, sem o framework do Detox.
 6. Instale as dependências, depois rode \`npx e2e doctor\` (e2e 0.23.0 ou mais recente) e corrija o que ele apontar.
 7. Liste as specs do Detox e me pergunte qual mover primeiro. Sugira um fluxo que precise de manutenção frequente.
-8. Confira cada chamada do Detox nessa spec em “O que o e2e ainda não tem”. Use a entrada de “Use hoje” ou “Use em vez disso”, ou deixe a spec no Detox e diga por quê. Depois reescreva a spec como um arquivo \`.e2e.ts\` em \`tests/\` (o e2e roda \`tests/**/*.e2e.ts\` por padrão), não na pasta do Detox, com as tabelas de mapeamento do guia. Comece a spec com \`app.open()\`, já que nada é iniciado sozinho. Restrinja as consultas que correspondem a vários nós.
-9. Mantenha a inicialização e as asserções finais determinísticas, com \`app.open()\` e asserções de localizador. Onde uma sequência de interações roteirizadas quebra com frequência, proponha um objetivo \`agent.act\` no lugar dela.
+8. Confira cada chamada do Detox nessa spec em “O que o e2e ainda não tem”. Use a entrada de “Use hoje” ou “Use em vez disso”, ou deixe a spec no Detox e diga por quê. Depois reescreva a spec como um arquivo \`.e2e.ts\` em \`tests/\` (o e2e roda \`tests/**/*.e2e.ts\` por padrão), não na pasta do Detox, com as tabelas de mapeamento do guia. Comece cada teste com \`await app.open()\`. Restrinja as consultas que correspondem a vários nós.
+9. Mantenha as asserções finais determinísticas, com asserções de localizador. Onde uma sequência de interações roteirizadas quebra com frequência, proponha um objetivo \`agent.act\` no lugar dela.
 10. Faça o build e instale o app, rode o novo arquivo com \`npx e2e run <file>\` em cada alvo de plataforma e corrija-o até ele passar. Mantenha a spec do Detox até eu confirmar que ela pode ser removida.
 11. Resuma quais testes foram movidos, quais ficaram no Detox e por quê.`;
 
@@ -31,7 +31,7 @@ normal de debug ou de release, sem o framework do Detox no app. Suas props
 
 </SetupPrompt>
 
-Para uma migração que se estende por várias sessões, a [skill `migrate-to-e2e`](/migrate#let-an-agent-migrate-the-suite) registra o que foi movido em um arquivo de progresso e mantém a suíte antiga rodando até você aposentar cada teste.
+Para uma migração que se estende por várias sessões, instale a [skill `e2e`](/migrate#let-an-agent-migrate-the-suite) para que seu agente continue portando uma fatia por vez enquanto a suíte antiga continua passando.
 
 ## Porte a configuração
 
@@ -78,8 +78,8 @@ export default {
 
 ## Reescreva uma spec
 
-Nada é iniciado sozinho, então o teste do e2e começa com `app.open()`. A
-senha vem das [credenciais configuradas](/authentication).
+O teste do e2e começa com `app.open()`, que inicia o app do zero. A senha
+vem das [credenciais configuradas](/authentication).
 
 ```js title="Detox"
 describe('login', () => {
@@ -99,7 +99,7 @@ describe('login', () => {
 import { test } from '@e2e-dev/mobile';
 import { expect, credentials } from 'e2e';
 
-test('shows the home screen', async ({ agent, app, screen }) => {
+test('shows the home screen', async ({ app, agent, screen }) => {
   await app.open();
   const ada = credentials.user('ada');
   await agent.act('sign in as {username}', { params: { username: ada.username, password: ada.password } });
@@ -141,20 +141,21 @@ test('shows the home screen', async ({ agent, app, screen }) => {
 
 | Detox | e2e |
 | --- | --- |
-| `device.launchApp({ newInstance: true })` | `app.restart()` |
-| `device.launchApp()` em `beforeAll` | `app.open()` em `beforeAll`, que recebe `device`, `app` e `screen` |
-| `device.launchApp({ newInstance: false })` | `device.openApp(id)` sem `relaunch` |
-| `device.launchApp({ launchArgs, permissions })` | `device.openApp(id, { relaunch: true, launchArguments, permissions })` |
-| `device.resetAppState()` | `app.clearState()` |
-| `device.launchApp({ delete: true })` | `device.installApp(path, { reinstall: true })`, depois `app.open()` |
-| `device.uninstallApp()` | `device.uninstallApp(id)`; sem um id, o app fixado |
-| `device.launchApp({ url })`, `device.openURL({ url })` | `device.openLink(url)` |
-| `device.terminateApp()`, `sendToHome()`, `pressBack()` | `device.closeApp()`, `home()`, `back()` |
-| `device.setLocation(lat, lon)`, `setOrientation('landscape')` | `device.setLocation({ latitude, longitude })`, `setOrientation('landscape-left')` |
-| `device.shake()` | `device.shake()`, em um simulador ou emulador local |
-| `device.setBiometricEnrollment(true)` | `device.enrollBiometrics('faceid', true)` |
-| `device.matchFace()`, `unmatchFace()`, `matchFinger()`, `unmatchFinger()` | `device.setBiometrics('faceid' \| 'touchid', 'match' \| 'nonmatch')` |
-| `device.takeScreenshot()`, `element.takeScreenshot(name)` | `app.screenshot('label')`, `locator.screenshot('label')`, ou [`toHaveScreenshot`](/visual-testing) para comparar |
+| `device.launchApp()` | `app.open()` |
+| `device.launchApp({ newInstance: true })` | `app.open({ restart: true })` |
+| `device.launchApp()` em `beforeAll` | `await app.open()` no início de cada teste; ele inicia o app do zero |
+| `device.launchApp({ newInstance: false })` | `app.open()` |
+| `device.launchApp({ launchArgs, permissions })` | `app.open({ restart: true, launchArguments, permissions })` |
+| `device.resetAppState()` | `await context.storage.clear()`, depois `await app.open()`. Em um iPhone físico, `app.install(path, { reinstall: true })` |
+| `device.launchApp({ delete: true })` | `app.install(path, { reinstall: true })`, depois `app.open()` |
+| `device.uninstallApp()` | `app.uninstall(id)`; sem um id, o app fixado |
+| `device.launchApp({ url })`, `device.openURL({ url })` | `screen.navigate(url)` |
+| `device.terminateApp()`, `sendToHome()`, `pressBack()` | `app.close()`, `context.home()`, `screen.back()` |
+| `device.setLocation(lat, lon)`, `setOrientation('landscape')` | `context.setLocation({ latitude, longitude })`, `setOrientation('landscape-left')` |
+| `device.shake()` | `context.shake()`, em um simulador ou emulador local |
+| `device.setBiometricEnrollment(true)` | `context.enrollBiometrics('faceid', true)` |
+| `device.matchFace()`, `unmatchFace()`, `matchFinger()`, `unmatchFinger()` | `context.setBiometrics('faceid' \| 'touchid', 'match' \| 'nonmatch')` |
+| `device.takeScreenshot()`, `element.takeScreenshot(name)` | `screen.screenshot('label')`, `locator.screenshot('label')`, ou [`toHaveScreenshot`](/visual-testing) para comparar |
 | `device.getPlatform()` | A fixture `platform` |
 | `:ios:` / `:android:` no nome de um teste | `{ platforms: ['ios'] }` no teste |
 
@@ -168,13 +169,13 @@ deixado de fora de propósito.
 | Detox | Use hoje |
 | --- | --- |
 | `artifacts.plugins.log`, `--record-logs` | `adb logcat` ou `xcrun simctl spawn booted log stream` em um step da CI |
-| `by.id('x').and(by.text('y'))` | `.filter({ hasText })` ou `device.locator('id=x label="y"')` |
-| `system.element(by.system.label('Allow'))` | `device.alert('accept' \| 'dismiss')`, ou `app.permissions` para que nenhum prompt apareça |
+| `by.id('x').and(by.text('y'))` | `.filter({ hasText })` ou `screen.locator('id=x label="y"')` |
+| `system.element(by.system.label('Allow'))` | `context.alert('accept' \| 'dismiss')`, ou `app.permissions` para que nenhum prompt apareça |
 | `.longPressAndDrag()`, deslocamento de `.swipe()` | `.dragTo(target)`, `screen.swipe({ from, to })` |
 | `.setDatePickerDate()`, `.setColumnToValue()`, `.adjustSliderToPosition()` | Um objetivo `agent.act`, ou `screen.swipe({ from, to })` em um slider |
-| `permissions` para `health`, `homekit`, `speech`, `faceid`, `userTracking`; valores `always`, `inuse`, `limited` | Toque no botão do prompt ou use `device.alert('accept')` |
+| `permissions` para `health`, `homekit`, `speech`, `faceid`, `userTracking`; valores `always`, `inuse`, `limited` | Toque no botão do prompt ou use `context.alert('accept')` |
 | `device.sendUserNotification()`, `.pinch()` | `client.apps.push()`, `client.interactions.pinch()` em [`unstable_raw`](/reference/mobile#unstable_raw) |
-| `launchApp({ languageAndLocale })` | `device.setLocale('fr-FR')` antes de `app.open()`, veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
+| `launchApp({ languageAndLocale })` | `context.setLocale('fr-FR')` antes de o app ser iniciado, veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
 | `device.reverseTcpPort()` | Rode `adb reverse` em um step da CI |
 | `.getAttributes()` | `.textContent()`, `.inputValue()`, `.getAttribute()`, `.isEnabled()`, `.isVisible()`, `.isChecked()`, `.boundingBox()` |
 | `device.setStatusBar()` | `xcrun simctl status_bar`. `toHaveScreenshot` mantém a barra de status fixa |
@@ -185,7 +186,7 @@ deixado de fora de propósito.
 | --- | --- |
 | `.toBeVisible(50)` e o padrão de 75% | `.toBeVisible()` verifica a flag da plataforma, não a área. Compare `.boundingBox()` |
 | `web.element(by.web.cssSelector('x'))` | O texto e os rótulos de acessibilidade da WebView, ou um objetivo `agent.act` |
-| `device.resetContentAndSettings()` | `app.clearState()`, mais `device.clearKeychain()` no iOS |
+| `device.resetContentAndSettings()` | `await context.storage.clear()`, depois `await context.clearKeychain()` no iOS, depois `await app.open()` |
 | `.toHaveValue(v)` em um nó Android não editável cujo valor repete o rótulo do nó | `.toHaveText(v)` |
 | `device: { type, os }`, `headless`, `bootArgs` | Crie o dispositivo e faça o boot dele em um step da CI |
 
@@ -193,13 +194,13 @@ deixado de fora de propósito.
 
 | Detox | Use em vez disso |
 | --- | --- |
-| `device.reloadReactNative()` | `app.restart()`. Recarregar exige o framework do Detox no app |
+| `device.reloadReactNative()` | `app.open({ restart: true })`. Recarregar exige o framework do Detox no app |
 | `device.disableSynchronization()`, `enableSynchronization()` | Apague as chamadas. Não há sincronização para desligar |
 | `device.setURLBlacklist()` | Apague a chamada. A atividade de rede nunca bloqueia uma ação |
-| Instalação no init, `behavior.init.reinstallApp`, `--reuse` | `device.installApp()` em uma fixture de worker com `auto: true` |
+| Instalação no init, `behavior.init.reinstallApp`, `--reuse` | `app.install()` em uma fixture com `auto: true`, uma vez por dispositivo |
 | `apps.<name>.build`, `detox build` | Seu build normal, antes de `e2e run` |
 | `.scroll()` por um deslocamento exato | `screen.swipe({ from, to })` |
-| `by.type('RCTImageView')` | `device.locator('role=image')`, ou um `testID` |
+| `by.type('RCTImageView')` | `screen.locator('role=image')`, ou um `testID` |
 | Reporters do Jest, Allure | O reporter `junit` ou um reporter personalizado |
 
 ## O que é diferente de propósito
@@ -208,7 +209,7 @@ deixado de fora de propósito.
   novamente. Para um controle que ainda está surgindo, aumente
   [`transition`](/reference/mobile#transition); para ações do agente,
   [`settle`](/reference/mobile#settle).
-- A engine não instala nada por conta própria. Chame `device.installApp()`.
+- A engine não instala nada por conta própria. Chame `app.install()`.
 - [Localizadores](/reference/screen) são estritos. Uma ação sobre várias
   correspondências falha com `LOCATOR_AMBIGUOUS`. Restrinja com `.filter()`,
   `.first()` ou `.nth()`.
@@ -222,6 +223,6 @@ deixado de fora de propósito.
     Configure seu app e seus dispositivos.
   </Card>
   <Card title="Referência da engine mobile" icon="book" href="/reference/mobile">
-    Todas as opções, a fixture `device` e o pacote de ferramentas.
+    Todas as opções, os métodos de dispositivo em `context` e o pacote de ferramentas.
   </Card>
 </CardGroup>

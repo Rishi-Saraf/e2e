@@ -200,6 +200,12 @@ getByLabel(text: TextMatch, options?: TextMatchOptions): Locator;
 await screen.getByLabel('Email').fill('ada@example.test');
 ```
 
+Em um navegador, `getByLabel` corresponde a elementos rotulados por
+`aria-label`, `aria-labelledby` ou por um `<label>`. Ele não corresponde a um
+elemento pelo próprio texto, placeholder, `title` ou `alt` desse elemento. Em
+um dispositivo ou app desktop, ele corresponde ao rótulo de acessibilidade do
+elemento.
+
 #### `getByPlaceholder`
 
 ```ts
@@ -298,7 +304,7 @@ gaveta fechada ou um painel de aba inativo, e sem `visible` as duas cópias
 correspondem.
 
 ```ts
-await browser.reload();
+await context.reload();
 // Two "No memories yet" nodes exist for a moment; one is display:none.
 await expect(screen.getByText('No memories yet', { visible: true })).toBeVisible();
 await screen.getByPlaceholder('Search memory...', { visible: true }).fill('launch');
@@ -329,7 +335,7 @@ await screen.getByTestId('memory-list', { visible: true }).getByRole('listitem')
   `getByText('Save', { visible: true }).first()` é a primeira correspondência
   visível.
 
-Prefira essa opção a `browser.locator('p:visible')`, que prende o teste ao CSS.
+Prefira essa opção a `screen.locator('p:visible')`, que prende o teste ao CSS.
 
 ### Refinamento
 
@@ -639,7 +645,7 @@ dentro da página, chame o método na lista: [`scrollTo`](#scrollto).
 - Na web, o método resolve na hora quando o contêiner já está na borda ou
   nada rola. Em um dispositivo, ele envia mesmo assim um arrasto para confirmar,
   o que pode acionar o pull-to-refresh.
-- A tela de um frame (`browser.frameLocator()`) recusa o método. Chame-o em um
+- A tela de um frame (`screen.frameLocator()`) recusa o método. Chame-o em um
   localizador dentro do frame.
 
 | Lança | Quando |
@@ -831,7 +837,7 @@ await screen.keyboard.press('Escape');
 #### `screen.keyboard.dismiss`
 
 Só no mobile. Esconde o teclado virtual, como
-[`device.dismissKeyboard`](/reference/mobile#dismisskeyboard) faz, e falha nos
+[`context.dismissKeyboard`](/reference/mobile#dismisskeyboard) faz, e falha nos
 mesmos casos.
 
 ```ts
@@ -919,7 +925,7 @@ await screen.getByText('Shipping address').tap({ count: 3 });
 | Lança | Quando |
 | --- | --- |
 | `INVALID_ARGUMENT` | Um modificador desconhecido ou repetido, `modifiers` junto com `position`, um `count` que não é um inteiro seguro positivo, ou um `count` acima de 1 junto com `position`. |
-| `UNSUPPORTED_CAPABILITY` | `modifiers` em uma engine que não declara `tapModifiers`, entre elas a engine mobile; lançado antes de a engine agir. |
+| `UNSUPPORTED_CAPABILITY` | `modifiers` em uma engine cujas `actions` não declaram `modifiers`, entre elas a engine mobile; lançado antes de a engine agir. |
 | `UNSUPPORTED_CAPABILITY` | Um `count` de 3 ou mais em uma engine sem a ação `multiTap`, ou acima do limite da engine (200 na engine mobile); lançado antes de a engine agir. |
 | `UNSUPPORTED_CAPABILITY` | `position` em uma engine sem a ação de ponteiro `tap`. |
 | `ACTION_FAILED` | `position` em um nó que a engine de navegador não consegue trazer para a área visível; a rolagem dessa engine espera a visibilidade. Nas outras engines, a falha é a que elas informam. |
@@ -1098,6 +1104,7 @@ partir de zero).
 | Lança | Quando |
 | --- | --- |
 | `INVALID_ARGUMENT` | Mais de uma opção por chamada: um array, ou um objeto com mais de uma dessas chaves. Também um `index` negativo ou fracionário. Lançado antes de a engine agir. |
+| `ACTION_FAILED` | Na web, o select ainda não tem uma opção correspondente quando o tempo limite acaba. O erro nomeia o rótulo, o valor ou o índice que falta. |
 
 #### `focus`
 

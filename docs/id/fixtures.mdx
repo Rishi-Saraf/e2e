@@ -21,13 +21,13 @@ import { expect, unique } from 'e2e';
 
 export const test = base.extend<{ project: string; task: string }>({
   /** A fresh project, created and deleted through the app. */
-  project: async ({ app, agent, screen }, use) => {
+  project: async ({ agent, screen }, use) => {
     const name = `Launch plan ${Date.now()}`;
-    await app.open('/projects');
+    await screen.navigate('/projects');
     await agent.act('create a project named {name}', { params: { name: unique(name) } });
     await expect(screen.getByRole('heading', name)).toBeVisible();
     await use(name);
-    await app.open('/projects');
+    await screen.navigate('/projects');
     await agent.act('delete the project {name}', { params: { name: unique(name) } });
     await expect(screen.getByRole('link', name)).toBeHidden();
   },
@@ -81,7 +81,7 @@ satu `test` dapat memuat semua fixture di rangkaian tes.
 
 Sebutkan fixture dengan destructuring pada parameter pertama. e2e membaca
 namanya dari sana, sehingga `async (fixtures) => {}` dan properti rest
-(`{ app, ...rest }`) gagal saat file dikumpulkan.
+(`{ screen, ...rest }`) gagal saat file dikumpulkan.
 
 ## Jalankan fixture untuk setiap tes
 
@@ -101,30 +101,29 @@ Dengan `{ scope: 'worker', auto: true }`, fixture berjalan sekali per worker.
 
 ## Perluas fixture bawaan
 
-Beri fixture nama yang sama dengan fixture bawaan, seperti `app` atau
-`device`, untuk menjalankan kode di sekitarnya. Di dalam fungsi, nama itu
+Beri fixture nama yang sama dengan fixture bawaan, seperti `screen` atau
+`agent`, untuk menjalankan kode di sekitarnya. Di dalam fungsi, nama itu
 merujuk ke fixture bawaan. Tes dan hook yang menyebutnya mendapatkan nilai
 yang Anda berikan ke `use`:
 
 ```ts title="tests/fixtures.ts"
 export const test = base.extend({
-  device: async ({ device }, use) => {
-    await device?.setPermission('camera', 'deny');
-    await use(device);
+  screen: async ({ screen }, use) => {
+    await screen.navigate('/dashboard');
+    await use(screen);
   },
 });
 ```
 
 Override ini adalah fixture tes, sehingga berjalan untuk setiap tes yang
-memakai `device`. Agar berjalan sekali per worker dan dapat dipakai di
-`beforeAll`, definisikan sebagai `[fn, { scope: 'worker' }]`. Lihat
+memakai `screen`. Lihat
 [Memperluas fixture](/reference/test#extending-a-fixture).
 
 ## Jalankan satu tes di web dan mobile
 
 Anda dapat menjalankan tes yang sama pada target yang engine-nya memiliki
 fixture berbeda. Misalnya, pada konfigurasi dengan target web dan iOS,
-`device` bernilai `undefined` di web.
+`context.clearKeychain` bernilai `undefined` di web.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -147,20 +146,21 @@ sehingga tipe target tidak diinferensikan. Jika Anda meneruskan tipe itu ke
 `test.extend<{}, {}, typeof config>()`, Anda mendapat error tipe.
 
 Teruskan `typeof config` sebagai argumen tipe ketiga `test.extend`. Periksa
-`platform === 'ios'` untuk mempersempit `device` menjadi `Device`:
+`platform === 'ios'` untuk mempersempit `context` ke target iOS dan
+mendapatkan metode perangkatnya:
 
 ```ts title="tests/fixtures.ts"
 import { test as base } from 'e2e';
 import type config from '../e2e.config.ts';
 
 export const test = base.extend<{ signedOut: void }, {}, typeof config>({
-  /** Signs the app out. On iOS, the keychain is cleared first, since `app.clearState()` doesn't clear it. */
-  signedOut: async ({ app, platform, device }, use) => {
+  /** Signs the app out. On iOS, the keychain is cleared first, since `context.storage.clear()` doesn't clear it. */
+  signedOut: async ({ platform, context }, use) => {
     if (platform === 'ios') {
-      await device.clearKeychain();
+      await context.clearKeychain();
     }
 
-    await app.clearState();
+    await context.storage.clear();
     await use();
   },
 });
@@ -169,16 +169,13 @@ export const test = base.extend<{ signedOut: void }, {}, typeof config>({
 Dengan `platforms` pada sebuah tes, fixture-nya diberi tipe sesuai target yang
 menjalankannya:
 
-```ts title="tests/menu.e2e.ts"
+```ts title="tests/sign-out.e2e.ts"
 import { test } from './fixtures.ts';
 
-test('closes the menu with Escape', { platforms: ['web'] }, async ({ browser }) => {
-  await browser.keyboard.press('Escape');
+test('signs out', { platforms: ['web'] }, async ({ context }) => {
+  await context.clearCookies();
 });
 ```
-
-Jika Anda [memperluas `device`](#extend-a-built-in-fixture), override Anda
-juga dipanggil di web, dengan `device` bernilai `undefined`.
 
 ## Bagikan fixture ke seluruh worker
 
@@ -201,10 +198,25 @@ Fixture worker hidup lebih lama dari setiap tes, sehingga hanya dapat melihat
 fixture worker: sejenisnya, dan [fixture bawaan](/reference/test#fixtures)
 yang scope-nya worker pada target tersebut.
 
-Deklarasikan di modul yang diimpor file tes Anda, bukan di dalam file tes.
-File tes dimuat lagi setelah tes yang gagal dan untuk setiap grup serial dan
-tes penyiapan, dan fixture worker yang dideklarasikannya mendapat instance
-baru setiap kali. Instance lama tetap aktif sampai worker berakhir.
+Deklarasikan fixture worker bersama di modul yang diimpor file tes Anda,
+bukan di dalam file tes. Runner memuat ulang file tes setelah tes gagal dan
+untuk setiap grup serial serta tes penyiapan. Setiap runtime menangani
+pemuatan ulang ini secara berbeda:
+
+- Pada Node.js, daftarkan fixture secara sinkron. `await` tingkat atas pada
+  modul fixture atau dependensinya dapat memicu penyiapan kedua saat instance
+  sebelumnya masih aktif. Lakukan penyiapan async di dalam fungsi fixture.
+  Pemuatan ulang mempertahankan nilai fixture, bukan variabel modul; teruskan
+  state bersama ke tes melalui nilai fixture.
+- Pada Node.js, impor modul ES dengan URL query atau fragmen berbeda akan
+  mendapatkan instance fixture masing-masing.
+- Pada Node.js, hook `resolve` dari modul lain yang mengubah URL modul secara
+  berbeda pada setiap pemuatan dapat menyiapkan fixture lagi saat instance
+  sebelumnya masih aktif. Lihat [Fixture worker](/reference/test#worker-fixtures)
+  untuk pola yang perlu dihindari.
+- Pada Bun, fixture worker yang dideklarasikan di file tes mendapat instance
+  baru setiap kali Bun memuat ulang file. Instance lama tetap disiapkan sampai
+  worker berakhir.
 
 ## Baca fixture di hook
 
@@ -217,10 +229,8 @@ test.beforeEach(async ({ screen, project }) => {
 });
 ```
 
-`beforeAll` dan `afterAll` hanya mendapat fixture worker. Perangkat menyimpan
-state-nya di antara tes, sehingga di mobile fixture bawaan `device`, `app`,
-dan `screen` juga merupakan fixture worker. Tes browser mendapat context
-baru, jadi letakkan penyiapan UI di `beforeEach`. Lihat scope setiap
+`beforeAll` dan `afterAll` hanya mendapat fixture worker, bukan `app`, `screen`,
+atau `context`; karena itu, letakkan penyiapan UI di `beforeEach`. Lihat scope setiap
 [fixture bawaan](/reference/test#fixtures).
 
 ## Saat fixture gagal

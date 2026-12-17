@@ -159,9 +159,14 @@ function overlap(
 }
 
 /** Adds the pixels of the viewport, or with `fullPage` of the whole page, to an observation of a read window, or leaves them out when they are withheld. */
-export async function withPixels(devtools: DevTools, raw: WindowRead, snapshot: EngineSnapshot, { fullPage = false }: { readonly fullPage?: boolean } = {}): Promise<EngineSnapshot> {
+export async function withPixels(
+  devtools: DevTools,
+  raw: WindowRead,
+  snapshot: EngineSnapshot,
+  { fullPage = false, scale = 'css' }: { readonly fullPage?: boolean; readonly scale?: 'css' | 'device' } = {},
+): Promise<EngineSnapshot> {
   // The pixels are of the document the snapshot describes, or the observation is taken again.
-  const capture = await inDocument(raw.window, raw.generation, async () => maskedCapture(devtools, raw.window, await unmaskable(devtools, raw.window), 'css', fullPage ? { fullPage: true } : undefined));
+  const capture = await inDocument(raw.window, raw.generation, async () => maskedCapture(devtools, raw.window, await unmaskable(devtools, raw.window), scale, fullPage ? { fullPage: true } : undefined));
   if ('withheld' in capture) return { ...snapshot, maskedRegionCount: capture.masked };
   const pixels: ObservationPixels = {
     data: new Uint8Array(capture.image),

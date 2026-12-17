@@ -154,11 +154,13 @@ export class SessionHost {
   /** Sessions share app commands and keep their services until an abandoned app start has stopped. */
   private readonly apps = new SharedProcesses({ waitForAbandonedStart: true });
   /**
-   * Sessions on the same config file share its services, keyed by the file's
-   * absolute path. The first session starts them, and the last one to close
-   * stops them.
+   * Sessions on the same config file share each of its services, keyed by
+   * the file's absolute path and the service's name. The first session that
+   * needs a service starts it, and the last one holding it stops it. An open
+   * cancelled while a service starts waits for that service to stop, so the
+   * services it already holds stop after it, in reverse order.
    */
-  private readonly services = new SharedProcesses<RunServices>();
+  private readonly services = new SharedProcesses<RunServices>({ waitForAbandonedStart: true });
   /** Aborts every open still running once the server shuts down, so none leaves a process behind. */
   private readonly shutdown = new AbortController();
 
@@ -473,7 +475,7 @@ export class SessionHost {
         tools: attempt.agentRuntime.withEngineTools(resolveAgentTools(config.agent.tools, attempt.client.services, `agents.${config.agentNames[0]}`), `agents.${config.agentNames[0]}`),
         redaction: { redact: attempt.agentRuntime.redact, redactCut: attempt.agentRuntime.redactCut },
         projectRoot: config.projectRoot,
-        attemptDir: attempt.artifactsDir,
+        attemptDir: attempt.artifacts.dir,
         recorder,
         appBase: target.app.base,
         fills: sessionFills(config),
@@ -572,7 +574,7 @@ export class SessionHost {
     return new SessionRecorder({
       startVideo,
       stopVideo,
-      attemptDir: attempt.artifactsDir,
+      attemptDir: attempt.artifacts.dir,
       outDir: outputLayout(config.output).videos(id),
       // Not the attempt's signal: a session that hit its TTL still saves the recording on the way out.
       operation: (timeoutMs) => ({

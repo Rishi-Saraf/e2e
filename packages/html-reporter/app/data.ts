@@ -49,10 +49,8 @@ export interface ReportModel {
 
 /** Reads the payload the reporter embedded; undefined when the page was opened unfilled. */
 export function readPayload(): ReportPayload | undefined {
-  const text = document.getElementById('e2e-report')?.textContent;
-  if (text === undefined || text === null) return undefined;
-  const value: unknown = JSON.parse(text);
-  return typeof value === 'object' && value !== null ? (value as ReportPayload) : undefined;
+  const embedded = (globalThis as { e2eReportPayload?: unknown }).e2eReportPayload;
+  return typeof embedded === 'object' && embedded !== null ? (embedded as ReportPayload) : undefined;
 }
 
 export function buildModel(payload: ReportPayload): ReportModel {
@@ -219,12 +217,16 @@ function embeddedUrl(artifactPath: string, files: Readonly<Record<string, string
   const dataUrl = Object.hasOwn(files, artifactPath) ? files[artifactPath] : undefined;
   const match = dataUrl === undefined ? null : /^data:([^;,]+);base64,/u.exec(dataUrl);
   if (dataUrl === undefined || match === null) return undefined;
-  const binary = atob(dataUrl.slice(match[0].length));
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  const url = URL.createObjectURL(new Blob([bytes], { type: match[1] ?? '' }));
-  blobUrls.set(artifactPath, url);
-  return url;
+  try {
+    const binary = atob(dataUrl.slice(match[0].length));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    const url = URL.createObjectURL(new Blob([bytes], { type: match[1] ?? '' }));
+    blobUrls.set(artifactPath, url);
+    return url;
+  } catch {
+    return dataUrl;
+  }
 }
 
 /** A video segment of an attempt and the span of the run it covers. */

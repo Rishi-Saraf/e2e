@@ -14,8 +14,8 @@ registro ou durante o corpo do teste.
 import { beforeEach, describe, expect, test } from 'e2e';
 
 describe('checkout', { tags: ['billing'] }, () => {
-  beforeEach(async ({ app }) => {
-    await app.open('/checkout');
+  beforeEach(async ({ screen }) => {
+    await screen.navigate('/checkout');
   });
 
   test('pays with a saved card', { retries: 2 }, async ({ screen }) => {
@@ -46,6 +46,7 @@ describe('checkout', { tags: ['billing'] }, () => {
 | [`test.only`](#test-only) | `TestCase` |
 | [`test.setup`](#test-setup) | `TestCase` |
 | [`test.extend`](#test-extend) | `TestAPI` |
+| [`createTest`](#createtest) | `TestAPI` |
 | [`describe`](#describe) | `void` |
 | [`describe.fail`](#describe-fail) | `void` |
 | [`describe.configure`](#describe-configure) | `void` |
@@ -60,8 +61,9 @@ mesmas funções que `test.describe`, `test.beforeEach` e as demais:
   [fixtures embutidas](#fixtures) que toda engine tem.
 - `@e2e-dev/web`, `@e2e-dev/mobile`, `@e2e-dev/desktop` e
   `@e2e-dev/electron` exportam `test`, `describe` e os quatro hooks tipados
-  com a fixture `browser`, `device`, `desktop` ou `electron` de cada um, então
-  um arquivo de teste registra tudo com uma só importação.
+  com o `context` (como `context.cookies()` na web ou `context.setLocale()`
+  em um dispositivo) e a `screen` de cada um, então um arquivo de teste
+  registra tudo com uma só importação.
 - Um `test` que você estendeu com suas próprias fixtures registra hooks que as
   enxergam por meio de `test.beforeEach`.
 
@@ -76,13 +78,13 @@ Registra um teste, com ou sem [opções](#options).
 import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('app opens', async ({ app, browser }) => {
-  await app.open();
-  await expect(browser).toHaveURL('/');
+test('app opens', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen).toHaveURL('/');
 });
 
-test('checks out', { tags: ['billing'], retries: 2, timeout: 60_000 }, async ({ app }) => {
-  await app.open('/checkout');
+test('checks out', { tags: ['billing'], retries: 2, timeout: 60_000 }, async ({ screen }) => {
+  await screen.navigate('/checkout');
 });
 ```
 
@@ -98,7 +100,7 @@ normalização NFC, sem nenhum caractere NUL.
 Registra um teste pulado ou pula o teste em execução.
 
 ```ts
-test.skip('exports a PDF', async ({ app }) => {}); // at registration
+test.skip('exports a PDF', async ({ screen }) => {}); // at registration
 test.skip(organizations.length < 2, 'a single organization'); // inside a body
 test.skip('not on this tenant'); // inside a body, always
 ```
@@ -157,7 +159,7 @@ Registra um teste pulado marcado como fixme, ou pula o teste em execução como
 fixme.
 
 ```ts
-test.fixme('exports a PDF', async ({ app }) => {}); // at registration
+test.fixme('exports a PDF', async ({ screen }) => {}); // at registration
 test.fixme(platform === 'android', 'crashes on Android'); // inside a body
 test.fixme(); // inside a body, always
 ```
@@ -183,8 +185,8 @@ Retorna uma função que registra um teste, como `test(title, fn)`, pulado
 quando a condição é truthy.
 
 ```ts
-test.skipIf(process.platform === 'win32')('watches files', async ({ app }) => {});
-test.skipIf(process.env.CI)('opens the system dialog', async ({ app }) => {});
+test.skipIf(process.platform === 'win32')('watches files', async ({ screen }) => {});
+test.skipIf(process.env.CI)('opens the system dialog', async ({ screen }) => {});
 ```
 
 - A condição é lida uma vez, na chamada, enquanto o arquivo é coletado.
@@ -210,7 +212,7 @@ Retorna uma função que registra um teste, como `test(title, fn)`, pulado
 quando a condição é falsy.
 
 ```ts
-test.runIf(process.platform === 'linux')('reads inotify events', async ({ app }) => {});
+test.runIf(process.platform === 'linux')('reads inotify events', async ({ screen }) => {});
 ```
 
 `test.runIf(condition)` é `test.skipIf(!condition)`.
@@ -222,8 +224,8 @@ Retorna uma função que registra um teste por linha, como `test(title, fn)`,
 na ordem das linhas. Use-a para os mesmos passos com dados diferentes.
 
 ```ts
-test.each([{ user: 'Ada' }, { user: 'Grace' }])('signs in as $user', async ({ user }, { app }) => {
-  await app.open();
+test.each([{ user: 'Ada' }, { user: 'Grace' }])('signs in as $user', async ({ user }, { screen }) => {
+  await screen.navigate('/');
   // ...
 });
 
@@ -301,10 +303,10 @@ test.for([
 Registra um teste com falha esperada, ou marca o teste em execução.
 
 ```ts
-test.fail('shows the cart badge', async ({ app, screen }) => {}); // at registration
+test.fail('shows the cart badge', async ({ screen }) => {}); // at registration
 test.fail(platform === 'web', 'tap on a display: contents element'); // inside a body
 test.fail('known gap'); // inside a body, always
-test('exports a PDF', { fail: 'PDF export is broken' }, async ({ app }) => {}); // by option
+test('exports a PDF', { fail: 'PDF export is broken' }, async ({ screen }) => {}); // by option
 ```
 
 Para marcar todos os testes de um grupo, use [`describe.fail`](#describe-fail).
@@ -332,9 +334,9 @@ Muda o tempo limite do teste em execução a partir do corpo ou de um hook
 `beforeEach`, ou o tempo limite do próprio hook `beforeAll` de dentro dele.
 
 ```ts
-test('imports a large file', async ({ app }) => {
+test('imports a large file', async ({ screen }) => {
   test.setTimeout(180_000);
-  await app.open('/import');
+  await screen.navigate('/import');
 });
 ```
 
@@ -361,9 +363,9 @@ Playwright. Chame-o no corpo do teste ou em um hook `beforeEach`, ou em um
 hook `beforeAll` para triplicar o tempo limite desse hook.
 
 ```ts
-test('imports a large file', async ({ app }) => {
+test('imports a large file', async ({ screen }) => {
   test.slow();
-  await app.open('/import');
+  await screen.navigate('/import');
 });
 test('renders the report', async ({ platform }) => {
   test.slow(platform === 'ios', 'the simulator renders slowly');
@@ -393,7 +395,8 @@ Roda uma função como um passo com um nome escolhido por você. Os relatórios
 mostram o nome, com as chamadas que a função faz aninhadas abaixo dele.
 
 ```ts
-test('buys a ticket', async ({ screen }) => {
+test('buys a ticket', async ({ app, screen }) => {
+  await app.open();
   await test.step('Log in as test user', async () => {
     await screen.getByLabel('Email').fill('ada@example.com');
     await screen.getByRole('button', 'Log in').tap();
@@ -428,8 +431,8 @@ test('buys a ticket', async ({ screen }) => {
 Registra um teste local focado.
 
 ```ts
-test.only('pays', async ({ app }) => {
-  await app.open('/checkout');
+test.only('pays', async ({ screen }) => {
+  await screen.navigate('/checkout');
 });
 ```
 
@@ -445,8 +448,8 @@ salvar cada uma exatamente uma vez.
 ```ts
 import { credentials } from 'e2e';
 
-test.setup('authenticate', { sessions: ['member'] }, async ({ app, screen, session }) => {
-  await app.open('/login');
+test.setup('authenticate', { sessions: ['member'] }, async ({ screen, session }) => {
+  await screen.navigate('/login');
   await screen.getByLabel('Email').fill(credentials.user('member').username);
   await screen.getByLabel('Password').fill(credentials.user('member').password);
   await screen.getByRole('button', 'Sign in').tap();
@@ -476,9 +479,9 @@ não muda.
 
 ```ts
 import { test as base } from 'e2e';
-import type { Device } from '@e2e-dev/mobile';
+import type { MobileFixtures } from '@e2e-dev/mobile';
 
-export const test = base.extend<{ device: Device }>(); // types only
+export const test = base.extend<MobileFixtures>(); // types only
 ```
 
 - Sem argumento, `extend` refina só os tipos: retorna o mesmo `test` de tempo de
@@ -491,11 +494,52 @@ export const test = base.extend<{ device: Device }>(); // types only
 - Os argumentos de tipo, em ordem:
   1. Fixtures de teste.
   2. [Fixtures de worker](#worker-fixtures), disponíveis em `beforeAll`
-     e `afterAll`. `device`, `app` e `screen` de `@e2e-dev/mobile` são
-     tipadas aqui.
+     e `afterAll`.
   3. O tipo da configuração (`typeof config`), usado para tipar fixtures a
      partir da configuração.
      Veja [Fixtures de engine em vários alvos](#engine-fixtures-across-targets).
+
+#### `createTest`
+
+Retorna uma função `test` vinculada a `config`, tipada com as fixtures de
+teste e de worker de cada alvo e de cada entrada de
+[`services`](/reference/config#services) em `config`.
+
+```ts title="tests/e2e-fixtures.ts"
+import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
+```
+
+- Infere os tipos de alvo, plataforma e serviço direto de `config`, sem
+  escrever `test.extend<{}, {}, typeof config>()`. Escreva o `e2e.config.ts`
+  com [`defineConfig`](/reference/config#defineconfig) ou
+  `as const satisfies E2EConfig` para que os tipos dos alvos continuem
+  inferidos.
+- Encadeie `.extend(...)` no `test` retornado para adicionar fixtures
+  personalizadas sobre as fixtures de engine e de serviço inferidas.
+- Se você publica a fixture a partir de um pacote compartilhado, liste
+  `@e2e-dev/core` nas `dependencies` ou `peerDependencies` desse pacote.
+  Assim o TypeScript consegue nomear os tipos da engine nas declarações do
+  pacote com o pnpm.
+- Se `--config` carrega outra configuração, coletar testes ou hooks dessa
+  fixture lança `COLLECTION_ERROR`. Isso inclui uma configuração de CI que
+  espalha a original em um novo objeto. Evite alterar e reexportar o mesmo
+  objeto a partir de outro arquivo. O runner não consegue distinguir as duas
+  exportações, e os tipos da fixture podem então discordar do alvo que roda.
+  Use `process.env.CI` dentro de uma única configuração para as substituições
+  da CI.
+- Em um processo `e2e/runner` de longa duração, reinicie depois de um erro de
+  incompatibilidade ou de uma execução com uma configuração inline antes de
+  rodar com o arquivo de configuração correspondente (isso não afeta a CLI,
+  `--watch` nem `e2e mcp`).
+- Importe a configuração com um caminho simples, como
+  `import config from '../e2e.config.js'` (uma query string ou um hash faz a
+  verificação falhar ao rodar com um arquivo de configuração).
+- Veja [`e2e init`](/reference/cli#e2e-init) para a estrutura de projeto
+  gerada.
 
 #### `describe`
 
@@ -580,7 +624,7 @@ describe.only('checkout', () => {
     test('refunds a card', async ({ screen }) => {}); // runs
   });
 });
-test('signs in', async ({ app }) => {}); // filtered
+test('signs in', async ({ screen }) => {}); // filtered
 describe('checkout', { only: true }, () => {}); // the same, by option
 ```
 
@@ -615,8 +659,8 @@ então um hook declarado depois de um teste vale mesmo assim para esse teste.
 Registra um hook de preparação da tentativa de teste.
 
 ```ts
-test.beforeEach(async ({ app }) => {
-  await app.open('/');
+test.beforeEach(async ({ screen }) => {
+  await screen.navigate('/');
 });
 ```
 
@@ -631,8 +675,8 @@ test.beforeEach(async ({ app }) => {
 Registra um hook de desmontagem da tentativa de teste.
 
 ```ts
-test.afterEach(async ({ app }) => {
-  await app.screenshot('after');
+test.afterEach(async ({ screen }) => {
+  await screen.screenshot('after');
 });
 ```
 
@@ -652,9 +696,8 @@ Registra um hook de preparação da instância da suíte. Ele roda uma vez por
 instância da suíte, na primeira entrada no escopo.
 
 ```ts
-test.beforeAll(async ({ database, device }) => {
+test.beforeAll(async ({ database }) => {
   await database.seed();
-  await device.setPermission('camera', 'deny'); // a mobile target
 });
 ```
 
@@ -664,19 +707,14 @@ escopo [paralelo](#parallel).
 
 O hook recebe só [fixtures de worker](#worker-fixtures):
 
-- As [fixtures embutidas](#fixtures) cujo escopo é worker no alvo:
-  `platform`, `services` e, em um alvo mobile, `device`, `app` e `screen`.
+- As [fixtures embutidas](#fixtures) cujo escopo é worker: `platform` e
+  `services`.
 - As fixtures de worker do `test` pelo qual ele foi registrado. São preparadas
   as que ele nomeia e as declaradas com `auto: true`.
 
-Em um alvo de navegador, `browser`, `app` e `screen` são fixtures de teste.
-Coloque a preparação da UI em `beforeEach`.
-
-Em um alvo mobile, os hooks `beforeAll` e `afterAll` não iniciam nada. Quando
-a engine não consegue abrir para eles, ou a execução foi interrompida, os hooks
-rodam mesmo assim. Ler `device`, `app` ou `screen` então lança um erro com o
-motivo. Uma abertura com falha gera um único erro da execução, na fase
-`launch`.
+`screen` e `context` são fixtures de teste em todo alvo, então um hook de
+suíte nunca abre o app. Coloque a preparação da UI em `beforeEach`, ou salve o
+estado que ela constrói com [`test.setup`](#test-setup).
 
 Os passos que um hook de suíte dá não ficam no registro de nenhum teste. Uma
 falha nomeia o escopo do hook.
@@ -769,7 +807,7 @@ padrão embutido. Dentro de um [grupo serial](#serial), valem `retries`, `trace`
 O prazo da tentativa, em milissegundos. O valor mais interno prevalece.
 
 ```ts
-test('imports a large file', { timeout: 300_000 }, async ({ app }) => {}); // default: config.timeout
+test('imports a large file', { timeout: 300_000 }, async ({ screen }) => {}); // default: config.timeout
 ```
 
 `timeout` precisa ser um inteiro seguro positivo, no máximo 2147483647 (cerca de
@@ -780,7 +818,7 @@ test('imports a large file', { timeout: 300_000 }, async ({ app }) => {}); // de
 Quantas vezes um teste com falha é tentado novamente.
 
 ```ts
-test('checks out', { retries: 2 }, async ({ app }) => {}); // default: config.retries
+test('checks out', { retries: 2 }, async ({ screen }) => {}); // default: config.retries
 ```
 
 Um inteiro de 0 a 10. Veja [`retries`](/reference/config#retries) para saber
@@ -805,7 +843,7 @@ os segredos ocultados, são sanitizados e são limitados a 8.192 bytes UTF-8 ant
 de irem para o relatório.
 
 ```ts
-test('exports a PDF', { skip: 'PDF export is off on staging' }, async ({ app }) => {});
+test('exports a PDF', { skip: 'PDF export is off on staging' }, async ({ screen }) => {});
 ```
 
 #### `fail`
@@ -816,7 +854,7 @@ interno prevalece. A opção não é permitida em um grupo serial, dentro dele n
 em volta dele.
 
 ```ts
-test('exports a PDF', { fail: 'PDF export is broken' }, async ({ app }) => {});
+test('exports a PDF', { fail: 'PDF export is broken' }, async ({ screen }) => {});
 describe('legacy checkout', { fail: 'old payment form' }, () => {});
 ```
 
@@ -826,7 +864,7 @@ Foca o teste localmente, ou todos os testes de um grupo; veja
 [`describe.only`](#describe-only). A CI rejeita essa opção com `ONLY_IN_CI`.
 
 ```ts
-test('pays', { only: true }, async ({ app }) => {});
+test('pays', { only: true }, async ({ screen }) => {});
 describe('checkout', { only: true }, () => {});
 ```
 
@@ -836,7 +874,7 @@ As plataformas em que o teste roda. Os outros alvos pulam o teste. O valor mais
 interno prevalece.
 
 ```ts
-test('uses Face ID', { platforms: ['ios'] }, async ({ app }) => {});
+test('uses Face ID', { platforms: ['ios'] }, async ({ screen }) => {});
 ```
 
 #### `targets`
@@ -865,7 +903,7 @@ describe('developer tools', { targets: ['devtools'] }, () => {});
 A sessão que um teste de preparação salvou, restaurada antes de o corpo rodar.
 
 ```ts
-test('sees the dashboard', { session: 'member' }, async ({ app }) => {});
+test('sees the dashboard', { session: 'member' }, async ({ screen }) => {});
 ```
 
 Veja [`test.setup`](#test-setup).
@@ -919,7 +957,8 @@ test('checkout', { trace: 'retain-on-failure' }, async ({ agent }) => {});
 Quais tentativas do teste gravam um vídeo, no lugar do valor da execução.
 
 ```ts
-test('checkout', { video: 'on' }, async ({ agent }) => {
+test('checkout', { video: 'on' }, async ({ app, agent }) => {
+  await app.open();
   await agent.act('Buy the first product in the catalog');
 });
 ```
@@ -931,7 +970,7 @@ test('checkout', { video: 'on' }, async ({ agent }) => {
 
 | Lança | Quando |
 | --- | --- |
-| `UNSUPPORTED_ARTIFACT` | Antes de qualquer teste começar, nomeando o teste: o modo grava em alguma tentativa e a engine do alvo não consegue gravar vídeo. |
+| `UNSUPPORTED_CAPABILITY` | Quando abre uma tentativa que gravaria vídeo e o handle não implementa `artifacts.startVideo`. |
 
 #### `serial`
 
@@ -1042,22 +1081,31 @@ Um array estático de nomes únicos. Cada nome corresponde a
 
 ### Fixtures
 
-As fixtures embutidas são as fixtures que um `test` tem sem `test.extend`: sete
-em toda engine e as que a engine do alvo fornece. Cada uma tem um escopo em
-cada engine.
+As fixtures embutidas são as oito fixtures que um `test` tem sem
+`test.extend`, em toda engine. O que uma engine adiciona vai direto em
+`context`, `screen` e `app`: `context.cookies()` na web,
+`context.setLocale()` no mobile, `screen.evaluate()` na web e
+`app.evaluate()` no Electron.
 
-| Fixture embutida | Tipo | Web | Mobile |
-| --- | --- | --- | --- |
-| [`agent`](/reference/agent) | `Agent` | teste | teste |
-| [`app`](/reference/app) | `App` | teste | worker |
-| [`screen`](/reference/screen) | `Screen` | teste | worker |
-| [`context`](/reference/context) | `Context` | teste | teste |
-| `platform` | `string` | worker | worker |
-| [`request`](/reference/request) | `APIRequest` | teste | teste |
-| [`services`](#services) | `Record<string, unknown>` | worker | worker |
-| [`session`](#test-setup) | `SetupSession` | teste | teste |
-| [`browser`](/reference/web) | `Browser` | teste | - |
-| [`device`](/reference/mobile#device) | `Device` | - | worker |
+| Fixture embutida | Tipo | Escopo |
+| --- | --- | --- |
+| [`agent`](/reference/agent) | `Agent` | teste |
+| [`screen`](/reference/screen) | `Screen` | teste |
+| [`app`](/reference/app) | `App` | teste |
+| [`context`](/reference/context) | `Context` | teste |
+| `platform` | `string` | worker |
+| [`request`](/reference/request) | `APIRequest` | teste |
+| [`services`](#services) | `Record<string, unknown>` | worker |
+| [`session`](#test-setup) | `SetupSession` | teste |
+
+`app` abre e fecha o app: um teste chama `app.open()`, ou
+`screen.navigate()`, antes da primeira leitura ou ação de tela. Veja a
+[tabela de migração do app](/reference/app#migration) para as chamadas
+removidas no 0.27.0.
+
+Use `app`, `context` e `screen` em todas as engines, incluindo o mobile. A web e
+o mobile mantêm as fixtures obsoletas `browser` e `device`. Uma sobrescrita de
+qualquer uma delas com `test.extend()` deixa `context` como está.
 
 O escopo decide que código pode usar uma fixture embutida:
 
@@ -1066,31 +1114,30 @@ O escopo decide que código pode usar uma fixture embutida:
 - Uma fixture de worker dura mais que um teste. `beforeAll`, `afterAll` e as
   [fixtures de worker](#worker-fixtures) também a recebem.
 
-Uma engine própria define o escopo com
-[`isolation`](/reference/engine#lifecycle).
-
 `session` só chega aos corpos de `test.setup`. [`TestFixtures`](#testfixtures)
 descreve cada uma das fixtures principais. Qualquer outra fixture é uma das
 [suas próprias fixtures](#your-own-fixtures).
 
-Uma fixture de engine é `undefined` em um alvo cuja engine não tem essa
-fixture. Veja
+Um membro de `context` é `undefined` em um alvo cuja engine não o adiciona,
+assim como um alias obsoleto, como `device`, que a engine não mantém. Veja
 [Fixtures de engine em vários alvos](#engine-fixtures-across-targets).
 
 Um corpo de teste, um hook e uma função de fixture nomeiam as fixtures que
-usam desestruturando o primeiro parâmetro: `async ({ app, screen }) => {}`.
+usam desestruturando o primeiro parâmetro: `async ({ screen, context }) => {}`.
 Um corpo de [`test.each`](#test-each) ou [`test.for`](#test-for) nomeia as
 fixtures no parâmetro que vem depois da linha.
 
 | Lança | Quando |
 | --- | --- |
-| `COLLECTION_ERROR` | Um teste que roda em um alvo, ou um dos hooks dele, nomeia uma fixture que não está em nenhum alvo da configuração. Nenhum teste roda. |
-| `COLLECTION_ERROR` | Um corpo de teste, um hook ou uma função de fixture recebe o objeto inteiro (`async (fixtures) => {}`), uma propriedade rest (`{ app, ...rest }`) ou uma propriedade computada, ou é uma função vinculada (`fn.bind()`), cujos parâmetros não podem ser lidos. |
+| `COLLECTION_ERROR` | Um hook `beforeAll` ou `afterAll`, ou uma fixture de worker, nomeia uma fixture de teste (como `screen` ou `context`). Ou algo nomeia uma fixture que não é embutida, nem um alias obsoleto, nem uma das [suas próprias](#your-own-fixtures), como um erro de digitação. Nenhum teste roda. |
+| `COLLECTION_ERROR` | Um corpo de teste, um hook ou uma função de fixture recebe o objeto inteiro (`async (fixtures) => {}`), uma propriedade rest (`{ screen, ...rest }`) ou uma propriedade computada, ou é uma função vinculada (`fn.bind()`), cujos parâmetros não podem ser lidos. |
 
 <Note>
-As fixtures embutidas são adquiridas sob demanda. A desestruturação na lista de
-parâmetros as adquire antes da primeira instrução do corpo. [Suas próprias
-fixtures](#your-own-fixtures) são preparadas antes do primeiro `beforeEach`.
+Nada abre o app sozinho: um teste chama [`app.open()`](/reference/app#open) ou
+`screen.navigate()` primeiro, e uma leitura ou ação de tela antes disso falha
+com `APP_NOT_OPEN`. Um teste que só chama [`request`](/reference/request) nunca
+abre o app. [Suas próprias fixtures](#your-own-fixtures) são preparadas antes do
+primeiro `beforeEach`.
 </Note>
 
 #### `services`
@@ -1107,10 +1154,10 @@ import type config from '../e2e.config.ts';
 
 const test = base.extend<{}, {}, typeof config>();
 
-test('signing up sends one welcome email', async ({ app, screen, services }) => {
+test('signing up sends one welcome email', async ({ screen, services }) => {
   const inbox = await services.email.createInbox();
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Email' }).fill(inbox.address);
   await screen.getByRole('button', { name: 'Sign up' }).click();
 
@@ -1142,15 +1189,16 @@ com uma suíte completa, veja [Escrevendo fixtures](/fixtures).
 import { test as base } from '@e2e-dev/web';
 
 export const test = base.extend<{ workspace: Workspace }>({
-  workspace: async ({ browser }, use) => {
+  workspace: async ({ context }, use) => {
     const workspace = await createWorkspace();
-    await signIn(browser, workspace);
+    await signIn(context, workspace);
     await use(workspace); // the hooks and the body run here
     await workspace.cleanup(); // teardown, after the body even when it failed
   },
 });
 
 test('renames the workspace', async ({ workspace, screen }) => {
+  await screen.navigate('/settings');
   await screen.getByLabel('Name').fill(`${workspace.name} (renamed)`);
 });
 ```
@@ -1244,13 +1292,10 @@ export const test = base.extend<{}, { database: Database }>({
   descartada, da última preparada para a primeira. Cada desmontagem tem
   `cleanupTimeout`. Uma desmontagem que lança um erro é um erro da execução
   na fase `cleanup`.
-- Uma fixture de worker vê só fixtures de worker: as
-  [fixtures embutidas](#fixtures) cujo escopo é worker no alvo, as fixtures de
-  worker do `test` que ela estende e as declaradas ao lado dela. Nomear uma
-  fixture de teste é `COLLECTION_ERROR`.
-- Em um alvo mobile, os `device`, `app` e `screen` da fixture agem no teste ou
-  hook que está rodando quando ela os chama. Mesmo assim, a desmontagem dela
-  consegue controlar o dispositivo quando a fixture nomeia um deles.
+- Uma fixture de worker vê só fixtures de worker: `platform`, `services`, as
+  fixtures de worker do `test` que ela estende e as declaradas ao lado dela.
+  Nomear uma fixture de teste, como `screen` ou `context`, é
+  `COLLECTION_ERROR`.
 - Coloque as fixtures de worker compartilhadas em um módulo que os seus
   arquivos de teste importam. No Node.js, mantenha o registro das fixtures
   síncrono para que o runner possa reaproveitar o valor quando o módulo é
@@ -1270,18 +1315,7 @@ export const test = base.extend<{}, { database: Database }>({
   da própria conta. Testes cujas cadeias compartilham todas as fixtures que a
   fixture de worker nomeia compartilham uma instância.
 - No Node.js, imports do mesmo módulo ES com queries ou fragmentos de URL
-  diferentes ganham cada um a própria instância da fixture. Se uma versão
-  mais antiga do e2e no mesmo processo registrou o carregador de módulos
-  primeiro, as fixtures de worker são identificadas pelo caminho do arquivo,
-  e esses imports podem compartilhar uma instância. O mesmo vale para uma
-  fixture declarada com `test.extend` de uma versão mais antiga do e2e, 0.25.0
-  ou posterior, qualquer que seja a versão que registrou o carregador. Se uma
-  versão mais antiga do e2e, 0.18.0 ou posterior, carrega a configuração
-  enquanto o carregador desta versão está registrado, e um hook `resolve` de
-  módulo registrado depois dele responde ele mesmo ao import do arquivo de
-  configuração (`shortCircuit: true`), um carregamento posterior da
-  configuração mantém os arquivos que a configuração importa como estavam no
-  primeiro carregamento.
+  diferentes ganham cada um a própria instância da fixture.
 - No Node.js, outro hook `resolve` de módulo que muda a URL de um módulo de
   forma diferente de um carregamento para o outro pode preparar a fixture de
   novo enquanto a instância anterior ainda está ativa. Cada fixture de worker
@@ -1299,44 +1333,44 @@ export const test = base.extend<{}, { database: Database }>({
 
 #### Fixtures de engine em vários alvos
 
-Na web, `device` é `undefined`, então um teste com `device` também pode rodar
-lá. Na web, o escopo de `device` é:
+Na web, `context.clearKeychain` é `undefined`, então um teste que verifica esse
+membro também pode rodar lá. As fixtures de todos os alvos são inferidas do
+`e2e.config.ts` por [`createTest`](#createtest) ou pelo terceiro argumento de
+tipo de [`test.extend`](#test-extend):
 
-- `worker` se `isolation: 'worker'` estiver definido em toda engine que tem a
-  fixture.
-- `test` nos outros casos.
+```ts title="tests/e2e-fixtures.ts"
+import { createTest } from 'e2e';
+import config from '../e2e.config.js';
 
-As fixtures de todos os alvos são tipadas pelo terceiro argumento de tipo de
-[`test.extend`](#test-extend):
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
+```
 
-```ts
-import { test as base } from 'e2e';
-import type config from '../e2e.config.ts';
+```ts title="tests/sign-out.e2e.ts"
+import { test } from './e2e-fixtures.js';
 
-export const test = base.extend<{}, {}, typeof config>();
-
-test('signs out', async ({ app, platform, device }) => {
-  if (platform === 'ios') {
-    await device.clearKeychain();
+test('signs out', async ({ context }) => {
+  if (context.platform === 'ios') {
+    await context.clearKeychain();
   }
 
-  await app.clearState();
+  await context.storage.clear();
 });
 ```
 
-- As fixtures são tipadas como uma união com um membro por alvo, diferenciados
-  por `platform`. Cada membro tem as fixtures da engine do alvo. Uma fixture
-  que só outros alvos têm é tipada como `undefined`.
-- As fixtures de engine de um alvo, `app` e `screen` são fixtures de worker se
-  `isolation: 'worker'` estiver definido na engine desse alvo, e fixtures de
-  teste nos outros casos.
+- As fixtures são tipadas como uma união com um membro por alvo,
+  diferenciados por `platform` e `context.platform`. Cada membro tem o
+  `context` e a `screen` da engine do alvo, então verifique
+  `context.platform` antes de chamar um membro que só alguns alvos têm. Uma
+  fixture obsoleta, como `device`, é tipada nos alvos da engine dela e como
+  `undefined` nos outros: chame `context.<method>()` em vez disso.
 - Se o tipo da plataforma de um alvo é `string`, por exemplo quando a
   factory da engine tipa a plataforma como `string`, uma verificação de
-  `platform` não estreita as fixtures. Verifique a fixture em vez disso
-  (`device !== undefined`).
+  `platform` não restringe as fixtures. Verifique o membro em vez disso
+  (`'clearKeychain' in context`).
 - Com `platforms` em um teste, as fixtures dele são tipadas para os alvos que
-  rodam esse teste. Com `platforms: ['ios']`, `device` é tipado como `Device`.
-  Em um `describe`, `platforms` não muda os tipos.
+  rodam esse teste. Com `platforms: ['ios']`, `context` tem os membros de
+  `Device`. Em um `describe`, `platforms` não muda os tipos.
 - Com uma anotação de tipo como `const config: E2EConfig`, `typeof config` é
   só `E2EConfig`. Chamar `test.extend<{}, {}, typeof config>()` com esse tipo
   falha com um erro de tipo, porque os tipos dos alvos não são inferidos.
@@ -1351,9 +1385,9 @@ fixture de um `extend` anterior.
 
 ```ts
 export const test = base.extend({
-  app: async ({ app }, use) => {
-    await app.open('/dashboard');
-    await use(app); // tests, hooks, and other fixtures get this value
+  screen: async ({ screen }, use) => {
+    await screen.navigate('/dashboard');
+    await use(screen); // tests, hooks, and other fixtures get this value
   },
 });
 ```
@@ -1363,14 +1397,19 @@ export const test = base.extend({
   si mesma substitui a fixture.
 - Testes, hooks e outras fixtures que nomeiam a fixture recebem o valor
   passado para `use`. O que o runner faz com uma fixture embutida não muda.
+- Uma sobrescrita de `screen` ou `agent` também é o que o
+  [`context`](/reference/context#app-screen-agent) do próprio teste guarda, e
+  o código que nomeia `context` a prepara. Quando uma dessas sobrescritas
+  nomeia o próprio `context`, esse contexto guarda só as sobrescritas que ele
+  mesmo nomeia, e a fixture embutida para o resto. Uma fixture que nomeia
+  `context` não recebe nenhuma sobrescrita que precise dela, então pode
+  envolver um membro de `context` que uma sobrescrita de `screen` usa.
 - O escopo e o `auto` da definição vêm das opções dela, como em qualquer
   outra fixture. Sem opções, ela é uma fixture de teste, preparada para o
   código que a nomeia, mesmo que a fixture estendida seja uma fixture de
   worker ou `auto`.
-- Para rodar uma sobrescrita de `device` uma vez por worker e usá-la em
-  `beforeAll`, passe `{ scope: 'worker' }`. Como qualquer fixture de worker,
-  ela não pode usar fixtures de teste, então falha em um alvo onde a fixture
-  estendida é uma fixture de teste, como `app` na web.
+- Uma sobrescrita de uma fixture de teste, como `screen`, não pode ser uma
+  fixture de worker: uma fixture de worker não pode usar fixtures de teste.
 - A definição mantém o tipo. Defina-a sem argumento de tipo: os argumentos de
   tipo de `extend` são para fixtures novas.
 - Se só alguns alvos têm a fixture, a função é chamada mesmo assim nos
@@ -1532,9 +1571,9 @@ export type SuiteFixtures = WorkerFixtures;
 | Campo | Descrição |
 | --- | --- |
 | `agent` | Passos do agente. Adquirir o agente embutido sem um modelo configurado é `MODEL_UNAVAILABLE`. |
-| `app` | Ciclo de vida do app: abrir, reiniciar, limpar o estado, voltar, captura de tela, gravação. |
+| `app` | O app em teste: `open()` e `close()`. Veja [`app`](/reference/app). |
 | `screen` | Consultas semânticas e as ações nas correspondências de cada consulta, na primeira tela do contexto do teste durante todo o teste. |
-| `context` | O [contexto](/reference/context) do próprio teste: o `app`, a `screen` e o `agent` desse contexto e, em uma engine com abas ou janelas, as outras telas dele. |
+| `context` | O [contexto](/reference/context) do próprio teste: a `screen`, o `agent` e o armazenamento desse contexto e, em uma engine com abas ou janelas, as outras telas dele. |
 | `platform` | O rótulo da plataforma do alvo: `web`, `ios`, `android` ou uma string própria de uma engine. |
 | `request` | Chamadas HTTP, cada uma delas um passo. Um caminho é resolvido em relação à URL do app. |
 | `services` | Veja [`services`](#services). |

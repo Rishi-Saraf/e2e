@@ -35,8 +35,8 @@ export interface InProcessRunnerOptions extends Pick<ChildProcessSpawnOptions,
   readonly inMemory?: (InMemoryAttempts & { readonly registration: ModuleRegistration }) | undefined;
   readonly sessionStore: SessionStore;
   readonly debug: DebugTrace;
-  /** Started services from the runner. Each worker receives a copy of their values, the same as a worker process. */
-  readonly services: Pick<RunServices, 'wire' | 'call'>;
+  /** The started services a target sees. Each worker receives a copy of their values, the same as a worker process. */
+  readonly servicesFor: (targetName: string) => Pick<RunServices, 'wire' | 'call'>;
 }
 
 class InProcessRunner implements UnitRunner {
@@ -50,7 +50,7 @@ class InProcessRunner implements UnitRunner {
    * as a crashed process would be, so nothing it reports about its unit
    * while it winds down counts, and the unit's results are synthesized when
    * it exits. Unlike a dead process it still disposes its engine, so the
-   * failures of that disposal (`shutdown-done`) are still reported.
+   * failures during fixture teardown and engine disposal are still reported.
    */
   private crashed = false;
   /** Takes what this process failed to catch while the runner lives; see `catchStrays`. */
@@ -74,7 +74,7 @@ class InProcessRunner implements UnitRunner {
     this.worker = new TargetWorker(
       {
         emit: (message) => {
-          if (this.exited || (this.crashed && message.type !== 'shutdown-done')) return;
+          if (this.exited || (this.crashed && message.type !== 'cleanup-error' && message.type !== 'shutdown-done')) return;
           this.events.onMessage(message);
         },
         fatal: (cause) => this.fail(cause),
@@ -170,6 +170,7 @@ class InProcessRunner implements UnitRunner {
     const selected = this.options.selection.perTarget.find((entry) => entry.target.name === target.name);
     const tests = new Map(selected?.pairs.map(({ test }) => [test.id, test]));
     const { inMemory } = this.options;
+    const services = this.options.servicesFor(target.name);
     return {
       config,
       target,
@@ -185,7 +186,7 @@ class InProcessRunner implements UnitRunner {
       debug: this.options.debug,
       holdSteps: this.options.holdSteps,
       inMemory,
-      services: copyServiceValues(this.options.services.wire, this.options.services.call),
+      services: copyServiceValues(services.wire, services.call),
       loadTests: async (unit, reusable) => ({
         tests, registration: inMemory?.file === unit.file ? inMemory.registration : reusable,
       }),

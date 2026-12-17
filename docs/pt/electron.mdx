@@ -103,8 +103,8 @@ test('signs in and opens settings', async ({ app, screen, context }) => {
 ## Controle o app
 
 `context` em um alvo Electron controla o próprio app: a inicialização, as
-janelas, o processo principal, as teclas, os diálogos e os downloads. As
-seções abaixo mostram cada um. A
+janelas, o processo principal, as teclas, a barra de menus, os diálogos e os
+downloads. As seções abaixo mostram cada um. A
 [referência da engine Electron](/reference/electron#context-members) lista
 cada membro com seus parâmetros, padrões e erros.
 
@@ -172,16 +172,9 @@ janela de `electron`, incluindo [`evaluate()`](#run-code-in-a-window).
 ## Rode código no processo principal
 
 Use `context.evaluate()` para APIs do processo principal que uma janela não
-alcança, como acionar um item de menu ou substituir um diálogo nativo por um
-stub:
+alcança, como substituir um diálogo nativo por um stub:
 
 ```ts
-// Trigger a menu item
-await context.evaluate(({ Menu }) => {
-  Menu.getApplicationMenu()?.getMenuItemById('open-settings')?.click();
-});
-
-// Stub a native file dialog
 await context.evaluate(({ dialog }, filePath) => {
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
 }, '/tmp/report.csv');
@@ -254,9 +247,50 @@ await context.mouse.move(0, 0);
   `move`, `down`, `up` e `wheel`. Veja
   [`keyboard`](/reference/electron#keyboard) e
   [`mouse`](/reference/electron#mouse).
-- Um atalho que a página trata funciona. Um acelerador de menu não funciona:
-  veja [Limites](#limits).
+- Um atalho que a página trata funciona. Um acelerador de menu precisa de um
+  pressionamento nativo, no macOS: veja
+  [Use a barra de menus](#use-the-menu-bar).
 - `type` nunca aceita um segredo. Preencha um segredo com `locator.fill()`.
+
+## Use a barra de menus
+
+No macOS, `context.menu` lê e clica na barra de menus do app com os menus
+fechados, então nada abre na tela e o app pode ficar em segundo plano.
+
+```ts
+await context.menu.click(['File', 'Save']);
+await context.menu.click(['View', /^Zoom In/]);
+
+const items = await context.menu.items();
+const save = items.find((item) => item.label === 'File')?.submenu?.find((item) => item.label === 'Save');
+expect(save).toMatchObject({ enabled: true, shortcut: 'Meta+S' });
+```
+
+Para testar o próprio acelerador, pressione-o com `{ native: true }`. A tecla
+passa pelo macOS até a janela ativa, do jeito que um teclado real a envia,
+então o menu e `before-input-event` a recebem:
+
+```ts
+await context.keyboard.press('ControlOrMeta+S', { native: true });
+```
+
+<Note>
+Os dois precisam da permissão de Acessibilidade para o app que inicia o e2e,
+como o seu terminal. Conceda essa permissão em Ajustes do Sistema >
+Privacidade e Segurança > Acessibilidade.
+</Note>
+
+- `click` espera o item existir e estar habilitado. Uma string corresponde a
+  um rótulo exatamente, e um `RegExp` é testado contra o rótulo.
+- Um pressionamento nativo precisa da janela na tela, então não funciona
+  enquanto o seu app esconde as janelas. Com o app em segundo plano, só o menu
+  recebe a tecla.
+- O Electron atualiza o `checked` de um item de checkbox até um segundo depois
+  de um clique: verifique esse valor com `expect.poll`.
+- No Windows e no Linux, acione um item de menu com
+  [`context.evaluate()`](#run-code-in-the-main-process):
+  `Menu.getApplicationMenu()?.getMenuItemById('save')?.click()`, com o
+  `id` que o seu app deu ao item no template de menu.
 
 ## Trate diálogos de alert e confirm
 
@@ -425,7 +459,8 @@ autenticação para `context.evaluate()`. Veja
   esconda, e `--headed` não tem efeito. Use `xvfb-run` na CI no Linux.
 - **Aceleradores de menu:** os eventos de teclado vão direto para a página,
   então os atalhos de menu e `before-input-event` não recebem esses eventos.
-  Acione itens de menu com `context.evaluate()`.
+  Veja [Use a barra de menus](#use-the-menu-bar) para um pressionamento nativo
+  no macOS.
 - **Páginas muito longas:** uma captura de tela `fullPage` com mais de 16.384
   pixels de imagem em um dos lados é recusada, porque o Chromium repete o topo
   da página além desse tamanho. Em vez disso, capture um `clip` da página.

@@ -12,12 +12,12 @@ import { VideoCard } from './snippets/video-card.jsx';
 
 export const setupPrompt = `Set up e2e end-to-end tests in this project. Docs: \`https://e2e.com/docs/quickstart.md\`
 
-1. Run \`npx e2e init --yes\` (or the pnpm or bun equivalent for this project). It writes a web config using Vercel AI Gateway, an example test, the e2e skill, a line in \`AGENTS.md\` and \`CLAUDE.md\` that points at the skill, and MCP config. It installs nothing yet.
-2. Read the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\`, or \`node_modules/e2e/skills/e2e/SKILL.md\`; if none exist yet, run \`npx skills add e2e-inc/e2e\` or install dependencies first) and follow it for every step below.
-3. Point the target at this app. For a web app, set its URL and the command that starts its dev server. For an iOS or Android app, replace @e2e-dev/web with @e2e-dev/mobile and rewrite the example test for the mobile engine.
-4. Ask me which model to use for agent steps: a ChatGPT, GitHub Copilot, OpenCode Console, or SuperGrok subscription, an API key, or a local model. Configure it with its provider package. If it needs a sign-in, give me the \`npx e2e login\` command and wait until I confirm.
-5. Install dependencies, run the example test, and fix setup errors until it passes.
-6. Write one test for the most important user flow in this app, run it, and iterate until it passes.`;
+1. If I chose locators only, skip agent setup. Otherwise keep my provider or ask about Claude Code, Codex, GitHub Copilot or another subscription before offering a local model, API access or locators only.
+2. For a new config, run \`npx e2e init --yes\` (or the pnpm or bun equivalent). Choose \`--gateway <id>\` from \`e2e init --help\` or \`--gateway none\` for locators only. Add \`--engine mobile\` for iOS or Android.
+3. Follow the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` or \`node_modules/e2e/skills/e2e/SKILL.md\`). Configure the provider if needed and install missing dependencies. If I need to sign in, show the command and wait for me.
+4. Point the target at this app. For web, set the URL and dev server command. For mobile, adapt the Settings example to the app.
+5. Run the example and fix setup errors until it passes.
+6. Test the main user flow. For agent steps, prefer \`agent.act\`. Verify the result with a locator assertion and run the test until it passes.`;
 
 <VideoCard
   id="4_9z6QWShLc"

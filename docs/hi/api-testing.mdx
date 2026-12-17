@@ -1,0 +1,108 @@
+---
+title: API
+description: "बिना किसी मॉडल कॉल के, अपने UI टेस्ट वाली ही फ़ाइलों, रन, और रिपोर्ट में request फ़िक्स्चर और वैल्यू मैचर के साथ HTTP API टेस्ट करें।"
+"og:image": "https://e2e.com/docs/images/og/api-testing.png?v=bd427bf4fd"
+"twitter:image": "https://e2e.com/docs/images/og/api-testing.png?v=bd427bf4fd"
+keywords: [HTTP, REST, request]
+---
+
+API टेस्ट बिना किसी मॉडल कॉल के, आपके UI टेस्ट के ठीक साथ
+[`request`](/reference/request) फ़िक्स्चर और वैल्यू मैचर इस्तेमाल करते हैं।
+
+```ts title="tests/users-api.e2e.ts"
+import { test, expect } from 'e2e';
+import { z } from 'zod';
+
+const User = z.object({ id: z.number(), name: z.string() });
+
+test('GET /api/users returns the seeded users', async ({ request }) => {
+  const response = await request.get('/api/users');
+  expect(response).toBeOK();
+  expect(response.headers['content-type']).toContain('application/json');
+  const users = expect(await response.json()).toMatchSchema(z.array(User));
+  expect(users).toHaveLength(3);
+  expect(users.map((user) => user.name)).toEqual(['Ada', 'Grace', expect.any(String)]);
+});
+```
+
+हर कॉल रिपोर्ट में एक स्टेप होती है, जैसे `GET /api/users`, और `actionTimeout` से
+आगे निकलने पर टेस्ट को फ़ेल कर देती है।
+
+[`toBeOK`](/reference/expect#tobeok) के लिए 2xx स्टेटस ज़रूरी है। फ़ेल होने पर यह
+स्टेटस के साथ रिस्पॉन्स का ऑरिजिन और पाथ बताता है।
+
+`toMatchSchema` कोई भी [Standard Schema](/reference/expect#matching-a-schema)
+लेता है, जैसे Zod, Valibot, या ArkType, और टाइप की गई वैल्यू लौटाता है। वही
+स्कीमा इस्तेमाल करें जिससे आपका ऐप API पार्स करता है, और जैसे ही API उससे मेल
+खाना बंद करेगा, टेस्ट फ़ेल हो जाएगा।
+
+## API कहाँ चलता है
+
+`/api/users` जैसा पाथ टारगेट के `app.url` के सापेक्ष रिज़ॉल्व होता है, और जब URL
+में पोर्ट `0` डिक्लेयर हो तो रन के चुने हुए पोर्ट के साथ। इस तरह एक ही फ़ाइल
+कॉन्फ़िग के शुरू किए `app.command` पर भी चलती है और किसी डिप्लॉय किए हुए प्रीव्यू
+पर भी। शुरू वाला `/` पाथ को ऑरिजिन से शुरू करता है: जब `app.url` में कोई पाथ हो, जैसे
+`/shop`, तो ``request.get(`${app.baseUrl}/api/users`)`` लिखें।
+
+जब API जवाब देने के बाद स्टेट लिखता हो, तो कोई मैचर पास होने तक दोबारा पढ़ने के
+लिए [`expect.poll`](/reference/expect#polling-a-value) इस्तेमाल करें।
+
+## साइन इन करके भेजी गई रिक्वेस्ट
+
+`request` ब्राउज़र की कुकी नहीं भेजता। टेस्ट ने जिस यूज़र के तौर पर साइन इन किया है उसी
+के रूप में API कॉल करने के लिए, उस URL के लिए ब्राउज़र के पास मौजूद कुकी को एक
+हेडर में भेजें। `browser` के लिए वेब टारगेट ज़रूरी है:
+
+```ts title="tests/orders-api.e2e.ts"
+import { expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+
+test('lists my orders', async ({ app, browser, request }) => {
+  await app.open('/sign-in');
+  // ...sign in through the UI...
+  const cookies = await browser.cookies('/api/orders');
+  const headers = { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; ') };
+  expect(await request.get('/api/orders', { headers })).toBeOK();
+});
+```
+
+[`browser.cookies(url)`](/reference/web#cookies) सिर्फ़ वे कुकी लौटाता है जो
+ब्राउज़र उस URL को भेजता, इसलिए किसी दूसरी साइट की कुकी, जैसे साइन-इन प्रोवाइडर
+की, हेडर से बाहर रहती हैं। बिना URL के यह ब्राउज़र की हर कुकी लौटाता है।
+
+## ब्राउज़र के बिना
+
+वेब टारगेट पर API टेस्ट भी ब्राउज़र कॉन्टेक्स्ट खोलता है। बिना ब्राउज़र के API
+टेस्ट चलाने के लिए, ऐसे इंजन वाला टारगेट इस्तेमाल करें जो कुछ नहीं चलाता:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { defineEngine } from 'e2e/engine';
+
+const empty = defineEngine({ name: 'empty', version: '1.0.0', spiVersion: 1, platform: 'none' });
+
+export default {
+  targets: [{ name: 'api', engine: empty }],
+} satisfies E2EConfig;
+```
+
+इस टारगेट में खोलने के लिए कोई ऐप नहीं है। `request` को एक एब्सोल्यूट URL पास
+करें, जैसे किसी एनवायरनमेंट वेरिएबल से:
+
+```ts
+const response = await request.get(`${process.env.API_URL}/api/users`);
+```
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="request" icon="plug" href="/reference/request">
+    हर मेथड, ऑप्शन, और रिस्पॉन्स फ़ील्ड।
+  </Card>
+  <Card title="वैल्यू मैचर" icon="circle-check" href="/reference/expect#value-matchers">
+    हर मैचर, `toMatchSchema`, और `expect.poll`।
+  </Card>
+  <Card title="ऑथेंटिकेशन" icon="key" href="/authentication">
+    एक बार साइन इन करें और हर टेस्ट में वही सेशन इस्तेमाल करें।
+  </Card>
+</CardGroup>

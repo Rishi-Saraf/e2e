@@ -106,14 +106,14 @@ describe('loadTimings', () => {
 describe('writeTimings', () => {
   it('writes a first run as measured, sorted by key', async () => {
     const { root, timings, report } = project(['b.e2e.ts', 'a.e2e.ts']);
-    await writeTimings(reportOf([['web', 'b.e2e.ts', 200], ['web', 'a.e2e.ts', 100]]), { timingsPath: timings, reportPath: report, projectRoot: root, targets: new Set(['web']) });
+    await writeTimings(reportOf([['web', 'b.e2e.ts', 200], ['web', 'a.e2e.ts', 100]]), { timingsPath: timings, history: await loadTimings(timings, report), projectRoot: root, targets: new Set(['web']) });
     expect(history(timings)).toEqual({ schemaVersion: 'timings-1', files: { 'web::a.e2e.ts': 100, 'web::b.e2e.ts': 200 } });
     expect(Object.keys((history(timings) as { files: object }).files)).toEqual(['web::a.e2e.ts', 'web::b.e2e.ts']);
   });
 
   it('writes a document the timings-1 schema accepts', async () => {
     const { root, timings, report } = project(['a.e2e.ts']);
-    await writeTimings(reportOf([['web', 'a.e2e.ts', 100]]), { timingsPath: timings, reportPath: report, projectRoot: root, targets: new Set(['web']) });
+    await writeTimings(reportOf([['web', 'a.e2e.ts', 100]]), { timingsPath: timings, history: await loadTimings(timings, report), projectRoot: root, targets: new Set(['web']) });
     const schema = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', '..', 'schema', 'timings-v1.schema.json'), 'utf8')) as Record<string, unknown>;
     const validate = new Ajv2020({ strict: false }).compile(schema);
     expect(validate(history(timings)), JSON.stringify(validate.errors)).toBe(true);
@@ -122,7 +122,7 @@ describe('writeTimings', () => {
   it('smooths a measured file toward the new run and keeps one the run did not reach', async () => {
     const { root, timings, report } = project(['a.e2e.ts', 'b.e2e.ts']);
     writeFileSync(timings, JSON.stringify({ schemaVersion: 'timings-1', files: { 'web::a.e2e.ts': 300, 'web::b.e2e.ts': 50 } }));
-    await writeTimings(reportOf([['web', 'a.e2e.ts', 900]]), { timingsPath: timings, reportPath: report, projectRoot: root, targets: new Set(['web']) });
+    await writeTimings(reportOf([['web', 'a.e2e.ts', 900]]), { timingsPath: timings, history: await loadTimings(timings, report), projectRoot: root, targets: new Set(['web']) });
     expect(history(timings)).toEqual({ schemaVersion: 'timings-1', files: { 'web::a.e2e.ts': 500, 'web::b.e2e.ts': 50 } });
   });
 
@@ -132,14 +132,14 @@ describe('writeTimings', () => {
       timings,
       JSON.stringify({ schemaVersion: 'timings-1', files: { 'web::a.e2e.ts': 10, 'web::deleted.e2e.ts': 10, 'old-target::a.e2e.ts': 10 } }),
     );
-    await writeTimings(reportOf([['web', 'a.e2e.ts', 10]]), { timingsPath: timings, reportPath: report, projectRoot: root, targets: new Set(['web']) });
+    await writeTimings(reportOf([['web', 'a.e2e.ts', 10]]), { timingsPath: timings, history: await loadTimings(timings, report), projectRoot: root, targets: new Set(['web']) });
     expect(history(timings)).toEqual({ schemaVersion: 'timings-1', files: { 'web::a.e2e.ts': 10 } });
   });
 
   it('seeds from the previous report when the file is absent', async () => {
     const { root, timings, report } = project(['a.e2e.ts']);
     writeFileSync(report, JSON.stringify(reportOf([['web', 'a.e2e.ts', 300]])));
-    await writeTimings(reportOf([['web', 'a.e2e.ts', 900]]), { timingsPath: timings, reportPath: report, projectRoot: root, targets: new Set(['web']) });
+    await writeTimings(reportOf([['web', 'a.e2e.ts', 900]]), { timingsPath: timings, history: await loadTimings(timings, report), projectRoot: root, targets: new Set(['web']) });
     expect(history(timings)).toEqual({ schemaVersion: 'timings-1', files: { 'web::a.e2e.ts': 500 } });
   });
 
@@ -147,13 +147,13 @@ describe('writeTimings', () => {
     const { root, timings, report } = project(['a.e2e.ts']);
     const seeded = JSON.stringify({ schemaVersion: 'timings-1', files: { 'web::a.e2e.ts': 70, 'web::deleted.e2e.ts': 9 } });
     writeFileSync(timings, seeded);
-    await writeTimings(reportOf([]), { timingsPath: timings, reportPath: report, projectRoot: root, targets: new Set(['web']) });
+    await writeTimings(reportOf([]), { timingsPath: timings, history: await loadTimings(timings, report), projectRoot: root, targets: new Set(['web']) });
     expect(readFileSync(timings, 'utf8')).toBe(seeded);
   });
 
   it('writes no file when there is no history and the run timed nothing', async () => {
     const { root, timings, report } = project(['a.e2e.ts']);
-    await writeTimings(reportOf([]), { timingsPath: timings, reportPath: report, projectRoot: root, targets: new Set(['web']) });
+    await writeTimings(reportOf([]), { timingsPath: timings, history: await loadTimings(timings, report), projectRoot: root, targets: new Set(['web']) });
     expect(existsSync(timings)).toBe(false);
   });
 });

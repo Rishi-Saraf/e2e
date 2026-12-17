@@ -1,7 +1,7 @@
 /**
  * A web context `launch()` opened: `launch({ timeout })` bounds a navigation
- * as it bounds an action, and `screen.keyboard` takes Playwright's key names
- * and a character no US key types.
+ * and a URL wait as it bounds an action, and `screen.keyboard` takes
+ * Playwright's key names and a character no US key types.
  */
 
 import { mkdtempSync } from 'node:fs';
@@ -177,6 +177,17 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     } finally {
       await context.dispose();
     }
+  });
+
+  it('fails screen.waitForURL() with no timeout of its own at the launch timeout', async () => {
+    await using context = await open(TIMEOUT_MS);
+    await context.screen.navigate('/');
+
+    const started = Date.now();
+    await expect(context.screen.waitForURL(/\/never$/)).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(1_000);
+    expect(elapsed).toBeLessThan(TIMEOUT_MS + 2_000);
   });
 
   it('presses Playwright key names and a character off the US layout on screen.keyboard', async () => {

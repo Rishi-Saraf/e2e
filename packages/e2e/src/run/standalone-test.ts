@@ -21,6 +21,8 @@ import type { EngineCall } from '@e2e-dev/core/lib/engine/surface';
 import { publishAttempt } from '../expect/attempt.ts';
 import { PollScope, runInPollScope } from '../expect/poll-scope.ts';
 import { SoftFailures } from '../expect/soft.ts';
+import { preloadVitestExpectIfNeeded } from '../expect/vitest-expect.ts';
+import { preloadAgentIfNeeded } from '@e2e-dev/core/lib/run/client';
 import {
   classifyError, ConfigurationError, E2EError, InfrastructureError, serializeError, TestError, TestTimeoutError, type ErrorPhase, type SerializedError,
 } from '@e2e-dev/core/lib/internal/errors';
@@ -225,7 +227,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     attempt: { ...env.environment.attempt, titlePath: test.pair.test.titlePath },
     budget, agentContext: test.pair.options.agentContext,
     ...(cache === undefined ? {} : { cache }),
-    artifacts: testArtifacts(config, test.pair, new WrittenScreenshots(env.artifactsDir), env.artifacts.sink),
+    artifacts: testArtifacts(config, test.pair, new WrittenScreenshots(env.artifacts.dir), env.artifacts),
   };
   const { fixtures: builtIns } = createFixtures({ ...environment, launch: createLaunch(environment, { ...hosting, recordings }) });
   const runErrors: RunError[] = [];
@@ -253,6 +255,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
   const operation = (signal: AbortSignal, timeoutMs: number): EngineCall => ({ signal, timeoutMs, origin: 'test' });
 
   const execute = async (): Promise<{ started: Started; outcome: StandaloneTestOutcome }> => {
+    await Promise.all([preloadVitestExpectIfNeeded(), preloadAgentIfNeeded()]);
     const startedMs = Date.now();
     const { pair } = test;
     const realm = realms.adopt(test.file.registration, test.file);
@@ -329,6 +332,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         /** Set once the body's race settled: a body cut short that runs on is no longer the test's to report. */
         let bodyOver = false;
         const enter = (next: RunPhase, owner: string): void => {
+          timeout.checkSetup();
           phase = next;
           steps.phase = next === 'beforeEach' ? 'beforeEach' : undefined;
           steps.owner = owner;
@@ -418,7 +422,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         config,
         appOrigin: target.app.base?.origin,
         appBase: target.app.base,
-        artifacts: env.artifacts.sink,
+        artifacts: env.artifacts,
         operation,
         interrupt: env.signal,
       }).catch(() => undefined);

@@ -1,5 +1,7 @@
 /** The agent-device engine's worker and handle lifecycle over a scripted client: start, open, dispose, options, and builds. */
 
+import { AppError } from 'agent-device';
+import { EngineError } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { cleanup, contextOn, harness, openHandle, operation, testCall, IOS_TARGET, OWNER, HOST_TAG } from '../helpers/harness.ts';
@@ -23,7 +25,7 @@ describe('lifecycle', () => {
     const h = harness();
     await openHandle(h);
     expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`]);
-    expect(h.fake.methods()).toEqual(['devices.boot', 'apps.open']);
+    expect(h.fake.methods()).toEqual(['devices.boot', 'apps.open', 'capture.snapshot']);
     expect(h.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', pick: 'newest' });
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });
 
@@ -128,6 +130,7 @@ describe('lifecycle', () => {
       handle.navigate!({ url, ...(options === undefined ? {} : { options }) }, { ...operation(), origin: 'test' });
     await navigate('myapp://orders/42');
     expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
+    expect(h.fake.methods()).not.toContain('capture.snapshot');
     expect(h.fake.calls.find((call) => call.method === 'apps.open')?.args).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', url: 'myapp://orders/42' });
     await navigate('https://example.com/verify');
@@ -580,7 +583,7 @@ describe('lifecycle', () => {
     const h = harness({ bundleId: 'com.example.app', appPath: '/builds/app.apk', device: 'Pixel 8', platform: 'android' });
     h.fake.respond('apps.install', () => ({ app: 'com.example.app', appPath: '/builds/app.apk', platform: 'android', identifiers: {} }));
     await openHandle(h);
-    expect(h.fake.methods()).toEqual(['devices.boot', 'apps.open']);
+    expect(h.fake.methods()).toEqual(['devices.boot', 'apps.open', 'capture.snapshot']);
     await h.surface.installApp(undefined, {}, new AbortController().signal);
     expect(h.fake.lastArgs('apps.install')).toEqual({
       platform: 'android',
@@ -623,5 +626,282 @@ describe('lifecycle', () => {
     h.fake.respond('sessions.close', () => new Promise(() => undefined));
     await expect(second.dispose({ signal: AbortSignal.abort() })).resolves.toBeUndefined();
     await expect(h.worker.dispose({ signal: AbortSignal.abort() })).resolves.toBeUndefined();
+  });
+
+  it('app.open() fails at once on a non-transient readiness snapshot error', async () => {
+    const h = harness();
+    h.fake.respond('capture.snapshot', () => {
+      throw new AppError('COMMAND_FAILED', 'runner unresponsive', { runnerErrorCode: 'RUNNER_WEDGED' });
+    });
+    await h.start();
+    await h.open();
+    await expect(h.handle.openApp!(undefined, operation())).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('The app is fine'),
+    });
+    expect(h.fake.methods()).toEqual(['devices.boot', 'apps.open', 'capture.snapshot']);
+  });
+
+  it('app.open() retries transient startup snapshot failures (iOS APP_NOT_RUNNING, Android unreadable, presentation) and clears launching', async () => {
+    vi.useFakeTimers();
+    const cases = [
+      {
+        platform: 'ios' as const,
+        retry: () => new AppError('COMMAND_FAILED', "app 'com.apple.Preferences' is not running", { runnerErrorCode: 'APP_NOT_RUNNING' }),
+      },
+      {
+        platform: 'android' as const,
+        retry: () => new AppError('COMMAND_FAILED', 'empty helper output', { androidSnapshotHelperFailureReason: 'empty-helper-output' }),
+      },
+      {
+        platform: 'ios' as const,
+        retry: () => new AppError('IOS_SNAPSHOT_ENGINE_FAILED', 'invalid viewport', { reason: 'invalid-viewport' }),
+      },
+    ];
+    for (const one of cases) {
+      const h = harness({ platform: one.platform });
+      let snapshots = 0;
+      h.fake.respond('capture.snapshot', () => {
+        snapshots += 1;
+        if (snapshots <= 2) throw one.retry();
+        return SETTINGS_SNAPSHOT;
+      });
+      await h.start();
+      await h.open();
+      const opened = h.handle.openApp!(undefined, { ...operation(), timeoutMs: 2_000 });
+      await vi.advanceTimersByTimeAsync(500);
+      await expect(opened).resolves.toBeUndefined();
+      expect(snapshots).toBe(3);
+      expect(h.fake.lastArgs('capture.snapshot')).toEqual({ interactiveOnly: true });
+      // Once app.open() confirmed readability, a later APP_NOT_RUNNING is a real exit, not startup.
+      if (one.platform === 'ios') {
+        h.fake.respond('capture.snapshot', () => {
+          throw new AppError('COMMAND_FAILED', "app 'com.apple.Preferences' is not running", { runnerErrorCode: 'APP_NOT_RUNNING' });
+        });
+        await expect(h.handle.locate!({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'About', exact: false } } }, operation())).rejects.toMatchObject({
+          code: 'ENGINE_FAILURE',
+        });
+      }
+      await h.worker.dispose(cleanup());
+    }
+  });
+
+  it('app.open() retries a deferred sparse snapshot on iOS and still opens a permanently sparse screen', async () => {
+    vi.useFakeTimers();
+    const sparse = { nodes: [{ ref: '@e1', type: 'application' }], snapshotQuality: { state: 'sparse' as const } };
+    const h = harness();
+    let calls = 0;
+    h.fake.respond('capture.snapshot', () => {
+      calls += 1;
+      return calls === 1 ? sparse : SETTINGS_SNAPSHOT;
+    });
+    await h.start();
+    await h.open();
+    const opened = h.handle.openApp!(undefined, { ...operation(), timeoutMs: 10_000 });
+    await vi.advanceTimersByTimeAsync(1_500);
+    await expect(opened).resolves.toBeUndefined();
+    expect(calls).toBe(2);
+
+    // Permanently sparse screen retries then returns instead of failing app.open().
+    let sparseCalls = 0;
+    h.fake.respond('capture.snapshot', () => {
+      sparseCalls += 1;
+      return sparse;
+    });
+    const permanent = h.handle.openApp!({ restart: true }, { ...operation(), timeoutMs: 10_000 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(permanent).resolves.toBeUndefined();
+    expect(sparseCalls).toBe(3);
+
+    // A transient APP_NOT_RUNNING followed by a sparse capture clears the old error so sparse retry proceeds cleanly.
+    let mixedCalls = 0;
+    h.fake.respond('capture.snapshot', () => {
+      mixedCalls += 1;
+      if (mixedCalls === 1) throw new AppError('COMMAND_FAILED', "app 'com.apple.Preferences' is not running", { runnerErrorCode: 'APP_NOT_RUNNING' });
+      if (mixedCalls === 2) return sparse;
+      return SETTINGS_SNAPSHOT;
+    });
+    const mixed = h.handle.openApp!({ restart: true }, { ...operation(), timeoutMs: 2_000 });
+    await vi.advanceTimersByTimeAsync(1_600);
+    await expect(mixed).resolves.toBeUndefined();
+    expect(mixedCalls).toBe(3);
+  });
+
+  it('app.open() aborts the SDK request on a stalled capture so the worker can open a new handle cleanly', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    let aborted = false;
+    h.fake.respond('capture.snapshot', (args) => {
+      const requestSignal = (args as { readonly signal?: AbortSignal }).signal;
+      return new Promise((_, reject) => {
+        requestSignal?.addEventListener(
+          'abort',
+          () => {
+            aborted = true;
+            reject(Object.assign(new Error('request canceled'), { name: 'AbortError' }));
+          },
+          { once: true },
+        );
+      });
+    });
+    await h.start();
+    const first = await h.open();
+    const stalled = first.openApp!(undefined, { ...operation(), timeoutMs: 350 });
+    const rejected = expect(stalled).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('launched the app, but its screen could not be read before the timeout'),
+    });
+    await vi.advanceTimersByTimeAsync(400);
+    await rejected;
+    expect(aborted).toBe(true);
+    await first.dispose(cleanup());
+
+    // Worker reuse succeeds immediately because the timed-out capture left inflight.
+    h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
+    const second = await h.open();
+    await expect(second.openApp!(undefined, operation())).resolves.toBeUndefined();
+  });
+
+  it('app.open() anchors the 10 s APP_NOT_RUNNING cap at the first failure and lets slow Android launch screens use the full timeout', async () => {
+    vi.useFakeTimers();
+    // A slow 9.8 s first capture ending in APP_NOT_RUNNING still gets retries instead of failing immediately.
+    const ios = harness();
+    let iosCalls = 0;
+    ios.fake.respond('capture.snapshot', () => {
+      iosCalls += 1;
+      if (iosCalls === 1) {
+        return new Promise((_, reject) =>
+          setTimeout(() => reject(new AppError('COMMAND_FAILED', "app 'com.apple.Preferences' is not running", { runnerErrorCode: 'APP_NOT_RUNNING' })), 9_800),
+        );
+      }
+      return SETTINGS_SNAPSHOT;
+    });
+    await ios.start();
+    await ios.open();
+    const slowFirst = ios.handle.openApp!(undefined, { ...operation(), timeoutMs: 25_000 });
+    await vi.advanceTimersByTimeAsync(10_500);
+    await expect(slowFirst).resolves.toBeUndefined();
+    expect(iosCalls).toBe(2);
+    await ios.worker.dispose(cleanup());
+
+    // An Android app with content-poor-app-window for 12 s succeeds when app.open({ timeout: 20_000 }) allows it.
+    const android = harness({ platform: 'android' });
+    const start = Date.now();
+    android.fake.respond('capture.snapshot', () => {
+      if (Date.now() - start < 12_000) {
+        throw new AppError('COMMAND_FAILED', 'content-poor window', { androidSnapshotHelperFailureReason: 'content-poor-app-window' });
+      }
+      return SETTINGS_SNAPSHOT;
+    });
+    await android.start();
+    await android.open();
+    const slowAndroid = android.handle.openApp!(undefined, { ...operation(), timeoutMs: 20_000 });
+    await vi.advanceTimersByTimeAsync(13_000);
+    await expect(slowAndroid).resolves.toBeUndefined();
+    await android.worker.dispose(cleanup());
+  });
+
+  it('app.open() bounds a stalled first capture and slow retry before a deadline-bound signal aborts', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    // Stalled first capture outlasts app.open({ timeout: 350 }).
+    h.fake.respond('capture.snapshot', () => new Promise(() => undefined));
+    await h.start();
+    await h.open();
+    const firstTimeout = new AbortController();
+    const firstTimer = setTimeout(() => firstTimeout.abort(new EngineError('OPERATION_TIMEOUT', 'budget expired', { retryable: false })), 350);
+    try {
+      const stalled = h.handle.openApp!(undefined, { ...operation(), signal: firstTimeout.signal, timeoutMs: 350 });
+      const rejected = expect(stalled).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        message: expect.stringContaining('launched the app, but its screen could not be read before the timeout'),
+      });
+      await vi.advanceTimersByTimeAsync(400);
+      await rejected;
+    } finally {
+      clearTimeout(firstTimer);
+    }
+
+    // Transient error followed by a slow retry reports the startup error before the deadline signal aborts.
+    let retryCalls = 0;
+    h.fake.respond('capture.snapshot', () => {
+      retryCalls += 1;
+      if (retryCalls === 1) throw new AppError('COMMAND_FAILED', "app 'com.apple.Preferences' is not running", { runnerErrorCode: 'APP_NOT_RUNNING' });
+      return new Promise(() => undefined);
+    });
+    const retryTimeout = new AbortController();
+    const retryTimer = setTimeout(() => retryTimeout.abort(new EngineError('OPERATION_TIMEOUT', 'budget expired', { retryable: false })), 350);
+    try {
+      const stuck = h.handle.openApp!({ restart: true }, { ...operation(), signal: retryTimeout.signal, timeoutMs: 350 });
+      const rejected = expect(stuck).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        message: expect.stringContaining('launched the app, but its screen stayed unreadable'),
+      });
+      await vi.advanceTimersByTimeAsync(400);
+      await rejected;
+    } finally {
+      clearTimeout(retryTimer);
+    }
+  });
+
+  it('app.open() caps transient startup retries at 10 s instead of burning a 60 s test timeout', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.fake.respond('capture.snapshot', () => {
+      throw new AppError('COMMAND_FAILED', "app 'com.apple.Preferences' is not running", { runnerErrorCode: 'APP_NOT_RUNNING' });
+    });
+    await h.start();
+    await h.open();
+    const started = Date.now();
+    const opening = h.handle.openApp!(undefined, { ...operation(), timeoutMs: 60_000 });
+    const rejected = expect(opening).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('launched the app, but its screen stayed unreadable'),
+    });
+    await vi.advanceTimersByTimeAsync(11_000);
+    await rejected;
+    expect(Date.now() - started).toBeLessThanOrEqual(11_000);
+  });
+
+  it('app.open() does not dispatch a readiness snapshot on a new handle if disposed and reopened during retry sleep', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    let snapshots = 0;
+    h.fake.respond('capture.snapshot', () => {
+      snapshots += 1;
+      if (snapshots === 1) throw new AppError('COMMAND_FAILED', "app 'com.apple.Preferences' is not running", { runnerErrorCode: 'APP_NOT_RUNNING' });
+      return SETTINGS_SNAPSHOT;
+    });
+    await h.start();
+    const first = await h.open();
+    const opening = first.openApp!(undefined, { ...operation(), timeoutMs: 5_000 });
+    const rejected = expect(opening).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await vi.advanceTimersByTimeAsync(50);
+    await first.dispose(cleanup());
+    await h.open();
+    await vi.advanceTimersByTimeAsync(300);
+    await rejected;
+    expect(snapshots).toBe(1);
+  });
+
+  it('app.open() stops retrying and stops taking snapshots on caller cancellation', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    let snapshots = 0;
+    h.fake.respond('capture.snapshot', () => {
+      snapshots += 1;
+      if (snapshots === 1) throw new AppError('COMMAND_FAILED', "app 'com.apple.Preferences' is not running", { runnerErrorCode: 'APP_NOT_RUNNING' });
+      return SETTINGS_SNAPSHOT;
+    });
+    await h.start();
+    await h.open();
+    const controller = new AbortController();
+    const opening = h.handle.openApp!(undefined, { ...operation(), signal: controller.signal, timeoutMs: 5_000 });
+    const cancelledCheck = expect(opening).rejects.toMatchObject({ code: 'CANCELLED' });
+    await vi.advanceTimersByTimeAsync(50);
+    controller.abort();
+    await cancelledCheck;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(snapshots).toBe(1);
   });
 });

@@ -10,13 +10,13 @@ export const migrationPrompt = `Migre os testes do Appium deste projeto para o e
 1. Leia o guia de migração acima. Ele mapeia as capabilities, os seletores e os comandos do Appium para o e2e, e lista o que o e2e ainda não tem. O guia mobile cobre dispositivos e builds do app.
 2. Os testes do e2e rodam no Node, em TypeScript por padrão ou em JavaScript. Se a suíte do Appium for em Java, Python ou outra linguagem, ou se o projeto não tiver \`package.json\`, crie o projeto de testes em uma pasta \`e2e/\` ao lado do app.
 3. Se o projeto de testes não tiver uma configuração do e2e (\`e2e.config.ts\`, \`.mts\`, \`.js\` ou \`.mjs\`), rode \`npx e2e init --yes --engine mobile\` (ou o equivalente em pnpm ou bun) nele. Ele escreve uma configuração mobile com um alvo para a plataforma desta máquina e um teste de exemplo contra o app Settings, e ainda não instala nada. Reescreva \`tests/example.e2e.ts\` para o seu app ou apague esse arquivo.
-4. Leia a skill do e2e (\`npx e2e guide\` a exibe, \`npx e2e guide <topic>\` exibe um tópico) e siga-a em todos os passos abaixo.
+4. Leia a skill do e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` ou \`node_modules/e2e/skills/e2e/SKILL.md\`; se nenhum existir ainda, rode \`npx skills add e2e-inc/e2e\` ou instale as dependências primeiro) e siga-a em todos os passos abaixo.
 5. Se você rodou o init, me pergunte qual modelo usar nos passos do agente: uma assinatura do ChatGPT, GitHub Copilot, OpenCode Console ou SuperGrok, uma chave de API ou um modelo local. Configure o modelo com o pacote do provedor dele. Se o modelo exigir login, me passe o comando \`npx e2e login\` e espere até eu confirmar.
 6. Porte as capabilities para a configuração do e2e com a tabela do guia: um alvo por plataforma com \`mobile({ platform, device })\`, e \`app: { bundleId, appPath, launchArguments, permissions }\` em cada alvo. Mova senhas e tokens para \`credentials\` ou \`secrets\`.
 7. Instale as dependências, depois rode \`npx e2e doctor\` (e2e 0.23.0 ou mais recente) e corrija o que ele apontar.
 8. Liste os testes do Appium e me pergunte qual mover primeiro. Sugira um com seletores XPath ou esperas explícitas que quebram com frequência.
-9. Reescreva esse teste como um arquivo \`.e2e.ts\` em \`tests/\` (o e2e roda \`tests/**/*.e2e.ts\` por padrão). Comece o teste com \`app.open()\`, já que nada é iniciado sozinho. Siga a seção “Reescreva os seletores” do guia: o XPath não pode ser portado, e o e2e falha quando há várias correspondências. Antes de portar um teste, confira a seção “O que o e2e ainda não tem” do guia para cada capability e comando que o teste usa. Use a alternativa de “Use hoje” ou deixe esse teste no Appium e me diga por quê.
-10. Mantenha a inicialização e as asserções finais determinísticas, com \`app.open()\` e asserções de localizador. Onde uma sequência de toques roteirizados quebra com frequência, proponha um objetivo \`agent.act\` no lugar dela.
+9. Reescreva esse teste como um arquivo \`.e2e.ts\` em \`tests/\` (o e2e roda \`tests/**/*.e2e.ts\` por padrão). Comece cada teste com \`await app.open()\`. Siga a seção “Reescreva os seletores” do guia: o XPath não pode ser portado, e o e2e falha quando há várias correspondências. Antes de portar um teste, confira a seção “O que o e2e ainda não tem” do guia para cada capability e comando que o teste usa. Use a alternativa de “Use hoje” ou deixe esse teste no Appium e me diga por quê.
+10. Mantenha as asserções finais determinísticas, com asserções de localizador. Onde uma sequência de toques roteirizados quebra com frequência, proponha um objetivo \`agent.act\` no lugar dela.
 11. Faça o build e instale o app, rode o novo arquivo com \`npx e2e run <file>\` em cada alvo de plataforma e corrija-o até ele passar. Mantenha o teste do Appium até eu confirmar que ele pode ser removido.
 12. Resuma quais testes foram movidos, quais ficaram no Appium e por quê.`;
 
@@ -25,7 +25,7 @@ por um único pacote Node. `@e2e-dev/mobile` controla simuladores iOS,
 emuladores Android e aparelhos conectados pelo
 [agent-device](https://github.com/callstack/agent-device), que vem
 incluído. As capabilities viram um alvo em `e2e.config.ts`, e os comandos de
-`driver` viram as fixtures `app` e `device`. O build do seu app e os ids de
+`driver` viram as fixtures `app` e `context`. O build do seu app e os ids de
 acessibilidade do app continuam como estão.
 
 Os exemplos usam o WebdriverIO. Um cliente Java ou Python é mapeado da mesma
@@ -37,7 +37,7 @@ forma.
 
 </SetupPrompt>
 
-Para uma migração que se estende por várias sessões, a [skill `migrate-to-e2e`](/migrate#let-an-agent-migrate-the-suite) registra o que foi movido em um arquivo de progresso e mantém a suíte antiga rodando até você aposentar cada teste.
+Para uma migração que se estende por várias sessões, instale a [skill `e2e`](/migrate#let-an-agent-migrate-the-suite) para que seu agente continue portando uma fatia por vez enquanto a suíte antiga continua passando.
 
 ## Porte as capabilities
 
@@ -52,8 +52,8 @@ Para uma migração que se estende por várias sessões, a [skill `migrate-to-e2
 | `appium:processArguments`, `appium:optionalIntentArguments` | `app.launchArguments`, uma lista de strings ou um objeto que mapeia o nome de cada argumento para o valor dele |
 | `appium:permissions` | `app.permissions: { camera: 'grant' }`. Cada nome de [`DevicePermission`](/reference/mobile#device-fixture) aceita `grant`, `deny` ou `reset` |
 | `appium:autoGrantPermissions` (Android) | `app.permissions: 'all'`, que concede todas as permissões de tempo de execução que o app declara |
-| `appium:noReset` | `true` é o padrão, então nada apaga os dados do app. Para `false`, chame `app.clearState()` no início do teste |
-| `appium:fullReset` | `device.installApp(path, { reinstall: true })` |
+| `appium:noReset` | `true` é o padrão, então nada apaga os dados do app. Para `false`, chame `context.storage.clear()` no início do teste e depois `app.open()`. Em um iPhone físico, que não tem como apagar os dados, reinstale com `app.install(path, { reinstall: true })` |
+| `appium:fullReset` | `app.install(path, { reinstall: true })` |
 | `appium:newCommandTimeout`, tempos limite do WebDriverAgent | Não é necessário. As ações usam `actionTimeout`, as asserções [`expect.timeout`](/reference/config#expect-timeout) e os testes `timeout` |
 | `bstack:options`, `lt:options` | Um provedor de dispositivos: [`browserstack()`](/integrations/browserstack) ou [`testmu()`](/integrations/testmu) |
 | `appium:platformVersion`, `appium:language`, `appium:locale` em um dispositivo hospedado | `osVersion`, `language` e `locale` em `browserstack()` e `testmu()`; `android.osVersion` em [`limrun()`](/integrations/limrun) |
@@ -147,7 +147,7 @@ await agent.act('sign in as {username}', { params: { username: ada.username, pas
 | `-ios predicate string:label == "Sign in"`, `android=new UiSelector().text("Sign in")` | `screen.getByText('Sign in')` ou `getByLabel('Sign in')` |
 | `-ios class chain`, nomes de classe (`XCUIElementTypeButton`, `android.widget.Button`) | `screen.getByRole('button', 'Sign in')` |
 | `$$(selector)[2]` | `.nth(2)`; `.all()` retorna todas as correspondências |
-| Um seletor que as consultas não conseguem expressar | `device.locator('role=text label="Total"')`, a sintaxe de seletores do agent-device |
+| Um seletor que as consultas não conseguem expressar | `screen.locator('role=text label="Total"')`, a sintaxe de seletores do agent-device |
 
 - `getByText`, `getByLabel` e `getByTestId` correspondem à string inteira e
   diferenciam maiúsculas de minúsculas. Passe uma `RegExp`, ou `{ exact: false }`
@@ -162,8 +162,8 @@ await agent.act('sign in as {username}', { params: { username: ada.username, pas
 
 ## Mapeie cada comando
 
-Chamadas em `device` só rodam em um dispositivo. Uma suíte que também roda na
-web declara `platforms: ['ios', 'android']` nesses testes.
+As chamadas de dispositivo em `context` só rodam em um dispositivo. Uma suíte
+que também roda na web declara `platforms: ['ios', 'android']` nesses testes.
 
 <AccordionGroup>
 <Accordion title="Elementos e gestos">
@@ -175,7 +175,7 @@ web declara `platforms: ['ios', 'android']` nesses testes.
 | `.setValue(t)`, `.clearValue()` | `.fill(t)`, que substitui o conteúdo, e `.clear()` |
 | `.addValue(t)` | `.pressSequentially(t)`, que digita tecla por tecla na posição do cursor |
 | `driver.keys('Enter')`, `pressKeyCode(66)`, `driver.keys('Backspace')`, `pressKeyCode(67)` | `.press('Enter')`, `.press('Backspace')` no campo. Em um dispositivo Android do BrowserStack, do TestMu AI ou do Revyl, e no iOS do Revyl, o Backspace é [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard): use `.fill()` com o texto mais curto nesses casos |
-| `driver.keys(text)`, `mobile: type`, `driver.getActiveElement().sendKeys()` | `device.keyboard.type(text)`, e `device.keyboard.press(key)` para uma tecla, no campo com foco. Não funciona no Revyl, que só digita texto em um ponto: use `.fill()` no campo |
+| `driver.keys(text)`, `mobile: type`, `driver.getActiveElement().sendKeys()` | `screen.keyboard.type(text)`, e `screen.keyboard.press(key)` para uma tecla, no campo com foco. Não funciona no Revyl, que só digita texto em um ponto: use `.fill()` no campo |
 | `.getText()`, `.getValue()`, `.getAttribute('value')` | `.textContent()`, `.inputValue()` |
 | `.isDisplayed()`, `.isEnabled()`, `.getAttribute('checked')` | `.isVisible()`, `.isEnabled()`, `.isChecked()` |
 | `.getAttribute('label')` | `.getAttribute('label')`. [`getAttribute`](/reference/screen#getattribute) lista o que cada atributo lê |
@@ -200,31 +200,31 @@ web declara `platforms: ['ios', 'android']` nesses testes.
 
 | Appium | e2e |
 | --- | --- |
-| A inicialização no começo da sessão | `app.open()`, uma inicialização do zero do app do alvo |
-| `driver.activateApp(id)` | `device.openApp(id)`; `{ relaunch: true }` reinicia o app |
-| `driver.terminateApp(id)` no app em teste | `device.closeApp()`. Ele encerra a sessão, então abra um app em seguida |
-| `terminateApp` e depois `activateApp` | `app.restart()` |
-| `mobile: clearApp`, `driver.installApp(path)` | `app.clearState()`, `device.installApp(path)` |
-| `driver.removeApp(id)`, `driver.isAppInstalled(id)` | `device.uninstallApp(id)`, `device.isAppInstalled(id)`. Os dois resolvem para um booleano |
-| `driver.background(seconds)` | `device.home()` e depois `device.openApp(id)` |
-| `driver.url('myapp://x')`, `mobile: deepLink` | `device.openLink('myapp://x')` |
-| `driver.back()`, `driver.hideKeyboard()`, `pressKeyCode` para a tecla Home | `app.back()`, `device.dismissKeyboard()`, `device.home()` |
-| `mobile: pressButton` com `volumeUp` ou `volumeDown`, `pressKeyCode` para o botão liga/desliga ou de volume | [`device.pressButton('volume-up')`](/reference/mobile#pressbutton), `'volume-down'`, `'power'`; não funciona em um simulador iOS |
-| `driver.lock()`, `driver.unlock()`, `mobile: lock`, `mobile: unlock` | [`device.lock()`](/reference/mobile#lock), [`device.unlock()`](/reference/mobile#unlock); Android 11 ou posterior, ou um simulador iOS. Para `lock(seconds)`, espere entre as duas chamadas |
-| `driver.isKeyboardShown()` | `device.isKeyboardShown()`. Ele lê a tela como ela está agora: depois de uma ação que abre ou fecha o teclado, verifique o valor repetidamente com `expect.poll` |
+| A inicialização no começo da sessão | Chame `await app.open()` antes do primeiro passo de `screen` ou `agent` |
+| `driver.activateApp(id)` | `app.open()`. `{ restart: true }` reinicia o app |
+| `driver.terminateApp(id)` no app em teste | `app.close()`. Ele encerra a sessão, então abra um app em seguida |
+| `terminateApp` e depois `activateApp` | `app.open({ restart: true })` |
+| `mobile: clearApp`, `driver.installApp(path)` | `context.storage.clear()`, `app.install(path)` |
+| `driver.removeApp(id)`, `driver.isAppInstalled(id)` | `app.uninstall(id)`, `app.isInstalled(id)`. Os dois resolvem para um booleano |
+| `driver.background(seconds)` | `context.home()` e depois `app.open()` |
+| `driver.url('myapp://x')`, `mobile: deepLink` | `screen.navigate('myapp://x')` |
+| `driver.back()`, `driver.hideKeyboard()`, `pressKeyCode` para a tecla Home | `screen.back()`, `screen.keyboard.dismiss()`, `context.home()` |
+| `mobile: pressButton` com `volumeUp` ou `volumeDown`, `pressKeyCode` para o botão liga/desliga ou de volume | [`context.pressButton('volume-up')`](/reference/mobile#pressbutton), `'volume-down'`, `'power'`; não funciona em um simulador iOS |
+| `driver.lock()`, `driver.unlock()`, `mobile: lock`, `mobile: unlock` | [`context.lock()`](/reference/mobile#lock), [`context.unlock()`](/reference/mobile#unlock); Android 11 ou posterior, ou um simulador iOS. Para `lock(seconds)`, espere entre as duas chamadas |
+| `driver.isKeyboardShown()` | `screen.keyboard.isShown()`. Ele lê a tela como ela está agora: depois de uma ação que abre ou fecha o teclado, verifique o valor repetidamente com `expect.poll` |
 | `driver.getPageSource()` | `screen.tree()`, ou `screen.debug()` para exibir a árvore |
-| `driver.getWindowSize()` | [`device.viewport()`](/reference/mobile#viewport), `{ width, height }` em pixels CSS |
-| `driver.takeScreenshot()`, `element.takeScreenshot()` | `app.screenshot('label')`, `locator.screenshot('label')`, com os campos seguros mascarados |
-| `startRecordingScreen()`, `stopRecordingScreen()` | `app.startRecording()`, `app.stopRecording()`, ou `npx e2e run --video` |
-| `mobile: setPermission`, `mobile: changePermissions` | `device.setPermission('camera', 'grant')`, uma por chamada, antes de `app.open()` |
-| `driver.acceptAlert()`, `driver.dismissAlert()` | `device.alert('accept')`, `device.alert('dismiss')` |
-| `driver.setGeoLocation({ latitude, longitude })` | `device.setLocation({ latitude, longitude })` |
-| `driver.setOrientation('LANDSCAPE')`, `mobile: setAppearance` | `device.setOrientation('landscape-left')`, `device.setAppearance('dark')` |
-| `driver.setClipboard(t)`, `driver.getClipboard()` | `device.setClipboard(t)`, `device.clipboard()`, texto simples onde o Appium usa base64 |
-| `driver.toggleWiFi(false)`, `mobile: setConnectivity` com `wifi: false` | `device.setNetwork('offline')`, somente o Wi-Fi; somente Android |
-| `driver.toggleAirplaneMode()`, `mobile: setConnectivity` com `airplaneMode: true` | `device.setAirplaneMode(true)`, Wi-Fi e rede celular; Android 11 ou posterior |
-| `mobile: enrollBiometric`, `mobile: sendBiometricMatch`, `driver.fingerPrint(1)` | `device.enrollBiometrics('faceid', true)`, `device.setBiometrics('faceid', 'match')`, ou `'fingerprint'` |
-| `mobile: clearKeychains` | `device.clearKeychain()`; somente simulador iOS |
+| `driver.getWindowSize()` | [`context.viewport()`](/reference/mobile#viewport), `{ width, height }` em pixels CSS |
+| `driver.takeScreenshot()`, `element.takeScreenshot()` | `screen.screenshot('label')`, `locator.screenshot('label')`, com os campos seguros mascarados |
+| `startRecordingScreen()`, `stopRecordingScreen()` | `screen.startRecording()`, `screen.stopRecording()`, ou `npx e2e run --video` |
+| `mobile: setPermission`, `mobile: changePermissions` | `context.setPermission('camera', 'grant')`, uma por chamada, antes de o app ser iniciado |
+| `driver.acceptAlert()`, `driver.dismissAlert()` | `context.alert('accept')`, `context.alert('dismiss')` |
+| `driver.setGeoLocation({ latitude, longitude })` | `context.setLocation({ latitude, longitude })` |
+| `driver.setOrientation('LANDSCAPE')`, `mobile: setAppearance` | `context.setOrientation('landscape-left')`, `context.setAppearance('dark')` |
+| `driver.setClipboard(t)`, `driver.getClipboard()` | `context.setClipboard(t)`, `context.clipboard()`, texto simples onde o Appium usa base64 |
+| `driver.toggleWiFi(false)`, `mobile: setConnectivity` com `wifi: false` | `context.setNetwork('offline')`, somente o Wi-Fi; somente Android |
+| `driver.toggleAirplaneMode()`, `mobile: setConnectivity` com `airplaneMode: true` | `context.setAirplaneMode(true)`, Wi-Fi e rede celular; Android 11 ou posterior |
+| `mobile: enrollBiometric`, `mobile: sendBiometricMatch`, `driver.fingerPrint(1)` | `context.enrollBiometrics('faceid', true)`, `context.setBiometrics('faceid', 'match')`, ou `'fingerprint'` |
+| `mobile: clearKeychains` | `context.clearKeychain()`; somente simulador iOS |
 | `driver.isIOS`, `driver.isAndroid` | `{ platforms: ['ios'] }` no teste, ou a fixture `platform` |
 
 </Accordion>
@@ -268,10 +268,9 @@ await expect($('~order-title')).toHaveText('Order #42');
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('opens an order from a link', async ({ app, device, screen }) => {
-  await device.setPermission('location', 'grant');
-  await app.open();
-  await device.openLink('myapp://orders/42');
+test('opens an order from a link', async ({ context, screen }) => {
+  await context.setPermission('location', 'grant');
+  await screen.navigate('myapp://orders/42');
   await expect(screen.getByText('Order #42')).toBeVisible();
 });
 ```
@@ -315,9 +314,9 @@ fica fora do relatório e da ocultação de segredos.
 | Permissões do Android fora da lista, localização `always` no iOS | `app.permissions: 'all'` concede todas as permissões de tempo de execução que um app Android declara, e a localização `always` em um simulador iOS. Ou rode `adb shell pm grant` antes da execução e, em um iPhone físico, toque no botão do prompt |
 | Configurações e alertas do dispositivo em um dispositivo `browserstack()` ou `testmu()` | Toque no prompt como parte da UI. Rode esses testes em um dispositivo local |
 | `bstack:options.local`, `lt:options.tunnel` | Aponte o app para um backend que o dispositivo hospedado consiga acessar |
-| `appium:appActivity`, `appWaitActivity`, `startActivity()` | `device.openLink(url)`, ou `client.apps.open` pelo [`unstable_raw`](/reference/mobile#unstable_raw) |
+| `appium:appActivity`, `appWaitActivity`, `startActivity()` | `screen.navigate(url)`, ou `client.apps.open` pelo [`unstable_raw`](/reference/mobile#unstable_raw) |
 | `appium:processArguments.env` | Passe um argumento de inicialização e leia-o no app |
-| `appium:language`, `appium:locale`, `mobile: configureLocalization` em um dispositivo local | Em um simulador iOS ou dispositivo Android, `device.setLocale('fr-FR')` antes de `app.open()`. Em um iPhone físico, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`. Veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
+| `appium:language`, `appium:locale`, `mobile: configureLocalization` em um dispositivo local | Em um simulador iOS ou dispositivo Android, `context.setLocale('fr-FR')` antes de o app ser iniciado. Em um iPhone físico, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`. Veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
 | `appium:disableWindowAnimation`, `reduceMotion` | No Android, `client.settings.update` pelo [`unstable_raw`](/reference/mobile#unstable_raw) |
 
 </Accordion>
@@ -326,8 +325,8 @@ fica fora do relatório e da ocultação de segredos.
 | Appium | Use hoje |
 | --- | --- |
 | `.isSelected()` | `toBeSelected` para o estado selecionado |
-| `pressKeyCode(code)` para um código diferente de 66 e 67, `longPressKeyCode()`, `mobile: pressKey` para qualquer outra tecla, como Tab, DPAD ou SEARCH | `.press()` aceita `Enter`, `Space`, `Backspace` ou um caractere. Em uma TV, `device.pressRemote()` envia o D-pad |
-| `driver.getWindowRect()`, `mobile: deviceInfo` | `device.viewport()` retorna só o tamanho. A posição da janela e as informações completas do dispositivo não têm equivalente |
+| `pressKeyCode(code)` para um código diferente de 66 e 67, `longPressKeyCode()`, `mobile: pressKey` para qualquer outra tecla, como Tab, DPAD ou SEARCH | `.press()` aceita `Enter`, `Space`, `Backspace` ou um caractere. Em uma TV, `context.pressRemote()` envia o D-pad |
+| `driver.getWindowRect()`, `mobile: deviceInfo` | `context.viewport()` retorna só o tamanho. A posição da janela e as informações completas do dispositivo não têm equivalente |
 | `mobile: selectPickerWheelValue`, seletores de data e hora, valores de slider | Deslize a roda e leia `.inputValue()`, ou use um objetivo `agent.act` |
 | `mobile: pinchOpenGesture`, `mobile: pinch`, `mobile: dragGesture` até coordenadas, `mobile: dragFromToForDuration` | `client.interactions.pinch` ou `.drag` pelo [`unstable_raw`](/reference/mobile#unstable_raw) |
 
@@ -337,7 +336,7 @@ fica fora do relatório e da ocultação de segredos.
 | Appium | Use hoje |
 | --- | --- |
 | `driver.getLogs('logcat')`, `'syslog'`, `'crashlog'` | Rode `adb logcat` ou `xcrun simctl spawn <udid> log stream` a partir de um hook |
-| `driver.queryAppState(id)` | Parcial: `device.isAppInstalled(id)` para saber se está instalado, `device.foregroundApp()` para o app em primeiro plano. O estado de execução em segundo plano não tem equivalente |
+| `driver.queryAppState(id)` | Parcial: `app.isInstalled(id)` para saber se está instalado, `context.foregroundApp()` para o app em primeiro plano. O estado de execução em segundo plano não tem equivalente |
 | `driver.openNotifications()`, `mobile: pushNotification` | `screen.swipe({ from, to })` a partir da borda superior; `xcrun simctl push` a partir do Node |
 | `driver.pushFile()`, `pullFile()`, `pullFolder()` | `adb push`, `adb pull` ou `xcrun simctl addmedia` a partir do Node; somente dispositivos locais |
 | `driver.getAlertText()` | `screen.getByRole('alert').textContent()` no iOS, `getByText` no Android |
@@ -350,13 +349,13 @@ fica fora do relatório e da ocultação de segredos.
 
 | Appium | Use hoje |
 | --- | --- |
-| `appium:autoAcceptAlerts`, `appium:autoDismissAlerts` | Defina `app.permissions` ou chame `device.alert('accept')` |
+| `appium:autoAcceptAlerts`, `appium:autoDismissAlerts` | Defina `app.permissions` ou chame `context.alert('accept')` |
 | Contextos de webview: `getContexts()`, `switchContext()`, seletores CSS, `execute(js)` | Consulte os nós de acessibilidade da webview com `getByText` e `getByRole` |
 | Web mobile: `browserName: 'Safari'` ou `'Chrome'` | Um alvo `web()` em um [viewport de celular](/web#viewports), só para layout |
-| `appium:unlockType`, `unlockKey` | Mantenha o dispositivo desbloqueado. `device.unlock()` não digita PIN nem código de acesso |
+| `appium:unlockType`, `unlockKey` | Mantenha o dispositivo desbloqueado. `context.unlock()` não digita PIN nem código de acesso |
 | `driver.getPageSource()` como XML | Não há exportação em XML. `screen.tree()` retorna a árvore como texto, e `client.capture.snapshot()` pelo [`unstable_raw`](/reference/mobile#unstable_raw) retorna os nós da árvore. Mantenha no Appium o que consome XML |
 | `performActions()` com vários dedos ou pontos intermediários | Gestos simples, ou `client.interactions.gesture` pelo [`unstable_raw`](/reference/mobile#unstable_raw) |
-| `mobile: shell`, `getPerformanceData()` | Rode `adb` ou `simctl` a partir do Node com `device.unstable_raw.deviceId`; somente dispositivos locais |
+| `mobile: shell`, `getPerformanceData()` | Rode `adb` ou `simctl` a partir do Node com `context.metadata.deviceId`; somente dispositivos locais |
 | `mobile: setSimulatedLocation`, `mobile: setAppearance`, `mobile: setPasteboard` em um iPhone | Rode esses testes em um simulador, veja [Dispositivos físicos](/mobile#physical-devices) |
 | Outras chaves de `bstack:options`, como `gpsLocation` e `uploadMedia` | - |
 | `appium:platformVersion` em um dispositivo local, o `appium:udid` de um aparelho | Nomeie um simulador ou emulador que rode a versão. Coloque o nome do aparelho em `device` |
@@ -389,6 +388,6 @@ fica fora do relatório e da ocultação de segredos.
     Configure seu app, seus dispositivos e os dispositivos hospedados.
   </Card>
   <Card title="Referência da engine mobile" icon="book" href="/reference/mobile">
-    Todas as opções, a fixture `device` e as ferramentas do agente.
+    Todas as opções, os métodos de dispositivo em `context` e as ferramentas do agente.
   </Card>
 </CardGroup>

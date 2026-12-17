@@ -50,7 +50,6 @@ import {
 import { type Deadline, isOperationTimeout, POLL_INTERVAL_MS, pollReads } from '../internal/time.ts';
 import { SampleHistory } from '../expect/samples.ts';
 import type { ArtifactSink } from '../run/client.ts';
-import { captureMatch } from './element-screenshot.ts';
 
 export interface SecretResolver {
   /**
@@ -753,6 +752,7 @@ class LocatorImpl extends QueriesImpl implements Locator {
     }
     const { artifacts, engine, steps } = this.context;
     return steps.run('locator', 'locator.screenshot', label === undefined ? this.label : `${this.label} → ${label}`, async () => {
+      const { captureMatch } = await import('./element-screenshot.ts');
       const relative = await captureMatch(engine, artifacts.dir, this.expression, label);
       steps.attachArtifact(artifacts.register('screenshot', relative));
       return nodePath.join(artifacts.dir, relative);

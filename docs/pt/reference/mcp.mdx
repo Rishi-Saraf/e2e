@@ -100,9 +100,9 @@ Retorna o id da sessão, o catálogo e uma linha que identifica a primeira tela:
 revisão, caminho e contagem de nós. [`observe`](#observe) lista os nós, e os
 resultados das ações informam mudanças em relação a essa tela. O catálogo na
 resposta traz as ações individuais só pelo nome e pelos argumentos;
-[`tools`](#tools-2) descreve cada uma. O resumo diz ao agente para ler o guia
-`writing-tests` (`e2e://guide/writing-tests`) antes de escrever ou editar um
-teste.
+[`tools`](#tools-2) descreve cada uma. O resumo diz ao agente para ler a skill
+do e2e (`e2e://guide` ou `.agents/skills/e2e/SKILL.md`) antes de escrever ou
+editar um teste.
 
 O resumo indica a URL do app, com a porta atribuída a uma `url` de porta
 livre, e o comando do app: o executável, a URL de prontidão, os nomes em `env`
@@ -124,7 +124,7 @@ open_session {target: "web", headed: true}
 | `target` | string | não | O alvo a abrir. Na falta dele, usa `--target` e depois o único alvo. |
 | `config` | string (caminho) | não | A configuração desta sessão, absoluta ou relativa ao diretório de trabalho do servidor (`cwd` na configuração MCP do cliente). Na falta dela, usa `--config` e depois a descoberta normal do `e2e run`. |
 | `headed` | boolean | não | `true` mostra o navegador ou o simulador desta sessão, `false` os esconde. Sem essa entrada, a sessão segue `--headed`. |
-| `path` | string | não | Onde abrir na URL do app em vez da raiz, como `/settings/members`. A sessão abre nessa página. Incompatível com `test`. |
+| `path` | string | não | Onde abrir em vez da raiz do app, como `/settings/members`: na URL do app, ou em um dispositivo sob [`app.linkBase`](/reference/config#linkbase). A sessão abre nessa página. Incompatível com `test`. |
 | `test` | string | não | Um teste para rodar primeiro, indicado como um argumento posicional do `e2e run`. A sessão fica onde o teste parou. Veja [Rodar um teste](#running-a-test). |
 | `engine` | string ou objeto | não | A engine da sessão em um diretório sem arquivo de configuração, como nome de pacote ou `{package, export, options}`. Veja [Sem uma configuração](#without-a-config). |
 | `app` | objeto | não | O app em teste de uma sessão com `engine`, escrito como o [`app`](/reference/config#the-app-under-test) de um alvo. |
@@ -234,7 +234,7 @@ que mudou na tela.
 | --- | --- |
 | Um id de nó | Da observação mais recente. Um id que só uma observação anterior listou é encontrado de novo na mais recente quando exatamente um nó ali é lido da mesma forma; caso contrário, a ação falha com `LOCATOR_NOT_FOUND`. |
 | O valor, a tecla, o estado `checked`, a direção, o alvo onde soltar, caminhos relativos ao projeto ou `sample:` em `files`, a URL, `width` e `height`, ou o nome do segredo | O que o verbo precisa. |
-| `modifiers` (opcional) | Em `tap`, `double_tap` e `right_click`, quando a engine declara `tapModifiers`: uma lista de `Shift`, `Control`, `Alt`, `Meta`, `ControlOrMeta`, mantidas pressionadas durante o clique. |
+| `modifiers` (opcional) | Em `tap`, `double_tap` e `right_click`, quando as `actions` da engine declaram `modifiers`: uma lista de `Shift`, `Control`, `Alt`, `Meta`, `ControlOrMeta`, mantidas pressionadas durante o clique. |
 
 - Um verbo que a engine não declara não aparece no catálogo.
 - `upload` recusa um caminho fora do projeto, um arquivo oculto ou um arquivo
@@ -287,8 +287,8 @@ call {tool: "run_code", args: {code: "const rows = screen.getByRole('listitem');
 
 | Entrada | Faz |
 | --- | --- |
-| `code` | O corpo de uma função assíncrona. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console` e a fixture da engine (`browser`, `device`, `desktop` ou `electron`) estão no escopo, inclusive em uma sessão conectada a um teste pausado. |
-| `timeout` | Opcional. Quanto tempo cada ação ou matcher em `screen` espera por padrão, em ms, de 1 a 120000. |
+| `code` | O corpo de uma função assíncrona. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console` e `context`, com os membros da engine direto nele (`context.cookies()`, `context.setLocale()`), estão no escopo, inclusive em uma sessão conectada a um teste pausado. Só a web e o mobile mantêm os nomes obsoletos `browser` e `device`. |
+| `timeout` | Opcional. Quanto tempo cada ação, matcher, `screen.navigate()` e `screen.back()` espera por padrão, em ms, de 1 a 120000. |
 
 ```txt
 Returned: [12.5,18,24]
@@ -308,7 +308,7 @@ Test lines: 2, 1 failed.
 
 - O código roda no processo Node do servidor com os objetos que o corpo de um
   teste recebe. Uma chamada espera, corresponde e falha como em um teste, e
-  uma função que você passa, como um handler de `browser.route`, é chamada
+  uma função que você passa, como um handler de `context.route`, é chamada
   como a de um teste.
 - Use `return` com um valor JSON para recebê-lo de volta. As linhas de
   `console.log` também voltam.
@@ -331,18 +331,22 @@ Test lines: 2, 1 failed.
 - As linhas que passam, exceto as leituras, entram no rascunho de
   [`test_lines`](#test_lines) na ordem em que rodaram. Uma leitura é uma
   chamada em `screen` ou em um localizador que resolve com um valor. Uma
-  chamada em `app` ou na fixture da engine entra no rascunho seja qual for o
-  retorno. Um objeto com que uma chamada resolve, como uma nova aba, ganha uma
+  chamada em `app` ou em um membro da engine em `context` entra no rascunho
+  seja qual for o retorno. Um objeto com que uma chamada resolve, como uma nova aba, ganha uma
   linha `const` que o nomeia. Uma linha que passa uma função que o servidor
   chama, como um handler de rota, entra no rascunho com o texto da função e um
   comentário: declare no teste as variáveis que a função usa. Um
   `expect(value)` que passa não deixa linha.
-- Cada ação ou matcher em `screen` espera `timeout` por padrão. Um `timeout`
-  nas opções da própria linha o substitui. Sem `timeout`, cada um espera
-  5000 ms, ou o [`actionTimeout`](/reference/config#actiontimeout) ou o
-  [`expect.timeout`](/reference/config#expect-timeout) da configuração
-  quando esse valor é menor. `app` e a fixture da engine esperam como em um
-  teste.
+- Cada ação ou matcher em `screen`, `screen.navigate()` e `screen.back()`
+  espera `timeout` por padrão. Um `timeout` nas opções da própria linha o
+  substitui. Sem `timeout`, cada um espera 5000 ms, ou o
+  [`actionTimeout`](/reference/config#actiontimeout), o
+  [`expect.timeout`](/reference/config#expect-timeout) ou (para uma
+  navegação) o [`timeout`](/reference/config#timeout) da configuração quando
+  esse valor é menor. Os membros da engine com orçamento `action`,
+  `assertion` ou `navigation` seguem a mesma regra. Os membros com orçamento
+  `lifecycle` ou `test` mantêm os tempos limite de teste, assim como
+  `app.open()`, `app.close()` e `context.storage`.
 - `await import()` aceita um módulo nativo do Node ou o caminho absoluto de um
   arquivo. Um caminho relativo é resolvido a partir da instalação do próprio
   e2e, não do projeto.
@@ -368,7 +372,9 @@ em que foi lançado.
 #### `test_lines`
 
 Retorna, em ordem, as linhas de teste das ações da sessão e das instruções de
-[`run_code`](#run_code) que passaram. Não recebe argumentos.
+[`run_code`](#run_code) que passaram. Não recebe argumentos. As variáveis
+locais de um callback não escondem as fixtures usadas fora dele no corpo do
+teste em rascunho.
 
 Depois de `open_session {test}`, as linhas continuam esse teste de onde ele
 parou. Depois de `open_session {attach}`, elas entram no ponto de pausa do
@@ -399,7 +405,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 
 | Ação | Linha |
 | --- | --- |
-| Abrir a sessão, sem [`test`](#running-a-test) | `app.open()` |
+| Abrir a sessão, sem [`test`](#running-a-test) | `screen.navigate(path)` para um caminho explícito ou a URL web configurada. Um app `file:` usa um caminho relativo ao arquivo configurado. Um app fixado começa com `app.open()`. |
 | `tap`, `double_tap`, `long_press`, `right_click`, `hover` | `tap()`, `doubleTap()`, `longPress()`, `secondaryTap()`, `hover()`, com quaisquer `modifiers` |
 | `type` em um nó | `fill(value)`; o nome de usuário de uma credencial como `credentials.user(name).username` |
 | `type_secret` | `fill(credentials.user(name).password)` ou `fill(secrets.get(name))`, nunca o valor |
@@ -407,21 +413,20 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | `select`, `check` | `selectOption(label)`, `check()` ou `uncheck()` |
 | `drag`, `upload` | `dragTo(locator)`, `setInputFiles(files)` |
 | `scroll_to` até um nó | `scrollIntoView()` |
-| `navigate`, `back` | `app.open(url)`, com uma URL na origem do app escrita como caminho; `app.back()` |
+| `navigate`, `back` | `screen.navigate(url)`, com uma URL na origem do app escrita como caminho. O rascunho inclui `screen.back()` quando a engine aceita essa chamada em testes. |
 | `tap_at` onde a engine aceita um ponto solto | `screen.tapAt({ x, y })` em pixels CSS do viewport, com um comentário dizendo que um ponto só vale enquanto o layout não muda |
 | `tap_at`, `hover_at`, `type_at`, `press_at`, `select_at` no controle listado sob o ponto | A linha do controle, como em `tap`, `hover`, `type`, `press` e `select` por id |
 | `drag_at` entre dois controles listados | `dragTo(locator)` |
 | `swipe_at` | `screen.swipe({ from, to })` em pixels do viewport, com o mesmo comentário |
 
-Sem linha: `type` ou `press` sem alvo, `press` com `times` acima de 1,
-`scroll`, `scroll_to` até um texto, `dismiss_keyboard`, `resize_viewport`
-(defina o tamanho com a fixture embutida da engine, `browser.setViewport` na
-web), `switch_tab` e `close_tab` (`activate()` e `close()` em uma tela de
-`context.screens()`), um `type` ou `type_at` que o nó recebeu pelo teclado,
-`hover_at` e `drag_at` em pontos soltos (nenhuma chamada de `screen` os
-repete), `type_at` e `press_at` em um ponto onde nada está listado, e uma
-[ferramenta de ponto](#point-tools) chamada antes da primeira captura de
-tela.
+Sem linha: `type` ou `press` sem alvo, `press` com `times` acima de 1, `scroll`,
+`scroll_to` até um texto, `dismiss_keyboard`, `resize_viewport` (defina o
+tamanho com os membros da engine, `context.setViewport` na web), `switch_tab` e
+`close_tab` (`activate()` e `close()` em uma tela de `context.screens()`), um
+`type` ou `type_at` que o nó recebeu pelo teclado, `hover_at` e `drag_at` em
+pontos soltos (nenhuma chamada de `screen` os repete), `type_at` e `press_at` em
+um ponto onde nada está listado, e uma [ferramenta de ponto](#point-tools)
+chamada antes da primeira captura de tela.
 
 #### `screenshot`
 
@@ -429,7 +434,7 @@ O viewport mascarado como imagem.
 
 | Argumento | Tipo | Descrição |
 | --- | --- | --- |
-| `path` | `string` | Opcional. Também salva a captura de tela como um arquivo PNG, resolvido em relação à raiz do projeto, e retorna o caminho absoluto desse arquivo. Um caminho fora do projeto, um arquivo oculto ou um arquivo dentro de um diretório oculto é `POLICY_DENIED`. |
+| `path` | `string` | Opcional. Também salva a captura de tela como um arquivo PNG, resolvido em relação à raiz do projeto, e retorna o caminho absoluto desse arquivo como o sistema de arquivos o escreve. Um caminho fora do projeto, um arquivo oculto ou um arquivo dentro de um diretório oculto é `POLICY_DENIED`, verificado nessa grafia; um caminho que o sistema de arquivos não consegue resolver (um loop de links simbólicos, um diretório ilegível) é `INVALID_ARGUMENT`. |
 
 ```json
 { "tool": "screenshot", "args": { "path": "screenshots/checkout.png" } }
@@ -439,7 +444,7 @@ O viewport mascarado como imagem.
 - A captura mascara só campos seguros, também depois do preenchimento de um
   segredo.
 - O arquivo é uma segunda captura, em resolução total, mascarada como
-  `app.screenshot` a mascara. A imagem anexada pode vir reduzida.
+  `screen.screenshot` a mascara. A imagem anexada pode vir reduzida.
 
 #### Ferramentas de ponto
 
@@ -579,10 +584,11 @@ Yarn 1) ou `bunx e2e mcp`. Manualmente:
   </Tab>
 </Tabs>
 
-- **O plugin.** O [plugin do e2e](/coding-agents#install-the-skill) inclui o
-  servidor como `npx -y e2e@<version> mcp`, que roda a release do e2e que vem
-  com o plugin mesmo quando o projeto tem outra versão instalada. Sem o plugin,
-  registre o servidor no projeto. Com o plugin e o registro no projeto, o agente
+- **O plugin.** O [plugin do e2e](/coding-agents#install-the-skill) fixa a
+  versão da CLI que roda o servidor, independentemente da versão do plugin e
+  das dependências do seu projeto. O Claude Code roda a CLI em cache. O Codex
+  e o Cursor rodam `npx -y e2e@<version> mcp`. Sem o plugin, registre o
+  servidor no projeto. Com o plugin e o registro no projeto, o agente
   vê cada ferramenta duas vezes, então remova um dos dois.
 - **`Connection closed`.** Quando o cliente mostra essa mensagem e o comando
   falha em um terminal com `EBADDEVENGINES`, o `devEngines` do projeto fixa
@@ -618,10 +624,9 @@ open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, 
 open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
 
-As instruções do servidor dizem ao agente que ele
-pode abrir um app desktop dessa forma, então um pedido como “abra a
-calculadora” chega ao `e2e mcp` mesmo sem a
-[skill `desktop-computer-use`](/coding-agents#use-a-desktop-app).
+As instruções do servidor dizem ao agente que ele pode abrir um app desktop
+dessa forma, então um pedido como “abra a calculadora” chega ao `e2e mcp`
+diretamente (veja [Use um app desktop](/coding-agents#use-a-desktop-app)).
 
 Para passar opções, ou para indicar um export, escreva `engine` como um
 objeto:
@@ -654,10 +659,13 @@ objeto:
   A chamada acima monta
   `mobile({ platform: 'ios', device: limrun({ region: 'eu' }) })`. O
   provedor lê a chave de API dele do ambiente do servidor.
-- **Busca.** O servidor procura cada pacote no projeto, depois ao lado do
-  `e2e` em execução, depois em `~/.e2e/engines`. Quando o pacote não está em
-  nenhum desses lugares, o erro indica o comando que o instala para todos os
-  projetos: `npm install --prefix ~/.e2e/engines @e2e-dev/web`.
+- **Busca.** O servidor procura cada pacote no projeto, depois ao lado do `e2e`
+  em execução, depois em `~/.e2e/engines`. Se o pacote não estiver instalado, o
+  erro dá o comando que o instala para todos os projetos, fixando `e2e` e
+  `@e2e-dev/core` na versão do servidor, como em
+  `npm install --prefix ~/.e2e/engines @e2e-dev/web e2e@<version> @e2e-dev/core@<version>`.
+  Um import de `~/.e2e/engines` que falha dá o mesmo comando para
+  atualizar a instalação. Reinicie o servidor depois de rodar o comando.
 - **`app`** aceita todas as chaves que o
   [`app`](/reference/config#the-app-under-test) de um alvo aceita, como
   [`launchArguments`](/reference/config#launcharguments),
@@ -768,7 +776,7 @@ encerrar a conexão na hora. Qualquer gravação ainda em andamento é salva em
 segundo plano. O runner registra no log o caminho salvo ou o erro. O servidor
 MCP registra o mesmo resultado se ainda estiver conectado.
 
-[`run_code`](#run_code) recebe a fixture da engine sobre o app do teste
+[`run_code`](#run_code) recebe os membros da engine sobre o app do teste
 pausado, como o código de uma sessão normal, então o `activate()` de uma janela
 do desktop ali muda a janela que o teste lê depois de ser retomado.
 
@@ -877,7 +885,7 @@ assim: cada um abre uma sessão e passa o id dela em todo `tools`, `call` e
 | `NO_SESSION` | Um id de `session` que não está aberto. Para uma sessão que está fechando ou já terminou, a mensagem diz o motivo. |
 | `SESSION_OPEN` | Um `open_session` além do limite, ou enquanto o servidor está sendo encerrado. |
 | `CONFIG_IN_USE` | Um `open_session` com outra configuração enquanto há sessões abertas, ou com uma configuração ao lado de sessões abertas com `engine`. |
-| `ENGINE_IN_USE` | Uma segunda sessão em uma engine criada dentro de um pacote, ou uma sessão em uma engine que outro dono no mesmo processo controla, como um host de `launch()`. |
+| `ENGINE_IN_USE` | Uma segunda sessão em uma engine criada dentro de um pacote. |
 | `CANCELLED` | Um `open_session` que o cliente cancelou ou do qual se desconectou, ou durante o qual o servidor foi encerrado, assim que o que a abertura iniciou tiver parado. |
 
 - Uma sessão ocupa o slot dela de `open_session` até a tentativa dela fechar,
@@ -912,8 +920,7 @@ assim: cada um abre uma sessão e passa o id dela em todo `tools`, `call` e
 
 | URI | Conteúdo |
 | --- | --- |
-| `e2e://guide` | A visão geral da skill do agente, o texto que `e2e guide` imprime. |
-| `e2e://guide/{topic}` | Um tópico: `setup`, `writing-tests`, `agent`, `running`, `explore`, `debugging`, `mcp`, `bug-bash`. |
+| `e2e://guide` | A skill de agente `e2e` incluída no pacote (`SKILL.md`). |
 
 ## Códigos de saída
 

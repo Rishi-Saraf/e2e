@@ -11,7 +11,7 @@ export const migrationPrompt = `Migre os testes salvos do TesterArmy deste proje
 2. Se você não tem ferramentas MCP \`testerarmy\`, adicione o servidor com \`npx add-mcp --global --name testerarmy https://tester.army/mcp\`. Se o Claude Code usa um \`CLAUDE_CONFIG_DIR\` personalizado, rode \`claude mcp add --transport http testerarmy https://tester.army/mcp\` em vez disso. Peça para eu fazer login e reiniciar a sessão, depois espere até eu confirmar.
 3. Chame \`list_projects\` e me pergunte qual projeto migrar. Leia o projeto com \`get_project\`, \`list_project_environments\`, \`list_project_credentials\`, \`list_project_memories\`, \`list_project_files\`, \`list_groups\` e \`list_tests\`. Use só ferramentas de leitura. Nunca crie, atualize, apague nem rode nada no TesterArmy.
 4. Se o projeto não tiver configuração do e2e (\`e2e.config.ts\`, \`.mts\`, \`.js\` ou \`.mjs\`), rode \`npx e2e init --yes\` (ou o equivalente em pnpm ou bun), com \`--engine mobile\` para um projeto mobile. Reescreva \`tests/example.e2e.ts\` para o app ou apague esse arquivo.
-5. Leia a skill do e2e (\`npx e2e guide\` a exibe, \`npx e2e guide <topic>\` exibe um tópico) e siga-a em todos os passos abaixo.
+5. Leia a skill do e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` ou \`node_modules/e2e/skills/e2e/SKILL.md\`; se nenhum existir ainda, rode \`npx skills add e2e-inc/e2e\` ou instale as dependências primeiro) e siga-a em todos os passos abaixo.
 6. Se você rodou o init, me pergunte qual modelo usar nos passos do agente: uma assinatura do ChatGPT, GitHub Copilot, OpenCode Console ou SuperGrok, uma chave de API ou um modelo local. Configure o modelo com o pacote do provedor dele. Se o modelo exigir login, me passe o comando \`npx e2e login\` e espere até eu confirmar.
 7. Porte o projeto para a configuração do e2e com a tabela “Porte o projeto” do guia. O TesterArmy nunca retorna senhas. Nomeie cada credencial em \`credentials\`, leia a senha dela de uma variável de ambiente e peça para eu definir essa variável.
 8. Liste os grupos e os testes de cada um, e me pergunte qual grupo mover primeiro. Sugira um pequeno, ou aquele com o teste de preparação de que os outros precisam.
@@ -33,7 +33,7 @@ servidor MCP do TesterArmy e escreve os testes do e2e.
 
 </SetupPrompt>
 
-Para uma migração que se estende por várias sessões, a [skill `migrate-to-e2e`](/migrate#let-an-agent-migrate-the-suite) registra o que foi movido em um arquivo de progresso e mantém os testes do TesterArmy até você aposentar cada um.
+Para uma migração que se estende por várias sessões, instale a [skill `e2e`](/migrate#let-an-agent-migrate-the-suite) para que seu agente continue portando uma fatia por vez enquanto a suíte antiga continua passando.
 
 ## Conecte o servidor MCP do TesterArmy
 
@@ -71,7 +71,7 @@ lá.
 | TesterArmy | e2e |
 | --- | --- |
 | `url` do projeto web | `app: { url }` em um alvo `web()` |
-| projeto mobile e seus builds enviados | um alvo `mobile({ platform })` com `app: { bundleId, appPath }`. Você faz o build do app, e `context.installApp()` o instala, veja [Mobile](/mobile) |
+| projeto mobile e seus builds enviados | um alvo `mobile({ platform })` com `app: { bundleId, appPath }`. Você faz o build do app, e `app.install()` o instala, veja [Mobile](/mobile) |
 | ambientes estáticos (Staging, QA) | um alvo por ambiente, cada um com o próprio `app.url`. `--target staging` roda um deles |
 | ambiente de preview de PR | um job de CI que define `app.url` como a URL do preview, veja [Previews protegidos](/web#protected-previews) |
 | credencial `login` | uma entrada em `credentials`. O TesterArmy nunca retorna a senha nem o segredo TOTP, então leia o valor de uma variável de ambiente, veja [Autenticação](/authentication#credentials) |
@@ -108,8 +108,8 @@ preparação que faz login uma vez e salva uma sessão:
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('creates a project', { session: 'admin' }, async ({ app, agent, screen }) => {
-  await app.open('/');
+test('creates a project', { session: 'admin' }, async ({ agent, screen }) => {
+  await screen.navigate('/');
   await agent.act('open Projects from the sidebar and click New Project');
   await agent.act('name the project {name} and save', { params: { name: 'Apollo' } });
   await agent.assert('Apollo appears in the project list');
@@ -124,10 +124,10 @@ test('creates a project', { session: 'admin' }, async ({ app, agent, screen }) =
 import { test } from '@e2e-dev/web';
 import { credentials } from 'e2e';
 
-test.setup('log in as the admin', { sessions: ['admin'] }, async ({ app, agent, session }) => {
+test.setup('log in as the admin', { sessions: ['admin'] }, async ({ agent, session, screen }) => {
   const admin = credentials.user('admin');
 
-  await app.open('/login');
+  await screen.navigate('/login');
   await agent.act('log in', { params: { username: admin.username, password: admin.password } });
   await agent.assert('the dashboard is shown');
   await session.save('admin');
@@ -138,7 +138,8 @@ test.setup('log in as the admin', { sessions: ['admin'] }, async ({ app, agent, 
 </Tabs>
 
 O TesterArmy abre a URL do projeto antes do primeiro passo. No e2e, nada abre
-sozinho, então cada teste começa com `app.open()`.
+sozinho: cada teste web começa com `app.open()` ou
+`screen.navigate('/path')`, e cada teste mobile começa com `app.open()`.
 
 ## Mapeie cada passo
 
@@ -148,8 +149,8 @@ sozinho, então cada teste começa com `app.open()`.
 | passo `assert` | `agent.assert('...')`, depois uma asserção de localizador quando um rótulo ou test id nomeia o estado final |
 | passo `login` | um `test.setup` que faz login e chama `session.save()`, e `{ session }` em cada teste, veja [Autenticação](/authentication) |
 | passo `files`, `@receipt.jpg` em um passo, na web | o caminho do arquivo no repositório, no objetivo: `agent.act('attach tests/fixtures/receipt.jpg')`, ou `locator.setInputFiles()` |
-| passo `screenshot` | `app.screenshot('label')` |
-| passo `javascript` | `context.evaluate()`. Ele só falha quando o código lança um erro, então verifique um retorno `{ success: false }` com `expect` |
+| passo `screenshot` | `screen.screenshot('label')` |
+| passo `javascript` | `screen.evaluate()`. Ele só falha quando o código lança um erro, então verifique um retorno `{ success: false }` com `expect` |
 | passo com `disabled: true` | deixe-o de fora |
 | teste desativado | `test.skip` |
 | grupo | `describe` com `tags`, rodado com `npx e2e run --tag <tag>` |
@@ -174,7 +175,7 @@ TesterArmy.
 | TesterArmy | Use hoje |
 | --- | --- |
 | credencial `inbox`, `login` com `temporaryEmail` | Chame sua própria caixa de entrada de teste a partir de uma [fixture](/fixtures) |
-| passo `files` no mobile (biblioteca de fotos) | Em um simulador iOS, `xcrun simctl addmedia` antes de `app.open()`, depois escolha a foto no seletor de fotos do sistema; o Android não foi verificado. Veja “Fotos para um teste com o seletor de fotos” em [Controle o dispositivo](/mobile#control-the-device) |
+| passo `files` no mobile (biblioteca de fotos) | Em um simulador iOS, `xcrun simctl addmedia` antes de o app ser iniciado, depois escolha a foto no seletor de fotos do sistema; o Android não foi verificado. Veja “Fotos para um teste com o seletor de fotos” em [Controle o dispositivo](/mobile#control-the-device) |
 | `accessibilityAuditEnabled` | - |
 
 ### Ainda não

@@ -419,6 +419,9 @@ translation moves or goes with it in the same change.
 | JSON-safe | seguro para JSON |
 | mutating (a tool or call) | que altera o estado |
 | file store (replay cache) | armazenamento em arquivos |
+| storage (`context.storage`) | armazenamento |
+| clipboard | área de transferência |
+| status item (macOS menu bar) | item de status |
 | failure recap | resumo da falha |
 | best-effort | com o melhor esforço |
 | tool pack | pacote de ferramentas |
@@ -440,3 +443,5 @@ translation moves or goes with it in the same change.
 | outline (macOS list control) | lista hierárquica (outline) |
 | cached run (a step replayed with its read-only tool calls) | execução em cache |
 | read-only (a tool) | somente leitura |
+| UI testing target (Xcode) | target de testes de UI (o alvo do e2e continua “alvo”) |
+| menu bar | barra de menus |

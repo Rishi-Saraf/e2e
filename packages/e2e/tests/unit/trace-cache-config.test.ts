@@ -251,6 +251,11 @@ describe('settleStagedTraces', () => {
     return context!;
   }
 
+  /** A step that passed before the next step started. */
+  function completed(index: number) {
+    return { index, firstCheck: index + 1, completionOrder: index + 1 };
+  }
+
   const KEY_A = 'a'.repeat(64);
   const KEY_B = 'b'.repeat(64);
 
@@ -258,9 +263,9 @@ describe('settleStagedTraces', () => {
     const store = memoryStore();
     store.entries.set(KEY_B, JSON.stringify(buildTraceEntry(trace('stale trailing flow'))));
     const context = contextWith(store);
-    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('one'), stepIndex: 1 });
+    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('one'), step: completed(1) });
     // A trailing act nothing asserted on: the attempt passing is not a check.
-    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('two'), stepIndex: 3 });
+    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('two'), step: completed(3) });
     await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect([...store.entries.keys()]).toEqual([KEY_A]);
     expect(context.staged).toHaveLength(0);
@@ -269,7 +274,7 @@ describe('settleStagedTraces', () => {
   it('writes nothing when no verification step ever passed', async () => {
     const store = memoryStore();
     const context = contextWith(store);
-    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('unchecked'), stepIndex: 1 });
+    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('unchecked'), step: completed(1) });
     await settleStagedTraces(context, { lastVerifiedStepIndex: -1, implicatesUnconfirmed: true });
     expect(store.entries.size).toBe(0);
   });
@@ -278,8 +283,8 @@ describe('settleStagedTraces', () => {
     const store = memoryStore();
     store.entries.set(KEY_B, JSON.stringify(buildTraceEntry(trace('stale good flow'))));
     const context = contextWith(store);
-    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('confirmed'), stepIndex: 1 });
-    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('implicated'), stepIndex: 3 });
+    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('confirmed'), step: completed(1) });
+    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('implicated'), step: completed(3) });
     await settleStagedTraces(context, { lastVerifiedStepIndex: 3, implicatesUnconfirmed: true });
     expect(store.entries.has(KEY_A)).toBe(true);
     expect(store.entries.has(KEY_B)).toBe(false);
@@ -291,8 +296,8 @@ describe('settleStagedTraces', () => {
     store.entries.set(KEY_A, stored);
     store.entries.set(KEY_B, stored);
     const context = contextWith(store);
-    context.staged.push({ kind: 'keep', keyHash: KEY_A, stepIndex: 1, recordedFor: STEP });
-    context.staged.push({ kind: 'keep', keyHash: KEY_B, stepIndex: 3, recordedFor: STEP });
+    context.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor: STEP });
+    context.staged.push({ kind: 'keep', keyHash: KEY_B, step: completed(3), recordedFor: STEP });
     const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     // The same bytes, createdAt included: a replay is not a rewrite.
     expect(store.entries.get(KEY_A)).toBe(stored);
@@ -309,7 +314,7 @@ describe('settleStagedTraces', () => {
       const before = await readFile(entryPath, 'utf8');
       await chmod(directory, 0o500);
       const context = contextWith(store);
-      context.staged.push({ kind: 'keep', keyHash: KEY_B, stepIndex: 3, recordedFor: STEP });
+      context.staged.push({ kind: 'keep', keyHash: KEY_B, step: completed(3), recordedFor: STEP });
       const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
       expect(await readFile(entryPath, 'utf8')).toBe(before);
       expect(writes.get(3)).toBe('unconfirmed');
@@ -330,8 +335,8 @@ describe('settleStagedTraces', () => {
       },
     };
     const context = contextWith(rejecting);
-    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('rejected'), stepIndex: 1 });
-    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('healthy'), stepIndex: 2 });
+    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('rejected'), step: completed(1) });
+    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('healthy'), step: completed(2) });
 
     const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 3, implicatesUnconfirmed: true });
 
@@ -346,8 +351,8 @@ describe('settleStagedTraces', () => {
     const stored = JSON.stringify(buildTraceEntry(trace('replayed flow')));
     store.entries.set(KEY_B, stored);
     const context = contextWith({ ...store, delete: async () => { throw new Error('store unavailable'); } });
-    context.staged.push({ kind: 'keep', keyHash: KEY_B, stepIndex: 3, recordedFor: STEP });
-    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('confirmed'), stepIndex: 1 });
+    context.staged.push({ kind: 'keep', keyHash: KEY_B, step: completed(3), recordedFor: STEP });
+    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('confirmed'), step: completed(1) });
     const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect(store.entries.get(KEY_B)).toBe(stored);
     expect(writes.get(3)).toBe('unconfirmed');
@@ -357,7 +362,7 @@ describe('settleStagedTraces', () => {
 
   it('reports a new recording as unconfirmed when a custom store rejects its deletion', async () => {
     const context = contextWith({ ...memoryStore(), delete: async () => { throw new Error('store unavailable'); } });
-    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('unconfirmed'), stepIndex: 3 });
+    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('unconfirmed'), step: completed(3) });
     const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect([...writes]).toEqual([[3, 'unconfirmed']]);
   });
@@ -367,7 +372,7 @@ describe('settleStagedTraces', () => {
     const stored = JSON.stringify(buildTraceEntry({ ...trace('replayed flow'), recordedFor: STEP }));
     store.entries.set(KEY_A, stored);
     const context = contextWith(store);
-    context.staged.push({ kind: 'keep', keyHash: KEY_A, stepIndex: 1, recordedFor: STEP });
+    context.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor: STEP });
     const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect(store.entries.get(KEY_A)).toBe(stored);
     expect(writes.get(1)).toBe('kept');
@@ -379,7 +384,7 @@ describe('settleStagedTraces', () => {
     const recorded = { ...trace('replayed flow'), recordedFor: legacy };
     store.entries.set(KEY_A, JSON.stringify(buildTraceEntry(recorded)));
     const context = contextWith(store);
-    context.staged.push({ kind: 'keep', keyHash: KEY_A, stepIndex: 1, recordedFor: STEP });
+    context.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor: STEP });
     await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect(readTraceEntry(JSON.parse(store.entries.get(KEY_A)!))?.payload).toEqual({ ...recorded, recordedFor: STEP });
   });
@@ -392,7 +397,7 @@ describe('settleStagedTraces', () => {
     expect(identityDigest).toMatch(/^[a-f0-9]{64}$/u);
     store.entries.set(KEY_A, JSON.stringify(buildTraceEntry({ ...trace('replayed flow'), recordedFor: legacy })));
     const context = contextWith(store);
-    context.staged.push({ kind: 'keep', keyHash: KEY_A, stepIndex: 1, recordedFor });
+    context.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor });
     await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect(readTraceEntry(JSON.parse(store.entries.get(KEY_A)!))?.payload.recordedFor).toEqual(recordedFor);
   });
@@ -411,7 +416,7 @@ describe('settleStagedTraces', () => {
         return store.write(keyHash, payload);
       },
     });
-    context.staged.push({ kind: 'keep', keyHash: KEY_A, stepIndex: 1, recordedFor });
+    context.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor });
     const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect(written).toEqual([]);
     expect(store.entries.get(KEY_A)).toBe(stored);
@@ -426,7 +431,7 @@ describe('settleStagedTraces', () => {
     secrets.register('password', 'hunter2');
     const recordedFor = recordedProvenance(step, secrets.redact);
     const context = contextWith(store);
-    context.staged.push({ kind: 'keep', keyHash: KEY_A, stepIndex: 1, recordedFor });
+    context.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor });
     await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect(readTraceEntry(JSON.parse(store.entries.get(KEY_A)!))?.payload.recordedFor).toEqual(recordedFor);
   });
@@ -441,7 +446,7 @@ describe('settleStagedTraces', () => {
     store.entries.set(KEY_A, JSON.stringify(buildTraceEntry({ ...trace('replayed flow'), recordedFor: recorded })));
     const recordedFor = recordedProvenance(step, (text) => text);
     const context = contextWith(store);
-    context.staged.push({ kind: 'keep', keyHash: KEY_A, stepIndex: 1, recordedFor });
+    context.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor });
     await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect(readTraceEntry(JSON.parse(store.entries.get(KEY_A)!))?.payload.recordedFor?.identityDigest).toBeUndefined();
   });
@@ -453,9 +458,9 @@ describe('settleStagedTraces', () => {
     store.entries.set(KEY_B, stored);
     store.entries.set(KEY_C, stored);
     const context = contextWith(store);
-    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('confirmed'), stepIndex: 1 });
-    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('re-recorded, unconfirmed'), stepIndex: 3 });
-    context.staged.push({ kind: 'keep', keyHash: KEY_C, stepIndex: 4, recordedFor: STEP });
+    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('confirmed'), step: completed(1) });
+    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('re-recorded, unconfirmed'), step: completed(3) });
+    context.staged.push({ kind: 'keep', keyHash: KEY_C, step: completed(4), recordedFor: STEP });
     const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: false });
     expect(store.entries.has(KEY_A)).toBe(true);
     expect(store.entries.get(KEY_B)).toBe(stored);

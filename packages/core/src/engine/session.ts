@@ -737,6 +737,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         ...(observeOptions?.pixelFallback === true ? { pixelFallback: true } : {}),
         ...(observeOptions?.comparable === true ? { comparable: true } : {}),
         ...(observeOptions?.fullPage === true ? { fullPage: true } : {}),
+        ...(observeOptions?.scale === undefined ? {} : { scale: observeOptions.scale }),
       });
       const tabs = observedTabs(snapshot.screens);
       const minted = `${OBSERVE_REVISION_PREFIX}${revision + 1}`;
@@ -887,9 +888,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       },
       dismiss: guard('keyboard dismissal', (h) => h.keyboard, (keyboard) => keyboard.dismiss),
     },
-    async settle(operation) {
-      // Again here, not only at open: some facts exist once the attempt ran, such as a page's user agent or a launched app's versions.
-      await readFacts(operation.signal);
+    async settle(operation, settlement) {
       let flushed: { readonly failure: unknown } | undefined;
       // With a failure already waiting the verdict is that failure, and a handler that hangs would only delay it, so the flush is skipped.
       if (handle?.flush !== undefined && !pending.waiting) {
@@ -901,6 +900,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       }
       // Every download the flush delivered is on disk, or among the failures, before the verdict reads them.
       await downloads.settled();
+      // Again here, after callbacks flush: some facts exist once the attempt and its handlers ran, such as a page's user agent or a launched app's versions.
+      if (settlement?.refreshFacts !== false) await readFacts(operation.signal);
       // A failure a handler reported comes first: it is what went wrong, and a flush that failed after it never masks it.
       // The ones after it are its cascade, dropped so none fails what runs after the settle (an afterEach).
       const reported = pending.drain();

@@ -2,12 +2,13 @@
  * A `frameLocator` chain resolves each frame inside the one before it: the
  * inner selector is looked up in the outer frame's document, never in the
  * page, so validation and Playwright's own `frameLocator` chain agree. A
- * located node's box is in the top-level viewport, as the contract asks.
+ * located node's box is in the top-level viewport, as the contract asks,
+ * clipped by every frame around it the way the observed tree's boxes are.
  */
 
 import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { LocatorExpression } from '@e2e-dev/core/engine';
+import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
 import { surfaceOf, web } from '../../src/index.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
@@ -51,6 +52,29 @@ function buttonNamed(name: string): LocatorExpression {
     },
   };
 }
+
+/** The first node named `name` in the tree under `node`. */
+function nodeNamed(node: SemanticNode, name: string): SemanticNode | undefined {
+  if (node.name === name) return node;
+  for (const child of node.children ?? []) {
+    const found = nodeNamed(child, name);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+// The inner frame starts 190px into an outer frame 200px wide, so the outer
+// frame shows its first 10px: a strip of "Cut" and nothing of "Gone".
+const CLIPPED_INNER_DOCUMENT =
+  '<body style="margin:0">' +
+  '<button style="position:absolute;left:0;top:0;width:40px;height:20px">Cut</button>' +
+  '<button style="position:absolute;left:50px;top:0;width:40px;height:20px">Gone</button>';
+const CLIPPED_OUTER_DOCUMENT =
+  '<body style="margin:0;overflow:hidden">' +
+  `<iframe id="inner" title="inner" style="position:absolute;left:190px;top:10px;width:100px;height:80px;border:0" srcdoc="${attribute(CLIPPED_INNER_DOCUMENT)}"></iframe>`;
+const CLIPPED_HOST_DOCUMENT =
+  '<body style="margin:0">' +
+  `<iframe id="outer" title="outer" style="width:200px;height:120px;border:0" srcdoc="${attribute(CLIPPED_OUTER_DOCUMENT)}"></iframe>`;
 
 const INNER_BUTTON = buttonNamed('Inner button');
 const DEEP_BUTTON = buttonNamed('Deep button');
@@ -123,6 +147,32 @@ describe('nested frame locators', () => {
       code: 'FRAME_AMBIGUOUS',
       message: '2 frames match .twin',
       retryable: false,
+    });
+  });
+
+  describe('in a frame the outer frame clips', () => {
+    const within = (name: string): LocatorExpression => withinFrames(['#outer', '#inner'], buttonNamed(name));
+
+    beforeAll(async () => {
+      await page.setContent(CLIPPED_HOST_DOCUMENT);
+      await page.frameLocator('#outer').frameLocator('#inner').getByRole('button', { name: 'Gone' }).waitFor();
+    });
+
+    it('clips a located box to the part the outer frame shows, as the observed tree does', async () => {
+      const [located] = await handle.locate(within('Cut'), operation);
+      const observed = nodeNamed((await handle.observe({}, operation)).root, 'Cut');
+      expect(located!.rect).toEqual({ x: 190, y: 10, width: 10, height: 20 });
+      expect(located!.rect).toEqual(observed!.rect);
+      expect(located!.origin).toEqual(observed!.origin);
+    });
+
+    it('gives a located node the outer frame hides no box, as the observed tree does', async () => {
+      const [located] = await handle.locate(within('Gone'), operation);
+      const observed = nodeNamed((await handle.observe({}, operation)).root, 'Gone');
+      expect(observed).toBeDefined();
+      expect(observed!.rect).toBeUndefined();
+      expect(located!.name).toBe('Gone');
+      expect(located!.rect).toBeUndefined();
     });
   });
 });

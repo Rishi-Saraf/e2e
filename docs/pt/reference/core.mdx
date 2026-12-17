@@ -1,21 +1,20 @@
 ---
 title: "@e2e-dev/core"
-description: "Referência da API de @e2e-dev/core, com launch, hosts, sessões, estado salvo e createAgent, para um programa que controla um navegador, um dispositivo ou um app para Mac sem o runner de testes."
+description: "Referência da API de @e2e-dev/core, com launch, contextos, armazenamento, segredos e agentes, para um programa que controla um navegador, um dispositivo ou um app para Mac sem o runner de testes."
 ---
 
 `@e2e-dev/core` é a API de um programa que controla um navegador, um dispositivo
-ou um app para Mac sem um runner de testes em volta. `launch` retorna um host,
-um host abre sessões, e `createAgent` coloca um agente sobre uma sessão. O
-[guia](/core) mostra cada um deles em uso.
+ou um app para Mac sem um runner de testes em volta. `launch` retorna um
+contexto, o `create()` de um contexto abre outros, e `context.agent` age sobre
+um deles. O [guia](/core) mostra cada um em uso.
 
 ```ts title="prices.ts"
 import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
-await using shop = await launch(web(), { app: { url: 'https://shop.example.com' } });
-await using session = await shop.newSession();
-await session.app.open('/products/A-1001');
-console.log(await session.screen.getByTestId('sale-price').textContent());
+await using context = await launch(web(), { app: { url: 'https://shop.example.com' } });
+await context.app.open('/products/A-1001');
+console.log(await context.screen.getByTestId('sale-price').textContent());
 ```
 
 ## Referência
@@ -24,8 +23,8 @@ console.log(await session.screen.getByTestId('sale-price').textContent());
 
 | Importação | De |
 | --- | --- |
-| [`launch`](#launch), [`SessionState`](#sessionstate), `isE2EError` | `@e2e-dev/core` |
-| [`createAgent`](#createagent), `defineTool` | `@e2e-dev/core/agent` |
+| [`launch`](#launch), [`secrets`](#secrets), `isE2EError` | `@e2e-dev/core` |
+| `defineTool`, `defineExecutor`, `builtInAgent` | `@e2e-dev/core/agent` |
 | `web` | `@e2e-dev/web/engine` |
 | `mobile` | `@e2e-dev/mobile/engine` |
 | `desktop` | `@e2e-dev/desktop/engine` |
@@ -38,16 +37,25 @@ console.log(await session.screen.getByTestId('sale-price').textContent());
 
 | Função | Retorna |
 | --- | --- |
-| [`launch`](#launch) | `Promise<Host>` |
+| [`launch`](#launch) | `Promise<Context>` |
+| [`secrets`](#secrets) | `{ get(name): Secret }` |
 
 #### `launch`
 
-Prepara uma engine e retorna o host que abre sessões nela. A primeira
-inicialização de `web()` baixa um navegador.
+Prepara uma engine, inicia um worker nela e retorna o primeiro contexto.
+A primeira inicialização de `web()` baixa um navegador.
+
+`launch()` roda de forma independente do runner de testes, mesmo dentro de um
+teste do `e2e`. O runner não fecha mais o contexto nem inclui os passos, as
+capturas de tela ou os vídeos do contexto no relatório do teste. Use
+`await using` ou chame `await context.close()`. Para limpeza e relatório
+automáticos, chame [`context.create()`](/reference/context#create) na fixture
+`context` do teste.
 
 ```ts
-const shop = await launch(web(), {
+await using context = await launch(web(), {
   app: { url: 'https://shop.example.com' },
+  agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
   timeout: 10_000,
   artifactsDir: 'artifacts',
 });
@@ -55,44 +63,62 @@ const shop = await launch(web(), {
 
 | Opção | Tipo | Padrão |
 | --- | --- | --- |
-| [`app`](#app) | `LaunchApp` | - |
-| `secrets` | `Record<string, string>` | - |
+| [`app`](#app) | `AppConfig` | - |
+| `secrets` | `SecretsConfig` | - |
+| `storage` | `Blob` | - |
+| `agents` | `AgentsConfig` | - |
+| `cache` | `CacheConfig \| CacheMode` | `'off'` |
 | `headed` | `boolean` | `false` |
 | [`timeout`](#timeout) | `number` | por operação |
 | `signal` | `AbortSignal` | - |
-| `handleSignals` | `boolean` | `true` |
 | `artifactsDir` | `string` | um diretório temporário |
 | `cwd` | `string` | `process.cwd()` |
-| `env` | `NodeJS.ProcessEnv` | `process.env` |
 | [`onEvent`](#onevent) | `(event: SessionEvent) => void` | - |
 
-- `secrets`: valores por nome, cada um com 6 caracteres ou mais. Veja
-  [Passar segredos](/core#pass-secrets).
+- `secrets`: valores por nome, cada um com 6 caracteres ou mais, ou funções
+  que retornam um valor, como `config.secrets` os aceita. Leia um com
+  [`secrets.get(name)`](#secrets). Um valor passado aqui prevalece sobre uma
+  variável `E2E_SECRET_<NAME>`. Uma entrada `undefined` lê essa variável.
+- `storage`: o que [`context.storage.get()`](#storage) leu em um contexto da
+  mesma engine e do mesmo app, restaurado no primeiro contexto. O mesmo objeto
+  `Blob`, no mesmo processo, é verificado como [`storage.set`](#storage) o
+  verifica.
+- `agents`: os agentes que [`context.agent`](#agent) roda, como uma
+  [entrada de `agents`](/reference/config#agents) os declara:
+  `{ default: { model } }`. Use valores de `defineTool` diretamente. Só a
+  configuração do runner aceita factories de ferramentas. O AI SDK é carregado
+  na primeira chamada de agente.
+- `cache`: o cache de replay de `agent.act`, como o
+  [`cache` da configuração](/reference/config) o declara. Veja
+  [Reproduza passos gravados](/core#replay-recorded-steps).
 - `headed`: mostra a janela do navegador, ou traz um app desktop para a frente
   quando ele abre. Um dispositivo ignora essa opção.
-- `signal`: cancela a inicialização e todas as sessões e operações no host.
-- `handleSignals`: fecha o host em SIGINT, SIGTERM e SIGHUP, depois deixa o
-  sinal encerrar o programa, a menos que o próprio programa escute esse sinal.
+- `signal`: cancela a inicialização e todos os contextos e operações dela.
 - `artifactsDir`: onde ficam as capturas de tela, os downloads e as
   gravações, resolvido a partir de `cwd`. O diretório padrão é apagado quando
-  o host fecha.
+  o primeiro contexto é fechado.
 - `cwd`: a base a partir da qual os caminhos de upload, `artifactsDir` e o
-  diretório de cache de um agente são resolvidos.
-- `env`: o ambiente a partir do qual `secrets` e o app são resolvidos. A
-  engine lê o próprio `process.env`.
-- `onEvent`: o que aconteceu fora das operações, no host ou em qualquer sessão
-  dele. Veja [`onEvent`](#onevent).
+  diretório de cache são resolvidos.
+- `onEvent`: o que aconteceu fora das operações, em qualquer contexto da
+  inicialização. Veja [`onEvent`](#onevent).
+
+`launch` não instala handlers de sinal: feche o contexto no seu próprio
+handler de `SIGINT`.
 
 | Lança | Quando |
 | --- | --- |
-| `INVALID_ARGUMENT` | O primeiro argumento não é uma engine, uma opção é desconhecida, ou `app` tem `command`, `readyUrl` ou `environment`. |
+| `INVALID_ARGUMENT` | O primeiro argumento não é uma engine, uma opção é desconhecida, `storage` não é um `Blob`, `signal` não é um `AbortSignal`, ou `app` tem `command`, `readyUrl` ou `environment`. |
+| `SESSION_MISMATCH` | `storage` é um `Blob` que este processo leu em outra engine, outra versão de engine ou outro app. |
+| `SESSION_EXPIRED` | `storage` é um `Blob` que este processo leu e cujo armazenamento expirou. |
+| `SESSION_INVALID` | `storage` não contém nenhum armazenamento escrito pela engine. |
 | `INVALID_CONFIG` | A engine recusa o app: `web()` sem `app.url`, `mobile()` ou `desktop()` sem `app.bundleId` ou `app.appPath`, `desktop()` com `app.url`, `app.permissions` ou um `app.appPath` que não é um bundle `.app`, ou uma chave de `app` que a engine não aceita. |
 
 <a id="app" />
 
 ##### `app`
 
-O que `app.open()` abre em um navegador ou inicia em um dispositivo ou em um Mac.
+O que `app.open()` abre em um navegador, ou o que é iniciado em um dispositivo
+ou em um Mac.
 
 | Campo | Para | Significado |
 | --- | --- | --- |
@@ -101,11 +127,12 @@ O que `app.open()` abre em um navegador ou inicia em um dispositivo ou em um Mac
 | `bundleId` | `mobile()`, `desktop()` | O app instalado que será iniciado. |
 | `appPath` | `mobile()`, `desktop()` | O build do app contra o qual o programa roda, um `.app` ou um `.apk` (`desktop()` aceita só um `.app`). Veja a [configuração](/reference/config#apppath). |
 | `linkBase` | `mobile()` | A base à qual `app.open(path)` junta o caminho, abrindo o resultado como link. Veja a [configuração](/reference/config#linkbase). |
-| `identity` | todos | O nome do app para estados salvos e gravações. Padrão: para uma `url` HTTP(S), a origem e o caminho base dela; para um valor `file:` em `url`, a URL do arquivo; sem `url`, `bundleId`, senão `appPath`. Veja a [configuração](/reference/config#identity). |
+| `identity` | todos | O nome do app para gravações. Padrão: para uma `url` HTTP(S), a origem e o caminho base dela; para um valor `file:` em `url`, a URL do arquivo; sem `url`, `bundleId`, senão `appPath`. Veja a [configuração](/reference/config#identity). |
 | `launchArguments` | `mobile()`, `desktop()` | Os argumentos de inicialização do app, uma lista ou um objeto. Veja a [configuração](/reference/config#launcharguments). |
 | `permissions` | `web()`, `mobile()` | Permissões a conceder ou negar, ou `'all'` para conceder todas as que a engine consegue. Veja a [configuração](/reference/config#permissions). |
 
 <a id="timeout" />
+<a id="setdefaulttimeout" />
 
 ##### `timeout`
 
@@ -114,17 +141,20 @@ O tempo limite padrão de uma operação, em milissegundos. Sem ele:
 | Operação | Padrão |
 | --- | --- |
 | Uma ação, uma espera ou uma leitura | 30000 |
-| `app.open()`, `app.restart()`, `app.clearState()` | 120000 |
+| `app.open()`, `app.restart()`, `context.storage.*` | 120000 |
+| A inicialização do app | 60000 |
 | Um passo do agente | 120000, ou o `timeout` da própria chamada |
 
-`timeout` define as duas primeiras linhas. Não há prazo de sessão.
+`timeout` define as três primeiras linhas. A inicialização do app não consome
+nada do tempo limite de uma operação nem de um passo do agente. Não há prazo
+de contexto.
 
 <a id="onevent" />
 
 ##### `onEvent`
 
-O que aconteceu fora das operações, no host ou em qualquer sessão dele, como
-um `SessionEvent`, exportado de `@e2e-dev/core`:
+O que aconteceu fora das operações, em qualquer contexto da inicialização,
+como um `SessionEvent`, exportado de `@e2e-dev/core`:
 
 | `type` | Campos | Significado |
 | --- | --- | --- |
@@ -134,15 +164,15 @@ um `SessionEvent`, exportado de `@e2e-dev/core`:
 | `network` | `method`, `url`, `status?`, `error?` | Uma requisição que falhou ou recebeu uma resposta com status de erro. |
 | `system` | `level`, `text` | Uma linha do sistema em que o app roda, como um crash. |
 | `navigation` | `line` | Para onde o app foi por conta própria. |
-| `error` | `error` | Uma falha em um caminho que nenhuma chamada aguardava, como um handler de rota que lança um erro. O `close()` da sessão também falha com ela, e não a próxima chamada. |
+| `error` | `error` | Uma falha em um caminho que nenhuma chamada aguardava, como um handler de rota que lança um erro. O `close()` do contexto também falha com ela, e não a próxima chamada. |
 
-Todo evento chega com os segredos da sessão ocultados, entre eles a senha de
+Todo evento chega com os segredos ocultados, entre eles a senha de
 `app.basicAuth`. Um `error` chega como uma cópia do erro, com a mensagem e a
 stack ocultadas e sem a `cause`. O que `onEvent` lança, ou o motivo com que
 uma promise retornada por ele é rejeitada, é ignorado.
 
 ```ts
-const host = await launch(web(), {
+await using context = await launch(web(), {
   app: { url: 'http://localhost:3000' },
   onEvent: (event) => {
     if (event.type === 'notice') console.log(event.message);
@@ -151,203 +181,177 @@ const host = await launch(web(), {
 });
 ```
 
-### Host
+<a id="secret" />
 
-| Membro | Retorna |
-| --- | --- |
-| `platform` | `string` |
-| [`newSession`](#newsession) | `Promise<Session>` |
-| [`secret`](#secret) | `Secret` |
-| [`close`](#dispose) | `Promise<void>` |
+#### `secrets`
 
-`platform` é `web`, `ios`, `android` ou o rótulo próprio de uma engine
-personalizada.
-
-#### `newSession`
-
-Abre uma sessão: um contexto de navegador isolado, ou o app no dispositivo.
-Um host mantém uma sessão por vez.
+`secrets.get(name)` retorna a referência de um segredo passado para `launch`,
+para `fill`, `app.basicAuth` ou os parâmetros de um agente. Um passo que
+recebe um nome que `launch` não recebeu lança `SECRET_UNAVAILABLE`.
 
 ```ts
-const session = await shop.newSession({ state, signal: AbortSignal.timeout(60_000) });
+import { secrets } from '@e2e-dev/core';
+
+await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
 ```
 
-| Opção | Tipo | Padrão |
-| --- | --- | --- |
-| `state` | [`SessionState`](#sessionstate) | - |
-| `signal` | `AbortSignal` | - |
+### Contexto
 
-| Lança | Quando |
-| --- | --- |
-| `WORKER_PROTOCOL` | Há uma sessão aberta no host, ou o host está fechado. |
-| `SESSION_MISMATCH` | `state` foi salvo em outra engine, plataforma ou app. |
-| `SESSION_EXPIRED` | `state` passou do prazo de validade. |
+`launch()` e `create()` retornam um `Context<Engine>`. O TypeScript infere a
+engine, então `launch(web())` oferece `context.cookies()` e
+`launch(mobile(...))` oferece `context.setLocale()`. Importe `Context` de
+`@e2e-dev/core` para uma função auxiliar que funcione com qualquer engine, ou
+use `Context<WebEngine>` para uma que precise de métodos do navegador.
 
-#### `secret`
-
-Retorna a referência de um segredo passado para `launch`, para `fill` ou para
-os parâmetros de um agente. Um nome desconhecido lança `SECRET_UNAVAILABLE`.
-
-```ts
-await session.screen.getByLabel('Password').fill(shop.secret('SHOP_PASSWORD'));
-```
-
-#### `close`
-
-Fecha a sessão aberta, depois a engine. Uma segunda chamada não faz nada. Um
-host também é descartável: `await using` fecha o host. Uma limpeza que falha
-lança um `AggregateError` com as falhas.
-
-### Sessão
+A [fixture de teste](/reference/context#types) usa `Context` de `e2e`. Ela tem
+`name` e `target`, e o `create()` dela recebe um nome obrigatório e uma sessão
+salva opcional. Só os contextos inicializados expõem `storage`.
 
 | Membro | Retorna |
 | --- | --- |
 | `screen` | [`Screen`](/reference/screen) |
 | `app` | [`App`](/reference/app) |
-| [`context`](#context) | `SessionContext` |
+| [`agent`](#agent) | [`Agent`](/reference/agent) |
 | `platform` | `string` |
-| [`saveState`](#savestate) | `Promise<SessionState>` |
-| [`setDefaultTimeout`](#setdefaulttimeout) | `void` |
-| `close` | `Promise<void>` |
+| `metadata` | o da engine |
+| [`storage`](#storage) | `ContextStorage` |
+| [`create`](#create) | `Promise<Context>` |
+| [`close`](#dispose) | `Promise<void>` |
 
-`close` encerra a sessão, como `await using` faz. Uma chamada que ainda está
-rodando falha com `CANCELLED`, assim como toda operação depois de `close`.
+- `platform` é `web`, `ios`, `android` ou o rótulo próprio de uma engine
+  personalizada.
+- Em uma engine com abas ou janelas, `screens()`, `waitForScreen()` e
+  `newScreen()` dão acesso às outras. `context.screen` continua na primeira.
 
 <Note>
   Aguarde toda chamada. Uma chamada não aguardada é rejeitada sem
-  tratamento quando a sessão dela fecha, e o Node.js encerra o programa nesse ponto.
+  tratamento quando o contexto dela é fechado, e o Node.js encerra o programa
+  nesse ponto.
 </Note>
 
-#### `context`
+#### `agent`
 
-A sessão como um [`context`](/reference/context): seu `name`, `target`,
-`platform`, `metadata`, `app` e `screen`, o que a engine acrescenta, direto
-nele (`session.context.cookies()` com `web()`, `session.context.setLocale()`
-com `mobile()`, `session.context.launch()` com `electron()`) e, em uma engine
-com abas ou janelas, `screens()` e `waitForScreen()`. `session.screen` continua
-na primeira aba ou janela. As releases anteriores têm esses membros em
-`session.browser`, `session.device` e `session.desktop`, em vez disso. Eles
-continuam funcionando, obsoletos, com os mesmos membros.
+Configure os agentes por nome em `launch`. Os mesmos
+[métodos do agente](/reference/agent) funcionam em um programa e em um teste.
+As chamadas usam `default`, a menos que você selecione outro agente. Um agente
+embutido sem modelo lança `MODEL_UNAVAILABLE`.
 
 ```ts
-const receipt = await session.context.waitForScreen(() => session.screen.getByRole('link', 'Receipt').tap());
-```
-
-O tipo do contexto da sessão, `SessionContext`, não tem `agent`, `create()` nem
-`close()`:
-
-| Em vez de | Use |
-| --- | --- |
-| `context.agent` | [`createAgent(session)`](#createagent) de `@e2e-dev/core/agent` |
-| `context.create()` | [`newSession()`](#newsession) em um segundo host de `launch()` |
-| `context.close()` | `session.close()` |
-
-#### `saveState`
-
-Captura os cookies e o armazenamento da sessão na memória. Uma engine sem
-estado para capturar, como `mobile()`, lança `UNSUPPORTED_CAPABILITY`.
-
-```ts
-const state = await session.saveState();
-```
-
-#### `setDefaultTimeout`
-
-Define o tempo limite padrão das operações que começarem a partir de agora, em
-milissegundos: ações, esperas, leituras e aberturas e reinícios do app.
-
-```ts
-session.setDefaultTimeout(5_000);
-```
-
-### SessionState
-
-| Membro | Retorna |
-| --- | --- |
-| `engine` | `string` |
-| `platform` | `string` |
-| [`export`](#export) | `Promise<Uint8Array>` |
-| [`SessionState.import`](#sessionstate-import) | `Promise<SessionState>` |
-
-#### `export`
-
-Criptografa o estado com uma chave de 32 bytes (AES-256-GCM) em bytes que
-você pode salvar em disco. Não existe exportação em texto puro.
-
-```ts
-const bytes = await state.export({ key });
-```
-
-Os bytes trazem em texto puro a engine, a plataforma e os nomes dos segredos.
-Os cookies, o armazenamento e os valores dos segredos são criptografados.
-
-| Lança | Quando |
-| --- | --- |
-| `SESSION_INVALID` | O estado criptografado passa de 64 MiB, mais do que `SessionState.import` consegue ler de volta. Cerca de 48 MiB de estado bruto atingem esse limite: o base64, o JSON e os valores dos segredos que o estado carrega somam o resto. |
-| `INVALID_ARGUMENT` | A chave não tem 32 bytes. |
-
-#### `SessionState.import`
-
-Descriptografa bytes que `export` escreveu.
-
-```ts
-const state = await SessionState.import(bytes, { key });
-```
-
-| Lança | Quando |
-| --- | --- |
-| `SESSION_INVALID` | Outra chave, um byte alterado ou bytes que `export` não escreveu. |
-| `SESSION_EXPIRED` | O estado passou do prazo de validade. |
-| `INVALID_ARGUMENT` | A chave não tem 32 bytes. |
-
-### Agente
-
-| Função | Retorna |
-| --- | --- |
-| [`createAgent`](#createagent) | um agente |
-
-#### `createAgent`
-
-Cria um agente sobre uma sessão. `assert`, `waitFor` e `extract` são os da
-[fixture agent](/reference/agent). `act` difere em um ponto: com `cache`, ele
-recebe um `cacheKey`.
-
-```ts
-const agent = createAgent(session, {
-  model: gateway('anthropic/claude-sonnet-5-5'),
-  cache: { dir: '.shop-bot/cache' },
+await using root = await launch(web(), {
+  app: { url },
+  agents: { shopper: { model } },
+  cache: 'read-write',
 });
-const step = await agent.act('Add the item to the cart', { cacheKey: 'add-to-cart' });
+await using cart = await root.create({ name: 'add-to-cart' });
+await cart.app.open('/products/A-1001');
+await cart.agent.act('Add the item to the cart', { agent: 'shopper' });
+await cart.screen.getByText('View cart').waitFor();
+```
+
+<a id="createagent" />
+
+Mova as opções de `createAgent` para `launch({ agents })` e defina `cache` em
+`launch`. Troque, em `act`, o `cacheKey` por um `name` de contexto.
+
+<a id="sessionstate" />
+<a id="savestate" />
+<a id="export" />
+<a id="sessionstate-import" />
+
+#### `storage`
+
+O armazenamento persistido do contexto como um único `Blob`: cookies e local
+storage em um navegador.
+
+| Método | Retorna |
+| --- | --- |
+| `get()` | `Promise<Blob>` |
+| `set(storage)` | `Promise<void>` |
+| `clear()` | `Promise<void>` |
+
+`set` substitui todo o armazenamento pelo que `get()` retornou, e `clear` o
+esvazia. Abra o app de novo com `app.open()` depois de qualquer um dos dois. O
+blob contém credenciais em texto puro: mantenha-o fora de logs e do controle de
+versão. Restaurado no mesmo processo, o mesmo objeto `Blob` que `get()` retornou
+tem ocultados os valores dos segredos do contexto que o leu, e é recusado com
+`SESSION_MISMATCH` por um contexto de outra engine, outra versão de engine ou
+outro app, e com `SESSION_EXPIRED` quando o armazenamento que ele contém expira.
+Uma cópia (`blob.slice()`, `new Blob([blob])`) ou bytes lidos do disco não
+trazem nada disso, então configure os segredos no contexto que restaura. Um blob
+que não contém nenhum armazenamento escrito pela engine é recusado com
+`SESSION_INVALID`. Em `web()`, esse erro mantém intactas as abas abertas e o
+armazenamento delas. Uma engine sem armazenamento para ler, como `mobile()`,
+lança `UNSUPPORTED_CAPABILITY` em `get` e `set`.
+
+```ts
+const storage = await context.storage.get();
+await using next = await launch(web(), { app, storage });
+```
+
+<a id="newsession" />
+
+#### `create`
+
+Abre outro contexto no mesmo worker, com armazenamento próprio: um segundo
+usuário. Qualquer quantidade pode ficar aberta ao mesmo tempo, em uma engine
+que consegue abrir mais de um.
+
+```ts
+await using second = await context.create({ storage, signal: AbortSignal.timeout(60_000) });
 ```
 
 | Opção | Tipo | Padrão |
 | --- | --- | --- |
-| `model`, `judge`, `context` e as demais | uma [entrada de `agents`](/reference/config#agents) | - |
-| [`cache`](#cache) | `AgentCacheOptions` | sem cache |
+| `name` | `string` | sem nome |
+| `storage` | `Blob` | - |
+| `signal` | `AbortSignal` | - |
 
-O tipo das opções é `CreateAgentOptions`. As `tools` dele aceitam somente
-valores de `defineTool`, já que um programa não inicia serviços e factories de
-ferramentas só funcionam na configuração.
+`ContextOptions.name` separa as gravações por fluxo. Use de 1 a 64 letras
+ASCII, dígitos, sublinhados, pontos ou hifens. Nomes formados só por pontos e
+os nomes `default` e `video` são reservados, sem diferenciar maiúsculas de
+minúsculas. O contexto raiz e os contextos sem nome compartilham o escopo de
+replay padrão.
 
-<a id="cache" />
+| Lança | Quando |
+| --- | --- |
+| `INVALID_ARGUMENT` | Uma opção é desconhecida, `name` não é um nome que `context.create()` aceita, `storage` não é um `Blob`, ou `signal` não é um `AbortSignal`. |
+| `SESSION_MISMATCH` | `storage` é um `Blob` que este processo leu em outra engine, outra versão de engine ou outro app. |
+| `SESSION_EXPIRED` | `storage` é um `Blob` que este processo leu e cujo armazenamento expirou. |
+| `SESSION_INVALID` | `storage` não contém nenhum armazenamento escrito pela engine. |
+| `CANCELLED` | O contexto em que `create()` foi chamado, ou o que `launch` retornou, está fechado, ou um `signal` abortou. |
+| `UNSUPPORTED_CAPABILITY` | A engine não consegue abrir outro contexto além dos que estão abertos. |
 
-##### `cache`
+<a id="dispose" />
+
+#### `close`
+
+Encerra o contexto e cancela as chamadas que ainda estão rodando nele: cada
+uma falha como `CANCELLED`, assim como toda operação depois. No contexto que
+`launch` retornou, o método fecha todo contexto que `create()` abriu, depois a
+engine. Uma segunda chamada não faz nada. Um contexto é descartável:
+`await using` chama `close()`. Uma limpeza que falha lança um
+`AggregateError` com as falhas.
+
+#### `cache`
+
+Passe uma string de modo ou um objeto `CacheConfig` para `launch`. Omita
+`cache` para desativar o replay. Todo contexto usa as configurações da
+inicialização.
 
 | Campo | Tipo | Padrão |
 | --- | --- | --- |
-| `dir` | `string` | `.e2e/cache` |
-| `mode` | `'read-write' \| 'read-only'` | `'read-write'` |
+| `dir` | `string` | `E2E_CACHE_DIR`, senão `.e2e/cache` |
+| `mode` | `'read-write' \| 'read-only' \| 'off'` | `'read-write'`, `'read-only'` quando a variável `CI` está definida |
 | `strict` | `boolean` | `false` |
 | `store` | [`CacheStore`](/cache) | o armazenamento em arquivos |
 
-Com `cache`, cada `act` passa `{ cacheKey: '<name>' }`, ou `{ cache: false }`
-para rodar ao vivo. [Reproduzir passos gravados](/core#replay-recorded-steps)
-diz quando uma gravação é salva.
+[Reproduza passos gravados](/core#replay-recorded-steps) explica como a chave
+de uma gravação é formada e quando ela é salva.
 
 ## Relacionados
 
 - [Guia do @e2e-dev/core](/core)
-- [screen](/reference/screen), [app](/reference/app) e
-  [agent](/reference/agent): o que uma sessão e um agente contêm.
+- [screen](/reference/screen), [context](/reference/context) e
+  [agent](/reference/agent): o que um contexto e um agente contêm.
 - [Erros](/reference/errors): todos os códigos de erro.
 - [Engines](/engines): escreva uma engine própria.

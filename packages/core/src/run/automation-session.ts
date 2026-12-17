@@ -6,21 +6,25 @@ import type { TargetSession } from '../engine/surface.ts';
 import { classifyError, ConfigurationError, InfrastructureError, serializeError, TestTimeoutError, type E2EError, type SerializedError } from '../internal/errors.ts';
 import { uuidv7 } from '../internal/ids.ts';
 import { Deadline, MAX_TIMER_MS, withTimeout } from '../internal/time.ts';
-import { createAttemptArtifacts, type AttemptArtifacts, type ContextArtifacts } from './artifacts.ts';
+import type { SecretLedger } from '../internal/redact.ts';
 import { AttemptBudget } from './budget.ts';
 import type { EngineHost, RestoredState, SessionPlan } from './engine-host.ts';
-import { createClient, type Client, type ClientEnvironment } from './client.ts';
+import { createClient, preloadAgentIfNeeded, type ArtifactSink, type Client, type ClientEnvironment } from './client.ts';
 import { routeDownloads } from './downloads.ts';
 import { redactForSession, sessionLedger } from './secrecy.ts';
 import { StepRecorder, type StepRecorderOptions } from './steps.ts';
-import type { ArtifactStore } from '../types.ts';
 import { ModelAdapters } from './model-adapters.ts';
 
+/** Files owned by the caller. Only their owner supplies a finalizer. */
 interface SessionOutput {
-  readonly testId: string;
-  readonly artifactsRoot: string;
-  readonly segments: readonly string[];
-  readonly store?: ArtifactStore | undefined;
+  readonly sink: ArtifactSink;
+  settle?(): Promise<void>;
+}
+
+export interface SessionOutputOptions {
+  readonly id: string;
+  readonly steps: StepRecorder;
+  readonly ledger: () => SecretLedger | undefined;
 }
 
 interface SessionOptions {
@@ -31,10 +35,9 @@ interface SessionOptions {
   readonly timeoutMs?: number | undefined;
   readonly agent?: string | undefined;
   readonly onProgress?: StepRecorderOptions['onProgress'];
-  /** Standalone clients own their output. A borrowed report owns its steps and uploads. */
-  readonly output: ((id: string) => SessionOutput) | (SessionReport & {
-    readonly parent: Pick<ExecutorAttempt, 'testId' | 'index' | 'titlePath'>;
-  });
+  readonly test?: Pick<ExecutorAttempt, 'testId' | 'index' | 'titlePath'>;
+  steps?(own: Required<Pick<StepRecorderOptions, 'redact' | 'signal'>>): StepRecorder;
+  output(options: SessionOutputOptions): SessionOutput;
   readonly models?: ModelAdapters;
   /** Bind replay only after the engine has accepted the launch. */
   createCache?(): ClientEnvironment['cache'];
@@ -60,12 +63,6 @@ interface SessionOptions {
   readonly video?: SessionPlan['video'] | undefined;
 }
 
-/** A record a session files into as one context of its attempt, given what only the session knows. */
-export interface SessionReport {
-  steps(own: Required<Pick<StepRecorderOptions, 'redact' | 'signal'>>): StepRecorder;
-  artifacts(own: Pick<ContextArtifacts, 'currentStepId' | 'ledger'>): AttemptArtifacts;
-}
-
 export interface AutomationSession {
   readonly runId: string;
   readonly attemptId: string;
@@ -75,8 +72,7 @@ export interface AutomationSession {
   readonly session: TargetSession;
   readonly steps: StepRecorder;
   readonly budget: AttemptBudget;
-  readonly artifacts: AttemptArtifacts;
-  readonly artifactsDir: string;
+  readonly artifacts: ArtifactSink;
   /** The host's, the caller's, and the attempt's own cancellation together. */
   readonly signal: AbortSignal;
   readonly redact: (text: string) => string;
@@ -120,21 +116,15 @@ export async function launchSession(
   const attemptSignal = AbortSignal.any([host.signal, options.signal, end.signal]);
   let session: TargetSession | undefined;
   const redact = (text: string): string => redactForSession(session, config.allSecrets, text);
-  const output = typeof options.output === 'function' ? options.output(attemptId) : options.output;
-  const shared = 'parent' in output;
-  const steps = shared ? output.steps({ redact, signal: attemptSignal }) : new StepRecorder(attemptId, {
+  const steps = options.steps?.({ redact, signal: attemptSignal }) ?? new StepRecorder(attemptId, {
     maxEventsPerStep: config.limits.maxEventsPerStep, projectRoot: config.projectRoot, redact, signal: attemptSignal,
     ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
     ...(options.redactThrown === true ? { redactThrown: true } : {}),
   });
   steps.owner = 'the session';
   const ledger = () => session === undefined ? undefined : sessionLedger(session, config.allSecrets);
-  const currentStepId = () => steps.currentStepId;
-  const artifacts = shared ? output.artifacts({ currentStepId, ledger }) : createAttemptArtifacts({
-    artifactsRoot: output.artifactsRoot, segments: output.segments, attemptId, currentStepId, ledger,
-    ...(output.store && { store: output.store }),
-    identity: { runId, testId: output.testId, attemptId },
-  });
+  const output = options.output({ id: attemptId, steps, ledger });
+  const artifacts = output.sink;
   const attemptErrors: SerializedError[] = [];
   const recordFailure = (cause: unknown, phase: 'body' | 'cleanup'): void => {
     attemptErrors.push(serializeError(classifyError(cause), { phase, projectRoot: config.projectRoot, redact }));
@@ -145,6 +135,7 @@ export async function launchSession(
     throw cause;
   };
   try {
+    await preloadAgentIfNeeded();
     session = await engine.launchSession(
       { attemptId, overrides: options.overrides, session: options.state, traced: false, video, onEvent: host.onEvent, holdSecrets: host.holdSecrets }, artifacts.dir, attemptSignal,
       (cause) => recordFailure(cause, 'cleanup'),
@@ -155,25 +146,25 @@ export async function launchSession(
   const closeOpened = () => engine.closeSession(opened, {
     video: video && { policy: video, keep: true },
     holdSecrets: host.holdSecrets,
-  }, artifacts.sink, (cause) => recordFailure(cause, 'cleanup'));
+  }, artifacts, (cause) => recordFailure(cause, 'cleanup'));
   if (attemptSignal.aborted) {
     await closeOpened();
     return failed(new InfrastructureError('CANCELLED', 'opening the session was cancelled'));
   }
   opened.appLog.route((event, at) => steps.recordAppEvent(event, at));
-  routeDownloads(opened, artifacts.sink, () => steps.captureAttachment(), () => sessionLedger(opened, config.allSecrets));
+  routeDownloads(opened, artifacts, () => steps.captureAttachment(), ledger);
   // A bounded session's deadline starts after the engine opens the handle.
   const timeoutMs = options.timeoutMs ?? Number.POSITIVE_INFINITY;
   const deadline = new Deadline(timeoutMs);
   const budget = new AttemptBudget(attemptSignal, deadline, options.parentBudget);
-  const { testId, titlePath, index } = shared ? output.parent : { testId: output.testId, titlePath: [], index: 0 };
+  const { testId, titlePath, index } = options.test ?? { testId: `core:${attemptId}`, titlePath: [], index: 0 };
   const attempt: ExecutorAttempt = { testId, attemptId, titlePath, index, signal: end.signal, memory: new Map() };
   let environment: ClientEnvironment;
   let acquired: Client;
   try {
     const cache = options.createCache?.();
     environment = {
-      config, target, session: opened, steps, runId, attemptId, attempt, artifacts: artifacts.sink,
+      config, target, session: opened, steps, runId, attemptId, attempt, artifacts,
       priorSteps: () => steps.completed(), agent: options.agent, budget, agentContext: options.agentContext,
       models: options.models ?? new ModelAdapters((error) => recordFailure(error, 'body')), debug: engine.debug, services: host.services,
       ...(cache && { cache }),
@@ -237,16 +228,13 @@ export async function launchSession(
       opened.appLog.route(undefined);
       opened.downloads.route(undefined);
       steps.appLogs.close();
-      // Only the report owner can drain the shared queue of artifact uploads.
-      if (!shared) {
-        try { await artifacts.settle(); } catch (cause) { recordFailure(cause, 'cleanup'); }
-      }
+      try { await output.settle?.(); } catch (cause) { recordFailure(cause, 'cleanup'); }
       return attemptErrors;
     })();
     return ending;
   };
   return {
     runId, attemptId, client: acquired, environment, agentRuntime: acquired.agentRuntime,
-    session: opened, steps, budget, artifacts, artifactsDir: artifacts.dir, signal: attemptSignal, redact, cancel, settle, close,
+    session: opened, steps, budget, artifacts, signal: attemptSignal, redact, cancel, settle, close,
   };
 }

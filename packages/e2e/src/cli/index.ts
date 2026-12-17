@@ -24,17 +24,17 @@ import type { RecordingMode } from '../types/project.ts';
 import type { BuiltinReporter } from '../run-types.ts';
 import { isRecordingMode, legacyTraceSpelling, RECORDING_MODES } from '../run/recording-modes.ts';
 import { discoverConfig } from '../config/load.ts';
-import { isCiMode } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode } from '@e2e-dev/core/lib/config/ci';
 import { runsFromCheckout } from '../telemetry/checkout.ts';
 import { initCompletedEvent, runCompletedEvent, upgradeCompletedEvent, USAGE_ERROR_CODE } from '../telemetry/events.ts';
 import { Telemetry } from '../telemetry/telemetry.ts';
-import { CACHE_DIR_DESCRIPTION, registerCacheCommand } from './cache.ts';
+import { CACHE_DIR_DESCRIPTION, registerCacheCommand } from './cache-command.ts';
 import { registerMergeReportsCommand } from './merge-reports-command.ts';
 import { docsLine, examples, helpSection, pc } from './help.ts';
 import { EXIT_CODES } from './exit-codes.ts';
 import type { DoctorReport } from './doctor.ts';
 import { ERROR_CODE_LIMIT, feedback, FEEDBACK_LIMITS, FEEDBACK_TYPES, type FeedbackReport } from './feedback.ts';
-import { addInitOptions, checkInitFlags, type InitFlagValues } from './init/flags.ts';
+import type { InitFlagValues } from './init/flags.ts';
 import { parseList, parseNames } from './parse-names.ts';
 import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 import { PROVIDER_NAMES } from '../oauth/provider-ids.ts';
@@ -449,7 +449,7 @@ function withSubcommands(command: Command): Command[] {
 }
 
 /** Builds the commander program. */
-function createProgram(version: string, telemetry: Telemetry, updateCheck: UpdateCheck): Command {
+async function createProgram(version: string, telemetry: Telemetry, updateCheck: UpdateCheck, argv: readonly string[]): Promise<Command> {
   const program = new Command('e2e');
   // The help option, the error hint, and the help styles are copied into each
   // subcommand as it is created, so they are set before any `.command()`.
@@ -524,36 +524,40 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     )
     .argument('[directory]', 'project directory, created when missing (default: the current directory)')
     .option('-y, --yes', 'skip the prompts; each answer not given as a flag takes its default: web, vercel, every skill and MCP location, no installation');
-  addInitOptions(initCommand)
-    .addHelpText(
-      'after',
-      [
-        '',
-        examples([
-          'e2e init',
-          'e2e init my-app',
-          'e2e init my-app --example with-expo',
-          'e2e init my-app --example',
-          'e2e init --yes',
-          'e2e init --yes --gateway openrouter --skills .agents/skills --mcp none --install',
-          'e2e init --yes --ci github-actions',
-        ]),
-        '',
-        docsLine('/reference/cli'),
-      ].join('\n'),
-    )
-    .action(async (directory: string | undefined, options: InitFlagValues, command: Command) => {
-      const flags = checkInitFlags(options, command);
-      const { init } = await import('./init.ts');
-      const { exitCode, ...outcome } = await init(resolvePath(process.cwd(), directory ?? '.'), {
-        ...flags,
-        ...(directory === undefined ? {} : { directory }),
-        // Prompts need a terminal on both ends; a pipe or a CI log has neither.
-        interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
+  // Both `init --help` and `help init` need the presets. The command list needs only the summary.
+  if (argv.includes('init')) {
+    const { addInitOptions, checkInitFlags } = await import('./init/flags.ts');
+    addInitOptions(initCommand)
+      .addHelpText(
+        'after',
+        [
+          '',
+          examples([
+            'e2e init',
+            'e2e init my-app',
+            'e2e init my-app --example with-expo',
+            'e2e init my-app --example',
+            'e2e init --yes',
+            'e2e init --yes --gateway openrouter --skills .agents/skills --mcp none --install',
+            'e2e init --yes --ci github-actions',
+          ]),
+          '',
+          docsLine('/reference/cli'),
+        ].join('\n'),
+      )
+      .action(async (directory: string | undefined, options: InitFlagValues, command: Command) => {
+        const flags = checkInitFlags(options, command);
+        const { init } = await import('./init.ts');
+        const { exitCode, ...outcome } = await init(resolvePath(process.cwd(), directory ?? '.'), {
+          ...flags,
+          ...(directory === undefined ? {} : { directory }),
+          // Prompts need a terminal on both ends; a pipe or a CI log has neither.
+          interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
+        });
+        telemetry.record(initCompletedEvent(outcome));
+        process.exitCode = exitCode;
       });
-      telemetry.record(initCompletedEvent(outcome));
-      process.exitCode = exitCode;
-    });
+  }
 
   program
     .command('login')
@@ -1227,7 +1231,7 @@ export async function main(argv: readonly string[]): Promise<void> {
   // Any command that loads the project config honors its `telemetry: false`: run, explore, mcp, list, doctor, cache, ...
   const stopFollowingConfigs = telemetry.followConfigs();
   const updateCheck = new UpdateCheck({ version, checkout });
-  const program = createProgram(version, telemetry, updateCheck);
+  const program = await createProgram(version, telemetry, updateCheck, argv);
   try {
     await program.parseAsync(argv);
   } catch (cause) {

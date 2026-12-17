@@ -1,6 +1,7 @@
 import type { E2EConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { github } from '@e2e-dev/github';
+import { htmlReport } from '@e2e-dev/html-reporter';
 
 /**
  * Deterministic suite against the benchmark scenarios. `pnpm test` builds the
@@ -24,8 +25,8 @@ export default {
       },
     },
   ],
-  // The key names this suite's comment beside the agentic one's.
-  reporters: ['list', github({ key: 'web' })],
+  // The key names this suite's comment and PR artifact beside the agentic one's.
+  reporters: ['list', github({ key: 'web', artifact: htmlReport() })],
   credentials: {
     // The Login Form scenario's hardcoded account; the page prints it as a hint.
     benchmark: {

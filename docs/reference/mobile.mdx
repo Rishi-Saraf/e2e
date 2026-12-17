@@ -143,10 +143,7 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
 - A `DeviceProvider` leases hosted devices instead, one per worker slot at
   provisioning, and holds each lease until the run ends. A launch on another
   target leases its own device until disposal. If provisioning fails
-  part-way, it closes the sessions it warmed and releases every lease
-  within 30 seconds. The error names each lease it could not release and
-  each session whose close did not finish; a session whose close was
-  refused is named only when `DeviceProvider.release()` failed too.
+  part-way, it closes warmed sessions and releases acquired leases.
 - `app.close()` ends the agent-device session, so another session can
   take the device.
 - Two workers never drive the same device, as long as each `device` entry
@@ -434,9 +431,9 @@ timeout; the next attempt waits for them to finish.
 
 | Contract member | On a device |
 | --- | --- |
-| `observe` | The accessibility tree with rects. Element types map onto roles as listed under [Roles](#roles); a `Switch` or `CheckBox`, and an Android `RadioButton`, carry the `checked` state the device reports, and a `SecureTextField` or an Android field flagged as `password` is a secure `textbox`. An iOS field keeps a value equal to its label (an unlabeled field is named by its text); Android's echo of a text view's label as its value is dropped. The accessibility identifier (iOS) or resource id (Android) is the node's `testId`. An Android node is named by the content description its app set (React Native's `accessibilityLabel`), or by its text, and its `text` is what it shows, so a labeled text view or a filled field answers `getByLabel` by its label and `getByText` by its text. Nodes also carry `label`, `resource-id`, `class`, and Android `content-desc` attributes (see [`getAttribute`](/reference/screen#getattribute)). A field's hint is its `placeholder` attribute, showing or not. Compose Multiplatform reports no placeholder on iOS: an empty field appends the text it draws to its label (`Name, Ada Lovelace`) over one `StaticText` child, so that text is the field's `placeholder` and the child is left out. An empty field has no value: an iOS field whose value equals its placeholder (trimmed) reads empty, text typed to match the placeholder exactly included. On Android, `rect` and every point are the screen's physical pixels; the display density is not applied yet. Android's status bar and navigation bar are left out; the notification shade, system dialogs, and a heads-up notification or other popup inset from the sides stay. Pixels on request, with every secure node's bounds painted black. |
-| `perform` | `tap`, `doubleTap`, `multiTap`, `longPress`, `fill`, `clear`, `hover`, `check`, `uncheck`, `press` (`Enter`, `Space`, `Backspace`, or one character), `swipe`, `scrollTo`, `dragTo`, and `focus` on editable fields. `scrollTo` drags the node, or the screen on the root, until the content stops changing. A node `swipe` runs inside the node's box cut off above the soft keyboard, as `scrollTo` does, and fails with `ACTION_FAILED` before anything is sent when the keyboard covers the whole node or is up with unknown bounds. A tap on a `switch` or `checkbox` lands on its innermost control. `check` and `uncheck` need a `checked` state. Switches report one on both platforms, and so does a native Android `CheckBox`; a React Native checkbox or radio reports one only when the app sets `accessibilityState.checked`. A control with no state is `UNSUPPORTED_CAPABILITY`, so tap it instead. `doubleTap` is two presses, 284 to 285 ms apart on iOS. A detector with a window of 300 ms or less can read the pair as two single taps. `multiTap` is `count` presses at the same cadence as `doubleTap`, so the same short-window caveat applies; a `count` above 200 is `UNSUPPORTED_CAPABILITY` before any press. At about 285 ms a press on iOS, 200 presses take about a minute, past the default action timeout of 30 s, so pass a longer `timeout` for a large `count`. `longPress` holds for one second unless the test passes `duration`. `blur`, `selectOption`, `setInputFiles`, `scrollIntoView`, and `secondaryTap` are not declared, and nor `actions.modifiers`, so `tap`, `doubleTap`, or `multiTap` with `modifiers` is `UNSUPPORTED_CAPABILITY`. |
-| `performAt` | `tap`, `doubleTap`, `longPress`, and `swipeTo` at a bare screen point, so `screen.tapAt`, `screen.doubleTapAt`, `tap({ position })`, `screen.swipe({ from, to })`, and the agent's `tap_at` reach a control the tree does not list, and the agent's `swipe_at` runs between two bare points. On iOS, while the soft keyboard is open, a `screen.swipe({ from, to })` with no `duration` has to stay above it, and fails with `ACTION_FAILED` before anything is sent when it doesn't. With `duration` the path goes out as given, across the keyboard, as a test of interactive keyboard dismissal needs. No `hover`, `secondaryTap`, or `dragTo` at a point, so `hover_at` needs a listed control. |
+| `observe` | The accessibility tree with bounds. Element types map to [Roles](#roles); iOS accessibility identifiers and Android resource IDs map to `testId`, and nodes expose `label`, `placeholder`, `resource-id`, `class`, and Android `content-desc` via [`getAttribute`](/reference/screen#getattribute). On Android, coordinates are physical pixels. Screenshots mask secure fields. |
+| `perform` | `tap`, `doubleTap`, `multiTap` (up to `count: 200`), `longPress` (default 1 s), `fill`, `clear`, `hover`, `check`, `uncheck` (requires a reported `checked` state, else `UNSUPPORTED_CAPABILITY`), `press` (`Enter`, `Space`, `Backspace`, or one character), `swipe`, `scrollTo`, `dragTo`, and `focus` on editable fields. Unsupported: `blur`, `selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`, and key `modifiers`. |
+| `performAt` | `tap`, `doubleTap`, `longPress`, and `swipeTo` at screen coordinates (`screen.tapAt`, `screen.doubleTapAt`, `tap({ position })`, `screen.swipe({ from, to })`). No `hover`, `secondaryTap`, or `dragTo` at a bare point. |
 | `keyboard` | `type` and `press` into the focused field, the agent's `type` and `press` without a target and the fallback of `type_at` and `press_at`, and `dismiss`, the agent's `dismiss_keyboard`. |
 | `locate` | Every `screen` query. Text and label queries answer with the innermost match. On Android a test id query, a string or a RegExp, also matches a resource id without its `<package>:id/` prefix, for any package but the framework's `android`, when nothing on the screen matches the full id. `screen.locator('id=…')` is agent-device's selector and takes the full id. |
 | `validate` | Requires `app.bundleId` or `app.appPath` and refuses `app.url` for now, with a note on reaching this machine from the platform's device. |
@@ -480,7 +477,11 @@ await app.open(); // return to the pinned app
 - `launchArguments` and `permissions` replace the target's
   `app.launchArguments` and `app.permissions` for a fresh launch. With the
   app running, they need `restart: true`.
-- `timeout` bounds the launch. Without it, [`timeout`](/reference/config#timeout) does.
+- `timeout` bounds the launch and the initial accessibility snapshot that
+  confirms the app is readable before `app.open()` returns. Without it,
+  [`timeout`](/reference/config#timeout) does. An app whose screen cannot be
+  read within that budget fails `app.open()`; repeated not-running errors
+  stop retrying after 10 seconds so a crashing app fails promptly.
 - To open a path or deep link, use `screen.navigate(path)`. Passing a
   string to `app.open()` throws `INVALID_ARGUMENT`.
 - To start with cleared data, call `await context.storage.clear()`, then
@@ -497,7 +498,7 @@ await app.open(); // return to the pinned app
 | `INVALID_ARGUMENT` | Any other link as the app ID, launch options while the app runs without `restart: true`, an invalid permission name or state, or invalid [launch arguments](#launch-arguments-and-permissions). |
 | `UNSUPPORTED_CAPABILITY` | No `app.bundleId` pinned and the build not installed yet, or setting permissions on a physical iPhone. |
 | `TEST_SETUP_FAILED` | The device reports the app missing. See [The app under test](#the-app-under-test) for platform differences. |
-| `ENGINE_FAILURE` | Launching a missing dotted iOS bundle ID without an installation check, for example on a simulator with no permissions to set. |
+| `ENGINE_FAILURE` | Launching a missing dotted iOS bundle ID without an installation check, or the device failing to read a usable accessibility tree after launch. |
 
 <a id="closeapp" />
 

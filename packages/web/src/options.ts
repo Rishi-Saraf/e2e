@@ -83,7 +83,8 @@ export interface WebOptions {
    * on a high-density display, and every saved screenshot
    * (`screen.screenshot()`, a failure's, an `agent.assert`'s) is twice the
    * viewport's size on each side. The factor does not change the image the
-   * model reads or the one `toHaveScreenshot` compares. It needs a viewport
+   * model reads or the default `'css'` image `toHaveScreenshot` compares; pass
+   * `scale: 'device'` to `toHaveScreenshot` to compare native device pixels. It needs a viewport
    * size, so `viewport: null` refuses it, and a persistent context
    * (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`)
    * refuses it.

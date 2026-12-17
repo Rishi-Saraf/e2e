@@ -30,8 +30,8 @@ bunx e2e init
 | `.agents/skills/e2e/` | Codex, Cursor, OpenCode e outros agentes que leem `.agents/skills` |
 | `.claude/skills/e2e/` | Claude Code. Um link simbólico para `.agents/skills/e2e/` quando os dois estão instalados. |
 
-O `init` escreve o `SKILL.md` e as referências por tópico nessas pastas, e o
-[`e2e upgrade`](/reference/cli#e2e-upgrade) os mantém atualizados. O comando de
+O `init` escreve o `SKILL.md` nessas pastas, e o
+[`e2e upgrade`](/reference/cli#e2e-upgrade) o mantém atualizado. O comando de
 inicialização também adiciona uma indicação ao `AGENTS.md` (e ao `CLAUDE.md`,
 com o caminho `.claude/skills`), criando o arquivo se necessário, para que um
 prompt como “adicione um teste para o checkout” use a skill:
@@ -41,13 +41,14 @@ End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or run
 ```
 
 Sem o `init`, instale a skill com `npx skills add e2e-inc/e2e` e adicione
-essa linha você mesmo, ou imprima a skill com `npx e2e guide [topic]`. O
-pacote também inclui esta documentação offline, em `node_modules/e2e/docs/`.
+essa linha você mesmo, ou leia `node_modules/e2e/skills/e2e/SKILL.md`
+diretamente. A skill traz as regras não óbvias e aponta para a documentação
+completa, que o pacote inclui offline em `node_modules/e2e/docs/`.
 
-O Claude Code, o Codex e o Cursor também podem instalar as quatro skills do e2e
-como um [plugin](/reference/cli#plugins-and-skill-registries), e o pnpm pode
-[criar o link da skill](/reference/cli#skills-linked-by-pnpm) em vez de manter
-uma cópia.
+O Claude Code, o Codex e o Cursor também podem instalar as duas skills do e2e e
+o servidor MCP como um [plugin](/reference/cli#plugins-and-skill-registries), e
+o pnpm pode [criar o link da skill](/reference/cli#skills-linked-by-pnpm) em vez
+de manter uma cópia.
 
 ## Deixe o agente usar o app
 
@@ -175,9 +176,9 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
   elemento-alvo e o `expect` tenta novamente até o seu tempo limite.
 - **Uma sessão separada para cada usuário, e nenhum segredo no teste.** Um
   [teste de preparação](/authentication) faz login com `credentials.user(name)`
-  e salva a sessão desse usuário. Um fluxo como um chat
-  [abre uma segunda sessão](/reference/context#create), que recebe os
-  próprios segredos por `launch({ secrets })`.
+  e salva a sessão desse usuário. Um fluxo como um chat adiciona o segundo
+  usuário com [`context.create()`](/reference/context#create), partindo da
+  sessão salva desse usuário.
 
 Enquanto itera, o agente roda só o teste que está editando, pelo número da
 linha, como em `npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000`,
@@ -214,12 +215,13 @@ falharam, os últimos turnos do agente e a tela no momento da falha.
 
 A skill `e2e` ensina o framework, não o seu app. A skill
 `create-verification-skill` escreve uma skill local do projeto,
-`.agents/skills/verify-<app>/`, para o seu app e a testa uma vez antes de
+`.agents/skills/verify-<app>/`, para o seu app e a comprova uma vez antes de
 terminar. Instale-a com o plugin ou com
 `npx skills add e2e-inc/e2e --skill create-verification-skill` e depois peça
 ao agente `/create-verification-skill`. Instalada com o plugin, ela se chama
 `/e2e:create-verification-skill` no Claude Code e
-`$e2e:create-verification-skill` no Codex.
+`$e2e:create-verification-skill` no Codex. Ela define
+`disable-model-invocation: true`, então só é carregada quando invocada.
 
 A skill gerada contém os comandos de inicialização e de doctor da sua
 configuração, as duas formas de controlar o app (uma sessão ao vivo do
@@ -232,23 +234,24 @@ do pstack de poteto, com o e2e no lugar de um harness feito à mão.
 
 ## Migre uma suíte existente
 
-A skill `migrate-to-e2e` move uma suíte de Playwright, Cypress, Selenium,
-Appium, Detox, Maestro ou TesterArmy para o e2e, uma fatia por sessão,
-enquanto a suíte antiga continua rodando. Veja
+A skill `e2e` aponta o seu agente direto para o guia de migração que vem com o
+runner, em `node_modules/e2e/docs/migrate/`, e mantém a suíte antiga rodando ao
+lado do e2e enquanto você porta uma fatia por vez. Veja
 [Deixe um agente migrar a suíte](/migrate#let-an-agent-migrate-the-suite).
 
 ## Use um app desktop
 
-A skill `desktop-computer-use` deixa um agente usar um app nativo no seu
-computador por você, como “abra a calculadora e calcule 12 × 34”. O agente
-abre o app pelo `e2e mcp` sem projeto nem configuração, lê os controles dele
-como texto a partir da árvore de acessibilidade e age sobre eles enquanto o
-seu ponteiro e o seu teclado ficam livres na maioria dos apps. Instale-a com
-o plugin ou com `npx skills add e2e-inc/e2e --skill desktop-computer-use`.
-Ela roda onde a [engine desktop](/desktop) roda, e a primeira sessão diz ao
+Com o `e2e mcp` registrado (pelo plugin ou pela configuração do seu cliente),
+um agente pode usar um app nativo no seu computador sem projeto nem
+configuração do e2e, como “abra a calculadora e calcule 12 x 34”. As
+instruções do servidor MCP dizem ao agente para chamar
+`open_session {engine: "@e2e-dev/desktop", app: {bundleId: "<app>"}}`, ler os
+controles como texto a partir da árvore de acessibilidade e agir sobre eles
+enquanto o seu ponteiro e o seu teclado ficam livres na maioria dos apps. Isso
+roda onde a [engine desktop](/desktop) roda, e a primeira sessão diz ao
 agente para instalar a engine uma vez em `~/.e2e/engines`.
 
-Ela serve para apps feitos de controles: botões, listas, formulários e telas
+Isso serve para apps feitos de controles: botões, listas, formulários e telas
 de ajustes. O conteúdo que um app desenha sozinho, como a grade de células de
 uma planilha ou um canvas de design, não está na árvore de acessibilidade. No
 macOS, um app em segundo plano desativa comandos como Negrito e Salvar, então

@@ -47,6 +47,7 @@ const OPTION_KEYS: readonly string[] = Object.keys({
   buildId: true,
   applicationArchiveUrl: true,
   device: true,
+  systemImage: true,
   maxIdleTimeMinutes: true,
   maxDurationMinutes: true,
   agentDeviceVersion: true,
@@ -75,6 +76,12 @@ export interface ExpoSimulatorsOptions {
   readonly applicationArchiveUrl?: string | undefined;
   /** Simulator to start: an iOS device name or UDID (`iPhone 17 Pro`), or an Android AVD hardware profile (`pixel_9`). Absent, Expo picks. */
   readonly device?: string | undefined;
+  /**
+   * Android system image package the emulator boots, as `sdkmanager` names it
+   * (`system-images;android-36;google_apis;x86_64`). Android only: a lease for
+   * an iOS target fails. Absent, Expo picks.
+   */
+  readonly systemImage?: string | undefined;
   /**
    * Minutes without an agent-device command after which Expo stops the
    * session. Must be a non-negative integer; zero omits the idle limit.
@@ -113,6 +120,10 @@ export function expoSimulators(options: ExpoSimulatorsOptions = {}): DeviceProvi
       throw new ConfigurationError('INVALID_CONFIG', `expoSimulators: \`${key}\` must be a non-negative integer`);
     }
   }
+  if (options.systemImage !== undefined && (typeof options.systemImage !== 'string' || options.systemImage.trim() === '')) {
+    throw new ConfigurationError('INVALID_CONFIG', 'expoSimulators: `systemImage` must be a non-empty string');
+  }
+  const systemImage = options.systemImage?.trim();
   const { projectId, buildId, applicationArchiveUrl, device, maxDurationMinutes, agentDeviceVersion, tags = [] } = options;
   if (buildId !== undefined && applicationArchiveUrl !== undefined) {
     throw new ConfigurationError('INVALID_CONFIG', 'expoSimulators: pass `buildId` or `applicationArchiveUrl`, not both');
@@ -152,6 +163,9 @@ export function expoSimulators(options: ExpoSimulatorsOptions = {}): DeviceProvi
     name: 'expo-simulators',
     async acquire(request: DeviceRequest): Promise<DeviceLease> {
       request.signal.throwIfAborted();
+      if (systemImage !== undefined && request.platform !== 'android') {
+        throw new ConfigurationError('INVALID_CONFIG', `expoSimulators: \`systemImage\` applies to Android only; target "${request.targetName}" asks for ${request.platform}`);
+      }
       if (request.appPath !== undefined && (buildId !== undefined || applicationArchiveUrl !== undefined)) {
         throw new Error("Expo installs the app from `buildId` or `applicationArchiveUrl`; leave the target's `app.appPath` out");
       }
@@ -168,6 +182,7 @@ export function expoSimulators(options: ExpoSimulatorsOptions = {}): DeviceProvi
           buildId,
           applicationArchiveUrl,
           deviceIdentifier: device,
+          ...(systemImage === undefined ? {} : { systemImagePackage: systemImage }),
           maxIdleTimeMinutes,
           maxRunTimeMinutes: maxDurationMinutes,
           packageVersion: agentDeviceVersion ?? request.agentDeviceVersion,

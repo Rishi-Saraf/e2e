@@ -212,12 +212,7 @@ recargas de um jeito diferente:
   mantém o valor da fixture, não as variáveis do módulo, então passe o estado
   compartilhado para os testes pelo valor da fixture.
 - No Node.js, imports de módulos ES com query ou fragmento de URL diferentes
-  ganham cada um a sua própria instância da fixture. Se uma versão mais antiga
-  do e2e no mesmo processo registrou o carregador de módulos primeiro, as
-  fixtures de worker são identificadas pelo caminho do arquivo, e esses
-  imports podem compartilhar uma instância.
-  [Fixtures de worker](/reference/test#worker-fixtures) lista os casos de
-  versões misturadas.
+  ganham cada um a sua própria instância da fixture.
 - No Node.js, outro hook `resolve` de módulos que muda a URL de um módulo de
   forma diferente de um carregamento para o outro pode preparar a fixture de
   novo enquanto a instância anterior ainda está ativa.

@@ -55,17 +55,21 @@ export default defineConfig({
 ```
 
 - As with `satisfies E2EConfig`, the editor completes every key, and an
-  unknown top-level key is a type error.
+  unknown top-level or target key is a type error, for a target in a
+  variable too.
 - The config keeps its inferred type, so `typeof config` still works as a
   type argument of [`test.extend`](/reference/test#test-extend).
+- Each target's `env` function receives only the services available to that
+  target. A service with [`autoStart: false`](#services) may be `undefined`
+  unless the target lists it in [`needs`](#needs). In a [`tools`](#tools)
+  function, it's always defined only when every target lists it.
+- A `needs` list can only name services that `services` defines.
 - Every rule below is enforced when the runner resolves the config, not when
   `defineConfig` is called.
 
 ```ts
-export function defineConfig<
-  const Config extends E2EConfig<ServiceValues<Services>>,
-  Services extends Readonly<Record<string, Service | undefined>> = {},
->(config: Config & { readonly services?: Services } & { readonly [Key in Exclude<keyof Config, keyof E2EConfig>]: never }): Config;
+// Simplified: the parameter's full type also applies the checks above.
+export function defineConfig<const Config extends E2EConfig>(config: Config): Config;
 ```
 
 ### Top level
@@ -93,7 +97,7 @@ export function defineConfig<
 | [`video`](#video) | `RecordingMode` | `'off'` |
 | [`agents`](#agents) | `Record<string, AgentConfig \| undefined>` | `default`, no model |
 | [`filters`](#filters) | `TestFilter[]` | - |
-| [`services`](#services) | `Record<string, Service \| undefined>` | - |
+| [`services`](#services) | `ServiceMap` | - |
 | [`cache`](#cache) | `CacheMode \| CacheConfig` | `'read-write'`, `'read-only'` in CI |
 | [`credentials`](#credentials) | `Record<string, CredentialConfig \| undefined>` | - |
 | [`secrets`](#secrets) | `Record<string, SecretConfig \| undefined>` | - |
@@ -239,7 +243,7 @@ hook deadline.
 
 #### `expect.toHaveScreenshot`
 
-The default tolerance of every [`toHaveScreenshot`](/reference/expect#screenshot-matchers)
+The default tolerance and pixel scale of every [`toHaveScreenshot`](/reference/expect#screenshot-matchers)
 call.
 
 | Option | Type | Default |
@@ -247,13 +251,17 @@ call.
 | `threshold` | `number` | `0.2` |
 | `maxDiffPixels` | `number` | unset |
 | `maxDiffPixelRatio` | `number` | unset |
+| `scale` | `'css' \| 'device'` | `'css'` |
 
 - With neither budget set, no pixel may differ. With both, the smaller one
   applies.
 - `threshold` and `maxDiffPixelRatio` are numbers from 0 to 1.
 - `maxDiffPixels` is a whole number, 0 or more.
-- A call's `threshold` replaces the config's. A call that sets `maxDiffPixels`
-  or `maxDiffPixelRatio` uses neither of the config's.
+- `scale` is `'css'` or `'device'`. `'css'` captures one image pixel per CSS
+  pixel or logical point; `'device'` keeps native device pixels without
+  downscaling.
+- A call's `threshold` and `scale` replace the config's. A call that sets
+  `maxDiffPixels` or `maxDiffPixelRatio` uses neither of the config's.
 
 #### `assertionTimeout`
 
@@ -484,6 +492,7 @@ targets: [
 | [`name`](#name) | `string` | the platform |
 | [`engine`](#engine) | `Engine` | required |
 | [`app`](#the-app-under-test) | `TargetApp` | - |
+| [`needs`](#needs) | `readonly string[]` | `[]` |
 | [`trace`](#trace) | `RecordingMode` | the config's `trace` |
 | [`video`](#video) | `RecordingMode` | the config's `video` |
 | [`fullyParallel`](#fullyparallel) | `boolean` | the config's |
@@ -518,6 +527,34 @@ engine: web({ browser: 'firefox' }),
 ```
 
 Each target uses the platform its engine declares.
+
+#### `needs`
+
+Names of [`services`](#services) from your config that this target uses. A
+service with `autoStart: false` starts only when at least one target running
+tests lists it here.
+
+```ts
+targets: [
+  { name: 'shop', engine: web(), needs: ['payments'], app: { url: 'http://localhost:3000' } },
+  { name: 'blog', engine: web(), app: { url: 'http://localhost:3001' } },
+],
+```
+
+- Only targets that list an `autoStart: false` service in `needs` receive its
+  value. On other targets, tests, `env` functions, and tool functions see
+  `undefined`, even if another target started the service in the same run.
+- Listing a service with the default `autoStart: true` is allowed and has no
+  runtime effect.
+- If a target is excluded by `--target` or has no tests to run, e2e doesn't
+  start its `needs` services for it.
+- A list spread in on a condition with `as const`, such as
+  `...(enabled ? { needs: ['payments'] as const } : {})`, still types the
+  service as defined in that target's `env` and tool functions.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | At config load, `needs` isn't an array, contains an empty string or duplicate names, or references a service that isn't defined in `services` or is set to `undefined`. |
 
 ### The app under test
 
@@ -822,12 +859,13 @@ command: {
   copies a variable only when it is set. `env` wins over an inherited value.
 - Every `args` entry and `env` value is a string. An `undefined` `env` value
   is dropped.
-- `env` can be a sync or async function receiving `{ services }`, the same
-  [`services`](#services) values available in tests (like `env: ({ services })
-  => ({ EMAIL_API_URL: services.email.url })`). It is called after services
-  start and before any app command starts: once per run, once per `e2e mcp`
-  session, and once for all the targets that share it. Its returned values are
-  treated like an `env` object's.
+- `env` can be a sync or async function receiving `{ services }`, with the
+  same [`services`](#services) values available in that target's tests, such
+  as `env: ({ services }) => ({ EMAIL_API_URL: services.email.url })`. e2e
+  calls it after services start and before starting any app command, once for
+  each set of services the targets that share the command see. That's once
+  per run when those targets all see the same services, and once per
+  `e2e mcp` session. The returned object behaves like a static `env` object.
 - With `reuseExisting` and a process already running, the function still
   runs, but that process doesn't get the returned variables, and a notice is
   printed. Give the services the app uses fixed ports and start the app with
@@ -1572,12 +1610,27 @@ takes too long (see [`ServiceStartContext`](#service)).
 On a service, `startupTimeout` and `shutdownTimeout` are the time limits in
 milliseconds for starting (default 60000) and stopping (default 10000).
 
+Set `autoStart: false` to start a service only for targets that list it in
+[`needs`](#needs), and to expose its value only to those targets.
+By default, `autoStart` is `true` and the service starts for every target.
+
+```ts
+const payments = defineService({
+  autoStart: false,
+  async *start() {
+    yield { url: 'http://127.0.0.1:4010' };
+  },
+});
+```
+
 Service lifecycle:
 
 - `e2e run` and `e2e explore`: services start in key order before any app
-  commands and stop in reverse order after the app commands stop.
-- `e2e mcp`: services start with the first session on a config file and stop
-  when the last session on that file closes.
+  commands and stop in reverse order after the app commands stop. Services
+  with `autoStart: false` start only when at least one target running tests
+  lists them in `needs`.
+- `e2e mcp`: a service starts when the first session on a config file opens
+  for a target that uses it, and stops when the last session using it closes.
 
 If a service fails to start, any services already started are stopped. An
 entry set to `undefined` starts nothing, and its value in tests is
@@ -1590,7 +1643,7 @@ in the argument to an [`env` function](#command) on `app.command`, and in a
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | At config load, `services` isn't a plain object, an entry isn't a plain object with a `start` function, or an entry has an unknown key. |
+| `INVALID_CONFIG` | At config load, `services` isn't a plain object, an entry isn't a plain object with a `start` function, an entry has an unknown key, or `autoStart` isn't a boolean. |
 | `SERVICE_START_FAILED` | `start` throws, finishes without yielding, isn't an async generator, or doesn't yield within its `startupTimeout`. |
 | `INVALID_SERVICE_VALUE` | The yielded value isn't a plain object, contains a value that can't be copied, like a custom class instance, or contains a function inside a map or a set. See [What a service can yield](/services#what-a-service-can-yield). |
 | `SERVICE_STOP_FAILED` | The code after `yield` throws, yields a second time, or doesn't finish within the service's `shutdownTimeout`. |
@@ -1993,9 +2046,6 @@ way TypeScript resolves it:
   `emitDecoratorMetadata`, `useDefineForClassFields` (and `target`, which
   sets its default), and `verbatimModuleSyntax`, once per process and again
   for each session `e2e mcp` opens.
-- With `emitDecoratorMetadata`, e2e uses `strictNullChecks` when emitting
-  types for nullable fields. It defaults to `strict`, or `true` if both
-  options are omitted.
 - A `tsconfig.json` e2e cannot read, such as one that `extends` a package that
   is not installed, is skipped with a warning.
 - TypeScript inside an installed package compiles without the project's
@@ -2030,7 +2080,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   expect?: {
     timeout?: number;
     toPass?: PassOptions;
-    toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
+    toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio' | 'scale'>;
   };
   /** @deprecated Use `expect.timeout`. */
   assertionTimeout?: number;
@@ -2050,7 +2100,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   reporters?: readonly (BuiltinReporter | Reporter)[];
   agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
   filters?: readonly TestFilter[];
-  services?: Readonly<Record<string, Service | undefined>>;
+  services?: ServiceMap;
   cache?: CacheMode | CacheConfig;
   credentials?: Readonly<Record<string, CredentialConfig | undefined>>;
   secrets?: Readonly<Record<string, SecretConfig | undefined>>;
@@ -2066,6 +2116,7 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   name?: string;
   engine: Engine;
   app?: TargetApp<Services>;
+  needs?: readonly string[];
   trace?: RecordingMode;
   video?: RecordingMode;
   fullyParallel?: boolean;
@@ -2093,7 +2144,8 @@ export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
 ### `Service`
 
 ```ts
-export type Service<Value extends object = object> = {
+export type Service<Value extends object = object, AutoStart extends boolean = true> = {
+  autoStart?: AutoStart;
   startupTimeout?: number;
   shutdownTimeout?: number;
   start(context: ServiceStartContext): AsyncGenerator<Value, void, undefined>;
@@ -2103,9 +2155,14 @@ export type ServiceStartContext = {
   readonly signal: AbortSignal;
 };
 
-export function defineService<Value extends object>(
-  service: Service<Value> & { start(context: ServiceStartContext): AsyncGenerator<NoInfer<CopyableServiceValue<Value>>, void, undefined> },
-): Service<Value>;
+export type ServiceMap = Readonly<Record<string, Service<object, boolean> | undefined>>;
+
+// Simplified
+export function defineService<Value extends object, AutoStart extends boolean = true>(
+  service: Service<Value, AutoStart> & {
+    start(context: ServiceStartContext): AsyncGenerator<CopyableServiceValue<Value>, void, undefined>;
+  },
+): Service<Value, AutoStart>;
 ```
 
 | Field | Description |
@@ -2115,7 +2172,9 @@ export function defineService<Value extends object>(
 `defineService` returns the service unchanged. Each function on a yielded
 value becomes an async function in tests and `env` functions
 (`ServiceValue<Value>`), and every other value is copied. A yielded value
-that can't be copied to tests is a type error.
+that can't be copied to tests is a type error. When `autoStart` is omitted,
+`AutoStart` defaults to `true`, so the service is always typed as defined. Services typed as `Service<Value>`, written inline in `services`, or
+checked with `satisfies Service<Value>` also default to `autoStart: true`.
 
 ### `ArtifactsConfig`
 

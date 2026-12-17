@@ -11,7 +11,7 @@ export const migrationPrompt = `Migre os testes do Cypress deste projeto para o 
 
 1. Leia o guia de migração acima. Ele mapeia a configuração, os comandos e as asserções do Cypress para o e2e, e lista o que o e2e ainda não tem.
 2. Se o projeto não tiver uma configuração do e2e (\`e2e.config.ts\`, \`.mts\`, \`.js\` ou \`.mjs\`), rode \`npx e2e init --yes\` (ou o equivalente em pnpm ou bun). Ele escreve uma configuração e um teste de exemplo, e ainda não instala nada.
-3. Leia a skill do e2e (\`npx e2e guide\` a exibe, \`npx e2e guide <topic>\` exibe um tópico) e siga-a em todos os passos abaixo.
+3. Leia a skill do e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` ou \`node_modules/e2e/skills/e2e/SKILL.md\`; se nenhum deles existir ainda, rode \`npx skills add e2e-inc/e2e\` ou instale as dependências antes) e siga-a em todos os passos abaixo.
 4. Se você rodou o init, me pergunte qual modelo usar nos passos do agente: uma assinatura do ChatGPT, GitHub Copilot, OpenCode Console ou SuperGrok, uma chave de API ou um modelo local. Configure o modelo com o pacote do provedor dele. Se o modelo exigir login, me passe o comando \`npx e2e login\` e espere até eu confirmar.
 5. Porte \`cypress.config.*\` para a configuração do e2e: \`baseUrl\` e o comando do servidor de desenvolvimento viram o \`app\` do alvo e, se as specs selecionam por \`data-cy\`, defina \`web({ testIdAttribute: 'data-cy' })\` para que \`screen.getByTestId\` leia esse atributo. Mantenha o Cypress instalado enquanto as duas suítes rodam.
 6. Instale as dependências.
@@ -31,7 +31,7 @@ você move uma spec por vez.
 
 </SetupPrompt>
 
-Para uma migração que se estende por várias sessões, a [skill `migrate-to-e2e`](/migrate#let-an-agent-migrate-the-suite) registra o que foi movido em um arquivo de progresso e mantém a suíte antiga rodando até você aposentar cada teste.
+Para uma migração que se estende por várias sessões, instale a [skill `e2e`](/migrate#let-an-agent-migrate-the-suite) para que seu agente continue portando uma fatia por vez enquanto a suíte antiga continua verde.
 
 ## Porte a configuração
 
@@ -41,7 +41,7 @@ Para uma migração que se estende por várias sessões, a [skill `migrate-to-e2
 | --- | --- |
 | `baseUrl`, `start-server-and-test` | `app: { url, command }` no alvo, veja [Iniciar seu app](/web#starting-your-app) |
 | Seletores `data-cy` | `web({ testIdAttribute: 'data-cy' })`, depois `screen.getByTestId` |
-| `viewportWidth`, `viewportHeight`, `cy.visit(url, { auth, headers })` | `web({ viewport, basicAuth, headers })` |
+| `viewportWidth`, `viewportHeight`, `cy.visit(url, { auth, headers })` | `web({ viewport, headers })`, e `app: { url, basicAuth }` |
 | `retries: { runMode: 2, openMode: 0 }` | `retries: process.env.CI ? 2 : 0`, somente um número |
 | `env`, `Cypress.env()`, `cypress.env.json` | `process.env`; os valores de login vão em `credentials` e `secrets`, veja [Autenticação](/authentication) |
 | `cypress run --browser firefox` | Um alvo com `web({ browser: 'firefox' })`, rodado com `--target <name>` |
@@ -92,27 +92,27 @@ describe('todos', () => {
 
 | Cypress | e2e |
 | --- | --- |
-| `cy.visit(path)`, `cy.reload()`, `cy.viewport(w, h)`, `cy.setCookie()` | `app.open(path)`, `browser.reload()`, `browser.setViewport({ width, height })`, `browser.setCookies()` |
+| `cy.visit(path)`, `cy.reload()`, `cy.viewport(w, h)`, `cy.setCookie()` | `app.open(path)`, `context.reload()`, `context.setViewport({ width, height })`, `context.setCookies()` |
 | `cy.screenshot()`, `cy.get(selector).screenshot()` | `app.screenshot('label', { fullPage: true })`, `locator.screenshot('label')` |
 | `cy.get('[data-cy=x]')`, `.find('[data-cy=x]')` | `screen.getByTestId('x')`, `row.getByTestId('x')` |
-| `cy.get('css')` | `browser.locator('css')`, somente na web; prefira um papel ou um rótulo |
-| `.find('css')` | `browser.locator('css', { within: subject })`, em que `subject` é um localizador |
+| `cy.get('css')` | `screen.locator('css')`, somente na web; prefira um papel ou um rótulo |
+| `.find('css')` | `screen.locator('css', { within: subject })`, em que `subject` é um localizador |
 | `cy.contains('text')`, `cy.contains('li', 'text')` | `screen.getByText('text', { exact: false })`, `screen.getByRole('listitem').filter({ hasText: 'text' })` |
 | `.click()`, `.dblclick()`, `.clear()`, `.check()`, `.uncheck()`, `.focus()`, `.blur()`, `.first()`, `.last()`, `.scrollIntoView()` | Os mesmos |
 | `.rightclick()`, `.eq(n)`, `.selectFile(path)` | `.secondaryTap()`, `.nth(n)`, `.setInputFiles(path)` |
 | `.selectFile({ contents: Cypress.Buffer.from('...'), fileName, mimeType })` | `.setInputFiles({ name: fileName, mimeType, buffer: Buffer.from('...') })`. `name` e `mimeType` são obrigatórios, e `lastModified` é recusado |
-| `cy.scrollTo('bottom')`, `cy.get('.feed').scrollTo('right')` | `screen.scrollTo('bottom')`, `screen.getByTestId('feed').scrollTo('right')`. Só até uma borda: para uma posição como `cy.scrollTo(0, 500)`, use `browser.evaluate(() => { scrollTo(0, 500); return null; })` |
+| `cy.scrollTo('bottom')`, `cy.get('.feed').scrollTo('right')` | `screen.scrollTo('bottom')`, `screen.getByTestId('feed').scrollTo('right')`. Só até uma borda: para uma posição como `cy.scrollTo(0, 500)`, use `context.evaluate(() => { scrollTo(0, 500); return null; })` |
 | `.type('text')`, `.type('{enter}')`, `.clear().type('text')` | `.pressSequentially('text')` acrescenta o texto com eventos de tecla, `.press('Enter')`, `.fill('text')` |
 | `.select('Pro')` | `.selectOption('Pro')` corresponde ao rótulo; um valor precisa de `{ value: 'pro' }`, um índice de `{ index: 1 }` |
 | `.should('be.visible')`, `be.checked`, `be.disabled`, `be.focused`, `exist` | `await expect(locator).toBeVisible()`, `toBeChecked()`, `toBeDisabled()`, `toBeFocused()`, `toBeAttached()` |
 | `.should($el => ...)` | Use [`expect(fn).toPass()`](/reference/expect#retrying-a-block) para várias asserções. Use [`expect.poll`](/reference/expect#polling-a-value) para um único valor que muda |
 | `have.text`, `contain`, `have.value`, `have.attr`, `have.length`, `not.exist` | `toHaveText`, `toContainText`, `toHaveValue`, `toHaveAttribute`, `toHaveCount(n)`, `toHaveCount(0)` |
-| `cy.url().should('include', p)`, `cy.title()` | `expect(browser).toHaveURL(/p/)`, `expect(browser).toHaveTitle(t)` |
-| `Cypress.browser.name`, `.family`, `Cypress.isBrowser('firefox')`, `Cypress.browser.version` | [`browser.name`](/reference/web#metadata), `browser.name === 'firefox'`, `browser.version`. Chrome, Edge e Electron são todos `chromium`. Para pular, `test.skip(browser.name === 'firefox', reason)` no corpo |
+| `cy.url().should('include', p)`, `cy.title()` | `expect(context).toHaveURL(/p/)`, `expect(context).toHaveTitle(t)` |
+| `Cypress.browser.name`, `.family`, `Cypress.isBrowser('firefox')`, `Cypress.browser.version` | [`context.metadata.browser`](/reference/web#metadata), `context.metadata.browser === 'firefox'`, `context.metadata.version`. Chrome, Edge e Electron são todos `chromium`. Para pular, `test.skip(context.metadata.browser === 'firefox', reason)` no corpo |
 | `Cypress.platform`, `Cypress.arch` | `process.platform`, `process.arch`. Os testes rodam no Node |
-| `cy.intercept('/api/users', body)` | `browser.route('**/api/users', route => route.fulfill({ json: body }))`, um glob de URL resolvido em relação à URL do app |
-| `cy.intercept('POST', '/api/users', body)` | `browser.route({ method: 'POST', url: '**/api/users' }, route => route.fulfill({ json: body }))` |
-| `cy.on('window:confirm')`, `cy.on('window:alert')` | `await browser.onDialog('accept')` antes da ação, `'dismiss'` para cancelar |
+| `cy.intercept('/api/users', body)` | `context.route('**/api/users', route => route.fulfill({ json: body }))`, um glob de URL resolvido em relação à URL do app |
+| `cy.intercept('POST', '/api/users', body)` | `context.route({ method: 'POST', url: '**/api/users' }, route => route.fulfill({ json: body }))` |
+| `cy.on('window:confirm')`, `cy.on('window:alert')` | `await context.onDialog('accept')` antes da ação, `'dismiss'` para cancelar |
 | `cy.session` | `test.setup` e `{ session }` |
 | `cy.request(method, url, body)` | `request.fetch(url, { method, json: body })`, ou `{ body }` para uma string. `cy.request` falha com um status fora de 2xx e 3xx e `request` não, então verifique `response.status`. Veja [`request`](/reference/request) |
 | `cy.task`, `cy.exec`, `cy.fixture` | Código Node: `fs`, o cliente do seu banco de dados, `import data from './fixture.json'` |
@@ -126,28 +126,28 @@ As lacunas em “Planejado” estão no roadmap, e as lacunas em “Ainda não�
 
 | Cypress | Use hoje |
 | --- | --- |
-| `.filter('css')`, `.not('css')` | Escreva um único seletor: `browser.locator('li.active')`, `browser.locator('li:not(.disabled)')` |
-| `.invoke()`, `.its()`, `.then($el => ...)` | `getAttribute()`, `textContent()`, `inputValue()` ou `browser.evaluate`; envolva em `expect.poll` para tentar novamente |
-| `have.class`, `have.css`, `have.prop`, `be.empty` | `expect(browser).toHaveClass(locator, /regexp/)`, `expect(locator).toBeEmpty()` para um campo vazio ou um nó sem texto (o `be.empty` do Cypress significa nenhum nó filho), ou `expect.poll(() => browser.evaluate(...))` |
-| `.trigger()` | `hover()`, `dragTo()`; para outros eventos sintéticos, use `browser.evaluate` |
+| `.filter('css')`, `.not('css')` | Escreva um único seletor: `screen.locator('li.active')`, `screen.locator('li:not(.disabled)')` |
+| `.invoke()`, `.its()`, `.then($el => ...)` | `getAttribute()`, `textContent()`, `inputValue()` ou `context.evaluate`; envolva em `expect.poll` para tentar novamente |
+| `have.class`, `have.css`, `have.prop`, `be.empty` | `expect(context).toHaveClass(locator, /regexp/)`, `expect(locator).toBeEmpty()` para um campo vazio ou um nó sem texto (o `be.empty` do Cypress significa nenhum nó filho), ou `expect.poll(() => context.evaluate(...))` |
+| `.trigger()` | `hover()`, `dragTo()`; para outros eventos sintéticos, use `context.evaluate` |
 | `cy.intercept({ headers })` e outros matchers de cabeçalho | Verifique `route.request.headers` no handler; caso contrário, chame `route.fallback()` |
-| `cy.wait('@alias')`, `.its('request.body')`, `@alias.all` | Inicie `browser.waitForResponse` ou `browser.waitForRequest` antes da ação, com um padrão ou um predicado, e depois faça o parse da string bruta `postData` em `response.request` ou no `WebRequest` retornado. Para `@alias.all`, registre cada requisição em um handler de `browser.route` |
-| `Cypress.on('uncaught:exception')` | Um erro do app não faz um teste falhar. Para falhar com um erro, colete `window.onerror` em `browser.addInitScript` e depois verifique que a lista está vazia com `browser.evaluate` |
+| `cy.wait('@alias')`, `.its('request.body')`, `@alias.all` | Inicie `context.waitForResponse` ou `context.waitForRequest` antes da ação, com um padrão ou um predicado, e depois faça o parse da string bruta `postData` em `response.request` ou no `WebRequest` retornado. Para `@alias.all`, registre cada requisição em um handler de `context.route` |
+| `Cypress.on('uncaught:exception')` | Um erro do app não faz um teste falhar. Para falhar com um erro, colete `window.onerror` em `context.addInitScript` e depois verifique que a lista está vazia com `context.evaluate` |
 | `--browser chrome`, `edge`, `electron`, `before:browser:launch` | `web({ browser: 'chromium' })`, ou conecte-se ao seu próprio Chrome com `web({ connect: { cdpEndpoint } })` |
 | `cypress open`, snapshots de viagem no tempo | `npx e2e run --headed --watch`, ou `--step`; a [página de trace](/debugging#traces) mostra cada passo depois da execução |
 | `before()` e `after()` que controlam o app | Preparação pela UI em `beforeEach`, limpeza em `afterEach`; login em um `test.setup` de nível superior que salva uma sessão |
-| `cy.clock(now)`, `cy.tick(ms)` | `browser.clock.install({ time })`, depois `browser.clock.pauseAt()` com um horário posterior, o que deixa os timers parados; `browser.clock.runFor(ms)` |
-| `cy.request()` com os cookies do navegador | Envie `browser.cookies(url)` no cabeçalho `cookie` de uma chamada a `request`, veja [Requisições autenticadas](/api-testing#signed-in-requests) |
+| `cy.clock(now)`, `cy.tick(ms)` | `context.clock.install({ time })`, depois `context.clock.pauseAt()` com um horário posterior, o que deixa os timers parados; `context.clock.runFor(ms)` |
+| `cy.request()` com os cookies do navegador | Envie `context.cookies(url)` no cabeçalho `cookie` de uma chamada a `request`, veja [Requisições autenticadas](/api-testing#signed-in-requests) |
 
 ### Ainda não
 
 | Cypress | Use hoje |
 | --- | --- |
-| `supportFile`, `blockHosts` | Um `test` compartilhado de `test.extend` que todo arquivo importa; bloqueie os hosts nele com `browser.route` |
+| `supportFile`, `blockHosts` | Um `test` compartilhado de `test.extend` que todo arquivo importa; bloqueie os hosts nele com `context.route` |
 | `cypress run --record --parallel`, Cypress Cloud | `--shard` em cada job da CI, os reporters `junit` e `github()`, `.e2e` enviado como artefato |
 | `cy.visit()` falhando em uma página 4xx ou 5xx | `app.open` ignora o status. Faça asserções sobre o conteúdo da página |
-| `cy.stub()`, `cy.spy()`, `cy.clearLocalStorage()` | Envolva a função em `browser.addInitScript`; leia as chamadas ou limpe o armazenamento com `browser.evaluate` |
-| `.selectFile(file, { action: 'drag-drop' })` | `.setInputFiles(path)`, ou a forma em memória, no input de arquivo da área de soltar ou no controle que abre o diálogo de escolha de arquivos. Isso pula os handlers de soltar: para testar o próprio soltar, ou uma área de soltar sem nenhum dos dois, deixe o teste no Cypress |
+| `cy.stub()`, `cy.spy()`, `cy.clearLocalStorage()` | Envolva a função em `context.addInitScript`; leia as chamadas ou limpe o armazenamento com `context.evaluate` |
+| `.selectFile(file, { action: 'drag-drop' })` | `.setInputFiles(path)`, ou a forma em memória, no input de arquivo da área de soltura ou no controle que abre o diálogo de escolha de arquivos. Isso pula os handlers de soltura: para testar a própria soltura, ou uma área de soltura sem nenhum dos dois, deixe o teste no Cypress |
 
 ### Não planejado
 
@@ -156,7 +156,7 @@ As lacunas em “Planejado” estão no roadmap, e as lacunas em “Ainda não�
 | `cy.wait(ms)` | Uma asserção de localizador sobre o estado pelo qual o teste espera |
 | `it`, `context`, `specify`, `xit` | `test`, `describe`, `test.skip` |
 | chai `expect(x).to...`, `assert.*` | `toEqual`, `toStrictEqual`, `toContain`, `toMatchObject`, `toBeInstanceOf`, `toThrow` em `expect(value)`, ou importe o `chai` você mesmo |
-| `cy.window()`, `cy.document()`, `onBeforeLoad(win)` | `browser.evaluate` e `browser.addInitScript` com valores JSON. Os testes rodam no Node, não na página |
+| `cy.window()`, `cy.document()`, `onBeforeLoad(win)` | `context.evaluate` e `context.addInitScript` com valores JSON. Os testes rodam no Node, não na página |
 | Reporters do Mocha, `reporterOptions` | `list`, `dot`, `line`, `json`, `junit`, `markdown`, `ctrf`, `htmlReporter()`, `github()` ou seu próprio [reporter](/reference/reporters) |
 | Arquivos `.feature` do Cucumber, `file:preprocessor` | Reescreva as features como testes. O TypeScript não precisa de pré-processador |
 | Testes de componente | Mantenha-os no Cypress. O e2e testa um app em execução |

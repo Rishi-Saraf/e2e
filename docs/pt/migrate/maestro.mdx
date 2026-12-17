@@ -12,13 +12,13 @@ export const migrationPrompt = `Migre os fluxos do Maestro deste projeto para o 
 1. Leia o guia de migração acima. Ele mapeia as opções de configuração e os comandos do Maestro que o e2e tem, e lista o que o e2e ainda não tem com o que usar hoje. O guia mobile cobre dispositivos e builds do app.
 2. Os testes do e2e são em TypeScript. Se o projeto não tem \`package.json\`, como em um projeto nativo iOS ou Android, crie o projeto de testes em uma pasta \`e2e/\` ao lado do app.
 3. Se o projeto de testes não tiver configuração do e2e (\`e2e.config.ts\`, \`.mts\`, \`.js\` ou \`.mjs\`), rode \`npx e2e init --yes --engine mobile\` (ou o equivalente em pnpm ou bun) nesse projeto. Ele escreve uma configuração mobile com um alvo para a plataforma desta máquina e um teste de exemplo contra o app Settings, e ainda não instala nada. Reescreva \`tests/example.e2e.ts\` para o seu app ou apague esse arquivo.
-4. Leia a skill do e2e (\`npx e2e guide\` a exibe, \`npx e2e guide <topic>\` exibe um tópico) e siga-a em todos os passos abaixo.
+4. Leia a skill do e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` ou \`node_modules/e2e/skills/e2e/SKILL.md\`; se nenhum existir ainda, rode \`npx skills add e2e-inc/e2e\` ou instale as dependências primeiro) e siga-a em todos os passos abaixo.
 5. Se você rodou o init, me pergunte qual modelo usar nos passos do agente: uma assinatura do ChatGPT, GitHub Copilot, OpenCode Console ou SuperGrok, uma chave de API ou um modelo local. Configure o modelo com o pacote do provedor dele. Se o modelo exigir login, me passe o comando \`npx e2e login\` e espere até eu confirmar.
 6. Porte o \`appId\` dos fluxos e o \`.maestro/config.yaml\` para a configuração do e2e: um alvo por plataforma com \`mobile({ platform })\`, \`app: { bundleId }\` em cada alvo e as tags como \`{ tags }\` nos testes. Mova senhas e tokens de \`env\` para \`credentials\` ou \`secrets\`.
 7. Instale as dependências, depois rode \`npx e2e doctor\` (e2e 0.23.0 ou mais recente) e corrija o que ele apontar.
 8. Liste os fluxos e me pergunte qual mover primeiro. Sugira um cujos passos \`optional\` e ramificações \`runFlow: { when }\` precisem de atualização com frequência.
-9. Reescreva esse fluxo como um teste \`.e2e.ts\` em \`tests/\` (o e2e roda \`tests/**/*.e2e.ts\` por padrão), com uma chamada com await por comando. Comece o teste com \`app.open()\`, já que nada é iniciado sozinho. Siga as seções “Reescreva os seletores” e “O que é diferente de propósito” do guia: o e2e exige correspondência com a string inteira, falha com várias correspondências e não concede nenhuma permissão que a configuração não nomeie. Confira “O que o e2e ainda não tem” antes de portar um fluxo: para um comando listado ali, use a alternativa de “Use hoje”, ou deixe esse fluxo no Maestro e me diga por quê.
-10. Mantenha a inicialização e as asserções finais determinísticas, com \`app.open()\` e asserções de localizador. Onde uma sequência de toques roteirizados quebra com frequência, proponha um objetivo \`agent.act\` no lugar dela.
+9. Reescreva esse fluxo como um teste \`.e2e.ts\` em \`tests/\` (o e2e roda \`tests/**/*.e2e.ts\` por padrão), com uma chamada com await por comando. Comece cada teste com \`await app.open()\`. Siga as seções “Reescreva os seletores” e “O que é diferente de propósito” do guia: o e2e exige correspondência com a string inteira, falha com várias correspondências e não concede nenhuma permissão que a configuração não nomeie. Confira “O que o e2e ainda não tem” antes de portar um fluxo: para um comando listado ali, use a alternativa de “Use hoje”, ou deixe esse fluxo no Maestro e me diga por quê.
+10. Mantenha as asserções finais determinísticas, com asserções de localizador. Onde uma sequência de toques roteirizados quebra com frequência, proponha um objetivo \`agent.act\` no lugar dela.
 11. Faça o build e instale o app, rode o novo arquivo com \`npx e2e run <file>\` em cada alvo de plataforma e corrija-o até ele passar. Mantenha o fluxo do Maestro até eu confirmar que ele pode ser removido.
 12. Resuma quais fluxos foram movidos, quais ficaram no Maestro e por quê.`;
 
@@ -33,7 +33,7 @@ simulador ou emulador enquanto você move um fluxo por vez.
 
 </SetupPrompt>
 
-Para uma migração que se estende por várias sessões, a [skill `migrate-to-e2e`](/migrate#let-an-agent-migrate-the-suite) registra o que foi movido em um arquivo de progresso e mantém a suíte antiga rodando até você aposentar cada teste.
+Para uma migração que se estende por várias sessões, instale a [skill `e2e`](/migrate#let-an-agent-migrate-the-suite) para que seu agente continue portando uma fatia por vez enquanto a suíte antiga continua passando.
 
 ## Porte a configuração
 
@@ -41,8 +41,8 @@ Para uma migração que se estende por várias sessões, a [skill `migrate-to-e2
 
 | Maestro | e2e |
 | --- | --- |
-| `appId` no topo de cada fluxo | `app: { bundleId: 'com.example.app' }` no alvo, o app que `app.open()` inicia |
-| um `appId` diferente por fluxo, ou um segundo no meio do fluxo | `device.openApp(id)` no teste, ou uma configuração por app |
+| `appId` no topo de cada fluxo | `app: { bundleId: 'com.example.app' }` no alvo, o app que cada teste inicia |
+| um `appId` diferente por fluxo, ou um segundo no meio do fluxo | `app.open({ app: id })` no teste, ou uma configuração por app |
 | `--platform`, `--device` | `mobile({ platform: 'ios', device: 'iPhone 17' })`, um alvo por plataforma; uma lista em `device` é um pool. Para uma execução, `e2e run --target ios --device 'iPhone 17'` |
 | `.maestro/config.yaml` `flows`, `'!helper.yaml'` | `tests: ['tests/**/*.e2e.ts', '!tests/helpers/**']` |
 | `tags`, `--include-tags`, `--exclude-tags` | `{ tags: [...] }` em um teste ou grupo; `--tag`, `--exclude-tag` na CLI |
@@ -81,8 +81,9 @@ appId: com.example.app
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('asks for the email', async ({ app, agent, screen }) => {
-  await app.clearState();
+test('asks for the email', async ({ app, agent, screen, context }) => {
+  await context.storage.clear();
+  await app.open();
   await agent.act('get started with the email {email}', { params: { email: 'ada@example.test' } });
   await expect(screen.getByText('Check your inbox')).toBeVisible();
   await screen.scrollUntilVisible(screen.getByTestId('resend'));
@@ -92,30 +93,31 @@ test('asks for the email', async ({ app, agent, screen }) => {
 
 ## Mapeie cada comando
 
-Chamadas em `device` rodam só em um dispositivo, então um teste que faz essas
-chamadas declara `platforms: ['ios', 'android']` e os outros alvos pulam esse
-teste. Para as assinaturas dos métodos, veja [screen](/reference/screen),
-[expect](/reference/expect), [test](/reference/test) e a
-[engine mobile](/reference/mobile).
+As chamadas de dispositivo em `context` rodam só em um dispositivo, então um
+teste que faz essas chamadas declara `platforms: ['ios', 'android']` e os outros
+alvos pulam esse teste. Para as assinaturas dos métodos, veja
+[screen](/reference/screen), [expect](/reference/expect),
+[test](/reference/test) e a [engine mobile](/reference/mobile).
 
 <AccordionGroup>
 <Accordion title="App e dispositivo">
 
 | Maestro | e2e |
 | --- | --- |
-| `launchApp` | `app.open()`, uma inicialização do zero do app do alvo; nada é iniciado sozinho |
-| `clearState`, `launchApp: { clearState: true }` | `app.clearState()` |
-| `launchApp: { stopApp: false }` | `device.openApp(id)` sem `relaunch` |
-| `launchApp: { arguments }` | `app.launchArguments` no alvo, com as mesmas chaves, ou uma lista de strings para um app iOS que lê `ProcessInfo.processInfo.arguments` (um objeto é escrito no formato de `UserDefaults`: `NO` para `false`, aspas em volta de `a b` ou `-1`); `device.openApp(app, { relaunch: true, launchArguments })` para uma única inicialização |
-| `launchApp: { permissions }`, `setPermissions` | `app.permissions` no alvo, ou `device.openApp(app, { relaunch: true, permissions })` para uma única inicialização; `grant`, `deny`, `reset` para `allow`, `deny`, `unset`. `device.setPermission(name, state)` antes de `app.open()` |
+| `launchApp` | `app.open()` (a primeira chamada em um teste inicia o app do zero; passe `{ restart: true }` para reiniciá-lo no meio do teste) |
+| `clearState`, `launchApp: { clearState: true }` | `await context.storage.clear()`, depois `await app.open()` |
+| `launchApp: { stopApp: false }` | `app.open()` |
+| `launchApp: { arguments }` | `app.launchArguments` no alvo, com as mesmas chaves, ou uma lista de strings para um app iOS que lê `ProcessInfo.processInfo.arguments` (um objeto é escrito no formato de `UserDefaults`: `NO` para `false`, aspas em volta de `a b` ou `-1`); `app.open({ restart: true, launchArguments })` para uma única inicialização |
+| `launchApp: { permissions }`, `setPermissions` | `app.permissions` no alvo, ou `app.open({ restart: true, permissions })` para uma única inicialização; `grant`, `deny`, `reset` para `allow`, `deny`, `unset`. `context.setPermission(name, state)` antes de o app ser iniciado |
 | `permissions: { all: allow }` | `app.permissions: 'all'` |
-| `stopApp`, `killApp` | `device.closeApp()`, uma parada forçada; `app.restart()` para encerrar o app e iniciá-lo de novo |
-| `clearKeychain`, `openLink`, `setLocation`, `setAirplaneMode`, `setOrientation`, `setClipboard` | os mesmos em `device`, como `device.openLink(url)`. `clearKeychain` é exclusivo do simulador iOS, e `setAirplaneMode(true)` exige Android 11 ou mais recente. Para `travel`, chame `device.setLocation` em um loop |
-| `back`, `pressKey: Home`, `hideKeyboard`, `setDarkMode` | `app.back()`, `device.home()`, `device.dismissKeyboard()`, `device.setAppearance('dark')` |
-| `pressKey: lock` | [`device.lock()`](/reference/mobile#lock) no Android 11 ou mais recente, ou em um simulador iOS; [`device.unlock()`](/reference/mobile#unlock) para voltar |
-| `pressKey: Remote Dpad Up`, `Down`, `Left`, `Right`, `Remote Dpad Center` | `device.pressRemote('up')`, `'down'`, `'left'`, `'right'`, `'select'` |
-| `pressKey: Remote Media Play Pause`, `Remote Media Stop`, `Remote Media Next`, `Remote Media Previous`, `Remote Media Rewind`, `Remote Media Fast Forward`, `Remote Menu` | `device.pressRemote('play-pause')`, `'stop'`, `'next'`, `'previous'`, `'rewind'`, `'fast-forward'`, `'menu'`; as [teclas do controle remoto](/reference/engine#keys) listam as demais |
-| `pressKey: volume up`, `volume down`, `power` | [`device.pressButton('volume-up')`](/reference/mobile#pressbutton), `'volume-down'`, `'power'`; não funciona em um simulador iOS |
+| `stopApp`, `killApp` | `app.close()`, uma parada forçada; `app.open({ restart: true })` para encerrar o app e iniciá-lo de novo |
+| `openLink` | `screen.navigate(url)` |
+| `clearKeychain`, `setLocation`, `setAirplaneMode`, `setOrientation`, `setClipboard` | os mesmos em `context`, como `context.setLocation(...)`. `clearKeychain` é exclusivo do simulador iOS, e `setAirplaneMode(true)` exige Android 11 ou mais recente. Para `travel`, chame `context.setLocation` em um loop |
+| `back`, `pressKey: Home`, `hideKeyboard`, `setDarkMode` | `screen.back()`, `context.home()`, `screen.keyboard.dismiss()`, `context.setAppearance('dark')` |
+| `pressKey: lock` | [`context.lock()`](/reference/mobile#lock) no Android 11 ou mais recente, ou em um simulador iOS; [`context.unlock()`](/reference/mobile#unlock) para voltar |
+| `pressKey: Remote Dpad Up`, `Down`, `Left`, `Right`, `Remote Dpad Center` | `context.pressRemote('up')`, `'down'`, `'left'`, `'right'`, `'select'` |
+| `pressKey: Remote Media Play Pause`, `Remote Media Stop`, `Remote Media Next`, `Remote Media Previous`, `Remote Media Rewind`, `Remote Media Fast Forward`, `Remote Menu` | `context.pressRemote('play-pause')`, `'stop'`, `'next'`, `'previous'`, `'rewind'`, `'fast-forward'`, `'menu'`; as [teclas do controle remoto](/reference/engine#keys) listam as demais |
+| `pressKey: volume up`, `volume down`, `power` | [`context.pressButton('volume-up')`](/reference/mobile#pressbutton), `'volume-down'`, `'power'`; não funciona em um simulador iOS |
 
 </Accordion>
 <Accordion title="Toques, entrada e gestos de deslizar">
@@ -124,12 +126,12 @@ teste. Para as assinaturas dos métodos, veja [screen](/reference/screen),
 | --- | --- |
 | `tapOn: "Text"`, `tapOn: { id: x }` | `screen.getByText('Text').tap()`, `screen.getByTestId('x').tap()`, veja [Reescreva os seletores](#rewrite-selectors) |
 | `index: 2`, `containsDescendants`, `childOf` | `.nth(2)`, `.filter({ has: other })`, `parent.getByText('Text')` |
-| seletores específicos de plataforma | `device.locator('role=text label="..."')`, os termos de seletor do agent-device |
+| seletores específicos de plataforma | `screen.locator('role=text label="..."')`, os termos de seletor do agent-device |
 | `tapOn: { point: "x,y" }`, `point: "50%,50%"` | `screen.tapAt({ x, y })`, `screen.tapAt({ x: '50%', y: '50%' })`; dentro de um nó, `.tap({ position: { x, y } })` |
 | `doubleTapOn`, `longPressOn` | `.doubleTap()`, `.longPress({ duration })` |
 | `inputText`, `pressKey: Enter` depois de um `tapOn` | `.fill('text')`, `.press('Enter')` no localizador do campo |
 | `eraseText: N`, `pressKey: backspace` | `.press('Backspace')` no localizador do campo, N vezes para `eraseText: N`. Um `eraseText` sem valor apaga até 50 caracteres; `.clear()` esvazia o campo inteiro. Em um dispositivo Android do BrowserStack, do TestMu AI ou do Revyl, e no iOS do Revyl, o Backspace é [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard): use `.fill()` com o texto mais curto nesses casos |
-| `inputText`, `pressKey` sem campo | `device.keyboard.type('text')`, `device.keyboard.press('Enter')`, `device.keyboard.press('Backspace')` |
+| `inputText`, `pressKey` sem campo | `screen.keyboard.type('text')`, `screen.keyboard.press('Enter')`, `screen.keyboard.press('Backspace')` |
 | `inputRandomEmail`, `inputRandomText`, `faker` | `unique()` em volta de um valor nos params de `act`, para que o cache continue reproduzindo o passo; qualquer faker do npm para o resto |
 | `copyTextFrom`, `pasteText` | `await locator.textContent()`, depois `.fill(text)` |
 | `swipe: { direction: UP }`, `scroll` | `screen.swipe({ direction: 'down' })`; o Maestro nomeia a direção do dedo, o e2e a do conteúdo |
@@ -144,7 +146,7 @@ teste. Para as assinaturas dos métodos, veja [screen](/reference/screen),
 | `assertVisible: { enabled, checked, selected, focused }` | `.toBeVisible()`, depois `.toBeEnabled()`, `.toBeChecked()`, `.toBeSelected()` ou `.toBeFocused()` |
 | `assertTrue: ${...}` | `expect(value).toBe(true)`, ou `expect.poll` para um valor que ainda está mudando |
 | `assertScreenshot: { path, thresholdPercentage }` | `await expect(screen).toHaveScreenshot(name, { maxDiffPixelRatio })`, veja [Comparação visual](/visual-testing) |
-| `takeScreenshot`, `takeScreenshot: { cropOn }`, `startRecording`, `stopRecording` | `app.screenshot('label')`, `locator.screenshot('label')`, [`app.startRecording()`, `app.stopRecording()`](/reference/app#startrecording) |
+| `takeScreenshot`, `takeScreenshot: { cropOn }`, `startRecording`, `stopRecording` | `screen.screenshot('label')`, `locator.screenshot('label')`, [`screen.startRecording()`, `screen.stopRecording()`](/reference/screen#screen-startrecording) |
 | `assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI` | `agent.assert('...', { vision: true })`, `agent.extract('...', { schema })` |
 | `label` em um comando | [`test.step('label', fn)`](/reference/test#test-step) em volta da chamada; os relatórios mostram o rótulo com a chamada abaixo dele |
 | `runFlow: file.yaml`, `onFlowStart`, `onFlowComplete` | uma função ou uma fixture `test.extend`; `beforeEach`, `afterEach` |
@@ -181,13 +183,13 @@ deixado de fora de propósito.
 
 | Maestro | Use hoje |
 | --- | --- |
-| O padrão de conceder tudo, nomes como `bluetooth` e `storage` | `app.permissions: 'all'`, que no Android concede cada permissão de tempo de execução que o app declara, ou aceite o prompt com `device.alert('accept')` |
+| O padrão de conceder tudo, nomes como `bluetooth` e `storage` | `app.permissions: 'all'`, que no Android concede cada permissão de tempo de execução que o app declara, ou aceite o prompt com `context.alert('accept')` |
 | `pressKey: tab` | Toque no próximo campo |
-| `addMedia` | Em um simulador iOS, `xcrun simctl addmedia` antes de `app.open()`; o Android não foi verificado. Veja “Fotos para um teste com o seletor de fotos” em [A fixture device](/mobile#control-the-device) |
+| `addMedia` | Em um simulador iOS, `xcrun simctl addmedia` antes de o app ser iniciado; o Android não foi verificado. Veja “Fotos para um teste com o seletor de fotos” em [Controle o dispositivo](/mobile#control-the-device) |
 | `scrollUntilVisible: { centerElement, visibilityPercentage }` | Sem equivalente exato. Depois que a chamada resolver, leia `boundingBox()` e então `screen.swipe({ direction, momentum: 'slow' })` se o nó estiver fora do centro |
 | Logs do dispositivo e relatórios de crash junto de uma falha | `adb logcat` ou `xcrun simctl spawn <udid> log stream`, coletados em uma fixture |
 | `maestro hierarchy` como comando de terminal | Um teste de uma linha que chama `screen.debug()` |
-| `--device-locale` | `device.setLocale('de-DE')` antes de `app.open()`, veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
+| `--device-locale` | `context.setLocale('de-DE')` antes de o app ser iniciado, veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
 | Maestro Cloud | Sua [CI](/ci) com um [provedor de dispositivos hospedados](/mobile#hosted-devices) |
 | `properties` do JUnit, um caminho JUnit com `--output` | Ids em tags ou no título; copie `.e2e/junit.xml` depois da execução |
 
@@ -198,7 +200,7 @@ deixado de fora de propósito.
 | `optional: true` | `if (await locator.isVisible())` ou try/catch; o relatório não mostra aviso |
 | `executionOrder` | Um `describe(..., { serial: true })` que chama cada fluxo como uma função |
 | `retry: { maxRetries, commands }` | Um loop `for` com try/catch; `expect.poll` para um valor, `{ retries }` para o teste inteiro |
-| Morte do processo no Android com `killApp` | `device.home()`, depois `adb shell am kill <package>`, depois `device.openApp(id)` |
+| Morte do processo no Android com `killApp` | `context.home()`, depois `adb shell am kill <package>`, depois `app.open()` |
 | `assertDarkMode`, `assertLightMode` | Faça a asserção sobre um controle com tema, ou `toHaveScreenshot` |
 | `Remote System Navigation Up`, `Down`, `Remote Button A`, `B` | `-` |
 
@@ -209,7 +211,7 @@ deixado de fora de propósito.
 | Texto e id como regex, a primeira correspondência vence | Uma `RegExp` e `.first()`, veja [Reescreva os seletores](#rewrite-selectors) |
 | `retryTapIfNoChange` | Faça a asserção do resultado e depois toque de novo no teste. Um segundo toque às cegas pode acionar um controle duas vezes |
 | `waitToSettleTimeoutMs` | Uma asserção com o próprio `timeout` depois da ação; essa asserção é a espera |
-| `toggleAirplaneMode`, `toggleDarkMode` | Defina o estado que você quer: `device.setAirplaneMode(true)`, `device.setAppearance('dark')` |
+| `toggleAirplaneMode`, `toggleDarkMode` | Defina o estado que você quer: `context.setAirplaneMode(true)`, `context.setAppearance('dark')` |
 | Maestro Studio | Um agente de código conectado a [`npx e2e mcp`](/coding-agents#let-the-agent-use-the-app), ou `screen.debug()` com `npx e2e run --watch` ou `--step` |
 | `waitForAnimationToEnd` | `await expect(locator).toBeVisible()` sobre o que aparece no fim da animação |
 | `below`, `above`, `leftOf`, `rightOf` | `getByLabel`, um test id, `filter({ has })` em um contêiner compartilhado ou um objetivo `agent.act` |
@@ -223,8 +225,8 @@ deixado de fora de propósito.
   nomeie cada uma com `grant`, `deny` e `reset` para `allow`, `deny` e `unset`
   do Maestro. Em um simulador iOS, `'all'` deixa de fora as notificações, que
   o simulador se recusa a definir: aceite esse prompt com
-  `device.alert('accept')`.
-- Chamadas por [`device.unstable_raw`](/reference/mobile#unstable_raw) não
+  `context.alert('accept')`.
+- Chamadas por [`context.unstable_raw`](/reference/mobile#unstable_raw) não
   são passos. Elas ficam fora do relatório, do trace, do cache do agente e da ocultação.
 - Um dispositivo não tem `test.setup` nem `{ session }`, veja
   [o que muda em relação à web](/mobile#what-differs-from-the-web).
