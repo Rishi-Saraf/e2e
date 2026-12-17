@@ -278,10 +278,54 @@ test('reads ${fragment}', ({ value }) => {
     }
   }, 30_000);
 
+  it.each([false, true])('keeps worker fixtures by resolved fragment across files (importer-specific separator: %s)', (perFile) => {
+    const project = createProject({
+      'e2e.config.ts': `import './instrument.mjs';\n${workerFakeConfigSource(1)}`,
+      'instrument.mjs': `
+import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, next) {
+  const result = next(specifier, context);
+  if (!result.url.endsWith('#db')) return result;
+  const ampersand = ${perFile} ? new URL(context.parentURL).pathname.endsWith('/b.e2e.ts') : result.url.includes('?');
+  return { ...result, url: result.url + (ampersand ? '&' : '?') + 'variant=1' };
+} });
+`,
+      'shared.ts': `
+import { test as base } from 'e2e';
+import { appendFileSync } from 'node:fs';
+const fragment = new URL(import.meta.url).hash;
+export const test = base.extend({
+  value: [async ({}, use) => {
+    appendFileSync('events.txt', 'setup ' + fragment + '\\n');
+    await use(fragment);
+    appendFileSync('events.txt', 'teardown ' + fragment + '\\n');
+  }, { scope: 'worker' }],
+});
+test.beforeEach(() => {});
+`,
+      ...Object.fromEntries(['a', 'b'].map((file) => [`tests/${file}.e2e.ts`, `
+import { expect } from 'e2e';
+import { test } from '../shared.ts#db';
+test('reads the fixture in ${file}', async ({ value }) => {
+  expect((await import('../shared.ts#db')).test).toBe(test);
+  expect(value).toBe('${perFile && file === 'b' ? '#db&variant=1' : '#db?variant=1'}');
+});
+`])),
+    });
+    try {
+      runFixtureCLI(project.dir);
+      const fragments = perFile ? ['#db?variant=1', '#db&variant=1'] : ['#db?variant=1'];
+      const events = readFileSync(path.join(project.dir, 'events.txt'), 'utf8').trim().split('\n');
+      expect(events.toSorted()).toEqual(fragments.flatMap((hash) => [`setup ${hash}`, `teardown ${hash}`]).toSorted());
+    } finally {
+      project.cleanup();
+    }
+  }, 30_000);
+
   it.each([
     // The parameter lands before the fragment, in the middle of the URL the loader returned.
     ['sets a query parameter', "const url = new URL(result.url);\n  url.searchParams.set('instrumented', '1');\n  return { ...result, url: url.href };", ['?variant=one#one', '?variant=two#one']],
-    // A later hook uses '?' on first load and '&' on reload. Only the fixture identity should match.
+    // A hook that sees the loader's query would switch from '?' to '&' on reload.
     ['appends to an import with only a fragment', "return { ...result, url: result.url + (result.url.includes('?') ? '&' : '?') + 'instrumented=1' };", ['#variant', '?variant=two']],
     ['checks URL.search with a question mark in the fragment', "return { ...result, url: result.url + (new URL(result.url).search ? '&' : '?') + 'instrumented=1' };", ['#primary?tenant=blue', '?variant=two#primary?tenant=blue']],
     ['returns only the URL after appending to a fragment', "return { url: result.url + (result.url.includes('?') ? '&' : '?') + 'instrumented=1' };", ['#variant', '?variant=two']],

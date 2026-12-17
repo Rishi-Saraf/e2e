@@ -1265,13 +1265,13 @@ export const test = base.extend<{}, { database: Database }>({
   every fixture it names share one instance.
 - On Node.js, imports of the same ES module with different URL queries or
   fragments each get their own fixture instance.
-- On Node.js, another module `resolve` hook that changes a module's URL
-  differently from one load to the next can set the fixture up again while
-  the earlier instance is still active. Each worker fixture that names it is
-  set up again too. A hook can append the same parameter to
-  `./db.ts#primary` with `?` on first load and `&` on reload and still reuse
-  the fixture. Keep the original import attributes. To put the parameter
-  before the fragment, use `URL.searchParams`.
+- On Node.js, a `resolve` hook that changes a module's URL between loads can
+  start a second worker fixture while the first is still active. That change
+  also restarts dependent fixtures. For a fragment-only import like
+  `./db.ts#primary`, hooks registered in the config can append the same query
+  parameter before the runner adds its reload query. Different resolved
+  fragments still keep separate fixtures. Use `URL.searchParams` to put query
+  parameters before the fragment.
 - On Bun, declare worker fixtures in an imported helper. A worker fixture
   declared in a test file gets a new instance each time Bun reloads the file,
   and the old instance stays set up until the worker ends.

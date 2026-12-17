@@ -103,6 +103,10 @@ interface FreshnessState {
   readonly keys: Set<string>;
   /** Every fresh-graph name (`e2e-graph`) the loader wrote in this process. */
   readonly graphs: Set<string>;
+  /** The outer resolver stays installed for dynamic imports made by tests. */
+  fragmentHook?: ReturnType<typeof nodeModule.registerHooks>;
+  /** The current synchronous resolve call, shared with the copy running the loader. */
+  resolvingFragment?: FragmentResolution | undefined;
   /** How many fresh loads the copies of e2e in the process started. */
   sequence: number;
 }
@@ -216,6 +220,12 @@ export function importFreshModule(absolutePath: string, key: string, graph: stri
   if (graph !== undefined) {
     url.searchParams.set(GRAPH_PARAM, graph);
     graphs.add(graph);
+  }
+  if (graph === undefined && !onBun) {
+    // Node runs the last resolver first. Wrap the hooks installed by the
+    // project since the previous load, keeping only one wrapper.
+    freshness.fragmentHook?.deregister();
+    freshness.fragmentHook = nodeModule.registerHooks({ resolve: finishFragment });
   }
   return atWork.run(key, () => import(url.href));
 }
@@ -491,26 +501,30 @@ function writtenIn(url: string | undefined): Written | undefined {
 }
 
 /**
- * Node passes the import's attributes from resolve to load. Their object
- * identity links the two calls without changing the URL or the attributes.
- * If a later hook replaces them, leave its URL alone.
+ * Give project hooks the same fragment-only URL on first load and reload.
+ * A hook can otherwise choose a different separator just because we inserted
+ * a query. Two importers can also deliberately choose different separators,
+ * so the final fragment alone cannot tell us which fixture to reuse.
  */
-const fragmentImports = new WeakMap<object, string>();
-/** Actual resolver appends, keyed by the URL Node loaded. */
-const fragmentAppends = new Map<string, string>();
-
-/**
- * A later resolver can append `?x=1` to `file#variant`, then `&x=1` once
- * our query is present. Reuse only an append seen on the same import
- * before the reload. A literal `&` inside the fragment stays in the prefix.
- */
-function recordFragmentAppend(url: string, prefix: string): void {
-  if (!url.startsWith(prefix)) return;
-  const original = writtenIn(prefix)?.original;
-  if (url[prefix.length] !== (original === undefined ? '?' : '&')) return;
-  const first = `${original ?? prefix}?${url.slice(prefix.length + 1)}`;
-  if (original === undefined || fragmentAppends.has(first)) fragmentAppends.set(url, first);
+interface FragmentResolution {
+  reload?: { readonly file: string; readonly key: string };
 }
+
+/** Each synchronous resolve chain has its own slot, including nested resolutions. */
+const finishFragment: ResolveHookSync = (specifier, context, next) => {
+  const previous = freshness.resolvingFragment;
+  const current: FragmentResolution = {};
+  freshness.resolvingFragment = current;
+  try {
+    const result = next(specifier, context);
+    if (!current.reload || !result.url.startsWith('file:')) return result;
+    const url = new URL(result.url);
+    if (fileURLToPath(url) !== current.reload.file) return result;
+    return { ...result, url: appendQuery(url, FRESH_PARAM, current.reload.key) };
+  } finally {
+    freshness.resolvingFragment = previous;
+  }
+};
 
 export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   const importer = compiledSource(context.parentURL);
@@ -528,17 +542,19 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   if (requires(context)) return resolution;
   const reused = reuseLoadedConfig(specifier, context.parentURL, graph, resolution);
   if (reused !== resolution) return reused;
-  const fresh = inFreshLoad(context.parentURL, inGraph(how, graph, resolution), parent?.key ?? atWork.getStore());
-  const hashAt = resolution.url.indexOf('#');
-  if (graph === null && hashAt !== -1 && resolution.url.startsWith('file:') && !resolution.url.slice(0, hashAt).includes('?')) {
-    fragmentImports.set(fresh.importAttributes ?? context.importAttributes, fresh.url);
+  const key = parent?.key ?? atWork.getStore();
+  const fresh = inFreshLoad(context.parentURL, inGraph(how, graph, resolution), key);
+  if (graph === null && fresh !== resolution && key !== undefined && freshness.resolvingFragment) {
+    const hashAt = resolution.url.indexOf('#');
+    if (hashAt !== -1 && !resolution.url.slice(0, hashAt).includes('?')) {
+      freshness.resolvingFragment.reload = { file: fileURLToPath(resolution.url), key };
+      return resolution;
+    }
   }
   return fresh;
 };
 
 export const load: LoadHookSync = (url, context, nextLoad) => {
-  const prefix = fragmentImports.get(context.importAttributes);
-  if (prefix !== undefined) recordFragmentAppend(url, prefix);
   const source = compiledSource(url);
   if (source !== undefined) {
     const { format } = source.kind;
@@ -605,7 +621,7 @@ export function registerLoader(): void {
   if (!onBun) {
     nodeModule.registerHooks({ resolve, load });
     registrarModuleSlot.set(globalThis, addRegistrar);
-    originalModuleURLSlot.set(globalThis, (url) => fragmentAppends.get(url) ?? writtenIn(url)?.original);
+    originalModuleURLSlot.set(globalThis, (url) => writtenIn(url)?.original);
     hookedRequireSlot.set(globalThis, hookedRequire);
     process.setSourceMapsEnabled(true);
   }
