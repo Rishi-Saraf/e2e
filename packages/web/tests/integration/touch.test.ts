@@ -35,6 +35,11 @@ const LISTEN = `<script>
   }
 </script>`;
 
+/** A page that records in `heard` which of two 10 px buttons, Left and Right, at the edges of a frame with a 20 px border and 5 px padding a touch presses. */
+function edgeButtonFrame(frameStyle: string): string {
+  return `<!doctype html><style>body{margin:0}</style><script>window.heard = []</script><iframe style="display:inline-block;border:20px solid;padding:5px;width:100px;height:30px;margin:40px;${frameStyle}" srcdoc="<style>body{margin:0;display:flex;justify-content:space-between}button{width:10px;height:30px;border:0;padding:0}</style><button aria-label='Left' onclick='parent.heard.push(&quot;Left&quot;)'></button><button aria-label='Right' onclick='parent.heard.push(&quot;Right&quot;)'></button>"></iframe>`;
+}
+
 /** A page that records in `heard` which of two buttons, Left and Right, a touch in a 100 by 30 frame inside `open` and `close` presses. */
 function twoButtonFrame(open: string, close: string, frameStyle = ''): string {
   return `<!doctype html><style>body{margin:0}</style><script>window.heard = []</script>${open}<iframe style="display:inline-block;border:0;width:100px;height:30px;margin:40px;${frameStyle}" srcdoc="<style>body{margin:0;display:flex}button{width:50px;height:30px;border:0;padding:0}</style><button onclick='parent.heard.push(&quot;Left&quot;)'>Left</button><button onclick='parent.heard.push(&quot;Right&quot;)'>Right</button>"></iframe>${close}`;
@@ -69,6 +74,8 @@ const ROUTES: Record<string, string> = {
   '/frame-grouped-flipped': twoButtonFrame('<div id="run" style="width:180px;transform:rotateY(180deg);transform-style:preserve-3d">', '</div><script>document.getElementById("run").style.cssText += new URLSearchParams(location.search).get("style")</script>', 'transform:rotateY(180deg)'),
   '/frame-preserved-turned': twoButtonFrame('<div style="perspective:200px;perspective-origin:0 0"><div style="transform-style:preserve-3d">', '</div></div>', 'transform:rotateY(60deg)'),
   '/frame-mirrored': twoButtonFrame('', '', 'transform:scaleX(-1)'),
+  '/frame-bordered': edgeButtonFrame(''),
+  '/frame-bordered-scaled': edgeButtonFrame('transform:scale(1.5);transform-origin:0 0'),
   '/frame-motion-turned': twoButtonFrame('', '', "offset-path:path('M 250 200 L 150 200');offset-distance:50%;offset-rotate:auto"),
   // Shears that move x by z and z by x: the chain as a whole leaves the frame as it is, while the inner shears alone mirror
   // it. The frame shears about its right edge, which keeps it in front of the elements around it in their 3D space.
@@ -913,6 +920,14 @@ describe('web({ touchscreen })', () => {
     expect(await session.screen.evaluate<string[]>('window.heard')).toEqual([]);
 
     await session.screen.navigate('/frame-sheared?style=');
+    await session.screen.frameLocator('iframe').getByRole('button', 'Left').tap({ timeout: 1_500 });
+    await session.screen.frameLocator('iframe').getByRole('button', 'Right').tap({ timeout: 1_500 });
+    expect(await session.screen.evaluate<string[]>('window.heard')).toEqual(['Left', 'Right']);
+  });
+
+  it.each(['/frame-bordered', '/frame-bordered-scaled'])('taps each button at the edge of a frame with a border and padding where it shows (%s)', async (path) => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate(path);
     await session.screen.frameLocator('iframe').getByRole('button', 'Left').tap({ timeout: 1_500 });
     await session.screen.frameLocator('iframe').getByRole('button', 'Right').tap({ timeout: 1_500 });
     expect(await session.screen.evaluate<string[]>('window.heard')).toEqual(['Left', 'Right']);
