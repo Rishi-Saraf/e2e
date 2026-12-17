@@ -96,6 +96,18 @@ function handshake(url: URL, headers: CdpTarget['headers'], signal: AbortSignal)
   });
 }
 
+/** Unwraps undici's `TypeError: fetch failed` wrapper without returning an empty-message `AggregateError`. */
+function unwrapFetchFailure(cause: unknown): unknown {
+  if (!(cause instanceof TypeError) || cause.message !== 'fetch failed' || !(cause.cause instanceof Error)) return cause;
+  const inner = cause.cause;
+  if (inner.message !== '') return inner;
+  if (inner instanceof AggregateError) {
+    const nested = inner.errors.find((entry): entry is Error => entry instanceof Error && entry.message !== '');
+    if (nested !== undefined) return nested;
+  }
+  return cause;
+}
+
 /** Opens one flat CDP connection. Closing it leaves the remote browser running. */
 export async function openCdpSocket(target: CdpTarget, options: ConnectOptions): Promise<{ connection: Connection; close(): void }> {
   const timeout = AbortSignal.timeout(options.timeoutMs);
@@ -106,8 +118,6 @@ export async function openCdpSocket(target: CdpTarget, options: ConnectOptions):
     const connection = await handshake(url, target.headers, signal);
     return { connection, close: () => connection.close() };
   } catch (cause) {
-    // undici reports every network failure as `TypeError: fetch failed`; the real reason (ECONNREFUSED, ENOTFOUND) is its cause.
-    const reason = cause instanceof TypeError && cause.message === 'fetch failed' && cause.cause instanceof Error ? cause.cause : cause;
-    throw connectionFailure(target, reason);
+    throw connectionFailure(target, unwrapFetchFailure(cause));
   }
 }

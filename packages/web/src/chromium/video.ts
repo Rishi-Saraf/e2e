@@ -165,6 +165,7 @@ class FrameEncoder {
   private readonly process: ChildProcess;
   private last: Buffer | undefined;
   private written = 0;
+  private pending = 0;
   private readonly startedAt = performance.now();
   private writing: Promise<void> = Promise.resolve();
   private stderr = '';
@@ -202,7 +203,9 @@ class FrameEncoder {
       this.process.once('error', () => resolve({ code: null, signal: null }));
       this.process.once('close', (code, signal) => resolve({ code, signal }));
     });
-    this.ticker = setInterval(() => this.fill(this.due(0)), 1_000);
+    this.ticker = setInterval(() => {
+      if (this.pending === 0) this.fill(this.due(0));
+    }, 1_000);
     this.ticker.unref();
     void this.exited.then(() => clearInterval(this.ticker));
   }
@@ -266,7 +269,10 @@ class FrameEncoder {
   /** Queues a single frame behind prior writes. */
   private write(jpeg: Buffer): void {
     this.written += 1;
-    this.writing = this.writing.then(() => this.push(jpeg));
+    this.pending += 1;
+    this.writing = this.writing.then(() => this.push(jpeg)).finally(() => {
+      this.pending -= 1;
+    });
   }
 
   /** Hands one frame to ffmpeg, waiting for its input to drain when full. */
