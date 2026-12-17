@@ -1026,20 +1026,17 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
                 );
           const inputs = await selectionInputs(options, config);
           lastRun = inputs.lastRun;
+          const uncollectedTargets = new Map(
+            collection.uncollected.flatMap((entry) => (entry.targets === undefined ? [] : [[entry.file, entry.targets] as const])),
+          );
           rerunCollection = {
             testIds: new Set(collection.tests.map((test) => test.id)),
             uncollectedFiles: new Set(collection.uncollected.map((skipped) => skipped.file)),
-            // Only a --last-failed run reads history, so only it pays for config-wide pairs.
-            ...(lastRun === undefined
-              ? {}
-              : {
-                  uncollectedTargets: new Map(
-                    collection.uncollected.flatMap((entry) => (entry.targets === undefined ? [] : [[entry.file, entry.targets] as const])),
-                  ),
-                  ...configPairs(collection, config, rerunPairKey),
-                }),
+            uncollectedTargets,
           };
           if (lastRun !== undefined) {
+            // Only a --last-failed run reads history, so only it pays for config-wide pairs.
+            rerunCollection = { ...rerunCollection, ...configPairs(collection, config, rerunPairKey) };
             const history = (await readWithReruns(outputLayout(config.output).withReruns, lastRun)) ?? lastRun;
             lastRuns = retainCollectedHistory(history, rerunCollection);
           }

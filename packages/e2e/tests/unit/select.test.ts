@@ -1318,6 +1318,23 @@ describe('positional file selection', () => {
     ]);
   });
 
+  it('keeps an explicit skip whose reason matches the internal target-grep text', async () => {
+    const col = await collectionOf([
+      {
+        file: 'tests/a.e2e.ts',
+        body: () => {
+          test('runs', noop);
+          test('skipped', { skip: 'excluded by target grep or grepInvert' }, noop);
+        },
+      },
+    ]);
+    const selection = select(col, config());
+    expect(selection.pairs.find((pair) => pair.test.title === 'skipped')).toMatchObject({
+      disposition: 'skip',
+      skip: { cause: 'explicit', reason: 'excluded by target grep or grepInvert' },
+    });
+  });
+
   it('ignores a .only in a file no positional named, locally and in CI', async () => {
     const modules = [
       { file: 'tests/a.e2e.ts', body: () => { test('a', noop); } },

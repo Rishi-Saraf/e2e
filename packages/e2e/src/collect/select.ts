@@ -441,7 +441,7 @@ export function select(
   const withExclusions =
     filters.excluded === undefined ? withShard : applySerialClosure(applyExclusions(withShard, filters.excluded));
   const withSetups = applySessionSelection(withExclusions, sessionProducers, collection.uncollected);
-  const withSessions = withSetups.filter((pair) => pair.skip?.reason !== FILTERED_REASON.targetGrep);
+  const withSessions = withSetups.filter((pair) => !isTargetGrepFiltered(pair));
   assertFixtureUse(withSessions, collection, config.projectRoot);
 
   const runnableOrdinary = withSessions.filter(
@@ -499,8 +499,8 @@ export function configPairs(
     }
   }
   const withClosure = applySerialClosure(initial);
-  const withSetups = promoteNeededSetups(withClosure, sessionProducers);
-  const pairs = withSetups.filter((pair) => pair.skip?.reason !== FILTERED_REASON.targetGrep);
+  const withSetups = promoteNeededSetups(withClosure, sessionProducers, collection.uncollected);
+  const pairs = withSetups.filter((pair) => !isTargetGrepFiltered(pair));
   const reported = new Set<string>();
   const runs = new Set<string>();
   for (const pair of pairs) {
@@ -815,10 +815,21 @@ function applyShard(pairs: readonly TestTargetPair[], shard: Shard): TestTargetP
   });
 }
 
-/** Non-throwing setup promotion for `configPairs`: promotes each setup needed by a running consumer on the same target. */
+/** Whether `pair` was filtered out solely by a target's `grep`/`grepInvert` (never an explicit skip or test filter). */
+function isTargetGrepFiltered(pair: TestTargetPair): boolean {
+  return (
+    pair.disposition === 'filtered' &&
+    pair.skip?.cause === 'filtered' &&
+    pair.skip.filter === undefined &&
+    pair.skip.reason === FILTERED_REASON.targetGrep
+  );
+}
+
+/** Non-throwing setup promotion for `configPairs`: promotes setups needed by running consumers or potentially needed by uncollected files on the target. */
 function promoteNeededSetups(
   pairs: readonly TestTargetPair[],
   sessionProducers: ReadonlyMap<string, CollectedTest>,
+  uncollected: readonly UncollectedFile[],
 ): TestTargetPair[] {
   const needed = new Set<string>();
   for (const pair of pairs) {
@@ -828,9 +839,11 @@ function promoteNeededSetups(
       if (producer !== undefined) needed.add(`${pair.target.name}::${producer.id}`);
     }
   }
+  const hasUncollected = (targetName: string): boolean =>
+    uncollected.some((entry) => entry.targets === undefined || entry.targets.has(targetName));
   return pairs.map((pair) => {
     if (pair.test.kind !== 'setup') return pair;
-    if (!needed.has(`${pair.target.name}::${pair.test.id}`)) return pair;
+    if (!needed.has(`${pair.target.name}::${pair.test.id}`) && !hasUncollected(pair.target.name)) return pair;
     if (isOffTarget(pair.skip?.cause)) return pair;
     return { ...pair, disposition: 'run' as const, skip: undefined };
   });

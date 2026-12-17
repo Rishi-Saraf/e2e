@@ -525,9 +525,9 @@ targets: [
   positionals name other files. A `.only` on a test left out by every
   selected target's `tests`, `grep`, or `grepInvert` doesn't focus the run,
   nor narrows a `describe.only` around it, and CI doesn't reject it with
-  `ONLY_IN_CI`. A selected target with no tests to run prints a notice
-  naming it and does not start its `app.command` or `autoStart: false`
-  services.
+  `ONLY_IN_CI`. A selected target whose own `tests`, `grep`, or `grepInvert`
+  match no ordinary test prints a notice naming it. Any target with no tests
+  to run skips starting its `app.command` and `autoStart: false` services.
 
 ```ts
 targets: [

@@ -580,6 +580,19 @@ test.describe('flow', { serial: true }, () => {
     });
   });
 
+  it('keeps a failed setup carried when its consumer file fails to import during a narrowed --last-failed rerun', async () => {
+    const created = project({
+      'tests/setup/auth.e2e.ts': "import { test } from 'e2e';\ntest.setup('sign in', { sessions: ['member'] }, async () => { throw new Error('setup failed'); });\n",
+      'tests/a.e2e.ts': test('member view', "{ session: 'member' }"),
+      'tests/b.e2e.ts': test('other view'),
+      'e2e.config.ts': configSource([fakeTarget('api')]),
+    });
+    expect((await runIt(created)).exitCode).toBe(1);
+    writeFileSync(path.join(created.dir, 'tests/a.e2e.ts'), "import { test } from 'e2e';\nthrow new Error('now broken');\n");
+    const rerun = await runIt(created, { lastFailed: true, passWithNoTests: true, files: ['tests/b.e2e.ts'] });
+    expect(rerun.report.run.carried?.results.some((result) => result.titlePath.at(-1) === 'sign in')).toBe(true);
+  });
+
   it('keeps a failure only on the targets that still find a file that no longer collects', async () => {
     const created = project({
       'tests/a.e2e.ts': failsUntil('a', 'never'),

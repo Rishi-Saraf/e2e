@@ -224,10 +224,10 @@ export function rerunPairKey(testId: string, targetId: string): string {
   return `${targetId}\u0000${testId}`;
 }
 
-/** Whether a result stays in folded history: non-failing rows stay while reported; failing rows stay only while runnable. */
+/** Whether a result stays in folded history: non-owed skips stay while reported; passed or failed rows stay only while runnable. */
 function retainable(result: ReportResult, collection: RerunCollection): boolean {
   if (collection.testIds.has(result.testId)) {
-    const allowed = didNotPass(result) ? collection.runs : collection.reported;
+    const allowed = result.status === 'skipped' && !didNotPass(result) ? collection.reported : collection.runs;
     return allowed?.has(rerunPairKey(result.testId, result.targetId)) ?? true;
   }
   return collection.uncollectedFiles.has(result.file) && (collection.uncollectedTargets?.get(result.file)?.has(result.targetId) ?? true);
