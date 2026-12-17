@@ -529,7 +529,8 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   const reused = reuseLoadedConfig(specifier, context.parentURL, graph, resolution);
   if (reused !== resolution) return reused;
   const fresh = inFreshLoad(context.parentURL, inGraph(how, graph, resolution), parent?.key ?? atWork.getStore());
-  if (graph === null && resolution.url.startsWith('file:') && resolution.url.includes('#') && !resolution.url.includes('?')) {
+  const hashAt = resolution.url.indexOf('#');
+  if (graph === null && hashAt !== -1 && resolution.url.startsWith('file:') && !resolution.url.slice(0, hashAt).includes('?')) {
     fragmentImports.set(fresh.importAttributes ?? context.importAttributes, fresh.url);
   }
   return fresh;

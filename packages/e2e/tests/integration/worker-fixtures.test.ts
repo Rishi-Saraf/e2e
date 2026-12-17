@@ -283,6 +283,7 @@ test('reads ${fragment}', ({ value }) => {
     ['sets a query parameter', "const url = new URL(result.url);\n  url.searchParams.set('instrumented', '1');\n  return { ...result, url: url.href };", ['?variant=one#one', '?variant=two#one']],
     // A later hook uses '?' on first load and '&' on reload. Only the fixture identity should match.
     ['appends to an import with only a fragment', "return { ...result, url: result.url + (result.url.includes('?') ? '&' : '?') + 'instrumented=1' };", ['#variant', '?variant=two']],
+    ['checks URL.search with a question mark in the fragment', "return { ...result, url: result.url + (new URL(result.url).search ? '&' : '?') + 'instrumented=1' };", ['#primary?tenant=blue', '?variant=two#primary?tenant=blue']],
     ['returns only the URL after appending to a fragment', "return { url: result.url + (result.url.includes('?') ? '&' : '?') + 'instrumented=1' };", ['#variant', '?variant=two']],
     ['sets a query parameter on an import with only a fragment', "const url = new URL(result.url);\n  url.searchParams.set('instrumented', '1');\n  return { ...result, url: url.href };", ['#variant', '?variant=two']],
     // The text lands after the loader's, and starts the query of an import that has none.
