@@ -51,6 +51,7 @@ async function act(options: {
   readonly perCall?: boolean;
   /** An engine that offers the whole grammar instead of `observe` alone. */
   readonly fullGrammar?: boolean;
+  readonly system?: string;
   readonly call?: { readonly toolName: string; readonly input: Record<string, unknown> };
   /** Run the step on an executor built on `createToolLoopExecutor` that offers these tools of its own. */
   readonly executorTools?: (context: StepExecutorContext) => ToolSet;
@@ -83,7 +84,11 @@ async function act(options: {
       secrets: { sample: options.secret },
       agents: {
         default: executorTools === undefined
-          ? { model, ...(options.perCall === true ? {} : { tools }) }
+          ? {
+              model,
+              ...(options.system === undefined ? {} : { system: options.system }),
+              ...(options.perCall === true ? {} : { tools }),
+            }
           : { executor: createToolLoopExecutor({ name: 'own-loop', model: model as never, tools: executorTools, buildPrompt: async () => 'Inspect a record' }) },
       },
     },
@@ -215,6 +220,13 @@ describe('the rest of a definition', () => {
     });
     const standalone = await act({ secret: VALUE, fullGrammar: true, executorTools: (context) => grammarTools(context) });
     expect(offered(standalone, 'tap')!['inputSchema']).not.toHaveProperty('properties.finish');
+  });
+
+  it('omits the tap verdict for custom instructions but treats blank instructions as absent', async () => {
+    const custom = await act({ secret: VALUE, fullGrammar: true, system: 'Check the result before finishing.' });
+    const blank = await act({ secret: VALUE, fullGrammar: true, system: '   ' });
+    expect(offered(custom, 'tap')!['inputSchema']).not.toHaveProperty('properties.finish');
+    expect(offered(blank, 'tap')!['inputSchema']).toHaveProperty('properties.finish');
   });
 
   it.each([

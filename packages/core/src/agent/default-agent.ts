@@ -88,11 +88,15 @@ export function createBuiltInAgent(options: BuiltInAgentOptions = {}): StepExecu
 
 /** The act loop: the whole grammar, the prior-step ledger, and a compacted history. */
 function createActLoop(options: BuiltInAgentOptions): StepExecutor {
+  const system = rules(BASE_RULES, options.system);
+  const tools = (context: StepExecutorContext, helpers: ToolLoopHelpers, finishTap?: (summary: string) => void): ToolSet =>
+    loopTools(context, helpers, options.tools, finishTap);
   return toolLoopExecutor({
     ...BUILT_IN_AGENT,
-    system: rules(BASE_RULES, options.system),
+    system,
     prepareMessages: (messages) => compactScreenshotHistory(compactScreenHistory(messages)),
-    actTools: (context, helpers, finishTap) => loopTools(context, helpers, options.tools, finishTap),
+    // Custom instructions can require a result check even for a literal button command.
+    ...(system === BASE_RULES ? { actTools: tools } : { tools }),
     buildPrompt: async (context) => {
       // The opening look is tree-only, unless no listed interactive node
       // exists at all: then the opening prompt carries a screenshot, because the tree describes a canvas, a game,

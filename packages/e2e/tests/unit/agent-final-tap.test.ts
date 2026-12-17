@@ -41,10 +41,12 @@ describe('conditional verdict on the last tap', () => {
 
   it.each([
     'keyboard closed', 'measured keyboard closed', 'truncated before', 'truncated after',
-    'failed after updating', 'action limit', 'blank summary', 'long summary', 'requested outcome', 'wrong button', 'more actions',
+    'failed after updating', 'action limit', 'blank summary', 'long summary', 'requested outcome', 'system verification',
+    'wrong button', 'more actions',
   ])('does not pass on a tap alone with %s', async (scenario) => {
     let taps = 0;
     const limited = scenario === 'action limit';
+    const verify = scenario === 'requested outcome' || scenario === 'system verification';
     const engine = defineEngine({
       name: 'counter',
       version: '1',
@@ -54,7 +56,7 @@ describe('conditional verdict on the last tap', () => {
         observe: async () => {
           const nodes: SemanticNode[] = [
             { ref: { id: 'plus', revision: '' }, role: 'button', name: 'Increment' },
-            { ref: { id: 'count', revision: '' }, role: 'status', text: scenario === 'requested outcome' && taps > 0 ? 'Request rejected' : String(taps) },
+            { ref: { id: 'count', revision: '' }, role: 'status', text: verify && taps > 0 ? 'Request rejected' : String(taps) },
           ];
           if (scenario === 'keyboard closed' && taps === 0) nodes.push({ ref: { id: 'keys', revision: '' }, role: 'keyboard' });
           return snapshot(nodes, {
@@ -70,15 +72,17 @@ describe('conditional verdict on the last tap', () => {
     });
     const model = installFakeLoopModel(({ turn, prompt }) => {
       const target = nodeIdFor(prompt, /button "Increment"/);
-      if (limited && turn === 1) return [{ toolName: 'tap', input: { target } }];
+      if (turn === 1 && (limited || scenario === 'system verification')) return [{ toolName: 'tap', input: { target } }];
       if (turn === (limited ? 2 : 1)) {
         const finish = scenario === 'blank summary' ? '   ' : scenario === 'long summary' ? 'x'.repeat(2_001) : 'Tapped Increment.';
         return [{ toolName: 'tap', input: { target, finish } }];
       }
       return [{ toolName: 'complete_step', input: { status: 'failed', summary: 'Check the result.' } }];
     });
+    const agent = { model, maxSteps: limited ? 1 : 4, maxModelCalls: 6 };
+    const system = 'Verify every claim on screen before concluding a step.';
     const { fixtures } = await attemptFixtures(engine, {
-      config: { agents: { default: { model, maxSteps: limited ? 1 : 4, maxModelCalls: 6 } } },
+      config: { agents: { default: scenario === 'system verification' ? { ...agent, system } : agent } },
     });
     const instructions: Record<string, string> = {
       'action limit': 'Tap Increment twice.',
@@ -90,7 +94,11 @@ describe('conditional verdict on the last tap', () => {
       code: limited ? 'STEP_BUDGET_EXHAUSTED' : 'ACTION_FAILED',
     });
     expect(loopCalls).toHaveLength(2);
-    if (scenario === 'requested outcome') expect(loopCalls[1]!.toolResults.join(' ')).toContain('Request rejected');
+    if (verify) expect(loopCalls[1]!.toolResults.join(' ')).toContain('Request rejected');
+    if (scenario === 'system verification') {
+      expect(loopCalls[0]!.system).toContain(system);
+      expect(loopCalls[0]!.system).not.toContain('Click "Save draft"');
+    }
     expect(taps).toBe(1);
   });
 });
