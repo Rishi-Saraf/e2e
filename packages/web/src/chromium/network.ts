@@ -15,6 +15,7 @@ import { parseContinue, parseFulfill, requireNoArguments, type ContinueDecision,
 import { routeMethodMatches, routePatternsEqual, toRoutePattern, toWaitPattern, type NormalizedRoutePattern } from '../route-pattern.ts';
 import { message, type BackgroundHandlers } from '../support.ts';
 import { ProtocolError, type Session } from './cdp/connection.ts';
+import { isDisconnectedError } from './errors.ts';
 
 interface Settings {
   readonly resolveUrl: (url: string) => string;
@@ -743,9 +744,12 @@ export class CdpNetworkManager {
   private emulate(session: Session, offline = this.offline): Promise<void> {
     const conditions = { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
     if (this.sessions.get(session)?.worker) {
-      // Chromium 160 stopped carrying a page's offline state into its dedicated workers; a Chromium without the
-      // per-rule command still carries it, so its refusal leaves nothing to apply.
-      return session.send('Network.emulateNetworkConditionsByRule', { matchedNetworkConditions: [{ urlPattern: '', ...conditions }] }).then(() => undefined, () => undefined);
+      // Chromium 160 stopped carrying a page's offline state into its dedicated workers. Only a worker already gone,
+      // or a Chromium without the per-rule command (which still carries it), leaves nothing to apply.
+      return session.send('Network.emulateNetworkConditionsByRule', { matchedNetworkConditions: [{ urlPattern: '', ...conditions }] }).then(() => undefined, (cause: unknown) => {
+        if (isDisconnectedError(cause) || (cause instanceof ProtocolError && cause.code === -32601)) return;
+        throw cause;
+      });
     }
     return session.send('Network.emulateNetworkConditions', conditions);
   }
