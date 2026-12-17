@@ -643,6 +643,39 @@ it.each(['before', 'after'])('keeps a replacement delivered by a pre-reset listi
   expect((await context.screens())[0]).toBe(replacement.deref());
 });
 
+it('does not check for an old popup again after a swipe failed on the closed window', async () => {
+  let cleanupReads = 0;
+  const engine = defineEngine({
+    name: 'reader',
+    platform: 'reader',
+    version: '1.0.0',
+    start: startWith({
+      actions: { kinds: ['swipe'] },
+      perform: async () => undefined,
+      observe: async () => { throw new EngineError('ENGINE_FAILURE', 'closed', { retryable: false }); },
+      reset: async () => undefined,
+      openApp: async () => undefined,
+      screens: {
+        list: async () => ({ screens: [{ id: 'popup', title: 'Popup' }] }),
+        listForCleanup: async () => {
+          cleanupReads++;
+          return { screens: [] };
+        },
+        focus: async () => undefined,
+        close: async () => undefined,
+      },
+    }),
+  });
+  const { fixtures } = await attemptFixtures(engine);
+  const context = fixtures.context as TestWindowContext;
+  const [popup] = await context.screens();
+  await context.storage.clear();
+  await expect(popup!.swipe({ direction: 'up' })).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: 'closed' });
+  await context.app.open();
+  await setImmediate();
+  expect(cleanupReads).toBe(0);
+});
+
 it.each(['unsupported', 'restart', 'navigation', 'navigation still pending', 'navigation after a failed swipe', 'navigation interrupted by reset'])('keeps a reset authoritative over a delayed listing after a refused reopen (%s)', async (route) => {
   const captured = gate();
   const deliver = gate();
