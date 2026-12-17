@@ -916,7 +916,13 @@ describe('direct Chromium services', () => {
         const full = new Uint8Array(ab);
         const slice = new Uint8Array(ab, 1, 2);
         const dv = new DataView(ab, 1, 2);
-        open.result.createObjectStore('views').add({ ab, full, slice, dv, same: slice }, 'key');
+        const sparse = new Array(3);
+        sparse[0] = 'a';
+        sparse[2] = 'c';
+        open.result.createObjectStore('views').add(
+          { ab, full, slice, dv, same: slice, status: 'hole', map: new Map([['kind', 'hole']]), sparse },
+          'key',
+        );
       };
       open.onsuccess = () => { open.result.close(); resolve(true); };
       open.onerror = () => reject(open.error);
@@ -965,7 +971,10 @@ describe('direct Chromium services', () => {
     );
     const json = JSON.stringify(forwarded);
     expect(json).not.toContain('"buf"');
-    expect(json).not.toContain('"hole"');
+    expect(json).not.toContain('{"v":"hole"}');
+    expect(json).toContain('{"k":"status","v":"hole"}');
+    expect(json).toContain('{"k":"kind","v":"hole"}');
+    expect(json).toContain('["a",{"v":"undefined"},"c"]');
     expect(json).toContain(`"b":"${Buffer.from([20, 30]).toString('base64')}"`);
   });
 

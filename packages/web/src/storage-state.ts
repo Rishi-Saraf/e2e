@@ -77,7 +77,6 @@ function normalizeEncodedForPlaywright(root: unknown): unknown {
   const buffers = new Map<number, Buffer>();
   const views = new Map<number, { readonly k: string; readonly b: string }>();
   const rewrite = (node: unknown): unknown => {
-    if (Array.isArray(node)) return node.map(rewrite);
     if (!isRecord(node)) return node;
     if (typeof node.ref === 'number') {
       const ab = buffers.get(node.ref);
@@ -111,9 +110,21 @@ function normalizeEncodedForPlaywright(root: unknown): unknown {
         return { ta: view };
       }
     }
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(node)) out[key] = rewrite(value);
-    return out;
+    if (Array.isArray(node.a)) return { ...node, a: node.a.map(rewrite) };
+    if (Array.isArray(node.s)) return { ...node, s: node.s.map(rewrite) };
+    if (Array.isArray(node.o)) {
+      return {
+        ...node,
+        o: node.o.map((entry) => (isRecord(entry) ? { ...entry, v: rewrite(entry.v) } : entry)),
+      };
+    }
+    if (Array.isArray(node.m)) {
+      return {
+        ...node,
+        m: node.m.map((entry) => (isRecord(entry) ? { ...entry, k: rewrite(entry.k), v: rewrite(entry.v) } : entry)),
+      };
+    }
+    return node;
   };
   return rewrite(root);
 }
