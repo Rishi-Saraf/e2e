@@ -629,7 +629,7 @@ await expect(screen.locator('td.price', { within: row })).toHaveText('$12');
 
 | Throws | When |
 | --- | --- |
-| `INVALID_LOCATOR` | An empty selector, or (on Firefox and WebKit) a `*` capture before the last part (`*css=article >> text=Hello`). |
+| `INVALID_LOCATOR` | An empty selector, or a `*` capture before the last part (`*css=article >> text=Hello`). |
 | `INVALID_LOCATOR` | `within` is not an e2e locator of this screen, or the options have another key. |
 | `INVALID_LOCATOR` | The second argument is not an options object, as in `selectors.map(screen.locator)`, which passes the index. |
 | `UNSUPPORTED_CAPABILITY` | `within` is a `getByDisplayValue` query, when the locator resolves. |

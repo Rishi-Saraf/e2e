@@ -2923,66 +2923,46 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
   const KNOWN_ENGINES = new Set(['css', 'css:light', 'xpath', 'text', 'text:light', 'role', 'id', 'data-testid', 'data-test-id', 'data-test']);
   const parts = splitChain(selector);
   // Validate every chain part upfront so an empty prefix never hides a typo in a later engine name.
-  let captureIndex: number | undefined;
-  const strippedParts: string[] = [];
   for (const [index, written] of parts.entries()) {
     if (written === '') throw new Error(`${JSON.stringify(selector)} has an empty part`);
     const captures = /^\*[a-z][a-z-]*(?::light)?=/.test(written);
-    if (captures) {
-      if (captureIndex !== undefined) throw new Error('Only one of the selectors can capture using * modifier');
-      captureIndex = index;
-    }
+    if (captures && index < parts.length - 1) throw new Error('a selector that captures with * (*css=article >> text=Hello) is not supported: use filter({ has }) instead');
     const part = captures ? written.slice(1) : written;
-    strippedParts.push(part);
     if (index > 0 && (/^nth=(-?\d+)$/.test(part) || /^visible=(true|false)$/.test(part))) continue;
     const named = /^([a-z][a-z-]*(?::light)?)=([\s\S]*)$/.exec(part);
     if (named !== null && !KNOWN_ENGINES.has(named[1]!)) {
       throw new Error(`"${named[1]!}=" is not a selector engine the page can run`);
     }
   }
-  if (captureIndex !== undefined && strippedParts.some((part, index) => index > 0 && /^nth=(-?\d+)$/.test(part))) {
-    throw new Error("Can't query n-th element in a request with the capture.");
-  }
-  const runChain = (initial: (QueryRoot | Element)[], chain: readonly string[], offset: number): Element[] => {
-    let current = initial;
-    for (const [pos, part] of chain.entries()) {
-      const index = offset + pos;
-      const nth = /^nth=(-?\d+)$/.exec(part);
-      if (nth !== null && index > 0) {
-        const at = Number(nth[1]);
-        const picked = current.at(at);
-        current = picked === undefined ? [] : [picked];
-        continue;
-      }
-      const visible = /^visible=(true|false)$/.exec(part);
-      if (visible !== null && index > 0) {
-        const wanted = visible[1] === 'true';
-        current = current.filter((scope) => scope.nodeType === 1 && isVisible(scope as Element) === wanted);
-        continue;
-      }
-      const found = new Set<Element>();
-      if (current.length === 0) {
-        // Validate later parts even when an earlier chain prefix matched nothing so invalid CSS/XPath/role suffixes still throw.
-        const firstRoot = initial[0] ?? scopes[0];
-        const doc = firstRoot !== undefined ? (firstRoot.nodeType === 9 ? (firstRoot as Document) : (firstRoot.ownerDocument ?? document)) : document;
-        queryPart(doc.createElement('div'), part);
-      } else {
-        for (const scope of current) for (const element of queryPart(scope, part)) found.add(element);
-      }
-      current = [...found];
+  const initialRoot = scopes[0];
+  for (const [index, written] of parts.entries()) {
+    // A leading `*` captures its part's matches instead of the last part's. On the last part that is what a selector answers anyway.
+    const captures = /^\*[a-z][a-z-]*(?::light)?=/.test(written);
+    const part = captures ? written.slice(1) : written;
+    const nth = /^nth=(-?\d+)$/.exec(part);
+    if (nth !== null && index > 0) {
+      const at = Number(nth[1]);
+      const picked = scopes.at(at);
+      scopes = picked === undefined ? [] : [picked];
+      continue;
     }
-    return current.filter((scope): scope is Element => scope.nodeType === 1);
-  };
-  if (captureIndex !== undefined && captureIndex < strippedParts.length - 1) {
-    const captured = runChain(scopes, strippedParts.slice(0, captureIndex + 1), 0);
-    const tail = strippedParts.slice(captureIndex + 1);
-    if (captured.length === 0) {
-      runChain([], tail, captureIndex + 1);
-      return [];
+    const visible = /^visible=(true|false)$/.exec(part);
+    if (visible !== null && index > 0) {
+      const wanted = visible[1] === 'true';
+      scopes = scopes.filter((scope) => scope.nodeType === 1 && isVisible(scope as Element) === wanted);
+      continue;
     }
-    return captured.filter((candidate) => runChain([candidate], tail, captureIndex + 1).length > 0);
+    const found = new Set<Element>();
+    if (scopes.length === 0) {
+      // Validate later parts even when an earlier chain prefix matched nothing so invalid CSS/XPath/role suffixes still throw.
+      const doc = initialRoot !== undefined ? (initialRoot.nodeType === 9 ? (initialRoot as Document) : (initialRoot.ownerDocument ?? document)) : document;
+      queryPart(doc.createElement('div'), part);
+    } else {
+      for (const scope of scopes) for (const element of queryPart(scope, part)) found.add(element);
+    }
+    scopes = [...found];
   }
-  return runChain(scopes, strippedParts, 0);
+  return scopes.filter((scope): scope is Element => scope.nodeType === 1);
 }
 
 /** Evaluates an XPath expression from `root` without piercing shadow roots, matching Playwright's XPath engine. */

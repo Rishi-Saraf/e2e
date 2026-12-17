@@ -72,19 +72,18 @@ describe('Chromium CDP selector and role-query parity', () => {
     expect(await rawIds('text=ShadowButton')).toEqual(['inner']);
   });
 
-  it('supports intermediate * capture modifiers in chained Playwright selectors', async () => {
+  it('refuses intermediate * capture modifiers before the last part to match web() across all browsers', async () => {
     const tab = await testPage(handle);
     await tab.setContent(`
       <section id="s">
         <article data-testid="a1"><span>Hello</span></article>
-        <article data-testid="a2"><span>World</span></article>
-        <article data-testid="a3"><span>Hello again</span></article>
       </section>
     `);
-    expect(await rawIds('*css=article >> text=Hello')).toEqual(['a1', 'a3']);
-    expect(await rawIds('#s >> *css=article >> text=World')).toEqual(['a2']);
-    await expect(handle.locate(rawSelector('*css=section >> *css=article'), op)).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
-    await expect(handle.locate(rawSelector('*css=article >> text=Hello >> nth=0'), op)).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
+    await expect(handle.locate(rawSelector('*css=article >> text=Hello'), op)).rejects.toMatchObject({
+      code: 'INVALID_LOCATOR',
+      message: expect.stringContaining('a selector that captures with * (*css=article >> text=Hello) is not supported'),
+    });
+    expect(await rawIds('#s >> *css=article')).toEqual(['a1']);
   });
 
   it('aligns raw role= accname, shadow, optgroup, include-hidden, block separators, placeholder types, descendant exclusions, and option disabled state', async () => {
@@ -132,7 +131,7 @@ describe('Chromium CDP selector and role-query parity', () => {
       <button id="ok" data-testid="plain">OK</button>
     `);
     await expect(handle.locate(rawSelector('#absent >> css=div['), op)).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
-    await expect(handle.locate(rawSelector('*css=#absent >> css=div['), op)).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
+    await expect(handle.locate(rawSelector('#absent >> xpath=///['), op)).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
     expect(await rawIds('id="ok"')).toEqual(['quoted']);
     expect(await rawIds('id=ok')).toEqual(['plain']);
     expect(await rawIds('article:VISIBLE')).toEqual(['art']);
