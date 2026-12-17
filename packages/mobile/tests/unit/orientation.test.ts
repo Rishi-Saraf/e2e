@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import type { DeviceOrientation } from '../../src/device.ts';
 import { resolveAdbBinary, type AdbShellRunner, type FixedToUserRotationMode } from '../../src/orientation.ts';
-import { cleanup, harness, openHandle, recordedExtensions } from '../helpers/harness.ts';
+import { cleanup, harness, openHandle, operation, recordedExtensions } from '../helpers/harness.ts';
 
 const SERIAL = 'emulator-5554';
 
@@ -682,5 +682,47 @@ describe('Android sensor-driven setOrientation', () => {
     releaseDump();
     await pendingRotation.catch(() => undefined);
     expect(adb.calls.map((call) => call.args)).not.toContainEqual(['wm', 'fixed-to-user-rotation', 'enabled']);
+  });
+
+  it('keeps fixed-to-user-rotation until the attempt ends across invalid and valid app.open() calls, then re-probes on the next setOrientation', async () => {
+    let fixed = false;
+    let activityOrientation = 10;
+    const timeline: string[] = [];
+    const adb = scriptedAdb((_serial, args) => {
+      timeline.push(`adb:${args.join(' ')}`);
+      if (args[0] === 'dumpsys') return dumpsysDisplays(fixed ? -1 : activityOrientation, fixed);
+      if (args.length === 2 && args[0] === 'wm') return `${fixed ? 'enabled' : 'default'}\n`;
+      if (args[0] === 'wm' && args[1] === 'fixed-to-user-rotation') fixed = args[2] === 'enabled';
+      return '';
+    });
+    const h = harness({ platform: 'android', device: SERIAL, bundleId: 'com.example.app', adbShell: adb.runner });
+    h.fake.respond('devices.boot', () => BOOTED_ANDROID);
+    await openHandle(h);
+
+    await contextFor(h).setOrientation('landscape-left');
+    expect(fixed).toBe(true);
+    const beforeOpen = timeline.length;
+
+    // Invalid app.open() fails validation without mutating device orientation state.
+    await expect(
+      h.handle.openApp!({ app: 'com.example.other', restart: true, launchArguments: { AppleLocale: 'fr_FR' } }, operation()),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(fixed).toBe(true);
+    expect(timeline.slice(beforeOpen)).toEqual([]);
+
+    // Valid app.open() does not prematurely drop the override before the attempt ends.
+    await h.handle.openApp!({ app: 'com.example.other', restart: true }, operation());
+    expect(fixed).toBe(true);
+    expect(timeline.slice(beforeOpen)).toEqual([]);
+
+    // If the newly opened activity is portrait-locked, the next setOrientation restores and re-probes.
+    activityOrientation = 1;
+    await contextFor(h).setOrientation('landscape-right');
+    expect(fixed).toBe(false);
+    expect(timeline.slice(beforeOpen)).toEqual([
+      'adb:dumpsys window displays',
+      'adb:wm fixed-to-user-rotation default',
+      'adb:dumpsys window displays',
+    ]);
   });
 });

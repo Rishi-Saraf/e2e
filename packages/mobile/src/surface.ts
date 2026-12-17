@@ -1260,9 +1260,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /** Apply launch options and permissions in the caller's lifecycle operation. */
   private async startApp(app: string, options: StartAppOptions, signal: AbortSignal): Promise<void> {
-    if (this.fixedToUserRotationToRestore !== undefined) {
-      await this.restoreFixedToUserRotation(signal);
-    }
     assertAppId(app);
     if (options.permissions !== undefined) assertPermissions('app.open({ permissions })', options.permissions, 'INVALID_ARGUMENT');
     const relaunch = options.relaunch === true;
