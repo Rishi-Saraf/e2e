@@ -93,8 +93,6 @@ interface FreshnessState {
    * to the load at work, not to the load that first reached the file.
    */
   readonly atWork: AsyncLocalStorage<string>;
-  /** Fragment-only imports as resolved by this loader, before later hooks run. */
-  fragments?: AsyncLocalStorage<Set<string>>;
   /**
    * Every fresh-load key (`e2e`) the loader wrote into a module URL in this
    * process. An `e2e` parameter in a module's URL is the loader's when its
@@ -111,15 +109,14 @@ interface FreshnessState {
 
 /** The process installs one resolver, but any installed copy can start a load. */
 const freshnessSlot = realmSlot<FreshnessState>('e2e.typescript-loader-freshness.v1');
-const freshness: FreshnessState = freshnessSlot.get(globalThis) ?? {
+const freshness = freshnessSlot.get(globalThis) ?? {
   atWork: new AsyncLocalStorage<string>(),
   keys: new Set<string>(),
   graphs: new Set<string>(),
   sequence: 0,
 };
-freshness.fragments ??= new AsyncLocalStorage<Set<string>>();
 freshnessSlot.set(globalThis, freshness);
-const { atWork, keys, graphs, fragments: fragmentImports } = freshness;
+const { atWork, keys, graphs } = freshness;
 
 /** Active `loadConfigModule` scope: captures the canonical resolved entry URL. */
 interface LoadingConfigScope {
@@ -175,7 +172,6 @@ function inFreshLoad(parentURL: string | undefined, resolution: Resolution, key:
   let known = importers.get(childFile);
   if (known === undefined) importers.set(childFile, (known = new Set()));
   known.add(parentFile);
-  if (child.hash !== '' && child.search === '') fragmentImports.getStore()?.add(child.href);
   if (registrars.has(childFile)) addRegistrar(parentFile);
   if (key === undefined) return resolution;
   if (!firstLoads.has(childFile)) firstLoads.set(childFile, key);
@@ -221,7 +217,7 @@ export function importFreshModule(absolutePath: string, key: string, graph: stri
     url.searchParams.set(GRAPH_PARAM, graph);
     graphs.add(graph);
   }
-  return atWork.run(key, () => fragmentImports.run(new Set(), () => import(url.href)));
+  return atWork.run(key, () => import(url.href));
 }
 
 /** Resolves symlinks for a config's cache key, keeping the absolute path if the file is gone. */
@@ -494,35 +490,26 @@ function writtenIn(url: string | undefined): Written | undefined {
   return { key, graph, original: `${url.slice(0, queryAt)}${query}${url.slice(end)}` };
 }
 
-/** First-load fixture URLs by the spelling a later resolver can produce on reload. */
-const fragmentFixtures = new Map<string, string | null>();
+/**
+ * Node passes the import's attributes from resolve to load. Their object
+ * identity links the two calls without changing the URL or the attributes.
+ * If a later hook replaces them, leave its URL alone.
+ */
+const fragmentImports = new WeakMap<object, string>();
+/** Actual resolver appends, keyed by the URL Node loaded. */
+const fragmentAppends = new Map<string, string>();
 
 /**
- * A resolver appending text to `file#variant` may use `?x=1` at first and
- * `&x=1` once our query is present. Match only a suffix seen on a fixture
- * at that same import boundary. Leave the actual URL and load key alone.
+ * A later resolver can append `?x=1` to `file#variant`, then `&x=1` once
+ * our query is present. Reuse only an append seen on the same import
+ * before the reload. A literal `&` inside the fragment stays in the prefix.
  */
-function originalFixtureURL(url: string): string | undefined {
-  const original = writtenIn(url)?.original;
-  const fragments = fragmentImports.getStore();
-  if (fragments === undefined || fragments.size === 0) return original;
-  if (original !== undefined) {
-    const first = fragmentFixtures.get(original);
-    return first != null && fragments.has(first.slice(0, first.indexOf('?'))) ? first : original;
-  }
-  const separator = url.indexOf('?');
-  if (separator !== -1 && fragments.has(url.slice(0, separator))) {
-    // With both `#x` and `#x?a=1`, a hook can produce `#x?a=1&b=2`
-    // from the latter. Its question mark belongs to the import.
-    for (let end = url.indexOf('&', separator); end !== -1; end = url.indexOf('&', end + 1)) {
-      if (fragments.has(url.slice(0, end))) return undefined;
-    }
-    const reload = `${url.slice(0, separator)}&${url.slice(separator + 1)}`;
-    const first = fragmentFixtures.get(reload);
-    // Two first-load URLs could yield this spelling. Never guess between them.
-    fragmentFixtures.set(reload, first === undefined || first === url ? url : null);
-  }
-  return undefined;
+function recordFragmentAppend(url: string, prefix: string): void {
+  if (!url.startsWith(prefix)) return;
+  const original = writtenIn(prefix)?.original;
+  if (url[prefix.length] !== (original === undefined ? '?' : '&')) return;
+  const first = `${original ?? prefix}?${url.slice(prefix.length + 1)}`;
+  if (original === undefined || fragmentAppends.has(first)) fragmentAppends.set(url, first);
 }
 
 export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
@@ -541,12 +528,16 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   if (requires(context)) return resolution;
   const reused = reuseLoadedConfig(specifier, context.parentURL, graph, resolution);
   if (reused !== resolution) return reused;
-  return inFreshLoad(context.parentURL, inGraph(how, graph, resolution), parent?.key ?? atWork.getStore());
+  const fresh = inFreshLoad(context.parentURL, inGraph(how, graph, resolution), parent?.key ?? atWork.getStore());
+  if (graph === null && resolution.url.startsWith('file:') && resolution.url.includes('#') && !resolution.url.includes('?')) {
+    fragmentImports.set(fresh.importAttributes ?? context.importAttributes, fresh.url);
+  }
+  return fresh;
 };
 
 export const load: LoadHookSync = (url, context, nextLoad) => {
-  // An unchanged import such as `#x` cannot explain a sibling's literal `#x?a=1`.
-  if (url.includes('#') && !url.includes('?')) fragmentImports.getStore()?.delete(url);
+  const prefix = fragmentImports.get(context.importAttributes);
+  if (prefix !== undefined) recordFragmentAppend(url, prefix);
   const source = compiledSource(url);
   if (source !== undefined) {
     const { format } = source.kind;
@@ -613,7 +604,7 @@ export function registerLoader(): void {
   if (!onBun) {
     nodeModule.registerHooks({ resolve, load });
     registrarModuleSlot.set(globalThis, addRegistrar);
-    originalModuleURLSlot.set(globalThis, originalFixtureURL);
+    originalModuleURLSlot.set(globalThis, (url) => fragmentAppends.get(url) ?? writtenIn(url)?.original);
     hookedRequireSlot.set(globalThis, hookedRequire);
     process.setSourceMapsEnabled(true);
   }

@@ -235,10 +235,17 @@ test('retries with the same worker fixture', ({ value }) => {
     }
   }, 30_000);
 
-  it('preserves literal fragments on every evaluation and keeps their worker fixtures separate', () => {
+  it.each([false, true])('preserves literal fragments on every evaluation when a resolver rewrites a sibling (%s)', (rewriteSibling) => {
     const fragments = ['#x?a=1', '#x&a=1', '#primary', '#primary', '#x?a=1', '#x&a=1'];
     const project = createProject({
-      'e2e.config.ts': workerFakeConfigSource(1),
+      'e2e.config.ts': `${rewriteSibling ? "import './instrument.mjs';" : ''}\n${workerFakeConfigSource(1)}`,
+      'instrument.mjs': `
+import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, next) {
+  const result = next(specifier, context);
+  return { ...result, url: result.url.replace(/#x$/, '#other') };
+} });
+`,
       'shared.ts': `
 import { test as base } from 'e2e';
 import { appendFileSync } from 'node:fs';
@@ -276,6 +283,7 @@ test('reads ${fragment}', ({ value }) => {
     ['sets a query parameter', "const url = new URL(result.url);\n  url.searchParams.set('instrumented', '1');\n  return { ...result, url: url.href };", ['?variant=one#one', '?variant=two#one']],
     // A later hook uses '?' on first load and '&' on reload. Only the fixture identity should match.
     ['appends to an import with only a fragment', "return { ...result, url: result.url + (result.url.includes('?') ? '&' : '?') + 'instrumented=1' };", ['#variant', '?variant=two']],
+    ['returns only the URL after appending to a fragment', "return { url: result.url + (result.url.includes('?') ? '&' : '?') + 'instrumented=1' };", ['#variant', '?variant=two']],
     ['sets a query parameter on an import with only a fragment', "const url = new URL(result.url);\n  url.searchParams.set('instrumented', '1');\n  return { ...result, url: url.href };", ['#variant', '?variant=two']],
     // The text lands after the loader's, and starts the query of an import that has none.
     ['appends to the URL', "return { ...result, url: result.url + (result.url.includes('?') ? '&' : '?') + 'instrumented=1' };", ['', '?variant=two']],
