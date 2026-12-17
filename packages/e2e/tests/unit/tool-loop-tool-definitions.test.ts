@@ -210,7 +210,7 @@ describe('the rest of a definition', () => {
       inputSchema: {
         additionalProperties: false,
         required: ['target'],
-        properties: { finish: { type: 'string', minLength: 1, description: expect.stringContaining('outcome') } },
+        properties: { finish: { type: 'string', description: expect.stringContaining('outcome') } },
       },
     });
     const standalone = await act({ secret: VALUE, fullGrammar: true, executorTools: (context) => grammarTools(context) });

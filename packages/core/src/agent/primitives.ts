@@ -87,8 +87,8 @@ ${VERDICT_EVIDENCE}` as const;
 /** Built-in act can also take an explicit verdict on the final tap itself. */
 export const TAP_VERDICT_RULES = `Verdict rules:
 - Reply with tool calls only. A reply without a tool call spends a turn and does nothing.
-- When the step only asks for actions, finish with the final action. For a tap sent alone, put your action summary in tap's finish field instead of calling complete_step. For any other final action, send that action and then complete_step with status "passed" in one reply. Do not claim an outcome you have not seen.
-- The runner checks the actions before accepting either verdict. If a call failed or the last action had no visible effect, read the results and continue. Calls after complete_step do not run.
+- When the step only asks for actions, you may conclude before seeing the last result. For a final tap sent alone, put your summary in the finish field. For a final action in a batch or any other final action, send that action and then complete_step with status "passed" in one reply. Do not claim an outcome you have not seen.
+- The runner checks the actions before accepting either verdict. If you get another turn after sending finish, the verdict was not accepted. Read the results and continue. Calls after complete_step do not run.
 - If the step asks for an outcome (sign in, find, confirm, check), omit finish and read the result before concluding. Call complete_step exactly once when you have verified the goal or are certain you cannot achieve it.
 ${VERDICT_EVIDENCE}`;
 
@@ -373,7 +373,7 @@ function createNodeTools(
     tools[tool] = screenTool({
       description: holdable ? `${description} Pass modifiers to hold keys for the click.` : description,
       inputSchema: finishTap === undefined ? schema : schema.extend({
-        finish: z.string().min(1).max(MAX_VERDICT_SUMMARY_CHARS).optional().describe(
+        finish: z.string().optional().describe(
           'Pass the step with this summary if the tap changes the screen. Only for a final tap sent alone when the step only asks for actions. Omit for an outcome to reach or verify.',
         ),
       }),
@@ -383,7 +383,9 @@ function createNodeTools(
           isTapActionName(verb) && held !== undefined ? context.actions[verb]({ id }, { modifiers: held }) : context.actions[verb]({ id });
         return acting({ done: `${lead} #${id}.`, attempt: `${tool} #${id}` }, run, {
           expectChange,
-          onChange: finish === undefined || finishTap === undefined ? undefined : () => finishTap(finish),
+          onChange: finishTap !== undefined && finish !== undefined && finish.length <= MAX_VERDICT_SUMMARY_CHARS && finish.trim() !== ''
+            ? () => finishTap(finish)
+            : undefined,
         });
       },
     });
