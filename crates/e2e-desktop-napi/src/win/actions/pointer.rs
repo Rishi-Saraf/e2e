@@ -135,28 +135,18 @@ pub fn mouse_down(x: f64, y: f64, button: &str, holder: u32, input_id: Option<u3
     Ok(())
 }
 
-/// Releases `button` held by `holder` at `(x, y)` (or `holder`'s last point when omitted). A button not held by `holder`
-/// is a no-op and posts no input.
-pub fn mouse_up(x: Option<f64>, y: Option<f64>, button: &str, holder: u32, input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
+/// Releases `button` held by `holder` at the pointer's current position. A button not held by `holder` is a no-op and
+/// posts no input.
+pub fn mouse_up(button: &str, holder: u32, input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
     let button = MouseButton::parse(button)?;
-    let coords = match (x, y) {
-        (Some(x), Some(y)) => Some(mouse::finite_point(x, y)?),
-        (None, None) => None,
-        _ => return Err(Failure::refused(codes::INVALID_ARGS, "mouseUp requires both x and y when giving coordinates")),
-    };
     let guard = Guard::new(input_id, deadline);
     let posted = mouse::with_tracker(|tracker| -> Outcome<bool> {
         if tracker.held_button(holder, button).is_none() {
             return Ok(false);
         }
         guard.go("mouse up")?;
-        if let Some((ux, uy)) = coords
-            && tracker.last_point(holder) != Some((ux, uy))
-        {
-            input::move_to(ux, uy)?;
-        }
         input::button_up(button)?;
-        tracker.release_one(holder, button, coords);
+        tracker.release_one(holder, button, None);
         Ok(true)
     })?;
     if posted {

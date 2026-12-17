@@ -101,21 +101,21 @@ export interface MenuLevelOptions {
   timeoutMs: number
 }
 
-export interface MouseButtonOptions {
-  x?: number
-  y?: number
+/** Presses a physical mouse button down at `(x, y)` without releasing it. */
+export declare function mouseDown(options: MouseDownOptions): Promise<Envelope<unknown>>
+
+export interface MouseDownOptions {
+  x: number
+  y: number
   /** `left`, `right`, or `middle`. */
   button: string
   /** Names the session holding the pointer (an id from `inputId`). */
   pointerHolder: number
-  /** Names this press or release, so `cancelInput` can stop it before it sends input. */
+  /** Names this press, so `cancelInput` can stop it before it sends input. */
   inputId?: number
   timeoutMs: number
   target?: PointerTarget
 }
-
-/** Presses a physical mouse button down at `(x, y)` without releasing it. */
-export declare function mouseDown(options: MouseButtonOptions): Promise<Envelope<unknown>>
 
 /** Moves the real pointer to `(x, y)` on screen, sending drag events while `pointerHolder` holds a mouse button down. */
 export declare function mouseMove(options: MouseMoveOptions): Promise<Envelope<unknown>>
@@ -133,8 +133,18 @@ export interface MouseMoveOptions {
   target?: PointerTarget
 }
 
-/** Releases a physical mouse button held by `pointerHolder`. A button not held by `pointerHolder` is a no-op. */
-export declare function mouseUp(options: MouseButtonOptions): Promise<Envelope<unknown>>
+/** Releases a physical mouse button held by `pointerHolder` at its last posted point. A button not held by `pointerHolder` is a no-op. */
+export declare function mouseUp(options: MouseUpOptions): Promise<Envelope<unknown>>
+
+export interface MouseUpOptions {
+  /** `left`, `right`, or `middle`. */
+  button: string
+  /** Names the session holding the pointer (an id from `inputId`). */
+  pointerHolder: number
+  /** Names this release, so `cancelInput` can stop it before it sends input. */
+  inputId?: number
+  timeoutMs: number
+}
 
 /**
  * Physical pointer input at a point on screen: `tap`, `doubleTap`, `secondaryTap`, or `hover`. `inputId` names it, so

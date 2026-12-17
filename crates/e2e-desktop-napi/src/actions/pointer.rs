@@ -349,21 +349,16 @@ pub fn mouse_down(x: f64, y: f64, button: &str, holder: u32, input_id: Option<u3
     })
 }
 
-/// Releases `button` held by `holder` at `(x, y)` (or `holder`'s last posted point when omitted). A button not held by
-/// `holder` is a no-op and posts no HID event.
-pub fn mouse_up(x: Option<f64>, y: Option<f64>, button: &str, holder: u32, input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
+/// Releases `button` held by `holder` at `holder`'s last posted point. A button not held by `holder` is a no-op and
+/// posts no HID event.
+pub fn mouse_up(button: &str, holder: u32, input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
     let button = MouseButton::parse(button)?;
-    let coords = match (x, y) {
-        (Some(x), Some(y)) => Some(mouse::finite_point(x, y)?),
-        (None, None) => None,
-        _ => return Err(Failure::refused(codes::INVALID_ARGS, "mouseUp requires both x and y when giving coordinates")),
-    };
     guarded(input_id, deadline, || {
         let posted = mouse::with_tracker(|tracker| -> Outcome<bool> {
             let Some(held) = tracker.held_button(holder, button) else { return Ok(false) };
             go("mouse up")?;
-            let point = coords
-                .or_else(|| tracker.last_point(holder))
+            let point = tracker
+                .last_point(holder)
                 .or_else(input::current_cursor_point)
                 .ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "could not read the pointer location to release the mouse button"))?;
             input::post_mouse_up(point, held)?;

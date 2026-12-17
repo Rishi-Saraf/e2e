@@ -544,14 +544,14 @@ pub async fn mouse_move(options: MouseMoveOptions) -> Value {
 }
 
 #[napi(object)]
-pub struct MouseButtonOptions {
-    pub x: Option<f64>,
-    pub y: Option<f64>,
+pub struct MouseDownOptions {
+    pub x: f64,
+    pub y: f64,
     /// `left`, `right`, or `middle`.
     pub button: String,
     /// Names the session holding the pointer (an id from `inputId`).
     pub pointer_holder: u32,
-    /// Names this press or release, so `cancelInput` can stop it before it sends input.
+    /// Names this press, so `cancelInput` can stop it before it sends input.
     pub input_id: Option<u32>,
     pub timeout_ms: f64,
     pub target: Option<PointerTarget>,
@@ -559,25 +559,33 @@ pub struct MouseButtonOptions {
 
 /// Presses a physical mouse button down at `(x, y)` without releasing it.
 #[napi(ts_return_type = "Promise<Envelope<unknown>>")]
-pub async fn mouse_down(options: MouseButtonOptions) -> Value {
+pub async fn mouse_down(options: MouseDownOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
     blocking(move || {
-        let (Some(x), Some(y)) = (options.x, options.y) else {
-            return Err(Failure::refused(codes::INVALID_ARGS, "mouseDown requires x and y coordinates"));
-        };
         let target = parse_pointer_target(options.target)?;
-        actions::mouse_down(x, y, &options.button, options.pointer_holder, options.input_id, deadline, target)?;
+        actions::mouse_down(options.x, options.y, &options.button, options.pointer_holder, options.input_id, deadline, target)?;
         Ok(serde_json::json!({}))
     })
     .await
 }
 
-/// Releases a physical mouse button held by `pointerHolder`. A button not held by `pointerHolder` is a no-op.
+#[napi(object)]
+pub struct MouseUpOptions {
+    /// `left`, `right`, or `middle`.
+    pub button: String,
+    /// Names the session holding the pointer (an id from `inputId`).
+    pub pointer_holder: u32,
+    /// Names this release, so `cancelInput` can stop it before it sends input.
+    pub input_id: Option<u32>,
+    pub timeout_ms: f64,
+}
+
+/// Releases a physical mouse button held by `pointerHolder` at its last posted point. A button not held by `pointerHolder` is a no-op.
 #[napi(ts_return_type = "Promise<Envelope<unknown>>")]
-pub async fn mouse_up(options: MouseButtonOptions) -> Value {
+pub async fn mouse_up(options: MouseUpOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
     blocking(move || {
-        actions::mouse_up(options.x, options.y, &options.button, options.pointer_holder, options.input_id, deadline)?;
+        actions::mouse_up(&options.button, options.pointer_holder, options.input_id, deadline)?;
         Ok(serde_json::json!({}))
     })
     .await
