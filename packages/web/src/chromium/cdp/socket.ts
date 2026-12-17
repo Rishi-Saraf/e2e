@@ -106,6 +106,8 @@ export async function openCdpSocket(target: CdpTarget, options: ConnectOptions):
     const connection = await handshake(url, target.headers, signal);
     return { connection, close: () => connection.close() };
   } catch (cause) {
-    throw connectionFailure(target, cause);
+    // undici reports every network failure as `TypeError: fetch failed`; the real reason (ECONNREFUSED, ENOTFOUND) is its cause.
+    const reason = cause instanceof TypeError && cause.message === 'fetch failed' && cause.cause instanceof Error ? cause.cause : cause;
+    throw connectionFailure(target, reason);
   }
 }
