@@ -1374,6 +1374,35 @@ describe('projectSnapshot', () => {
                 },
               ],
             },
+            {
+              role: 'table',
+              name: 'HeaderlessSingleColumnNamedAction',
+              children: [
+                {
+                  role: 'group',
+                  name: 'Actions',
+                  children: [{ role: 'button', name: 'Add', ref_id: '@s6:ha1', bounds: { x: 0, y: 0, width: 150, height: 18 } }],
+                },
+                {
+                  role: 'row',
+                  children: [{ role: 'textfield', ref_id: '@s6:hac1', value: 'Alpha', bounds: { x: 0, y: 40, width: 150, height: 18 } }],
+                },
+              ],
+            },
+            {
+              role: 'table',
+              name: 'HeaderlessSingleColumnNarrowAnonAction',
+              children: [
+                {
+                  role: 'group',
+                  children: [{ role: 'button', name: 'Add', ref_id: '@s6:na1', bounds: { x: 0, y: 0, width: 40, height: 18 } }],
+                },
+                {
+                  role: 'row',
+                  children: [{ role: 'textfield', ref_id: '@s6:nac1', value: 'Alpha', bounds: { x: 0, y: 40, width: 150, height: 18 } }],
+                },
+              ],
+            },
           ],
         },
       },
@@ -1395,6 +1424,12 @@ describe('projectSnapshot', () => {
     ]);
     expect(all(edgeTables[3]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
       ['Alpha', 'Name'],
+    ]);
+    expect(all(edgeTables[4]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
+      ['Alpha', undefined],
+    ]);
+    expect(all(edgeTables[5]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
+      ['Alpha', undefined],
     ]);
   });
 
@@ -1756,6 +1791,39 @@ describe('projectSnapshot', () => {
       { forObservation: true },
     );
     expect(tallHeadingBesidePairs.root.children?.[0]?.children?.map((child) => child.text)).toEqual([
+      'Disk Info',
+      'Capacity:',
+      '500 GB',
+      'Available:',
+      '200 GB',
+    ]);
+
+    // A tall heading whose vertical midpoint falls between two slightly offset boxes on one visual row does not split that row.
+    const tallHeadingBetweenRowBoxes = projectSnapshot(
+      {
+        snapshot_id: 's7b',
+        tree: {
+          role: 'window',
+          name: 'Storage',
+          children: [
+            {
+              role: 'group',
+              name: 'Panel',
+              children: [
+                { role: 'statictext', value: '200 GB', bounds: { x: 150, y: 38, width: 60, height: 14 } },
+                { role: 'heading', value: 'Disk Info', bounds: { x: 0, y: 8, width: 50, height: 39 } },
+                { role: 'statictext', value: '500 GB', bounds: { x: 150, y: 20, width: 60, height: 14 } },
+                { role: 'statictext', value: 'Available:', bounds: { x: 60, y: 39, width: 80, height: 14 } },
+                { role: 'statictext', value: 'Capacity:', bounds: { x: 60, y: 21, width: 80, height: 14 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(tallHeadingBetweenRowBoxes.root.children?.[0]?.children?.map((child) => child.text)).toEqual([
       'Disk Info',
       'Capacity:',
       '500 GB',

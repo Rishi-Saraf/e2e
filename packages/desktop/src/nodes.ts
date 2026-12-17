@@ -835,7 +835,8 @@ function collectHeaderButtons(
       } else if (child.role === 'group') {
         const groupChildren = child.children ?? [];
         if (groupChildren.length > 0 && groupChildren.every((entry) => entry.role === 'button' || COLUMN_HEADER_ROLES.has(entry.role))) {
-          for (const entry of groupChildren) pushButton(entry, true);
+          const isAnonymousHeaderGroup = label(child.name) === undefined && label(child.value) === undefined;
+          for (const entry of groupChildren) pushButton(entry, isAnonymousHeaderGroup);
         } else if (transparent(child)) {
           visit(groupChildren);
         }
@@ -875,6 +876,22 @@ function alignedCellCount(strip: readonly HeaderButton[], rowCellSpans: readonly
   return bestCount;
 }
 
+/** Whether a lone header-button candidate spans at least half the width of an aligned visible cell. */
+function spansAlignedCell(
+  button: HeaderButton,
+  rowCellSpans: readonly (readonly { readonly left: number; readonly right: number }[])[],
+): boolean {
+  const btnLeft = button.bounds.x;
+  const btnRight = btnLeft + button.bounds.width;
+  for (const cells of rowCellSpans) {
+    for (const cell of cells) {
+      const overlap = Math.min(cell.right, btnRight) - Math.max(cell.left, btnLeft);
+      if (overlap >= (cell.right - cell.left) * 0.5) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Picks the disjoint horizontal header strip of buttons immediately above the
  * data rows when `AXColumn` nodes are absent, unnamed without bounds, or
@@ -911,6 +928,8 @@ function headersFromButtons(buttons: readonly HeaderButton[], summary: DataRowBo
       // Every candidate strip must align distinct buttons with distinct cells (at least 2 for multi-button strips),
       // so two narrow action buttons sitting above a single wide column are not mistaken for column headers.
       if (aligned < Math.min(2, sorted.length)) continue;
+      // A lone grouped button must span at least half of an aligned cell's width so a narrow action button is not mistaken for a column header.
+      if (sorted.length === 1 && !spansAlignedCell(sorted[0]!, summary.rowCellSpans)) continue;
     } else if (!allGrouped) {
       continue;
     }
@@ -1206,9 +1225,9 @@ function orderStaticSummaryChildren(nodes: readonly RawNode[]): readonly RawNode
   );
   const textBands: { readonly anchor: Rect; readonly items: { readonly node: BoundedNode; readonly index: number }[] }[] = [];
   for (const entry of byY) {
-    const current = textBands.at(-1);
-    if (current !== undefined && sameVisualRow(current.anchor, entry.node.bounds)) {
-      current.items.push(entry);
+    const band = textBands.findLast((candidate) => sameVisualRow(candidate.anchor, entry.node.bounds));
+    if (band !== undefined) {
+      band.items.push(entry);
     } else {
       textBands.push({ anchor: entry.node.bounds, items: [entry] });
     }
