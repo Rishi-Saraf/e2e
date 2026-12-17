@@ -1386,24 +1386,19 @@ export class CdpPage {
   private async traverse(delta: -1 | 1, options: Omit<NavigateOptions, 'checkRouteAbort' | 'appUnreachable' | 'referrer'>): Promise<void> {
     const direction = delta < 0 ? 'back' : 'forward';
     const deadline = Date.now() + options.timeoutMs;
-    const { currentIndex, entries } = await this.sendActivePage(
-      () => this.session.send('Page.getNavigationHistory'),
-      deadline,
-      options.signal,
-      'navigation',
-    );
-    const entry = entries[currentIndex + delta];
-    if (entry === undefined) throw new EngineError('NOT_ACTIONABLE', `the tab has no page to go ${direction} to`, { retryable: false });
-    options.signal?.throwIfAborted();
-    let before = this.live(this.mainFrameId).loaderId;
-    let documents = this.documents;
-    let within = this.withinDocument;
-    await this.sendActivePage(
-      () => {
-        before = this.live(this.mainFrameId).loaderId;
-        documents = this.documents;
-        within = this.withinDocument;
-        return this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id });
+    const { before, documents, within } = await this.sendActivePage(
+      async () => {
+        const { currentIndex, entries } = await this.session.send('Page.getNavigationHistory');
+        const entry = entries[currentIndex + delta];
+        if (entry === undefined) throw new EngineError('NOT_ACTIONABLE', `the tab has no page to go ${direction} to`, { retryable: false });
+        options.signal?.throwIfAborted();
+        const snapshot = {
+          before: this.live(this.mainFrameId).loaderId,
+          documents: this.documents,
+          within: this.withinDocument,
+        };
+        await this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id });
+        return snapshot;
       },
       deadline,
       options.signal,
@@ -1445,7 +1440,7 @@ export class CdpPage {
       try {
         return await this.raceWait(send(), Math.max(1, beforeSend), signal, what);
       } catch (cause) {
-        if (!(cause instanceof ProtocolError) || !COMMITTING_PAGE.test(cause.message)) throw cause;
+        if (!(cause instanceof ProtocolError) || cause.code !== -32000 || !COMMITTING_PAGE.test(cause.message)) throw cause;
         lastCause = cause;
         const remaining = deadline - Date.now();
         if (remaining <= 0) {

@@ -694,26 +694,22 @@ export class ElectronSurface {
   async back(operation: EngineCall): Promise<void> {
     const window = this.requireWindow(operation);
     await this.act(operation, 'back', window, async (budget) => {
-      const { session } = window.page;
-      const { currentIndex, entries } = await retryWhileCommitting(
-        () => session.send('Page.getNavigationHistory'),
-        budget.waits,
-        operation.signal,
-      );
-      const previous = entries[currentIndex - 1];
-      if (previous === undefined) throw notActionable('the window has no page to go back to');
       const { page } = window;
-      let before = { document: page.generation, withinDocument: page.sameDocumentNavigations, inChildFrames: page.childFrameNavigations };
-      await retryWhileCommitting(
-        () =>
-          budget.send(() => {
-            // Re-read before each attempt so an earlier navigation finishing during a commit-gap retry cannot satisfy back().
-            before = { document: page.generation, withinDocument: page.sameDocumentNavigations, inChildFrames: page.childFrameNavigations };
-            return session.send('Page.navigateToHistoryEntry', { entryId: previous.id });
-          }),
+      const { session } = page;
+      const { previous, before } = await retryWhileCommitting(
+        async () => {
+          const { currentIndex, entries } = await session.send('Page.getNavigationHistory');
+          const entry = entries[currentIndex - 1];
+          if (entry === undefined) throw notActionable('the window has no page to go back to');
+          const snapshot = { document: page.generation, withinDocument: page.sameDocumentNavigations, inChildFrames: page.childFrameNavigations };
+          await budget.send(() => session.send('Page.navigateToHistoryEntry', { entryId: entry.id }));
+          return { previous: entry, before: snapshot };
+        },
         budget.waits,
         operation.signal,
-        () => budget.withdraw(),
+        () => {
+          if (budget.sent) budget.withdraw();
+        },
       );
       // The command answers as the navigation starts: the step ends once the window shows the entry, a document that
       // loaded or, for an entry of the same document (a fragment, pushState, at the same URL too), the navigation to it,

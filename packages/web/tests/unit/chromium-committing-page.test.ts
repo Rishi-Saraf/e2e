@@ -100,8 +100,62 @@ describe('CdpPage history and reload during RenderDocument commit', () => {
     });
     try {
       await page.back({ waitUntil: 'load', timeoutMs: 1_000 });
-      expect(counts.get('Page.getNavigationHistory')).toBe(2);
+      expect(counts.get('Page.getNavigationHistory')).toBe(3);
       expect(counts.get('Page.navigateToHistoryEntry')).toBe(2);
+    } finally {
+      connection.close();
+    }
+  });
+
+  it('re-reads history when Page.navigateToHistoryEntry is refused after a new entry committed', async () => {
+    const requestedEntryIds: unknown[] = [];
+    const { page, counts, connection } = await attachScriptedPage((command, count, emit) => {
+      if (command.method === 'Page.getNavigationHistory') {
+        if (count === 1) {
+          return {
+            result: {
+              currentIndex: 1,
+              entries: [
+                { id: 1, url: 'http://127.0.0.1/a', userTypedURL: 'http://127.0.0.1/a', title: 'A', transitionType: 'typed' },
+                { id: 2, url: 'http://127.0.0.1/b', userTypedURL: 'http://127.0.0.1/b', title: 'B', transitionType: 'link' },
+              ],
+            },
+          };
+        }
+        return {
+          result: {
+            currentIndex: 2,
+            entries: [
+              { id: 1, url: 'http://127.0.0.1/a', userTypedURL: 'http://127.0.0.1/a', title: 'A', transitionType: 'typed' },
+              { id: 2, url: 'http://127.0.0.1/b', userTypedURL: 'http://127.0.0.1/b', title: 'B', transitionType: 'link' },
+              { id: 3, url: 'http://127.0.0.1/c', userTypedURL: 'http://127.0.0.1/c', title: 'C', transitionType: 'link' },
+            ],
+          },
+        };
+      }
+      if (command.method === 'Page.navigateToHistoryEntry') {
+        requestedEntryIds.push(command.params['entryId']);
+        if (count === 1) return COMMITTING_ERROR;
+        queueMicrotask(() => {
+          emit({
+            sessionId: 'S1',
+            method: 'Page.frameNavigated',
+            params: { frame: { id: 'F1', loaderId: 'L2', url: 'http://127.0.0.1/b' } },
+          });
+          emit({
+            sessionId: 'S1',
+            method: 'Page.lifecycleEvent',
+            params: { frameId: 'F1', loaderId: 'L2', name: 'load', timestamp: 2 },
+          });
+        });
+        return { result: {} };
+      }
+      return undefined;
+    });
+    try {
+      await page.back({ waitUntil: 'load', timeoutMs: 1_000 });
+      expect(counts.get('Page.getNavigationHistory')).toBe(2);
+      expect(requestedEntryIds).toEqual([1, 2]);
     } finally {
       connection.close();
     }

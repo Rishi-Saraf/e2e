@@ -48,7 +48,7 @@ export async function retryWhileCommitting<T>(
     try {
       return await send();
     } catch (cause) {
-      if (!(cause instanceof ProtocolError) || !COMMITTING_PAGE.test(cause.message)) throw cause;
+      if (!(cause instanceof ProtocolError) || cause.code !== -32000 || !COMMITTING_PAGE.test(cause.message)) throw cause;
       lastCause = cause;
       onRefused?.();
       const remaining = deadline.remaining();
@@ -348,7 +348,7 @@ export class PageTarget implements InputTarget {
    * when the window closes or its renderer crashes instead.
    */
   async reload(
-    budget?: { readonly send: <T>(input: () => Promise<T>) => Promise<T>; readonly withdraw: () => void; readonly waits: Deadline },
+    budget: { readonly send: <T>(input: () => Promise<T>) => Promise<T>; readonly withdraw: () => void; readonly waits: Deadline },
     signal?: AbortSignal,
   ): Promise<void> {
     let before = this.documents;
@@ -372,10 +372,7 @@ export class PageTarget implements InputTarget {
         before = this.documents;
         return this.session.send('Page.reload');
       };
-      const reload =
-        budget === undefined
-          ? sendReload()
-          : retryWhileCommitting(() => budget.send(sendReload), budget.waits, stopRetry.signal, () => budget.withdraw());
+      const reload = retryWhileCommitting(() => budget.send(sendReload), budget.waits, stopRetry.signal, () => budget.withdraw());
       reload.catch(() => undefined);
       await Promise.race([reload, ended]);
       while (this.documents === before) await Promise.race([this.next('document'), ended]);

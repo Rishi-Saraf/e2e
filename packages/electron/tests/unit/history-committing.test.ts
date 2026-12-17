@@ -19,15 +19,15 @@ function runningSurface() {
 type Reply = { readonly result: object } | { readonly error: { readonly code: number; readonly message: string } };
 
 /** Builds a fake CDP session whose handler returns either a result or a CDP protocol error per command. */
-function scriptedSession(reply: (method: string, count: number) => Reply) {
+function scriptedSession(reply: (method: string, count: number, params: Record<string, unknown>) => Reply) {
   let receive: (message: string) => void = () => undefined;
   const counts = new Map<string, number>();
   const connection = new Connection({
     send: (raw) => {
-      const { id, method }: { readonly id: number; readonly method: string } = JSON.parse(raw);
+      const { id, method, params = {} }: { readonly id: number; readonly method: string; readonly params?: Record<string, unknown> } = JSON.parse(raw);
       const count = (counts.get(method) ?? 0) + 1;
       counts.set(method, count);
-      const response = reply(method, count);
+      const response = reply(method, count, params);
       queueMicrotask(() => receive(JSON.stringify({ id, ...response })));
     },
     onMessage: (handler) => {
@@ -162,5 +162,53 @@ describe('Electron history and reload during RenderDocument commit', () => {
 
     await surface.reloadWindow(window, call(1_000));
     expect(reloadedDocCommitted).toBe(true);
+  });
+
+  it('re-reads history when Page.navigateToHistoryEntry is refused after a new entry committed', async () => {
+    const surface = runningSurface();
+    const windows = surface['windowList'];
+    let page!: PageTarget;
+    const requestedEntryIds: unknown[] = [];
+    const { session, counts } = scriptedSession((method, count, params) => {
+      if (method === 'Page.getNavigationHistory') {
+        if (count === 1) {
+          return {
+            result: {
+              currentIndex: 1,
+              entries: [
+                { id: 1, url: 'http://127.0.0.1/a', userTypedURL: 'http://127.0.0.1/a', title: 'A', transitionType: 'typed' },
+                { id: 2, url: 'http://127.0.0.1/b', userTypedURL: 'http://127.0.0.1/b', title: 'B', transitionType: 'link' },
+              ],
+            },
+          };
+        }
+        return {
+          result: {
+            currentIndex: 2,
+            entries: [
+              { id: 1, url: 'http://127.0.0.1/a', userTypedURL: 'http://127.0.0.1/a', title: 'A', transitionType: 'typed' },
+              { id: 2, url: 'http://127.0.0.1/b', userTypedURL: 'http://127.0.0.1/b', title: 'B', transitionType: 'link' },
+              { id: 3, url: 'http://127.0.0.1/c', userTypedURL: 'http://127.0.0.1/c', title: 'C', transitionType: 'link' },
+            ],
+          },
+        };
+      }
+      if (method === 'Page.navigateToHistoryEntry') {
+        requestedEntryIds.push(params['entryId']);
+        if (count === 1) return COMMITTING_ERROR;
+        queueMicrotask(() => {
+          page.documentChanged();
+          page.markLoaded();
+        });
+        return { result: {} };
+      }
+      return { result: {} };
+    });
+    page = new PageTarget('1', session, 'http://127.0.0.1/b');
+    windows.add(page);
+
+    await surface.back(call(1_000));
+    expect(counts.get('Page.getNavigationHistory')).toBe(2);
+    expect(requestedEntryIds).toEqual([1, 2]);
   });
 });
