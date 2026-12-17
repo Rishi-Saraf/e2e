@@ -1,0 +1,153 @@
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { EngineCall } from '@e2e-dev/core/engine';
+import { captureScreenshot } from '../../src/chromium/capture.ts';
+import { launchChromium, type LaunchedChromium } from '../../src/chromium/launch.ts';
+import { locate } from '../../src/chromium/locate.ts';
+import { CdpPage } from '../../src/chromium/page.ts';
+import { CdpRefRegistry, type ReadSettings } from '../../src/chromium/read.ts';
+import { selectorNode } from '../../src/locators.ts';
+
+function call(timeoutMs = 15_000): EngineCall {
+  return { timeoutMs, signal: AbortSignal.timeout(timeoutMs), origin: 'test' };
+}
+
+describe('DOM semantics in-page reader and mask guards under direct Chromium', () => {
+  let server: Server;
+  let origin: string;
+  let browser: LaunchedChromium;
+
+  beforeAll(async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<!doctype html><body><p>Plain</p></body>');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    browser = await launchChromium({ headed: false, chromiumSandbox: false, timeoutMs: 20_000 });
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    server?.close();
+  });
+
+  async function tab(): Promise<CdpPage> {
+    const { targetId } = await browser.connection.root.send('Target.createTarget', { url: 'about:blank' });
+    const own = await CdpPage.attach({
+      connection: browser.connection,
+      targetId,
+      viewport: { width: 800, height: 600 },
+    });
+    await own.navigate(origin, { waitUntil: 'load', timeoutMs: 10_000 });
+    return own;
+  }
+
+  it('scales border insets by effective CSS zoom, transform scale, skew, and 180deg rotate when computing semantic origin', async () => {
+    const own = await tab();
+    try {
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      for (const css of ['zoom:2', 'transform:scale(2)', 'scale:2', 'zoom:1.5;transform:scale(2)']) {
+        await own.evaluateMainWorld(
+          own.mainFrame,
+          `document.body.innerHTML = '<svg id="z" width="160" height="80" style="display:block;border:12px solid blue;transform-origin:top left;${css}"><rect width="160" height="80"/></svg>'`,
+        );
+        const { nodes } = await locate(own, selectorNode('#z'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+        const inner = await own.evaluateMainWorld<[number, number]>(own.mainFrame, `(() => { const r = document.querySelector('#z rect').getBoundingClientRect(); return [r.x, r.y]; })()`);
+        expect(nodes[0]?.origin, css).toEqual({ x: inner[0], y: inner[1] });
+      }
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<div id="sk" style="width:100px;height:100px;border-left:20px solid blue;transform:skewX(45deg);transform-origin:top left"></div>'`,
+      );
+      const { nodes: skewed } = await locate(own, selectorNode('#sk'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      const skRect = await own.evaluateMainWorld<{ x: number; y: number }>(own.mainFrame, `(() => { const r = document.querySelector('#sk').getBoundingClientRect(); return { x: r.x, y: r.y }; })()`);
+      expect(skewed[0]?.origin).toEqual({ x: skRect.x + 20, y: skRect.y });
+
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<span style="display:inline;transform:scale(3)"><button id="inl" style="border:10px solid blue;padding:0">Inline</button></span><button id="neg" style="margin-left:150px;border-left:5px solid blue;border-right:15px solid red;border-top:8px solid green;padding:0;scale:-2 2"><span id="neg-in" style="display:block;width:40px;height:20px"></span></button>'`,
+      );
+      const { nodes: inlNodes } = await locate(own, selectorNode('#inl'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      const inlRect = await own.evaluateMainWorld<{ x: number; y: number }>(own.mainFrame, `(() => { const r = document.querySelector('#inl').getBoundingClientRect(); return { x: r.x, y: r.y }; })()`);
+      expect(inlNodes[0]?.origin).toEqual({ x: inlRect.x + 10, y: inlRect.y + 10 });
+
+      const { nodes: negNodes } = await locate(own, selectorNode('#neg'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      const negInner = await own.evaluateMainWorld<{ x: number; y: number }>(own.mainFrame, `(() => { const r = document.querySelector('#neg-in').getBoundingClientRect(); return { x: r.x, y: r.y }; })()`);
+      expect(negNodes[0]?.origin).toEqual({ x: negInner.x, y: negInner.y });
+
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<main style="display:contents;scale:3"><button id="cnt" style="border:10px solid blue;padding:0">Contents</button></main><div id="rot" style="margin-top:20px;width:60px;height:40px;border-left:5px solid;border-right:15px solid;border-top:3px solid;border-bottom:11px solid;rotate:180deg;scale:-1 -1"><span id="rot-in" style="display:block;width:10px;height:10px"></span></div>'`,
+      );
+      const { nodes: cntNodes } = await locate(own, selectorNode('#cnt'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      const cntRect = await own.evaluateMainWorld<{ x: number; y: number }>(own.mainFrame, `(() => { const r = document.querySelector('#cnt').getBoundingClientRect(); return { x: r.x, y: r.y }; })()`);
+      expect(cntNodes[0]?.origin).toEqual({ x: cntRect.x + 10, y: cntRect.y + 10 });
+
+      const { nodes: rotNodes } = await locate(own, selectorNode('#rot'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      const rotInner = await own.evaluateMainWorld<{ x: number; y: number }>(own.mainFrame, `(() => { const r = document.querySelector('#rot-in').getBoundingClientRect(); return { x: r.x, y: r.y }; })()`);
+      expect(rotNodes[0]?.origin).toEqual({ x: rotInner.x, y: rotInner.y });
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('matches hidden native labels and nested label controls via direct-CDP exact label queries', async () => {
+    const own = await tab();
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<label for="em" style="display:none">Email</label><input id="em" data-testid="em" placeholder="you@example.com"><label>Pick <button data-testid="nested">Choose</button></label>'`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const byExactLabel = (value: string) => ({
+        kind: 'query' as const,
+        query: { kind: 'label' as const, value: { kind: 'string' as const, value, exact: true } },
+      });
+      const email = await locate(own, byExactLabel('Email'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      expect(email.nodes.map((node) => node.testId)).toEqual(['em']);
+      const nested = await locate(own, byExactLabel('Pick Choose'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      expect(nested.nodes.map((node) => node.testId)).toEqual(['nested']);
+      const partial = await locate(own, byExactLabel('Pick'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      expect(partial.nodes).toEqual([]);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('reads semantics and masks screenshots on forms whose named inputs shadow DOM properties', async () => {
+    const own = await tab();
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<form id="sf" aria-label="Shadowed"><input name="getAttribute"><input name="hasAttribute"><input name="getBoundingClientRect"><input name="parentElement"><input name="shadowRoot"><input name="assignedSlot"><input name="textContent"><input name="ownerDocument"><input name="getAnimations"><input name="nextElementSibling"><input type="password" value="secret"><button type="button" id="go">Go</button></form><button id="after">After form</button>'`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const byForm = {
+        kind: 'query' as const,
+        query: { kind: 'role' as const, value: { kind: 'string' as const, value: 'form', exact: true } },
+      };
+      const byBtn = {
+        kind: 'query' as const,
+        query: { kind: 'role' as const, value: { kind: 'string' as const, value: 'button', exact: true }, name: { kind: 'string' as const, value: 'Go', exact: true } },
+      };
+      const byAfter = {
+        kind: 'query' as const,
+        query: { kind: 'role' as const, value: { kind: 'string' as const, value: 'button', exact: true }, name: { kind: 'string' as const, value: 'After form', exact: true } },
+      };
+      expect((await locate(own, byForm, { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes).toHaveLength(1);
+      expect((await locate(own, byBtn, { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes).toHaveLength(1);
+      expect((await locate(own, byAfter, { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes).toHaveLength(1);
+      const shot = await captureScreenshot(own, {}, call());
+      expect(shot.size).toBeGreaterThan(0);
+    } finally {
+      await own.close();
+    }
+  });
+});

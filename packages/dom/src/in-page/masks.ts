@@ -34,12 +34,15 @@ export function placeMasks(selector: string): MaskState {
   // rule carries the weight of three ids it never has to match, so the app's own `!important` caret colour loses to
   // it; a browser with no `:is()` drops that rule alone and keeps the first.
   caret.replaceSync('* { caret-color: transparent !important; } :is(*, #e2e#e2e#e2e) { caret-color: transparent !important; }');
+  const rawShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
+  const rawRect = Element.prototype.getBoundingClientRect;
+  const shadowOf = (el: Element): ShadowRoot | null => (rawShadowRoot !== undefined ? rawShadowRoot.call(el) : el.shadowRoot) ?? closed?.get(el) ?? null;
   const adopted: (Document | ShadowRoot)[] = [];
   const visit = (root: Document | ShadowRoot): void => {
     adopted.push(root);
     elements.push(...root.querySelectorAll(selector));
     for (const element of root.querySelectorAll('*')) {
-      const shadow = element.shadowRoot ?? closed?.get(element) ?? null;
+      const shadow = shadowOf(element);
       if (shadow !== null) visit(shadow);
     }
   };
@@ -125,7 +128,7 @@ export function placeMasks(selector: string): MaskState {
     const zoom = (layer as { readonly currentCSSZoom?: number }).currentCSSZoom ?? 1;
     const boxes: string[] = [];
     for (const element of elements) {
-      const { x, y, width, height } = element.getBoundingClientRect();
+      const { x, y, width, height } = rawRect.call(element);
       boxes.push([x, y, width, height].map(Math.round).join(','));
       const box = document.createElement('div');
       box.style.cssText = important(['all: initial', 'display: block', 'position: fixed', `left: ${x / zoom}px`, `top: ${y / zoom}px`, `width: ${width / zoom}px`, `height: ${height / zoom}px`, 'background: #000000', 'opacity: 1', 'visibility: visible']);
@@ -155,13 +158,16 @@ export function removeMasks(selector: string): MaskState {
   const placed = typeof remove === 'function' && remove() === true;
   const boxes: string[] = [];
   const closed = (globalThis as Record<symbol, WeakMap<Element, ShadowRoot> | undefined>)[Symbol.for('e2e.closedShadowRoots')];
+  const rawShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
+  const rawRect = Element.prototype.getBoundingClientRect;
+  const shadowOf = (el: Element): ShadowRoot | null => (rawShadowRoot !== undefined ? rawShadowRoot.call(el) : el.shadowRoot) ?? closed?.get(el) ?? null;
   const visit = (root: Document | ShadowRoot): void => {
     for (const element of root.querySelectorAll(selector)) {
-      const { x, y, width, height } = element.getBoundingClientRect();
+      const { x, y, width, height } = rawRect.call(element);
       boxes.push([x, y, width, height].map(Math.round).join(','));
     }
     for (const element of root.querySelectorAll('*')) {
-      const shadow = element.shadowRoot ?? closed?.get(element) ?? null;
+      const shadow = shadowOf(element);
       if (shadow !== null) visit(shadow);
     }
   };
