@@ -222,6 +222,54 @@ describe('describeDelta', () => {
     expect(appeared(nodes([heading]), end)).toEqual([{ text: 'sk_b1bccf4e03c5_...' }]);
   });
 
+  it('skips server-generated secrets containing punctuation symbols while stable anchors remain', () => {
+    const start = nodes([node('new-user', { role: 'button', name: 'New user' })]);
+    for (const secret of [
+      'aB3!kQ9#xZ2$mN7%',
+      'Xk7q-R2p_Lm9Tz4w',
+      '!9kL@m2$pQ7#xZ',
+      'Xk7qR2p!Lm9Tz4',
+      'k9!m2@p7#q4$r8%t',
+      'dG9rZW4xMjM0NTY3ODkw+aB/c=',
+      'rT5(kL9)mP2[wQ7]',
+      'Temporary password: "aB3!kQ9#xZ2$mN7%".',
+    ]) {
+      const end = nodes([
+        node('title', { role: 'heading', name: 'Temporary password' }),
+        node('secret', { text: secret }),
+        node('done', { role: 'button', name: 'Done' }),
+      ]);
+      expect(describeDelta(start, end, false).appeared).toEqual([
+        { role: 'heading', name: 'Temporary password' },
+        { role: 'button', name: 'Done' },
+      ]);
+    }
+  });
+
+  it('does not mistake emails, URLs, paths, packages, redaction markers, or query strings for symbol secrets', () => {
+    const stable = [
+      'alice2026@example.com',
+      '(alice2026@example.com)',
+      '"alice2026@example.com."',
+      'https://api2.example.com/v1?a=1',
+      '/api/v2/settings',
+      '<secret:db1>',
+      '@e2e-dev/core',
+      'react-native@0.76.5',
+      'v12.34.56-beta.1',
+      'price=$19.99/mo',
+      'page=1&sort=asc',
+      '100%Guaranteed!',
+      'Order#1234567',
+      'Step(1/10):Save',
+    ];
+    const start = nodes([heading]);
+    for (const text of stable) {
+      const end = nodes([heading, node('item', { text }), node('ok', { role: 'status', text: 'Saved' })]);
+      expect(appeared(start, end)).toEqual([{ role: 'status', text: 'Saved' }, { text }]);
+    }
+  });
+
   it('reads an alert whose countdown ticked during the step as the alert that stayed', () => {
     const banner = (id: string, minutes: number) => node(id, { role: 'alert', text: `Session expires in ${String(minutes)} minutes` });
     expect(describeDelta(nodes([heading, banner('a', 5)]), nodes([heading, banner('b', 4), toast]), false)).toEqual({
@@ -500,6 +548,11 @@ describe('deltaMismatch', () => {
     expect(holds([{ role: 'alert', text: 'Session expires at 17:42' }], [expiring('a', '17:45')])).toBe(true);
     expect(holds([savedAnchor], [savedMarker, expiring('a', '17:45')], [expiring('b', '17:44')])).toBe(true);
     expect(holds([{ role: 'alert', text: 'Session expires at 17:42' }], [node('x', { role: 'alert', text: 'Session expired' })])).toBe(false);
+    // Generated secrets with symbols inside an alert match as the same placeholder across runs.
+    const issued = (id: string, secret: string) => node(id, { role: 'alert', text: `Temporary password: ${secret}` });
+    expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7%' }], [issued('a', 'zY9@pL4$wR8!cT2&')])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'Temporary password: "aB3!kQ9#xZ2$mN7%".' }], [issued('a', '"zY9@pL4$wR8!cT2&".')])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7%' }], [node('x', { role: 'alert', text: 'Password reset failed' })])).toBe(false);
   });
 
   it('reads an ISO 8601 instant in an alert as one placeholder, whatever precision or offset it has', () => {

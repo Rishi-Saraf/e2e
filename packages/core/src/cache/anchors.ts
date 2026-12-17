@@ -222,6 +222,103 @@ const VOLATILE_TEXT: readonly RegExp[] = [
 ];
 
 /**
+ * Structured tokens that combine letters, digits, and punctuation by syntax
+ * rather than randomness: redaction markers (`<secret:name>`), URLs, emails,
+ * paths, scoped or versioned packages, query strings, and currency rates.
+ */
+const STRUCTURED_TOKEN: readonly RegExp[] = [
+  /^<secret:[^>]+>$/,
+  /^[A-Za-z][A-Za-z0-9+.-]*:(?:\/\/|[^\s@]+@)/,
+  /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/,
+  /^(?:\.\.?\/|\/|~\/|[A-Za-z]:\\)/,
+  /^@[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+(?:@\S+)?$/,
+  /^[A-Za-z0-9][A-Za-z0-9._-]*@v?\d+(?:\.\d+){1,2}(?:[-+][A-Za-z0-9.-]+)?$/,
+  /^\??[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+(?:&[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+)*$/,
+  /^(?:[A-Za-z_]+=)?(?:[A-Z]{2,3})?[$€£¥]\d[\d,]*(?:\.\d+)?(?:\/[A-Za-z0-9]+)?$/,
+];
+
+const SECRET_SYMBOL = /[!@#$%^&*+=?~|\\]/;
+
+const MATCHING_DELIMITERS: Readonly<Record<string, string>> = {
+  '(': ')',
+  '[': ']',
+  '{': '}',
+  '"': '"',
+  "'": "'",
+  '`': '`',
+};
+
+/** Splits trailing sentence punctuation and balanced outer quotes or brackets off one token. */
+function unwrapToken(raw: string): { readonly lead: string; readonly body: string; readonly trail: string } {
+  let lead = '';
+  let body = raw;
+  let trail = '';
+  while (body.length > 1) {
+    const last = body[body.length - 1]!;
+    if ('.,;:'.includes(last)) {
+      trail = `${last}${trail}`;
+      body = body.slice(0, -1);
+      continue;
+    }
+    if (body.length > 2 && MATCHING_DELIMITERS[body[0]!] === last) {
+      lead += body[0]!;
+      trail = `${last}${trail}`;
+      body = body.slice(1, -1);
+      continue;
+    }
+    break;
+  }
+  return { lead, body, trail };
+}
+
+/** Counts transitions between letters, digits, symbols, and camelCase `a`->`A` jumps. */
+function tokenTransitions(token: string): number {
+  const kind = (code: number): number =>
+    (code >= 65 && code <= 90) || (code >= 97 && code <= 122) ? 0 : code >= 48 && code <= 57 ? 1 : 2;
+  let transitions = 0;
+  for (let index = 1; index < token.length; index += 1) {
+    const prev = token.charCodeAt(index - 1);
+    const curr = token.charCodeAt(index);
+    if (kind(prev) !== kind(curr) || (prev >= 97 && prev <= 122 && curr >= 65 && curr <= 90)) {
+      transitions += 1;
+    }
+  }
+  return transitions;
+}
+
+/**
+ * Whether a token is a server-generated secret or password containing symbols:
+ * 12+ printable ASCII characters mixing letters, digits, and punctuation,
+ * while leaving structured UI tokens (`STRUCTURED_TOKEN`) intact.
+ */
+function isSymbolSecret(token: string): boolean {
+  if (token.length < 12 || !/^[!-~]+$/.test(token)) return false;
+  if (!/[A-Za-z]/.test(token) || !/\d/.test(token)) return false;
+  if (STRUCTURED_TOKEN.some((pattern) => pattern.test(token))) return false;
+  if (SECRET_SYMBOL.test(token)) return tokenTransitions(token) >= 4;
+  return /[^A-Za-z0-9._-]/.test(token) && /[a-z]/.test(token) && /[A-Z]/.test(token) && tokenTransitions(token) >= 8;
+}
+
+function hasSymbolSecret(text: string): boolean {
+  for (const match of text.matchAll(/\S+/g)) {
+    const raw = match[0];
+    const { lead, body } = unwrapToken(raw);
+    if (isSymbolSecret(body)) return true;
+    if (lead === '' && body.length < 12 && body !== raw && isSymbolSecret(raw)) return true;
+  }
+  return false;
+}
+
+function maskSymbolSecrets(text: string): string {
+  return text.replace(/\S+/g, (raw) => {
+    const { lead, body, trail } = unwrapToken(raw);
+    if (isSymbolSecret(body)) return `${lead}#${trail}`;
+    if (lead === '' && body.length < 12 && body !== raw && isSymbolSecret(raw)) return '#';
+    return raw;
+  });
+}
+
+/**
  * A count that names what it counts: a pagination range, `12 items`, `3
  * records imported`. Such a count is the step's own result when the step
  * made it appear on the screen it acted on, and must read the same again:
@@ -265,7 +362,11 @@ function isVolatileAnchor(anchor: TraceTargetDescriptor, countIsData: (anchor: T
 
 /** Whether an anchor is a clock, date, minted id or bare number: never a step's result, whatever the other side shows. */
 function isTextVolatile(anchor: TraceTargetDescriptor): boolean {
-  return isBareNumber(anchor) || descriptorTiers(anchor).some((tier) => tier.kind === 'shape') || anchorTexts(anchor).some((value) => VOLATILE_TEXT.some((pattern) => pattern.test(value)));
+  return (
+    isBareNumber(anchor) ||
+    descriptorTiers(anchor).some((tier) => tier.kind === 'shape') ||
+    anchorTexts(anchor).some((value) => hasSymbolSecret(value) || VOLATILE_TEXT.some((pattern) => pattern.test(value)))
+  );
 }
 
 /** The texts an anchor can say its text in: its text, name and value. */
@@ -294,7 +395,7 @@ const VOLATILE_SPANS: readonly RegExp[] = VOLATILE_TEXT.map((pattern) => new Reg
  * a replay must neither miss nor mistake for one the recording never saw.
  */
 function alertShape(anchor: TraceTargetDescriptor): TraceTargetDescriptor {
-  const mask = (text: string) => VOLATILE_SPANS.reduce((masked, span) => masked.replace(span, '#'), text);
+  const mask = (text: string) => VOLATILE_SPANS.reduce((masked, span) => masked.replace(span, '#'), maskSymbolSecrets(text));
   return {
     ...anchor,
     ...(anchor.name === undefined ? {} : { name: mask(anchor.name) }),
