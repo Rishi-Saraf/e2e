@@ -154,6 +154,13 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   /** Whether this target runs the tests of one file in parallel, in place of the config's `fullyParallel`; `--fully-parallel` wins over it. */
   fullyParallel?: boolean;
   /**
+   * Whether a test on this target fails when the app threw an error nothing
+   * caught, in place of the config's `failOnAppError`; a test's own wins
+   * over it. On a session that reports no errors, a test it applies to
+   * fails with `UNSUPPORTED_CAPABILITY`.
+   */
+  failOnAppError?: boolean;
+  /**
    * The test files this target runs, in place of the config's `tests`: globs
    * relative to the project root in the same grammar, a leading `!`
    * excluding. A test whose file they do not match has no result on this
@@ -207,6 +214,15 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
   retries?: number;
   /** Fail the run when a test skips a retry after an earlier failed attempt; default false. */
   failOnSkippedFailure?: boolean;
+  /**
+   * Fails a test with `APP_ERROR` when the app threw an error nothing caught
+   * during it, in the test's own context or a client it launched, and the
+   * test passed otherwise; default false. A target's `failOnAppError` wins
+   * over it, and a test's or a group's own over both. On a session that
+   * reports no errors, a test it applies to fails with
+   * `UNSUPPORTED_CAPABILITY`.
+   */
+  failOnAppError?: boolean;
   /**
    * Wall-clock budget for running the tests, in milliseconds; default none.
    * Once spent, the running tests end as `interrupted`, the rest are skipped,

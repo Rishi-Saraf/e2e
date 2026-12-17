@@ -55,6 +55,7 @@ const target: ResolvedTarget = {
   trace: { mode: 'off', source: 'default' },
   video: { mode: 'off', source: 'default' },
   fullyParallel: false,
+  failOnAppError: false,
   tests: ['tests/**/*.e2e.ts'],
   grep: undefined,
   grepInvert: undefined,
@@ -103,6 +104,7 @@ const defaultOptions: ResolvedTestOptions = {
   serial: false,
   trace: undefined,
   video: undefined,
+  failOnAppError: undefined,
 };
 
 function makePair(test: CollectedTest, overrides: Partial<TestTargetPair> = {}): TestTargetPair {

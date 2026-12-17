@@ -262,7 +262,7 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
           attemptId, identity: { runId, testId }, currentStepId: () => steps.currentStepId, ledger,
           ...(config.artifactStore && { store: config.artifactStore }),
         });
-        if (test) guests = new AttemptGuestSessions(steps, artifacts, { keep: undefined, videoPrefix: '', cleanupTimeout: config.cleanupTimeout });
+        if (test) guests = new AttemptGuestSessions(steps, artifacts, { keep: undefined, trace: undefined, filePrefix: '', cleanupTimeout: config.cleanupTimeout });
         return artifacts;
       },
     });

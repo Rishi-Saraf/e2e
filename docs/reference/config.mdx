@@ -81,6 +81,7 @@ export function defineConfig<const Config extends E2EConfig>(config: Config): Co
 | [`cleanupTimeout`](#cleanuptimeout) | `number` | `30000` |
 | [`retries`](#retries) | `number` | `0`, `1` in CI |
 | [`failOnSkippedFailure`](#failonskippedfailure) | `boolean` | `false` |
+| [`failOnAppError`](#failonapperror) | `boolean` | `false` |
 | [`maxDuration`](#maxduration) | `number` | - |
 | [`workers`](#workers) | `number` | half the cores, `1` in CI |
 | [`fullyParallel`](#fullyparallel) | `boolean` | `false` |
@@ -319,6 +320,38 @@ A skip after a failed `expect.soft` needs no option: it
 [fails the attempt](/reference/test#members).
 </Note>
 
+#### `failOnAppError`
+
+Fails a test with `APP_ERROR` when the app threw an error nothing caught
+while the test ran.
+
+```ts
+failOnAppError: true, // default: false
+```
+
+- It counts what [`app.errors`](/reference/app#errors) reads, in the test's
+  own context and every client it opened with
+  [`launch`](/reference/context#launch). A `console.error` doesn't count.
+- e2e checks after the body, `afterEach` hooks, and fixture teardowns, and
+  closes the clients the test left open first. An error that arrives after
+  that check doesn't count, so end a test whose last step starts async work
+  with an assertion that waits for its result. A test that already failed,
+  skipped, timed out, or was interrupted keeps that result. When the app
+  threw during the body, the failure screenshot shows the screen as the body
+  ended, before teardown.
+- The message gives the count of errors and quotes the first three, secrets
+  redacted.
+- It retries under [`retries`](#retries), and passes a test marked
+  [`test.fail`](/reference/test#test-fail). Each member of a serial group is
+  checked on its own errors.
+- A target's `failOnAppError` wins over the config's, and a test's or
+  group's [`failOnAppError`](/reference/test#failonapperror) wins over both.
+- On a target whose engine doesn't report errors, such as `@e2e-dev/mobile`,
+  a test with it on fails with `UNSUPPORTED_CAPABILITY`. So does its
+  `launch` of a client on such a target.
+- `e2e mcp`'s `open_session { test }` applies it too. See
+  [Running a test](/reference/mcp#running-a-test).
+
 #### `maxDuration`
 
 The wall-clock budget for running the tests, in milliseconds.
@@ -496,6 +529,7 @@ targets: [
 | [`tests`](#tests) | `string \| string[]` | the config's `tests` |
 | `grep` | `RegExp \| RegExp[]` | - |
 | `grepInvert` | `RegExp \| RegExp[]` | - |
+| [`failOnAppError`](#failonapperror) | `boolean` | the config's |
 
 - `{ engine: web(), app: { url } }` is a complete target.
 - A test whose `platforms` leaves out the target's platform, or whose
@@ -1162,6 +1196,7 @@ share one directory.
 ```text
 .e2e/results/todos-adds-a-todo-1a2b3c4d5e6f7a8b/trace.md
 .e2e/results/todos-adds-a-todo-1a2b3c4d5e6f7a8b/attempt-1/screen-at-failure.txt
+.e2e/results/todos-adds-a-todo-1a2b3c4d5e6f7a8b/attempt-1/logs/default.jsonl
 .e2e/results/todos-adds-a-todo-1a2b3c4d5e6f7a8b/attempt-1/screenshots/001-failure.png
 ```
 
@@ -1171,6 +1206,40 @@ share one directory.
 | Downloads | Files saved through `context.waitForDownload`, kind `download`, as the app served them. [Downloads](/reference/security#downloads) says when the runner masks secrets in them. |
 | Videos | When a [`video`](#video) mode records the attempt. Videos mask nothing. See [where redaction stops](/reference/security#where-redaction-stops). |
 | Agent transcripts | With [`--debug`](/reference/cli#debug-output), one per planned agent step. |
+| App logs | When the attempt keeps its [trace](#trace) and kept any [`app.logs`](/reference/app#logs) or [`app.errors`](/reference/app#errors) entry, kind `log`. See [App log files](#app-log-files). |
+
+#### App log files
+
+When an attempt that keeps its [trace](#trace) ends, e2e writes what
+`app.logs` and `app.errors` kept as one JSON object per line, oldest first,
+with `kind` telling the two apart. Under the default `retain-on-failure`, an
+attempt that passed writes no file.
+
+```text
+{"kind":"log","at":"2026-01-01T10:00:00.000Z","level":"info","text":"ready","location":{"url":"https://shop.test/app.js","line":3,"column":7}}
+{"kind":"error","at":"2026-01-01T10:00:01.000Z","name":"TypeError","message":"x is undefined","stack":"TypeError: x is undefined\n    at f (app.js:1:1)"}
+```
+
+- The test's own entries go to `logs/default.jsonl`. Each client the
+  [`launch` fixture](/reference/context#launch) opened gets
+  `logs/<name>.jsonl`, with its name as the artifact's `actor`. The trace
+  page links each file.
+- An attempt that kept no entry writes no file. If a file is already at the
+  path, e2e keeps it and writes `<name>~copy2.jsonl` instead.
+- Serial group members share one directory, so each member's files have a
+  prefix of their own. Read paths from the report. A member's trace page
+  links only its own files, and a member writes them when its own attempt
+  keeps a trace, so under `retain-on-failure` a member that passed writes
+  none, even when a later member failed.
+- An [`e2e mcp`](/reference/mcp#running-a-test) session keeps no trace, so it
+  writes no file.
+- Every text field is redacted with the secrets the attempt knows when it
+  ends, including ones learned after the entry arrived and ones from
+  clients that already closed. Long fields are cut as in
+  [`app.logs`](/reference/app#logs).
+- The files have media type `application/x-ndjson` and
+  `redaction: 'complete'`, so [`artifacts.store`](#artifacts) and the
+  [`ctrf`](/reference/reporters#ctrf) reporter get them like any other file.
 
 ### Recording
 
@@ -2152,6 +2221,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   cleanupTimeout?: number;
   retries?: number;
   failOnSkippedFailure?: boolean;
+  failOnAppError?: boolean;
   maxDuration?: number;
   workers?: number;
   fullyParallel?: boolean;
@@ -2186,6 +2256,7 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   tests?: string | readonly string[];
   grep?: RegExp | readonly RegExp[];
   grepInvert?: RegExp | readonly RegExp[];
+  failOnAppError?: boolean;
 }
 ```
 

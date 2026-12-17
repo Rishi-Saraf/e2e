@@ -456,14 +456,6 @@ function mapDetailText(details: ErrorDetails, rewrite: (text: string) => string)
   return mapped;
 }
 
-/** Replaces secret values in the text fields of the details `error` carries, for an error a program catches itself. */
-export function redactErrorDetails(error: Error & { details?: unknown }, redact: (text: string) => string): void {
-  if (error.details === undefined) return;
-  // Details of a shape this copy cannot read cannot be redacted either, so they do not stay.
-  if (isDetails(error.details)) error.details = mapDetailText(error.details, redact);
-  else delete error.details;
-}
-
 /** A serialized error with `redact` run over its message, details, and stack: what a record taken from another session's is put through. */
 export function redactSerializedError(error: SerializedError, redact: (text: string) => string): SerializedError {
   return {

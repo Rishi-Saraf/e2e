@@ -45,6 +45,12 @@ export interface ResolvedTestOptions {
   readonly trace: RecordingMode | undefined;
   /** The test's own `video`, on the same terms as `trace`. */
   readonly video: RecordingMode | undefined;
+  /**
+   * The test's own `failOnAppError`, the innermost layer that sets it wins;
+   * undefined leaves it to the target. Unlike `trace`, a serial group member
+   * keeps its own.
+   */
+  readonly failOnAppError: boolean | undefined;
 }
 
 export interface TestTargetPair {
@@ -135,6 +141,7 @@ export function resolveOptions(test: CollectedTest, config: ResolvedConfig): Res
   let fail: TestOptions['fail'];
   let trace: TestOptions['trace'];
   let video: TestOptions['video'];
+  let failOnAppError: TestOptions['failOnAppError'];
   const agentContextParts: string[] = [];
 
   for (const layer of layers) {
@@ -142,6 +149,7 @@ export function resolveOptions(test: CollectedTest, config: ResolvedConfig): Res
     if (layer.retries !== undefined) retries = layer.retries;
     if (layer.trace !== undefined) trace = layer.trace;
     if (layer.video !== undefined) video = layer.video;
+    if (layer.failOnAppError !== undefined) failOnAppError = layer.failOnAppError;
     if (layer.platforms !== undefined) platforms = layer.platforms;
     if (layer.targets !== undefined) targets = layer.targets;
     if (layer.session !== undefined) session = layer.session;
@@ -207,6 +215,7 @@ export function resolveOptions(test: CollectedTest, config: ResolvedConfig): Res
     serial: serialRoot !== undefined,
     trace,
     video,
+    failOnAppError,
   };
 }
 

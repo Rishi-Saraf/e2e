@@ -133,7 +133,7 @@ The device calls on `context` run only on a device, so a test that uses them dec
 | `inputRandomEmail`, `inputRandomText`, `faker` | `unique()` around a value in `act` params, so the cache still replays; any npm faker for the rest |
 | `copyTextFrom`, `pasteText` | `await locator.textContent()`, then `.fill(text)` |
 | `swipe: { direction: UP }`, `scroll` | `screen.swipe({ direction: 'down' })`; Maestro names the finger's direction, e2e the content's |
-| `swipe: { start, end }`, `scrollUntilVisible` | `screen.swipe({ from, to })` in pixels or percentages, `screen.scrollUntilVisible(locator, { direction })` |
+| `swipe: { start, end }`, `scrollUntilVisible` | `screen.swipe({ from, to })` in points on iOS, [density-independent pixels (dp)](/reference/mobile#coordinates) by default on Android, or percentages, `screen.scrollUntilVisible(locator, { direction })` |
 
 </Accordion>
 <Accordion title="Assertions and flows">

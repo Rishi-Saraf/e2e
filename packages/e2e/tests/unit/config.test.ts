@@ -159,6 +159,25 @@ describe('resolveConfig', () => {
     expect(() => resolve(invalid({ targets: [{ ...WEB, grep: holed }] }))).toThrow('target "web" grep must be a RegExp or a non-empty list of RegExps, got undefined in the list');
   });
 
+  it('resolves failOnAppError for each target, the target over the config, off by default, without invalidating recordings', () => {
+    const targets: Target[] = [
+      { name: 'plain', engine: stubEngine('web') },
+      { name: 'on', engine: stubEngine('web'), failOnAppError: true },
+      { name: 'off', engine: stubEngine('web'), failOnAppError: false },
+    ];
+    const resolved = (config: Partial<E2EConfig>): (boolean | undefined)[] =>
+      resolveConfig({ targets, ...config }, { projectRoot: ROOT, env: BASE_ENV }).targets.map((target) => target.failOnAppError);
+    expect(resolved({})).toEqual([false, true, false]);
+    expect(resolved({ failOnAppError: true })).toEqual([true, true, false]);
+    expect(resolved({ failOnAppError: false })).toEqual([false, true, false]);
+    const plain: Target[] = ['plain', 'on', 'off'].map((name) => ({ name, engine: stubEngine('web') }));
+    expect(resolve({ targets, failOnAppError: true }).configDigest).toBe(resolve({ targets: plain }).configDigest);
+    for (const value of ['true', 1, null]) {
+      expect(() => resolve(invalid({ failOnAppError: value }))).toThrow(/^failOnAppError must be a boolean/);
+      expect(() => resolve(invalid({ targets: [{ ...WEB, failOnAppError: value }] }))).toThrow('target "web" failOnAppError must be a boolean');
+    }
+  });
+
   it('validates maxDuration as milliseconds without invalidating recordings', () => {
     expect(resolve({}).maxDuration).toBeUndefined();
     expect(resolve({ maxDuration: 900_000 }).maxDuration).toBe(900_000);

@@ -30,6 +30,8 @@ export interface ResolvedTarget extends AutomationTarget {
   readonly video: ResolvedRecording;
   /** Whether the target runs the tests of one file in parallel: `--fully-parallel`, else the target's `fullyParallel`, else the config's, else false. */
   readonly fullyParallel: boolean;
+  /** Whether a test on the target fails when the app threw an error nothing caught: the target's `failOnAppError`, else the config's, else false. A test's own wins over it. */
+  readonly failOnAppError: boolean;
   /** The test file globs the target runs: its own `tests`, else the config's. */
   readonly tests: readonly string[];
   /** The target's `grep` patterns, a test's title path matching any of them; undefined when it sets none. */
@@ -40,15 +42,15 @@ export interface ResolvedTarget extends AutomationTarget {
 
 /**
  * Resolves `targets`: each target's name, platform, engine, recordings,
- * `fullyParallel`, `needs`, test globs, title patterns and app, without the run's ports.
+ * `fullyParallel`, `failOnAppError`, `needs`, test globs, title patterns and app, without the run's ports.
  */
 export function resolveTargets(
   declared: unknown,
   projectRoot: string,
   settings: (
-    target: Pick<Target, 'trace' | 'video' | 'fullyParallel' | 'tests' | 'grep' | 'grepInvert'>,
+    target: Pick<Target, 'trace' | 'video' | 'fullyParallel' | 'failOnAppError' | 'tests' | 'grep' | 'grepInvert'>,
     where: string,
-  ) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel' | 'tests' | 'grep' | 'grepInvert'>,
+  ) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel' | 'failOnAppError' | 'tests' | 'grep' | 'grepInvert'>,
 ): readonly ResolvedTarget[] {
   if (declared === undefined) {
     throw new ConfigurationError(
