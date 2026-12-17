@@ -179,8 +179,7 @@ function inFreshLoad(parentURL: string | undefined, resolution: Resolution, key:
   if (registrars.has(childFile)) addRegistrar(parentFile);
   if (key === undefined) return resolution;
   if (!firstLoads.has(childFile)) firstLoads.set(childFile, key);
-  // An existing query parameter is user data. Preserve it in the resolved URL.
-  if (!registrars.has(childFile) || firstLoads.get(childFile) === key || child.searchParams.has(FRESH_PARAM)) return resolution;
+  if (!registrars.has(childFile) || firstLoads.get(childFile) === key || writtenIn(resolution.url)?.key !== undefined) return resolution;
   return { ...resolution, url: appendQuery(child, FRESH_PARAM, key) };
 }
 
