@@ -66,6 +66,65 @@ fn resolve_live_target<E: Clone>(app_focused: Option<E>, expected: Option<&E>, e
     }
 }
 
+/// Checks whether `focused` still holds the window typing began in, pinning `typing_in` to the first confirmed focused
+/// window when the initial pre-loop read returned `None` so a sheet opened by an earlier key cannot pass via parent
+/// fallback (while a sheet already focused before the first key stays allowed).
+fn holds_typing_window<W: PartialEq + Clone>(typing_in: &mut Option<W>, focused: Option<&W>, holds_window: impl FnOnce(&W) -> Outcome<bool>) -> Outcome<bool> {
+    match typing_in.as_ref() {
+        Some(start) => Ok(focused == Some(start)),
+        None => match focused {
+            Some(focused) => {
+                if holds_window(focused)? {
+                    *typing_in = Some(focused.clone());
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            None => Ok(false),
+        },
+    }
+}
+
+/// Revalidates the focused control after `AXFocusedWindow` is read. On the first key, a named control must still hold
+/// focus and any live target is rechecked for disabled state; on later keys of window-only typing, a control that took
+/// focus during the window read is checked for disabled state and replaces `previous`.
+fn confirm_live_target<E: PartialEq + Clone>(
+    first_key: bool,
+    expected: Option<&E>,
+    previous: Option<E>,
+    confirmed_app_focused: Option<E>,
+    expected_focused: impl FnOnce() -> Outcome<bool>,
+    disabled: impl FnOnce(&E) -> Outcome<bool>,
+) -> Outcome<(Option<E>, bool)> {
+    let next = match (confirmed_app_focused, expected) {
+        (Some(focused), Some(expected)) if first_key && &focused != expected => {
+            return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
+        }
+        (Some(focused), _) => Some(focused),
+        (None, Some(expected)) => {
+            if expected_focused()? {
+                Some(expected.clone())
+            } else if first_key {
+                return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
+            } else {
+                return Err(Failure::refused(codes::ACTION_FAILED, "typing stopped: the control lost keyboard focus and the app reports no focused element"));
+            }
+        }
+        (None, None) => None,
+    };
+    let changed = next != previous;
+    if (changed || first_key)
+        && let Some(live) = &next
+        && disabled(live)?
+    {
+        let message =
+            if first_key { "the control that has keyboard focus is disabled; nothing was typed" } else { "the control that has keyboard focus is disabled" };
+        return Err(Failure::refused(codes::ACTION_FAILED, message));
+    }
+    Ok((next, changed))
+}
+
 /// Whether an accessibility element explicitly reports itself disabled (`AXEnabled == false`).
 /// A stall fails so a busy app does not look enabled; any other read failure treats the element as enabled.
 fn is_disabled(element: &Element) -> Outcome<bool> {
@@ -88,13 +147,16 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
     // Each key goes only while the window that held the keyboard when typing began still does: a Return that opened another
     // window, a sheet on this one included, or another app must not take the rest of the text with it. A field in a sheet
     // that was there from the start keeps its sheet. Read before the field's own check, so a window a focus handler opens
-    // after it shows as a change at the first key, and one it opened before fails that check.
-    let typing_in = element_attribute(&Element::application(pid), "AXFocusedWindow", "type")?;
-    if let Some(start) = &typing_in
+    // after it shows as a change at the first key, and one it opened before fails that check. If this initial read
+    // returns `None`, `holds_typing_window` pins the exact window confirmed on the first key so later keys cannot fall
+    // back to parent-window matching for a newly opened sheet.
+    let initial_window = element_attribute(&Element::application(pid), "AXFocusedWindow", "type")?;
+    if let Some(start) = &initial_window
         && !holds(start, window, "type")?
     {
         return Err(Failure::refused(codes::ACTION_FAILED, "another window took the keyboard before typing began, so nothing was typed"));
     }
+    let typing_in = std::cell::RefCell::new(initial_window);
     // Coming forward can run a handler that opens a sheet or another window, and the app can move focus on: the keys
     // would then go there. When typing targets a specific control, it must hold the app's focus before the first key;
     // a disabled focused control receives nothing even when typing through the window (for example below `maxDepth`).
@@ -167,38 +229,55 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
         {
             return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
         }
-        let target = resolve_live_target(app_focused, element, || match element {
+        let mut target = resolve_live_target(app_focused, element, || match element {
             Some(expected) => element_holds_focus(expected, None),
             None => Ok(false),
         })?;
-        let count = target.as_ref().and_then(&length);
+        let mut count = target.as_ref().and_then(&length);
         if let Some(target) = &target
             && is_disabled(target)?
         {
             return Err(Failure::refused(codes::ACTION_FAILED, "the control that has keyboard focus is disabled"));
         }
         let focused = element_attribute(&Element::application(pid), "AXFocusedWindow", "type")?;
-        let held = match &typing_in {
-            Some(start) => focused.as_ref() == Some(start),
-            None => match &focused {
-                Some(focused) => holds(focused, window, "type")?,
-                None => false,
-            },
-        };
+        let held = holds_typing_window(&mut typing_in.borrow_mut(), focused.as_ref(), |focused| holds(focused, window, "type"))?;
         let forward = !physical || frontmost(pid)?;
         if held && forward {
-            if last.is_none() {
-                // The first key goes only to the field, read once more: the reads above wait on the app, and a handler that
-                // moved focus to another field of the window meanwhile would take the key.
-                if let Some(expected) = element
-                    && !element_holds_focus(expected, focused_checked()?.as_ref())?
-                {
-                    return Err(Failure::refused(codes::ACTION_FAILED, "the field lost keyboard focus before typing began, so nothing was typed"));
+            if last.is_none() || element.is_none() {
+                // Re-read focus after `AXFocusedWindow` (which waits on the app): before the first key a handler may
+                // have moved focus to another field, and on the window-only path a disabled control may have taken
+                // focus during the window read.
+                let confirmed = focused_checked()?;
+                let (next_target, changed) = confirm_live_target(
+                    last.is_none(),
+                    element,
+                    target,
+                    confirmed,
+                    || match element {
+                        Some(expected) => element_holds_focus(expected, None),
+                        None => Ok(false),
+                    },
+                    is_disabled,
+                )?;
+                target = next_target;
+                if changed {
+                    let rechecked = element_attribute(&Element::application(pid), "AXFocusedWindow", "type")?;
+                    if !holds_typing_window(&mut typing_in.borrow_mut(), rechecked.as_ref(), |focused| holds(focused, window, "type"))? {
+                        let what = if element.is_some() { "the field's window" } else { "the window" };
+                        return Err(Failure::refused(codes::ACTION_FAILED, format!("typing stopped: {what} lost the keyboard to another window or app")));
+                    }
+                    count = target.as_ref().and_then(&length);
                 }
-                // That read waits on the app too, and a physical key goes to whatever app is frontmost: the frontmost check
-                // is the last read before it, as for `press`, so another app that came forward meanwhile is still caught.
+                // Those reads wait on the app too, and a physical key goes to whatever app is frontmost: the frontmost
+                // check is the last read before it, as for `press`, so another app that came forward meanwhile is still
+                // caught.
                 if physical && !frontmost(pid)? {
-                    return Err(Failure::refused(codes::ACTION_FAILED, "another app came forward before typing began, so nothing was typed"));
+                    let message = if last.is_none() {
+                        "another app came forward before typing began, so nothing was typed"
+                    } else {
+                        "typing stopped: the window lost the keyboard to another window or app"
+                    };
+                    return Err(Failure::refused(codes::ACTION_FAILED, message));
                 }
             }
             sent_to.replace(Some((target, count)));
@@ -216,7 +295,7 @@ fn type_into(pid: i32, window: &Element, element: Option<&Element>, text: &str, 
 
 #[cfg(test)]
 mod tests {
-    use super::{matches_focus, resolve_live_target, type_window};
+    use super::{confirm_live_target, holds_typing_window, matches_focus, resolve_live_target, type_window};
     use crate::failure::{Delivery, Failure, codes};
     use crate::runs::cancel_input;
     use std::time::{Duration, Instant};
@@ -238,6 +317,52 @@ mod tests {
         assert_eq!(resolve_live_target::<i32>(None, None, || panic!("no expected element")).unwrap(), None);
         let lost = resolve_live_target(None, Some(&1), || Ok(false)).expect_err("must stop when element-only focus moves");
         assert_eq!(lost.code, codes::ACTION_FAILED);
+    }
+
+    #[test]
+    fn pins_first_confirmed_window_so_later_sheet_cannot_pass_parent_fallback() {
+        // Initial pre-loop read returned None; key 1 confirms main window (1) and pins it.
+        let mut typing_in = None;
+        assert!(holds_typing_window(&mut typing_in, Some(&1), |w| Ok(*w == 1 || *w == 2)).unwrap());
+        assert_eq!(typing_in, Some(1));
+        // Key 1 opened a sheet (2) whose parent is 1: later keys must reject it instead of falling back to holds().
+        assert!(!holds_typing_window(&mut typing_in, Some(&2), |_| panic!("pinned window must not call holds")).unwrap());
+        assert!(holds_typing_window(&mut typing_in, Some(&1), |_| panic!("pinned window must not call holds")).unwrap());
+
+        // A sheet (2) that was already focused on key 1 is pinned and stays allowed for subsequent keys.
+        let mut sheet_typing = None;
+        assert!(holds_typing_window(&mut sheet_typing, Some(&2), |w| Ok(*w == 1 || *w == 2)).unwrap());
+        assert_eq!(sheet_typing, Some(2));
+        assert!(holds_typing_window(&mut sheet_typing, Some(&2), |_| panic!("pinned sheet must not call holds")).unwrap());
+        assert!(!holds_typing_window(&mut sheet_typing, Some(&1), |_| panic!("pinned sheet must not call holds")).unwrap());
+
+        // Unrelated window or missing focus does not pin `typing_in`.
+        let mut unpinned = None;
+        assert!(!holds_typing_window(&mut unpinned, Some(&3), |w| Ok(*w == 1)).unwrap());
+        assert_eq!(unpinned, None);
+        assert!(!holds_typing_window(&mut unpinned, None, |_| panic!("missing focus must not call holds")).unwrap());
+        assert_eq!(unpinned, None);
+    }
+
+    #[test]
+    fn revalidates_focused_control_and_disabled_state_after_window_read() {
+        // Window-only path: a disabled control taking focus during AXFocusedWindow is refused on key 1 and later keys.
+        let key1 = confirm_live_target(true, None, None, Some(2), || panic!("no expected"), |el| Ok(*el == 2)).expect_err("refuses disabled control on key 1");
+        assert_eq!(key1.code, codes::ACTION_FAILED);
+        let key2 =
+            confirm_live_target(false, None, Some(1), Some(2), || panic!("no expected"), |el| Ok(*el == 2)).expect_err("refuses disabled control on key 2");
+        assert_eq!(key2.code, codes::ACTION_FAILED);
+
+        // Window-only path: unchanged control on key 2+ skips redundant AXEnabled read.
+        assert_eq!(confirm_live_target(false, None, Some(1), Some(1), || panic!("no expected"), |_| panic!("unchanged")).unwrap(), (Some(1), false));
+        // Window-only path: newly focused enabled control updates target and flags changed.
+        assert_eq!(confirm_live_target(false, None, None, Some(2), || panic!("no expected"), |_| Ok(false)).unwrap(), (Some(2), true));
+
+        // Named control path on key 1: focus moving to another control or control becoming disabled is refused.
+        let moved = confirm_live_target(true, Some(&1), Some(1), Some(2), || panic!("app focus authoritative"), |_| Ok(false)).expect_err("focus moved");
+        assert_eq!(moved.code, codes::ACTION_FAILED);
+        let disabled = confirm_live_target(true, Some(&1), Some(1), Some(1), || panic!("app focus authoritative"), |_| Ok(true)).expect_err("disabled");
+        assert_eq!(disabled.code, codes::ACTION_FAILED);
     }
 
     #[test]

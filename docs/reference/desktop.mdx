@@ -383,7 +383,7 @@ await screen.keyboard.type('hello');
 | `APP_NOT_OPEN` | `press` or `type`: the app is not running, as after `app.close()`. Launch it with `app.open()`. Also a `press` or `type` whose context closed before the keys went to the driver; nothing was sent. |
 | `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window or (on macOS) the shortcut's menu item is disabled while the app is in the background, or (on Windows) a dialog keeps the window disabled past the timeout. On macOS, also a [Copy, Cut, or Paste in the background](#keys) with no text selected, nothing copied, or a password field, or a background edit whose focused field moved to another window of the app. Nothing was sent. |
 | `INVALID_ARGUMENT` | `type`: `text` is not a string. |
-| `ACTION_FAILED` | `type`: the app runs with no window, the window is not the app's key window (without `physicalInput`), the focused control is disabled or belongs to a status item, the text holds a NUL character, or (for the agent's untargeted `type` with `replace: true`) no editable text field has keyboard focus. Nothing was sent. |
+| `ACTION_FAILED` | `type`: the app runs with no window, the window is not the app's key window (without `physicalInput`), the focused control is disabled or belongs to a status item, the text holds a NUL character, or (for the agent's untargeted `type` with `replace: true`) no editable text field has keyboard focus. Nothing was sent when refused before the first key; if focus or the key window changes mid-typing, earlier characters may already have reached the app. |
 
 <a id="closeapp" />
 
