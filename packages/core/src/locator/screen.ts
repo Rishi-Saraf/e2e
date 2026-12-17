@@ -388,7 +388,9 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
         ({ node } = await engine.tryRead(internals.expression, window));
         sampled = true;
       } catch (cause) {
-        if (sampled && (window.cutOff(cause) || (gaveUp !== undefined && isOperationTimeout(cause)))) throw notVisible(gaveUp?.cause ?? cause);
+        // A confirmation read that timed out before the search's deadline
+        // hung on its own, so its timeout is the failure.
+        if (sampled && (window.cutOff(cause) || (gaveUp !== undefined && deadline.expired() && isOperationTimeout(cause)))) throw notVisible(gaveUp?.cause ?? cause);
         throw cause;
       }
       if (isNodeVisible(node)) {

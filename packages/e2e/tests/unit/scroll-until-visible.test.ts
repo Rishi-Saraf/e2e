@@ -81,6 +81,8 @@ interface ScrollScript {
    * the scroll does.
    */
   readonly intoViewFails?: 'timeout' | 'budget' | 'stale' | 'gone' | 'cancelled' | 'cut' | 'committed' | 'moving' | 'hidden' | 'hang' | 'hiddenHang' | 'aborted';
+  /** When true, the read after a failed `scrollIntoView` times out at once, as a read that hung does. */
+  readonly readTimesOutAfterIntoView?: boolean;
   /** The attempt's controller, which `aborted` aborts. */
   readonly abort?: AbortController;
   /** The attempt's deadline in milliseconds; default 10000. */
@@ -99,6 +101,7 @@ async function scrollScreen(script: ScrollScript) {
   let staleOnce = script.intoViewFails === 'stale';
   let gone = false;
   let hidden = false;
+  let intoViewFailed = false;
   const current = (): readonly SemanticNode[] =>
     (script.screens[Math.min(swipes.length, script.screens.length - 1)] ?? [])
       .filter((node) => !gone || node.ref.id !== TARGET.ref.id)
@@ -110,6 +113,7 @@ async function scrollScreen(script: ScrollScript) {
     // The root stays one node whatever is on screen, since a viewport swipe is addressed to it.
     observe: () => ({ root: { ref: ROOT, role: 'root', children: current() }, viewport: VIEWPORT }),
     locate: (expression) => {
+      if (script.readTimesOutAfterIntoView === true && intoViewFailed) throw new EngineError('OPERATION_TIMEOUT', 'the read did not answer', { retryable: false });
       const found = resolveExpression(expression, current());
       located.push(...found.map((node) => node.ref.id));
       return found;
@@ -120,6 +124,7 @@ async function scrollScreen(script: ScrollScript) {
           actions: script.bringsIntoView === true ? ['swipe', 'scrollIntoView'] : ['swipe'],
           perform: async (ref, action, operation) => {
             if (action.kind === 'scrollIntoView') {
+              intoViewFailed = script.intoViewFails !== undefined;
               if (script.intoViewFails === 'timeout') throw new EngineError('OPERATION_TIMEOUT', 'the drag takes 800 ms, but only 300 ms are left', { retryable: false });
               if (script.intoViewFails === 'budget') throw tooShort('ACTION_MAY_HAVE_COMMITTED', 'the first drag went out, and the next one no longer fits');
               if (script.intoViewFails === 'cancelled') throw new EngineError('CANCELLED', 'scrollIntoView cancelled', { retryable: false });
@@ -291,6 +296,18 @@ describe('screen.scrollUntilVisible', () => {
     await screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 3_000 });
     expect(Date.now() - started).toBe(3_000);
     expect(located).toEqual(['target', 'target']);
+  });
+
+  it('fails with the read timeout when the read after a failed scroll into view times out before the search timeout', async () => {
+    const { screen } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'moving', readTimesOutAfterIntoView: true });
+    const failure = await screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 5_000 }).catch((cause: unknown) => cause);
+    expect(failure).not.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
+    expect(failure).toMatchObject({ cause: expect.objectContaining({ code: 'OPERATION_TIMEOUT' }) });
+  });
+
+  it('fails as LOCATOR_NOT_FOUND when the read after a scroll into view that used up the timeout times out', async () => {
+    const { screen } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'hang', readTimesOutAfterIntoView: true, attemptMs: 60_000 });
+    await expect(screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 3_000 })).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
   });
 
   it('fails as LOCATOR_NOT_FOUND on a target hidden while bringing it into view uses up the timeout', async () => {
