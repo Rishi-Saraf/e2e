@@ -361,7 +361,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    */
   const rejectSupersededLocate = (ref: NodeRef, operation: EngineCall): void => {
     if (!ref.revision.startsWith(LOCATE_REVISION_PREFIX)) return;
-    const known = windows.memory(operation).located.get(ref.id);
+    const known = windows.revision(operation, ref.id);
     if (known !== undefined && known !== ref.revision) throw stale(ref);
   };
 
@@ -781,8 +781,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         const { children: _children, ...match } = node;
         match.ref = { id: node.ref.id, revision: locateRev };
         stamped.push(match);
-        located.delete(node.ref.id);
-        located.set(node.ref.id, locateRev);
+        windows.record(located, match.ref);
       }
       // Keep every id from this resolution even when a single query exceeds the bound.
       const keep = Math.max(MAX_LOCATED_REFS, stamped.length);
@@ -814,14 +813,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         ...(momentum === undefined ? {} : { momentum }),
         ...(continuation ? { continuation: true } : {}),
       };
-      const { root } = windows.memory(operation);
+      const root = windows.root(operation);
       if (root !== undefined) return performRaw(operation, root, swipe);
       const startedMs = Date.now();
       const observed = (await session.observe(operation)).root;
       await performRaw(leftSince(operation, startedMs), observed, swipe);
     },
     async rootRef(operation) {
-      return windows.memory(operation).root ?? (await session.observe(operation)).root;
+      return windows.root(operation) ?? (await session.observe(operation)).root;
     },
     async performAt(point, action, operation) {
       if (!declared.pointerActions.has(action.kind)) unsupported(`the "${action.kind}" action at a point`);

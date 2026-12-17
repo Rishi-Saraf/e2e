@@ -21,6 +21,56 @@ async function collect(): Promise<void> {
   }
 }
 
+it.each(['switch', 'cleanup', 'list', 'first'])('rejects a superseded locator across a temporary window omission during %s', async (route) => {
+  const document = { id: 'document', title: 'Document' };
+  const mailbox = { id: 'mailbox', title: 'Mailbox' };
+  const other = { id: 'other', title: 'Other' };
+  const operation = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' as const };
+  const call = { ...operation, screenId: route === 'first' ? FIRST_SCREEN : document.id };
+  const performed: string[] = [];
+  let missing = false;
+  const list = async () => missing ? { screens: [other] } : { screens: [document, mailbox, other], primaryId: document.id };
+  const engine = defineEngine({
+    name: 'reader',
+    platform: 'reader',
+    version: '1.0.0',
+    start: startWith({
+      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      locate: async (_expression, { screenId }) => Array.from({ length: screenId === mailbox.id ? 2_100 : 1 }, (_, i) => ({
+        ref: { id: String(i), revision: '' }, role: 'row',
+      })),
+      actions: { kinds: ['tap'] },
+      perform: async (ref) => { performed.push(ref.revision); },
+      openApp: async () => { throw new EngineError('ENGINE_FAILURE', 'restart failed', { retryable: false }); },
+      screens: { list, listForCleanup: list, focus: async () => undefined, close: async () => undefined },
+    }),
+  });
+  const { session } = await attemptFixtures(engine);
+  await session.windows.list(operation);
+  const rows = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'row', exact: true } } } as const;
+  const locate = async () => (await session.locateNodes(rows, call))[0]!.ref;
+  const original = await locate();
+  const updated = await locate();
+  // A large lookup in another window must not evict this window's revisions.
+  await session.locateNodes(rows, { ...operation, screenId: mailbox.id });
+  missing = true;
+  if (route === 'switch') {
+    await session.app.switchTab(0, operation);
+  } else if (route === 'cleanup') {
+    await expect(session.app.open(operation, { restart: true })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+  } else {
+    await session.windows.list(operation);
+  }
+  await collect();
+  missing = false;
+  await expect(session.perform(original, { kind: 'tap' }, call)).rejects.toMatchObject({ code: 'NODE_STALE' });
+  await session.perform(updated, { kind: 'tap' }, call);
+  await session.windows.list(operation);
+  await expect(session.perform({ ...original }, { kind: 'tap' }, call)).rejects.toMatchObject({ code: 'NODE_STALE' });
+  await session.perform(updated, { kind: 'tap' }, call);
+  expect(performed).toEqual([updated.revision, updated.revision]);
+});
+
 it('releases discarded screens without changing the identity of a screen the caller keeps', async () => {
   let builds = 0;
   const fake = createFakeEngine({ screens: { open: true }, extend: () => () => ({ screen: () => ({ serial: ++builds }) }) });
@@ -348,14 +398,14 @@ it('keeps a window the caller holds across an unreadable desktop listing', async
   expect((await context.screens())[1]).toBe(document);
 });
 
-it.each(['app.open', 'screen.navigate', 'overlapping reopen failures'])('releases a pre-reset popup delivered during %s', async (method) => {
+it.each(['app.open', 'screen.navigate', 'overlapping reopen failures', 'navigation failing first'])('releases a pre-reset popup delivered during %s', async (method) => {
   const captured = gate();
   const deliver = gate();
   const opening = gate();
   const finish = gate();
   const navigating = gate();
   const failNavigation = gate();
-  const overlap = method === 'overlapping reopen failures';
+  const overlap = method === 'overlapping reopen failures' || method === 'navigation failing first';
   let id = 'old';
   const reopen = async () => {
     id = 'new';
@@ -404,10 +454,14 @@ it.each(['app.open', 'screen.navigate', 'overlapping reopen failures'])('release
     // The second operation sees no pending listing. It still needs to confirm the old discovery.
     const second = navigate();
     await navigating.promise;
+    const rejectNavigation = async () => {
+      failNavigation.open();
+      await expect(second).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    };
+    if (method === 'navigation failing first') await rejectNavigation();
     finish.open();
     await expect(pending).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    failNavigation.open();
-    await expect(second).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    if (method !== 'navigation failing first') await rejectNavigation();
   } else {
     finish.open();
     await pending;
@@ -417,11 +471,62 @@ it.each(['app.open', 'screen.navigate', 'overlapping reopen failures'])('release
   expect(await context.screens({ title: 'new' })).toHaveLength(1);
 });
 
-it.each(['unsupported', 'restart', 'navigation', 'navigation still pending'])('keeps a reset authoritative over a delayed listing after a refused reopen (%s)', async (route) => {
+it.each(['before', 'after'])('keeps a replacement delivered by a pre-reset listing when navigation is refused %s the reopen completes', async (order) => {
+  const started = gate();
+  const read = gate();
+  const opening = gate();
+  const finish = gate();
+  let id = 'old';
+  const engine = defineEngine({
+    name: 'reader',
+    platform: 'reader',
+    version: '1.0.0',
+    start: startWith({
+      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      reset: async () => { id = ''; },
+      openApp: async () => {
+        id = 'replacement';
+        opening.open();
+        await finish.promise;
+      },
+      navigate: async () => { throw new EngineError('UNSUPPORTED_CAPABILITY', 'cannot navigate', { retryable: false }); },
+      screens: {
+        async list() {
+          started.open();
+          await read.promise;
+          return { screens: [{ id, title: id }] };
+        },
+        focus: async () => undefined,
+        close: async () => undefined,
+      },
+    }),
+  });
+  const { fixtures } = await attemptFixtures(engine);
+  const context = fixtures.context as TestWindowContext;
+  const listing = context.screens({ title: 'replacement' }).then(([screen]) => new WeakRef(screen!));
+  await started.promise;
+  await context.storage.clear();
+  const pending = context.app.open();
+  await opening.promise;
+  read.open();
+  const replacement = await listing;
+  const refuse = () => expect(context.screen.navigate('https://example.test')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  if (order === 'before') await refuse();
+  finish.open();
+  await pending;
+  if (order === 'after') await refuse();
+  await collect();
+  expect(replacement.deref()).toBeDefined();
+  expect((await context.screens())[0]).toBe(replacement.deref());
+});
+
+it.each(['unsupported', 'restart', 'navigation', 'navigation still pending', 'navigation after a failed swipe', 'navigation interrupted by reset'])('keeps a reset authoritative over a delayed listing after a refused reopen (%s)', async (route) => {
   const captured = gate();
   const deliver = gate();
   const navigating = gate();
   const refuse = gate();
+  const swipe = route === 'navigation after a failed swipe';
+  const interrupted = route === 'navigation interrupted by reset';
   let closed = false;
   let reads = 0;
   const engine = defineEngine({
@@ -429,7 +534,12 @@ it.each(['unsupported', 'restart', 'navigation', 'navigation still pending'])('k
     platform: 'reader',
     version: '1.0.0',
     start: startWith({
-      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      actions: { kinds: ['swipe'] },
+      perform: async () => undefined,
+      observe: async () => {
+        if (closed) throw new EngineError('ENGINE_FAILURE', 'closed', { retryable: false });
+        return { root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } };
+      },
       reset: async () => { closed = true; },
       navigate: async () => {
         navigating.open();
@@ -440,6 +550,7 @@ it.each(['unsupported', 'restart', 'navigation', 'navigation still pending'])('k
         async list() {
           reads++;
           const screens = closed ? [] : [{ id: 'popup', title: 'Popup' }];
+          if (swipe && reads === 1) return { screens };
           captured.open();
           await deliver.promise;
           return { screens };
@@ -451,14 +562,20 @@ it.each(['unsupported', 'restart', 'navigation', 'navigation still pending'])('k
   });
   const { fixtures } = await attemptFixtures(engine);
   const context = fixtures.context as TestWindowContext;
+  let held = swipe ? (await context.screens())[0] : undefined;
   const listing = context.screens().then(([popup]) => new WeakRef(popup!));
   await captured.promise;
-  await context.storage.clear();
+  if (!interrupted) await context.storage.clear();
+  if (held) {
+    await expect(held.swipe({ direction: 'up' })).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: 'closed' });
+    held = undefined;
+  }
   const navigation = route.startsWith('navigation');
   const reopen = navigation ? context.screen.navigate('https://example.test') : context.app.open({ restart: route === 'restart' });
   const refused = expect(reopen).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   if (navigation) await navigating.promise;
-  if (route !== 'navigation still pending') {
+  if (interrupted) await context.storage.clear();
+  if (route !== 'navigation still pending' && !swipe) {
     refuse.open();
     await refused;
   }
@@ -467,7 +584,7 @@ it.each(['unsupported', 'restart', 'navigation', 'navigation still pending'])('k
   refuse.open();
   await refused;
   await collect();
-  expect(reads).toBe(1);
+  expect(reads).toBe(swipe ? 2 : 1);
   expect(popup.deref()).toBeUndefined();
 });
 

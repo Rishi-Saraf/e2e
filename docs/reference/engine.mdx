@@ -1491,6 +1491,8 @@ export interface EngineNavigateOptions {
   `INVALID_STATE` and `retryable: false`. Core reports `APP_NOT_OPEN`.
 - Omitting `openApp` or `closeApp` makes the corresponding call fail with
   `UNSUPPORTED_CAPABILITY`.
+- Throw `UNSUPPORTED_CAPABILITY` from `openApp` or `navigate` only if the
+  call left the app and its windows unchanged.
 
 ### Screens
 
@@ -1530,7 +1532,7 @@ export interface EngineScreens {
 | Hook | Does |
 | --- | --- |
 | `list` | Returns the open screens in the order they opened. Return `{ screens: [] }` before launch. For a named read such as `screen.title()`, check that the app is running. |
-| `listForCleanup` | Optional. Returns the same listing in the background. Never start connection recovery for this call. |
+| `listForCleanup` | Optional. In the background, return the same open screen IDs as `list`. You may omit `primaryId` and `activeId`. Never start connection recovery for this call. |
 | `focus({ id })` | Makes a screen the focused one, and brings it to the front where the platform has a front. |
 | `close({ id })` | Closes a screen. The engine focuses another when it was the focused one. |
 | `url` | Reads the selected screen's URL. Implement it to provide `screen.url()` and [browser matchers](#expectations). |

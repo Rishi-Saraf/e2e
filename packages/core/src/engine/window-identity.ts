@@ -39,6 +39,13 @@ export class WindowStore {
   private readonly listForCleanup: ReadScreens;
   private readonly checkScreen: (screen: EngineScreen) => EngineScreen;
   private readonly memories = new Map<ScreenKey, ScreenMemory>();
+  // Until a locator finishes, its ref keeps just the revision strings alive.
+  // Another window's lookups cannot evict them, even during a temporary omission.
+  private readonly outstanding = new WeakMap<NodeRef, Map<string, string>>();
+  private readonly omitted = new Map<string, WeakRef<Map<string, string>>>();
+  private readonly released = new FinalizationRegistry<string>((id) => {
+    if (this.omitted.get(id)?.deref() === undefined) this.omitted.delete(id);
+  });
   // Each in-flight call remembers just the closes it could have missed.
   private readonly pending = new Set<Set<string>>();
   private issued = 0;
@@ -65,13 +72,33 @@ export class WindowStore {
     return this.remember(operation.screenId ?? ACTIVE_SCREEN);
   }
 
+  /** Looking up a swipe target must not bring back a closed window. */
+  root(operation: EngineCall): NodeRef | undefined {
+    return this.memories.get(operation.screenId ?? ACTIVE_SCREEN)?.root;
+  }
+
+  /** Save the newest revision for each node and keep it available to overlapping actions. */
+  record(located: Map<string, string>, ref: NodeRef): void {
+    this.outstanding.set(ref, located);
+    located.delete(ref.id);
+    located.set(ref.id, ref.revision);
+  }
+
+  /** Check a reference without creating a new window identity. */
+  revision(operation: EngineCall, nodeId: string): string | undefined {
+    const id = operation.screenId ?? ACTIVE_SCREEN;
+    const located = this.memories.get(id)?.located ?? (id === ACTIVE_SCREEN ? undefined : this.omitted.get(id)?.deref());
+    return located?.get(nodeId);
+  }
+
   /** Only the first observation creates an identity. */
   private remember(id: ScreenKey): ScreenMemory {
     let held = this.memories.get(id);
     if (held === undefined) {
       // Discovery can happen at any point before delivery. Only a read started
       // after delivery is guaranteed to have seen a still-open window.
-      held = { identity: {}, firstListing: this.issued + 1, root: undefined, located: new Map() };
+      const located = id === ACTIVE_SCREEN ? undefined : this.omitted.get(id)?.deref();
+      held = { identity: {}, firstListing: this.issued + 1, root: undefined, located: located ?? new Map() };
       this.memories.set(id, held);
     }
     return held;
@@ -96,8 +123,15 @@ export class WindowStore {
     else this.reconcile(operation, startedMs);
   }
 
-  /** A delayed listing or open cannot undo an acknowledged close. */
-  private forget(id: string): void {
+  /** A listing can omit a temporarily unreadable window even while a locator action is in flight. */
+  private forget(id: string, reason: 'closed' | 'missing' = 'closed'): void {
+    const located = this.memories.get(id)?.located;
+    if (reason === 'closed') {
+      this.omitted.delete(id);
+    } else if (located?.size && this.omitted.get(id)?.deref() !== located) {
+      this.omitted.set(id, new WeakRef(located));
+      this.released.register(located, id);
+    }
     for (const closed of this.pending) closed.add(id);
     this.unconfirmed.delete(id);
     this.memories.delete(id);
@@ -117,6 +151,7 @@ export class WindowStore {
   /** Nothing started before the handle ended can introduce another live window. */
   clear(): void {
     this.closedThrough = this.issued;
+    this.omitted.clear();
     this.retire(this.memories.keys());
   }
 
@@ -163,6 +198,8 @@ export class WindowStore {
     if (change === 'open') return;
     // Without an overlapping open, close, reset and storage restore leave the app closed.
     if (change === 'close' && this.opening === 0 && this.completedOpens === completed) return this.clear();
+    // If the pending reopen is refused, a delayed read still predates the reset.
+    if (change === 'close' && this.completedOpens === completed) this.closedThrough = this.issued;
     // A restart can reattach to an existing app. Only a fresh listing tells us which windows survived.
     if (change === 'restart') this.primary = undefined;
     this.retire(change === 'close' ? previous : []);
@@ -205,7 +242,7 @@ export class WindowStore {
     let uncertain = false;
     for (const [key, remembered] of this.memories) {
       if (key === ACTIVE_SCREEN || key === FIRST_SCREEN || present.has(key)) continue;
-      if (remembered.firstListing <= sequence) this.forget(key);
+      if (remembered.firstListing <= sequence) this.forget(key, 'missing');
       else uncertain = true;
     }
     return uncertain;
@@ -225,7 +262,7 @@ export class WindowStore {
       if (sequence > this.latest) {
         this.latest = sequence;
         this.primary = primaryId !== undefined && !closed.has(primaryId) ? primaryId : undefined;
-        if (this.primary === undefined || !listed.some((screen) => screen.id === this.primary)) this.forget(FIRST_SCREEN);
+        if (this.primary === undefined || !listed.some((screen) => screen.id === this.primary)) this.forget(FIRST_SCREEN, 'missing');
       }
       if (sequence > this.closedThrough) {
         this.observedThrough = this.issued;
