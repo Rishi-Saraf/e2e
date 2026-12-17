@@ -18,4 +18,4 @@ Custom `DeviceProvider` implementations whose lease omits `daemon` (attaching to
 
 Remote `daemon.baseUrl` endpoints must use `https://` or loopback `http://` (use an SSH tunnel or Tailscale Serve, or set `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` to override). See [Hosted devices](https://e2e.com/docs/mobile#hosted-devices).
 
-On an iOS simulator, `agent-device` now sends taps and field clears as native touchscreen and keyboard events with no XCTest fallback; a simulator that loses those services fails with `UNSUPPORTED_CAPABILITY` and a hint to restart it.
+On an iOS simulator, `agent-device` now sends taps and field clears as native touchscreen and keyboard events with no XCTest fallback; a simulator that loses those services fails with `UNSUPPORTED_CAPABILITY` and a hint to restart it. On iOS, `context.alert` now picks only English button labels, so on a device set to another language it fails instead of tapping the localized button.
