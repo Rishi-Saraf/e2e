@@ -87,7 +87,19 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
         code: 'ACTION_FAILED',
         message: expect.stringContaining("navigation failed: the browser is offline (context.setNetwork('offline'))"),
       });
-      await browser.setNetwork('online');
+      if (name === 'chromium') {
+        await browser.shown.reload();
+        expect(await browser.shown.url()).toBe('chrome-error://chromewebdata/');
+        await browser.setNetwork('online');
+        await browser.route('**/form', (route) => route.abort());
+        await expect(browser.shown.reload()).rejects.toMatchObject({
+          code: 'ACTION_FAILED',
+          message: expect.stringContaining('a route aborted the request'),
+        });
+        await browser.unroute('**/form');
+      } else {
+        await browser.setNetwork('online');
+      }
       await browser.shown.navigate('/form');
       expect(await browser.shown.title()).toBe('Fixture Form');
       expect(await reading()).toEqual(ONLINE);

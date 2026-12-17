@@ -75,11 +75,11 @@ import { captureScreenshot } from './capture.ts';
 import { HeldInput } from './cdp/input.ts';
 import type { Session } from './cdp/connection.ts';
 import { CdpDownloadManager } from './downloads.ts';
-import { isNavigationRaceError, translateCdpError, translateReadError } from './errors.ts';
+import { isDisconnectedError, isNavigationRaceError, translateCdpError, translateReadError } from './errors.ts';
 import type { LaunchedChromium } from './launch.ts';
 import { locate } from './locate.ts';
 import { CdpNetworkManager } from './network.ts';
-import { CdpPage, clockScript, type ChildSessionInfo } from './page.ts';
+import { CdpPage, clockScript, NavigationError, type ChildSessionInfo } from './page.ts';
 import { chromiumScreenHooks } from './page-members.ts';
 import { CdpRefRegistry, measureCdpViewportIntersection, observePage, type ReadSettings } from './read.ts';
 import { attachPersistentChromium, type CdpPersistentIdentity } from './recovery.ts';
@@ -865,8 +865,30 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       const budget = await this.ready(operation, label);
       return await withOperationDeadline(budget, label, (remaining) => fn({ ...operation, ...remaining() }), bound);
     } catch (cause) {
-      throw translate(cause, label);
+      throw this.classifyFailure(cause, label, translate);
     }
+  }
+
+  /**
+   * Translates a raw failure at the contract boundary. On a persistent browser
+   * whose CDP transport dropped mid-call, a disconnect is not a closed tab:
+   * the page is still alive and the next operation will reconnect.
+   */
+  private classifyFailure(cause: unknown, label: string, translate: (cause: unknown, label: string) => Error): Error {
+    const error = translate(cause, label);
+    const closedTabError = (error instanceof EngineError && error.code === 'INVALID_STATE')
+      || (error instanceof TestError && error.code === 'ACTION_FAILED' && /the tab closed/i.test(error.message));
+    if (
+      this.persistentBinding !== undefined &&
+      this.binding !== undefined &&
+      !this.binding.browser.isConnected() &&
+      closedTabError &&
+      (isDisconnectedError(cause) || /the tab closed/i.test(error.message) || (this.tabs.open.length > 0 && error.message.includes(NO_PAGE_OPEN)))
+    ) {
+      const detail = cause instanceof Error ? cause.message.split('\n')[0] : String(cause);
+      return new EngineError('ENGINE_FAILURE', `${label}: CDP transport disconnected; the next operation will reconnect (${detail})`, { retryable: false, cause });
+    }
+    return error;
   }
 
   /** Connection recovery and earlier tab changes share the caller's deadline. */
@@ -896,7 +918,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       });
       await work(tab, { ...operation, ...remaining });
     } catch (cause) {
-      throw translateCdpError(cause, label);
+      throw this.classifyFailure(cause, label, translateCdpError);
     }
   }
 
@@ -1517,6 +1539,9 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       if (watch.url !== undefined) throw new TestError('ACTION_FAILED', `navigation failed: a route aborted the request for ${watch.url}: ${(cause as Error).message}`, { cause });
       if (this.offline && this.binding?.browser.isConnected() === true) {
         throw new TestError('ACTION_FAILED', `navigation failed: the browser is offline (context.setNetwork('offline')): ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+      }
+      if (cause instanceof NavigationError) {
+        throw new TestError('ACTION_FAILED', `navigation failed: ${cause.message}`, { cause });
       }
       throw cause;
     } finally {

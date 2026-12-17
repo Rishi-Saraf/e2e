@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { openAsBlob } from 'node:fs';
 import { copyFile, mkdtemp, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,6 +19,16 @@ interface Settings {
   readonly unserved?: string | undefined;
   readonly emit: (event: EngineEvent) => void;
   readonly ownsFrame: (frameId: string) => boolean;
+}
+
+const activeDownloadCancels = new AsyncLocalStorage<Set<() => void>>();
+
+/** Registers a release callback on the enclosing `waitForDownload` trigger, if any. */
+export function onDownloadCancel(release: () => void): () => void {
+  const hooks = activeDownloadCancels.getStore();
+  if (hooks === undefined) return () => undefined;
+  hooks.add(release);
+  return () => void hooks.delete(release);
 }
 
 type SavedFile = File & DownloadedFile;
@@ -93,6 +104,8 @@ export class CdpDownloadManager {
     const off: (() => void)[] = [];
     let triggerMs: number | undefined;
     let triggerFailure: { cause: unknown } | undefined;
+    let triggerSettled: Promise<void> | undefined;
+    const cancelHooks = new Set<() => void>();
     const timeout = () => new TestError('ACTION_FAILED', triggerMs === undefined
       ? `${api} exceeded its timeout of ${waitMs}ms`
       : started.size < count
@@ -137,8 +150,10 @@ export class CdpDownloadManager {
       // A canceled download can precede the trigger's own failure, which takes precedence.
       void completed.catch(() => undefined);
       const start = Date.now();
+      const runTrigger = Promise.resolve().then(() => activeDownloadCancels.run(cancelHooks, trigger));
+      triggerSettled = runTrigger.then(() => undefined, () => undefined);
       try {
-        await trigger();
+        await runTrigger;
       } catch (cause) {
         triggerFailure = { cause };
         wait.triggerFailure = triggerFailure;
@@ -185,6 +200,17 @@ export class CdpDownloadManager {
       for (const remove of off) remove();
       for (const guid of started.keys()) this.claimed.delete(guid);
       for (const guid of pending) void root.send('Browser.cancelDownload', { ...this.context, guid }).catch(() => undefined);
+      if (triggerMs === undefined && triggerFailure === undefined) {
+        for (const cancel of Array.from(cancelHooks)) cancel();
+        if (triggerSettled !== undefined) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            triggerSettled,
+            new Promise<void>((resolve) => { timer = setTimeout(resolve, 100); }),
+          ]);
+          clearTimeout(timer);
+        }
+      }
     }
   }
 }

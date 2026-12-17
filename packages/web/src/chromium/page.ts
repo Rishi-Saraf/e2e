@@ -12,8 +12,9 @@ import { READER_INIT_SCRIPTS, REGISTRY_KEY, unreachableReason } from '@e2e-dev/d
 import type { ClockCall } from '../clock.ts';
 import type { WebMedia } from '../media.ts';
 import { invalidState } from '../support.ts';
-import type { Connection, Session } from './cdp/connection.ts';
+import { ProtocolError, type Connection, type Session } from './cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, type DragProbe } from './cdp/input.ts';
+import { onDownloadCancel } from './downloads.ts';
 import { isNavigationRaceError, PageScriptError, PRE_MUTATION_DETACHED, stale } from './errors.ts';
 import { CLOCK_INIT_SCRIPT, clockControl } from './in-page/clock.ts';
 import { nodeOp, type NodeOps, type Readiness, type ScrollAlign } from './in-page/node-ops.ts';
@@ -342,7 +343,7 @@ export interface NavigateOptions {
 }
 
 /** A navigation the browser refused: its network error text, `net::ERR_...`. */
-class NavigationError extends Error {
+export class NavigationError extends Error {
   constructor(readonly errorText: string, readonly url: string) {
     super(`${errorText} at ${url}`);
     this.name = 'NavigationError';
@@ -571,6 +572,8 @@ export class CdpPage {
   private readonly rootOffs: (() => void)[] = [];
   /** Out-of-process iframe sessions whose setup or hooks failed: what they show was not set up as the page's own is. */
   private readonly failedSessions = new WeakSet<Session>();
+  /** In-flight child target setups so `CdpPage.attach` waits for existing OOPIFs before returning. */
+  private readonly pendingChildren = new Set<Promise<void>>();
   private frameChangeCount = 0;
 
   private constructor(options: CdpPageOptions, session: Session, browserIsMac: boolean) {
@@ -614,6 +617,19 @@ export class CdpPage {
     page.watchRoot();
     try {
       await page.setUpSession(page.session, { targetId: options.targetId, type: 'page', url: '' }, true);
+      // Bound draining existing OOPIF child setups so a busy/hung iframe renderer never blocks attach indefinitely.
+      const settleDeadline = Date.now() + 2_000;
+      while (page.pendingChildren.size > 0) {
+        const remaining = settleDeadline - Date.now();
+        if (remaining <= 0) break;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const settled = await Promise.race([
+          Promise.all(Array.from(page.pendingChildren)).then(() => true),
+          new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), remaining); }),
+        ]);
+        clearTimeout(timer);
+        if (!settled) break;
+      }
     } catch (cause) {
       page.markClosed();
       throw cause;
@@ -1240,6 +1256,10 @@ export class CdpPage {
     let started = false;
     let stopped = false;
     let beforeUnload = false;
+    const offDownloadCancel = onDownloadCancel(() => {
+      stopped = true;
+      this.changed();
+    });
     const offStarted = this.session.on('Page.frameStartedLoading', ({ frameId }) => {
       if (frameId === this.mainFrameId) started = true;
     });
@@ -1285,6 +1305,7 @@ export class CdpPage {
       }, left, 'navigation after action', signal);
       return result;
     } finally {
+      offDownloadCancel();
       offStarted();
       offRequested();
       offStopped();
@@ -1341,15 +1362,70 @@ export class CdpPage {
     }
   }
 
+  /** Runs `work` and fails immediately with `NavigationError` if a `beforeunload` dialog is dismissed. */
+  private async abortOnBeforeUnloadDismissed<T>(url: string, work: (signal: AbortSignal) => Promise<T>, outerSignal?: AbortSignal): Promise<T> {
+    let beforeUnload = false;
+    let dismissed = false;
+    const cancel = new AbortController();
+    const signal = outerSignal === undefined ? cancel.signal : AbortSignal.any([outerSignal, cancel.signal]);
+    const offOpen = this.session.on('Page.javascriptDialogOpening', ({ type }) => {
+      if (type === 'beforeunload') beforeUnload = true;
+    });
+    const offClose = this.session.on('Page.javascriptDialogClosed', ({ result }) => {
+      if (!beforeUnload) return;
+      beforeUnload = false;
+      if (result) return;
+      dismissed = true;
+      cancel.abort();
+      this.changed();
+    });
+    try {
+      return await work(signal);
+    } catch (cause) {
+      if (dismissed) throw new NavigationError('net::ERR_ABORTED', url);
+      throw cause;
+    } finally {
+      offOpen();
+      offClose();
+    }
+  }
+
   /** Reloads the main frame's document and waits for the new one to reach `waitUntil`. */
-  async reload(options: Omit<NavigateOptions, 'checkRouteAbort' | 'appUnreachable' | 'referrer'>): Promise<void> {
+  async reload(options: Omit<NavigateOptions, 'appUnreachable' | 'referrer'>): Promise<void> {
     const deadline = Date.now() + options.timeoutMs;
-    const before = this.live(this.mainFrameId).loaderId;
-    const beforeCommit = this.documents;
+    let current = this.live(this.mainFrameId);
+    let before = current.loaderId;
+    // Documented Chromium behavior: reloading Chromium's own error page (`chrome-error://`) resolves so the test can assert on it.
+    let wasErrorPage = current.unreachableUrl !== undefined || current.url.startsWith('chrome-error://');
+    let beforeCommit = this.documents;
     options.signal?.throwIfAborted();
-    await this.raceWait(this.session.send('Page.reload', {}), Math.max(1, deadline - Date.now()), options.signal, 'reload');
-    await this.settle(before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), options.signal, 'reload', undefined, beforeCommit);
-    this.throwIfErrorPage();
+    await this.abortOnBeforeUnloadDismissed(current.url, async (signal) => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await this.raceWait(this.session.send('Page.reload', {}), Math.max(1, deadline - Date.now()), signal, 'reload');
+          break;
+        } catch (cause) {
+          // Right after a failed navigation (e.g. offline), Chromium may still be swapping to its error-page RenderFrameHost.
+          if (!(cause instanceof ProtocolError) || !cause.message.includes('Not attached to an active page') || this.closed || this.connection.isClosed() || attempt >= 20 || deadline - Date.now() <= 25) {
+            throw cause;
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, 25));
+          signal.throwIfAborted();
+          current = this.live(this.mainFrameId);
+          before = current.loaderId;
+          wasErrorPage = current.unreachableUrl !== undefined || current.url.startsWith('chrome-error://');
+          beforeCommit = this.documents;
+        }
+      }
+      await this.settle(before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), signal, 'reload', undefined, beforeCommit);
+    }, options.signal);
+    const ended = this.frameStates.get(this.mainFrameId);
+    if (ended?.unreachableUrl !== undefined) {
+      const aborted = options.checkRouteAbort?.();
+      if (aborted !== undefined) throw this.navigationFailure(ended.loadError ?? 'net::ERR_FAILED', ended.unreachableUrl, options);
+      const stayedOffline = wasErrorPage && ended.loadError === 'net::ERR_INTERNET_DISCONNECTED';
+      if (!stayedOffline) this.throwIfErrorPage();
+    }
   }
 
   /** Fails a navigation that ended on the browser's own error page (`chrome-error://`), as one the browser refused up front does. */
@@ -1379,17 +1455,19 @@ export class CdpPage {
     const before = this.live(this.mainFrameId).loaderId;
     const documents = this.documents;
     const within = this.withinDocument;
-    await this.raceWait(this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id }), Math.max(1, deadline - Date.now()), options.signal, 'navigation');
-    // A move to an entry of the same document commits no document: the move itself is the navigation.
-    await this.waitFor(() => (this.documents !== documents || this.withinDocument !== within ? true : undefined), Math.max(1, deadline - Date.now()), 'navigation', options.signal);
-    if (this.documents === documents) {
-      if ((options.waitUntil ?? 'load') === 'networkidle') {
-        await this.settle(undefined, 'networkidle', Math.max(1, deadline - Date.now()), options.signal, 'navigation');
+    await this.abortOnBeforeUnloadDismissed(entry.url, async (signal) => {
+      await this.raceWait(this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id }), Math.max(1, deadline - Date.now()), signal, 'navigation');
+      // A move to an entry of the same document commits no document: the move itself is the navigation.
+      await this.waitFor(() => (this.documents !== documents || this.withinDocument !== within ? true : undefined), Math.max(1, deadline - Date.now()), 'navigation', signal);
+      if (this.documents === documents) {
+        if ((options.waitUntil ?? 'load') === 'networkidle') {
+          await this.settle(undefined, 'networkidle', Math.max(1, deadline - Date.now()), signal, 'navigation');
+        }
+        return;
       }
-      return;
-    }
-    await this.settle(before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), options.signal, 'navigation', undefined, documents);
-    this.throwIfErrorPage();
+      await this.settle(before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), signal, 'navigation', undefined, documents);
+    }, options.signal);
+    if (this.documents !== documents) this.throwIfErrorPage();
   }
 
   /** Bounds a protocol call by a timeout and a signal. */
@@ -1933,13 +2011,20 @@ export class CdpPage {
         // One wait per chooser, the oldest: two waits never share one.
         this.chooserWaits.shift()?.({ session, frameId, mode, backendNodeId });
       }),
-      session.on('Target.attachedToTarget', (event) => void this.childAttached(event)),
+      session.on('Target.attachedToTarget', (event) => this.trackChildAttached(event)),
       session.on('Target.detachedFromTarget', ({ sessionId }) => this.childDetached(sessionId)),
     ];
     if (session === this.session) {
       offs.push(session.on('Inspector.targetCrashed', () => this.markCrashed()), session.on('Inspector.detached', () => this.markClosed()));
     }
     return offs;
+  }
+
+  /** Tracks an async child-session setup so initial `attach()` settles existing OOPIFs before returning. */
+  private trackChildAttached(event: Protocol.Target.AttachedToTargetEvent): void {
+    const work = this.childAttached(event).catch(() => undefined);
+    this.pendingChildren.add(work);
+    void work.finally(() => this.pendingChildren.delete(work));
   }
 
   /** An out-of-process iframe or a worker attached, held until it is set up. */
@@ -1950,7 +2035,7 @@ export class CdpPage {
       // A worker has no frames: the hooks and user-agent/locale overrides run before it starts.
       const offs = targetInfo.type === 'worker'
         ? [
-          child.on('Target.attachedToTarget', (event) => void this.childAttached(event)),
+          child.on('Target.attachedToTarget', (event) => this.trackChildAttached(event)),
           child.on('Target.detachedFromTarget', ({ sessionId: detached }) => this.childDetached(detached)),
         ]
         : [];

@@ -448,6 +448,54 @@ describe('browser route and waitForResponse decisions', () => {
     }
   });
 
+  it('reports ACTION_FAILED when navigate is cancelled by a dismissed beforeunload dialog', async () => {
+    await browser.route('/draft-nav', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html>
+        <title>Draft Nav</title>
+        <input id="note" type="text">
+        <script>
+          window.addEventListener('beforeunload', (event) => {
+            event.preventDefault();
+            event.returnValue = '';
+          });
+        </script>`,
+    }));
+    await browser.shown.navigate('/draft-nav');
+    const seen: string[] = [];
+    const off = await browser.onDialog(async (dialog) => {
+      seen.push(dialog.type);
+      await dialog.dismiss();
+    });
+    try {
+      const [input] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true } } }, call({ timeoutMs: 5_000 }));
+      await surface.perform(input!.ref, { kind: 'fill', value: 'unsaved', sensitive: false }, call({ timeoutMs: 5_000 }));
+      await expect(browser.shown.navigate('/other')).rejects.toMatchObject({
+        code: 'ACTION_FAILED',
+        message: expect.stringContaining('net::ERR_ABORTED'),
+      });
+      await expect(browser.shown.reload()).rejects.toMatchObject({
+        code: 'ACTION_FAILED',
+        message: expect.stringContaining('net::ERR_ABORTED'),
+      });
+      expect(seen).toEqual(['beforeunload', 'beforeunload']);
+      expect(await browser.shown.url()).toBe(`${origin}/draft-nav`);
+    } finally {
+      await off();
+    }
+  });
+
+  it('succeeds on reload when a route aborts only a subresource', async () => {
+    await browser.route('/gallery', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><title>Gallery</title><img src="/pixel.png">',
+    }));
+    await browser.route('**/pixel.png', (route) => route.abort());
+    await browser.shown.navigate('/gallery');
+    await browser.shown.reload();
+    expect(await browser.shown.title()).toBe('Gallery');
+  });
+
   it('answers with the route registered last when two fulfill', async () => {
     await browser.route('**/api/**', (route) => route.fulfill({ body: 'earlier' }));
     await browser.route('**/api/quote', (route) => route.fulfill({ body: 'later' }));

@@ -67,6 +67,14 @@ describe('screen.evaluate error boundaries', () => {
     expect(await rejected).toMatchObject({ code: 'ENGINE_FAILURE' });
   });
 
+  it('reports a navigation race during evaluation as ENGINE_FAILURE rather than NODE_STALE', async () => {
+    vi.spyOn(cdpPage(), 'evaluateMainWorld').mockRejectedValueOnce(new ProtocolError('Runtime.callFunctionOn', 'Execution context was destroyed.'));
+    await expect(browser.shown.evaluate('() => 1')).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('page navigated during evaluation'),
+    });
+  });
+
   it('preserves JSON results, explicit arguments, and zero-argument invocation', async () => {
     await expect(browser.shown.evaluate((value: { count: number }) => ({ count: value.count + 1 }), { count: 4 }))
       .resolves.toEqual({ count: 5 });

@@ -228,7 +228,8 @@ async function unreachedFields(page: CdpPage): Promise<string | undefined> {
   let fields: ClosedField[];
   try {
     fields = (await Promise.all(page.allSessions().map((session) => bounded(closedFields(session))))).flat();
-  } catch {
+  } catch (cause) {
+    if (page.isClosed()) throw cause;
     return UNCHECKED;
   }
   if (fields.length === 0) return undefined;
@@ -281,7 +282,10 @@ function inFrame<T>(page: CdpPage, frameId: string, world: 'main' | 'isolated', 
   // With no arguments a source is evaluated as an expression: the function is called in it.
   const run = args.length === 0 ? `(${source})()` : source;
   const work = world === 'main' ? page.evaluateMainWorld<T>(frameId, run, args) : page.evaluateIsolated<T>(frameId, run, args);
-  return withTimeout(work, FRAME_MASK_TIMEOUT_MS, () => new Error('the frame did not answer in time')).catch(() => undefined);
+  return withTimeout(work, FRAME_MASK_TIMEOUT_MS, () => new Error('the frame did not answer in time')).catch((cause: unknown) => {
+    if (page.isClosed()) throw cause;
+    return undefined;
+  });
 }
 
 /**
@@ -384,7 +388,8 @@ async function captureUnderMasks(page: CdpPage, region: Region, scale: 'css' | '
   const main = placed[frames.indexOf(page.mainFrame)];
   let refused = placementFailure(placed, main);
   let shot: Shot | undefined;
-  let after: FrameLayers[];
+  let after: FrameLayers[] = [];
+  let removeError: unknown;
   const shotAbort = new AbortController();
   try {
     // Read once the masks are in, never beside them: placing them ends the animations, and a field one of those kept from being drawn is drawn from then on.
@@ -402,8 +407,13 @@ async function captureUnderMasks(page: CdpPage, region: Region, scale: 'css' | '
   } finally {
     // Stop any timed-out full-page capture from issuing Page.captureScreenshot after masks are removed.
     shotAbort.abort();
-    after = await Promise.all(frames.map((frameId) => removeFromFrame(page, frameId, selector, watch)));
+    try {
+      after = await Promise.all(frames.map((frameId) => removeFromFrame(page, frameId, selector, watch)));
+    } catch (cause) {
+      removeError = cause;
+    }
   }
+  if (removeError !== undefined) throw removeError;
   if (refused !== undefined || shot === undefined) return { masked, withheld: refused ?? 'the screenshot could not be taken' };
   if (page.frameChanges !== changes) return { masked, withheld: 'a frame attached, went away, or loaded another document while the screenshot was taken, so it is withheld' };
   for (let index = 0; index < frames.length; index += 1) {

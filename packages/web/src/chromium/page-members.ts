@@ -38,6 +38,13 @@ function raced(cause: unknown, page: CdpPage, generation: number): boolean {
 /** A tab that closes under test code is the browser's failure, not the test's, as it is under any other engine. */
 function evaluationFailure(cause: unknown, label: string): Error {
   if (isDisconnectedError(cause)) return new EngineError('ENGINE_FAILURE', `${label} failed: ${cause instanceof Error ? cause.message : String(cause)}`, { retryable: false, cause });
+  if (isNavigationRaceError(cause)) return new EngineError('ENGINE_FAILURE', `${label} failed: the page navigated during evaluation`, { retryable: false, cause });
+  return translateCdpError(cause, label);
+}
+
+/** A tab that closes while a WebMCP call is in flight is `ACTION_FAILED`, matching the documented WebMCP contract. */
+function webMcpFailure(cause: unknown, label: string): Error {
+  if (isDisconnectedError(cause)) return new TestError('ACTION_FAILED', `${label}: the tab closed`, { cause });
   return translateCdpError(cause, label);
 }
 
@@ -62,10 +69,10 @@ function evaluation(surface: ChromiumSurface, step: EngineStepFactory): WebScree
 }
 
 /** A history step on the step's tab, through `acted` so a traced run keeps the screen it led to. */
-function historyStep(surface: ChromiumSurface, step: EngineStepFactory, name: string, run: (page: CdpPage, call: EngineCall) => Promise<unknown>) {
+function historyStep(surface: ChromiumSurface, step: EngineStepFactory, name: string, run: (page: CdpPage, call: EngineCall, checkRouteAbort: () => string | undefined) => Promise<unknown>) {
   return step<[options?: ActionOptions], void>({ name, timeout: (options) => timeoutOption(options) ?? 'navigation' }, async (call, options) => {
     rejectUnknownOptions(name, options, ['timeout']);
-    await surface.acted(call, surface.guard(call, 'navigation', (operation) => surface.navigating(operation, (page) => run(page, operation))));
+    await surface.acted(call, surface.guard(call, 'navigation', (operation) => surface.navigating(operation, (page, checkRouteAbort) => run(page, operation, checkRouteAbort))));
   });
 }
 
@@ -197,7 +204,7 @@ export function chromiumScreenHooks(surface: ChromiumSurface, resolveUrl: (url: 
   return {
     screen: (screen: ScreenScope, step): Omit<WebScreenMembers, 'url' | 'keyboard'> => ({
       evaluate: evaluation(surface, step),
-      reload: historyStep(surface, step, 'screen.reload', (page, call) => page.reload({ waitUntil: 'load', timeoutMs: call.timeoutMs, signal: call.signal })),
+      reload: historyStep(surface, step, 'screen.reload', (page, call, checkRouteAbort) => page.reload({ waitUntil: 'load', timeoutMs: call.timeoutMs, signal: call.signal, checkRouteAbort })),
       forward: historyStep(surface, step, 'screen.forward', (page, call) => page.forward({ waitUntil: 'load', timeoutMs: call.timeoutMs, signal: call.signal })),
       mouse: tabMouse(surface, step),
       webMcp: webMcpOf(step, {
@@ -205,7 +212,7 @@ export function chromiumScreenHooks(surface: ChromiumSurface, resolveUrl: (url: 
           list: (listLabel) => listTools(page, operation, listLabel),
           call: (callLabel, pageCall) => callTool(page, operation, callLabel, pageCall),
         }, operation)), translate),
-        translate: translateCdpError,
+        translate: webMcpFailure,
         isNavigationRace: isNavigationRaceError,
       }),
       ...selectorQueries(screen),
