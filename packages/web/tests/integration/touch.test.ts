@@ -241,6 +241,7 @@ const ROUTES: Record<string, string> = {
   '/peeking-list': `<!doctype html><style>body{margin:0;height:3000px}</style><div style="height:710px"></div><div role="list" style="height:200px;overflow:auto"><div style="height:3000px">Rows</div></div><script>
     document.querySelector('[role=list]').scrollTop = 500;
   </script>`,
+  '/frame-drawer': `<!doctype html><style>body{margin:0}iframe{position:fixed;left:0;top:0;width:300px;height:400px;border:0;transform:translateX(300px);transition:transform 450ms linear}iframe.open{transform:none}</style><iframe srcdoc="<style>body{margin:0}</style><div role='list' ontouchstart='parent.frameAt = parent.document.querySelector(&quot;iframe&quot;).getBoundingClientRect().x' style='height:400px;overflow:auto'><div style='height:3000px'>Rows</div></div>"></iframe>`,
   '/drawer': `<!doctype html><style>body{margin:0}#drawer{position:fixed;left:0;top:0;width:300px;height:400px;transform:translateX(-300px);transition:transform 450ms linear}#drawer.open{transform:none}</style><div id="drawer"><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div></div>`,
   '/inner-list': `<!doctype html><style>body{margin:0}</style><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div><script>
     const list = document.querySelector('[role=list]');
@@ -1304,6 +1305,16 @@ describe('web({ touchscreen })', () => {
     await session.screen.evaluate('document.getElementById("drawer").classList.add("open")');
     await session.screen.getByRole('list').swipe({ direction: 'down' });
     const top = await session.screen.evaluate<number>('document.querySelector(\'[role="list"]\').scrollTop');
+    expect(Math.abs(top - 200)).toBeLessThanOrEqual(4);
+  });
+
+  it('swipes a list in a frame once the frame has slid into place', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/frame-drawer');
+    await session.screen.evaluate('document.querySelector("iframe").classList.add("open")');
+    await session.screen.frameLocator('iframe').getByRole('list').swipe({ direction: 'down' });
+    expect(await session.screen.evaluate('window.frameAt')).toBe(0);
+    const top = await session.screen.evaluate<number>('document.querySelector("iframe").contentDocument.querySelector(\'[role="list"]\').scrollTop');
     expect(Math.abs(top - 200)).toBeLessThanOrEqual(4);
   });
 

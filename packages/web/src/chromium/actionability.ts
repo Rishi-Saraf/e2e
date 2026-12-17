@@ -163,7 +163,7 @@ function frameMoved(before: PlacedPoint, after: PlacedPoint): boolean {
 }
 
 /** Waits for the next animation frame in each listed frame. */
-async function waitFrames(page: CdpPage, frameIds: readonly string[]): Promise<void> {
+export async function waitFrames(page: CdpPage, frameIds: readonly string[]): Promise<void> {
   await Promise.all(frameIds.map((id) => page.evaluateMainWorld<void>(id, nextFrame).catch(() => undefined)));
 }
 

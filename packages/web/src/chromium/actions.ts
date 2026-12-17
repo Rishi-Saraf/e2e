@@ -34,7 +34,7 @@ import {
   type ScrollDirection,
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
-import { actionableTarget, confirmUnderPointer, op, requireEditableFocus, NOT_UPRIGHT, RETRY_ALIGNS, waitReady, whole, type ActionableTarget, type Box, type NodeTarget } from './actionability.ts';
+import { actionableTarget, confirmUnderPointer, op, requireEditableFocus, NOT_UPRIGHT, RETRY_ALIGNS, waitFrames, waitReady, whole, type ActionableTarget, type Box, type NodeTarget } from './actionability.ts';
 import type { MouseButton } from './cdp/input.ts';
 import { classifyCdpActionError, classifyCdpInputError, isPreMutationDetached, isStaleProtocolError, lostFocus, notActionable, stale } from './errors.ts';
 import { nextFrame, reportChecked, type NodeOps } from './in-page/node-ops.ts';
@@ -1178,8 +1178,8 @@ async function touchSwipePage(page: CdpPage, budget: CallBudget, action: SwipeAc
  * there to take it, holds still, has room for a pan, and nothing covers the start:
  * after a read where something did, the node is scrolled to the end, the
  * centre, then the start of the view in turn, as a tap's wait does. A frame
- * on the way is placed where the browser draws it, and must draw the node
- * upright (`drawnPoint`).
+ * on the way is placed where the browser draws it, must hold still for a
+ * frame, and must draw the node upright (`drawnPoint`).
  */
 async function touchSwipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
   const { page } = step;
@@ -1235,7 +1235,19 @@ async function touchSwipeNode(step: Step, action: ActionOf<'swipe'>): Promise<vo
         const framed = await page.drawnPoint(step.frameId, local);
         if (framed === undefined) throw stale('the frame the element is in went away');
         if (framed === null) throw notActionable(`the element cannot take the swipe: ${NOT_UPRIGHT}`);
-        if (framed.hit) return true;
+        if (framed.hit && step.frameId === page.mainFrame) return true;
+        if (framed.hit) {
+          // A frame on the way can slide while the node holds still in it: the start must hold still where it is drawn.
+          await waitFrames(page, [...framed.ancestorFrameIds, step.frameId]);
+          const rested = await page.drawnPoint(step.frameId, local);
+          if (rested === undefined) throw stale('the frame the element is in went away');
+          if (rested === null) throw notActionable(`the element cannot take the swipe: ${NOT_UPRIGHT}`);
+          if (Math.abs(rested.point.x - route.from.x) > 0.5 || Math.abs(rested.point.y - route.from.y) > 0.5) {
+            reason = 'the frame it is in is still moving';
+            return false;
+          }
+          if (rested.hit) return true;
+        }
       }
       covered = true;
       reason = hit.ok ? 'the frame it is in is hidden, or something covers the frame where the swipe would start' : `the swipe cannot start on it: ${hit.reason}`;
