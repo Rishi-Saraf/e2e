@@ -1545,7 +1545,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   /** `display: none` or `aria-hidden` on the element or any element above it across shadow hosts, or an unslotted light child. */
   const isOutOfAriaTree = memoized((el: Element): boolean => {
     const parent = parentElOf(el);
-    if (parent !== null && shadowRootOf(parent) !== null && assignedSlotOf(el) === null) return true;
+    if (parent !== null && shadowRootOf(parent) !== null && slotOf(el) === null) return true;
     const style = styleOf(el);
     if (style === undefined || style.display === 'none' || (getAttr(el, 'aria-hidden') ?? '').toLowerCase() === 'true') return true;
     const above = parentOrHostOf(el);

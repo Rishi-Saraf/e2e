@@ -130,6 +130,18 @@ describe('DOM semantics in-page reader and mask guards under direct Chromium', (
       expect(nested.nodes.map((node) => node.testId)).toEqual(['nested']);
       const partial = await locate(own, byExactLabel('Pick'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
       expect(partial.nodes).toEqual([]);
+
+      // A visible <label> projected into a closed shadow root must stay visible and keep excluding aria-hidden markers.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<div id="closed-host"><label for="cs">Code<span aria-hidden="true">*</span></label><input id="cs" data-testid="cs"></div>';
+          const root = document.querySelector('#closed-host').attachShadow({ mode: 'closed' });
+          root.innerHTML = '<slot></slot>';
+        })()`,
+      );
+      const slotted = await locate(own, byExactLabel('Code'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      expect(slotted.nodes.map((node) => node.testId)).toEqual(['cs']);
     } finally {
       await own.close();
     }
