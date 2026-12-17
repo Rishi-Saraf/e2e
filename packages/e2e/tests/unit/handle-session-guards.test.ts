@@ -86,6 +86,24 @@ describe('HandleSession.open refuses a half-declared handle', () => {
 });
 
 describe('HandleSession operations', () => {
+  it.each([false, true])('calls the openApp method it checked on the original handle (restart: %s)', async (restart) => {
+    const handle = { dispose: noop, openApp: noop };
+    const engine = defineEngine({ name: 'toy', version: '1.0.0', platform: 'toy', start: async () => ({ launch: async () => handle, dispose: noop }) });
+    const session = await openEngineSession(engine, { targetName: 'toy' });
+    let reads = 0;
+    let calledOnHandle = false;
+    Object.defineProperty(handle, 'openApp', {
+      get() {
+        if (++reads !== 1) return undefined;
+        return async function (this: unknown) { calledOnHandle = this === handle; };
+      },
+    });
+    await session.app.open(OP, { restart });
+    expect(calledOnHandle).toBe(true);
+    await expect(session.app.open(OP, { restart })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(reads).toBe(2);
+  });
+
   it('calls the navigation method it checked even when a second read would lose it', async () => {
     let sent = 0;
     const handle = { dispose: noop, navigate: noop };

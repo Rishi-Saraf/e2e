@@ -444,7 +444,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     await turn;
   };
 
-  const openApp = guard('opening the app', onHandle, (h) => h.openApp, { bound: true });
   const closeApp = guard('closing the app', onHandle, (h) => h.closeApp);
   const resetApp = guard('app state reset', onHandle, (h) => h.reset);
   const app: SessionApp = {
@@ -452,7 +451,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return handle?.openApp !== undefined;
     },
     async open(operation, openOptions) {
-      if (handle?.openApp === undefined) return openApp(operation, openOptions);
+      const what = 'opening the app';
+      const method = requireHandle().openApp;
+      if (method === undefined) return unsupported(what);
+      const openApp = guard(what, onHandle, () => method, { bound: true });
       const restart = typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true;
       // Even a plain open can launch a new process if the old one quit on its own.
       const change = restart ? 'restart' : 'launch';
