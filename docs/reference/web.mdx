@@ -1224,8 +1224,8 @@ expect(ready.request.method).toBe('GET');
 export interface WebResponse {
   readonly url: string;
   readonly status: number;
-  readonly ok?: boolean;
-  readonly statusText?: string;
+  readonly ok: boolean;
+  readonly statusText: string;
   readonly headers: Readonly<Record<string, string>>;
   body(): Promise<Buffer>;
   json<T = unknown>(): Promise<T>;
@@ -1237,10 +1237,12 @@ export interface PageResponse extends WebResponse {
 }
 ```
 
+Upgrade `@e2e-dev/web` with `e2e`. Older engines may omit `ok` and `statusText`.
+
 | `WebResponse` field | Description |
 | --- | --- |
-| `ok` | `true` for a 2xx status, from 200 to 299. Older engines may omit this property. |
-| `statusText` | The text the server sent with the status. Empty over HTTP/2. Older engines may omit this property. |
+| `ok` | `true` for a 2xx status, from 200 to 299. |
+| `statusText` | The text the server sent with the status. Empty over HTTP/2. |
 | `headers` | Lower-cased names. `waitForResponse` leaves cookie headers out. |
 
 #### `waitForRequest`

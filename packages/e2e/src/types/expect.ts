@@ -203,12 +203,13 @@ export interface ValueExpectation<T> {
    */
   toMatchSchema<Schema extends StandardSchemaV1>(schema: Schema): StandardSchemaV1.InferOutput<Schema>;
   /**
-   * Requires a `WebResponse` whose status is 2xx (200 to 299), as `request`,
-   * `waitForResponse`, and `route.fetch()` return it. The failure names the
-   * status and the URL's origin and path; the body is never read. A value
-   * typed `unknown`, a rejection among them, is checked when the test runs.
+   * Requires a response whose status is 2xx (200 to 299): the Fetch
+   * `Response` `request` returns, or the `WebResponse` `waitForResponse` and
+   * `route.fetch()` return. The failure names the status and the URL's origin
+   * and path; the body is never read. A value typed `unknown`, a rejection
+   * among them, is checked when the test runs.
    */
-  toBeOK(...valueIsNotAResponse: [unknown] extends [T] ? [] : [T] extends [WebResponse] ? [] : [never]): void;
+  toBeOK(...valueIsNotAResponse: [unknown] extends [T] ? [] : [T] extends [Response | WebResponse] ? [] : [never]): void;
 }
 
 /** The names of the value matchers, every key of `ValueExpectation` but `not`, `resolves`, and `rejects`. */

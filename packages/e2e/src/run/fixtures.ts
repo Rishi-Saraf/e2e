@@ -18,7 +18,7 @@ export function createFixtures(environment: TestEnvironment) {
   const client = createClient(environment);
   const agent = testAgent(client);
   const context = lazily(() => testContext(client, environment.target.name, undefined, agent));
-  const request = lazily(() => createRequest({ environment, actionTimeout: client.actionTimeout }));
+  const request = lazily(() => createRequest({ environment, lifetime: environment.attempt.signal, actionTimeout: client.actionTimeout }));
   const fixtures: AttemptFixtures = {
     get agent() { return agent(); },
     get app() { return client.app; },

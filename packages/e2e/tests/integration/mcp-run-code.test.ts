@@ -12,8 +12,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
+import { startServer } from '../helpers/recording-server.ts';
 import { createProject, type FixtureProject } from '../helpers/run-project.ts';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -565,6 +566,18 @@ return { status: created.status, ok: created.ok, statusText: created.statusText,
     expect(drafted).toMatch(/Each test body is async \(\{ screen, [^}]*\brequest\b[^}]* \}\) =>/);
   });
 
+  it('exposes native response readers and clones in run_code', async () => {
+    const result = await runCode(`const response = await request.get('/api/flags');
+const copy = response.clone();
+await response.text();
+return [response.bodyUsed, copy.bodyUsed, await copy.json()];`);
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain('Returned: [true,false,{"betaBoard":false}]');
+    const clone = /const clone\d+ = get\d+\.clone\(\);/.exec(result.text);
+    expect(clone, result.text).not.toBeNull();
+    expect((await call('test_lines')).text).toContain(clone![0]);
+  });
+
   it('keeps undefined header values and refuses to replay an opaque iterable as empty headers', async () => {
     const result = await runCode(`let reads = 0;
 const headers = { *[Symbol.iterator]() { reads++; yield ['x-n', 1]; } };
@@ -648,6 +661,36 @@ return sent.status;`);
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(next.text).toMatch(/^Returned: "CANCELLED"\n/);
     await runCode('delete globalThis.__cancelled;');
+  });
+
+  it('closes an unfinished response when run_code is cancelled after headers arrive', async () => {
+    let closed = false;
+    const server = await startServer((incoming, response) => {
+      if (incoming.url === '/ack') {
+        response.end();
+        return;
+      }
+      response.on('close', () => { closed = true; });
+      response.write('first');
+    });
+    const stop = new AbortController();
+    try {
+      const code = `const stream = await request.get('${server.url}/stream');
+await request.get('${server.url}/ack');
+return await stream.text();`;
+      const pending = client.callTool(
+        { name: 'call', arguments: { tool: 'run_code', args: { code } } },
+        { signal: stop.signal, timeout: 15_000 },
+      ).catch(() => undefined);
+      await vi.waitFor(() => expect(server.requests.map(entry => entry.url)).toEqual(['/stream', '/ack']), { timeout: 5_000 });
+      expect(closed).toBe(false);
+      stop.abort();
+      await pending;
+      await vi.waitFor(() => expect(closed).toBe(true), { timeout: 5_000 });
+    } finally {
+      stop.abort();
+      await server.close();
+    }
   });
 
   it('ends a request the code started after it returned when the call is cancelled', async () => {

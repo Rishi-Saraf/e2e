@@ -49,7 +49,7 @@ const PROGRAM_DEADLINE_MARGIN_MS = 1_000;
 const FILENAME = 'run_code';
 
 /** The parts of the attempt the code's objects are built from. */
-type RunCodeAttempt = Pick<AutomationSession, 'agentRuntime' | 'budget' | 'session'> & {
+type RunCodeAttempt = Pick<AutomationSession, 'agentRuntime' | 'budget' | 'session' | 'signal'> & {
   readonly client: Pick<AutomationSession['client'], 'app' | 'services' | 'screen'> & {
     /** The session's context, as a test body's: `platform`, `metadata`, `app`, `screen`, and what the engine adds (`EngineSessionHandle.extend`). */
     readonly context?: object;
@@ -148,7 +148,7 @@ const RUN_CODE_API: readonly string[] = [
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
   'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveClass, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(screen): toHaveTitle on windows and toHaveURL on browsers. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
   'app: open(), open({ restart: true }), close(); logs and errors, where the engine reports them: await app.logs.snapshot() and await app.errors.snapshot() return what the app wrote to its console and the errors it did not catch so far. context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().',
-  "request: get, post, put, patch, delete, head(url, options?) and fetch(url, { method }) send an HTTP call from this process, a path against the app URL, with the options headers, params, json, body, timeout, redirect, and signal. It sends no cookie of the browser's. The response has status, ok, statusText, url, headers, and the reads json(), text(), body(): const created = await request.post('/api/orders', { json: { sku: 'A1' } }); expect(created).toBeOK(); return await created.json(). A call waits the config's actionTimeout, or its own timeout option.",
+  "request: get, post, put, patch, delete, head(url, options?) and fetch(url, { method }) send an HTTP call from this process, a path against the app URL, with the options headers, params, json, body, timeout, redirect, and signal. It sends no cookie of the browser's. It returns a Fetch Response at headers. Read the body once or clone it before reading. Example: const created = await request.post('/api/orders', { json: { sku: 'A1' } }); expect(created).toBeOK(); return await created.json(). The actionTimeout or timeout option bounds the wait for headers.",
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
   "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
 ];
@@ -202,10 +202,10 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const stray: { readonly cause: unknown }[] = [];
   const soft = new SoftFailures();
   const plain = (value: unknown): unknown => redacted(value, redact, (item) => recorder.textOf(item));
-  const scope = { ...objects(attempt, recorder, soft), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
   // Aborted when the call ends the code itself, at its timeout or an error nothing caught; with the caller's cancel it is what ends the operation the code is in the middle of.
   const stop = new AbortController();
   const cut = signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]);
+  const scope = { ...objects(attempt, recorder, soft, cut), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
   // An error nothing in the code caught ends the call there, as it ends a process: the code may never settle after it.
   let strayed = (_cause: unknown): void => undefined;
   const firstStray = new Promise<never>((_, reject) => void (strayed = reject));
@@ -281,7 +281,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
  * The objects the code has in scope, each wrapped so its calls are recorded:
  * the same app, request, screen, services and context as the session's fixtures.
  */
-function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures): Record<string, unknown> {
+function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures, cut: AbortSignal): Record<string, unknown> {
   const { app, config, steps } = attempt.agentRuntime;
   // Credentials come from the session's own config, not the registry the process holds: with several sessions open that is the newest one's.
   // `secrets.get()` returns pure references that resolve against this session's config at fill time.
@@ -293,7 +293,11 @@ function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures
     screen: attempt.client.screen,
     app: attempt.client.app,
     // The session temporarily shortens engine timeouts for screen actions. HTTP keeps the configured action timeout.
-    request: createRequest({ environment: { steps, target: { app }, budget: attempt.budget }, actionTimeout: () => config.actionTimeout }),
+    request: createRequest({
+      environment: { steps, target: { app }, budget: attempt.budget },
+      lifetime: AbortSignal.any([attempt.signal, cut]),
+      actionTimeout: () => config.actionTimeout,
+    }),
     expect: Object.assign((actual: unknown, message?: string): unknown => Reflect.apply(expect, undefined, [actual, message]), expect, { soft: softly }),
     credentials,
     secrets,

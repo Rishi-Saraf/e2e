@@ -2,8 +2,8 @@
  * What `run_code` puts between its code and the objects a test body gets:
  * each object is wrapped so that a call on it runs on the real one and is
  * written down as the test line that repeats it. A call that returns at once,
- * such as a locator query, is a step in a chain; a call that returns a
- * promise is a line, and what it settled with is its outcome.
+ * such as a locator query, is a step in a chain, except for a response clone.
+ * A call that returns a promise is a line, and what it settled with is its outcome.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -225,6 +225,10 @@ export class Recorder {
       }
     }
 
+    // Record a clone now. Deferring it to a later line can leave it cloning an already consumed body.
+    if (recording && text.endsWith('.clone') && receiver instanceof Response && returned instanceof Response) {
+      return this.resolved(returned, this.slots.length, `${called};`, '', text, args, logRead);
+    }
     if (!isThenable(returned)) return this.given(returned, called);
     // A line's own strings are written by name where a test has one; a step of a chain, such as the query that finds a field, keeps what it was given.
     return recording ? this.line(spelled(true), returned, text, args, alongside ? ALONGSIDE : '', logRead) : Promise.resolve(returned).then((value) => this.given(value, called));

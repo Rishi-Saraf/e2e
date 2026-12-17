@@ -4,11 +4,13 @@ import { expect as e2eExpect } from '../../src/expect/index.ts';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import type { WebResponse } from '@e2e-dev/core/lib/types';
 
-/** A response as `request` returns it; only `url` and `status` matter to toBeOK. */
+/** A response as the web engine returns it; only `url` and `status` matter to toBeOK. */
 function response(status: number, url = 'https://api.test/orders'): WebResponse {
   return {
     url,
     status,
+    ok: status >= 200 && status <= 299,
+    statusText: '',
     headers: {},
     body: async () => Buffer.from(''),
     json: async <T>() => ({}) as T,

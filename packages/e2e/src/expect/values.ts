@@ -422,8 +422,9 @@ function requireNumber(name: string, expected: unknown): void {
 }
 
 /**
- * The two fields toBeOK reads of a `WebResponse`, each read once, `url` only
- * after `status` is a number; `undefined` when either is missing or mistyped.
+ * The two fields toBeOK reads of a `Response` or a `WebResponse`, each read
+ * once, `url` only after `status` is a number; `undefined` when either is
+ * missing or mistyped.
  */
 function responseFields(value: unknown): Pick<WebResponse, 'status' | 'url'> | undefined {
   if (typeof value !== 'object' || value === null) return undefined;

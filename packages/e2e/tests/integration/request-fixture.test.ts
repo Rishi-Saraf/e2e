@@ -79,6 +79,10 @@ async function startApi(): Promise<Api> {
       setTimeout(() => response.end('slow'), 600);
       return;
     }
+    if (url.pathname === '/api/closed') {
+      response.end(JSON.stringify(closed));
+      return;
+    }
     if (url.pathname === '/api/stall-body') {
       response.writeHead(200, { 'content-type': 'text/plain' });
       response.write('partial');
@@ -148,7 +152,7 @@ function onApi(extra: Partial<E2EConfig> = {}): Partial<E2EConfig> {
 }
 
 describe('request fixture', () => {
-  it('sends calls against the app URL, records each as a step, and returns a WebResponse', async () => {
+  it('sends calls against the app URL, records each as a step, and returns a Fetch Response', async () => {
     const file = `import { test, expect } from 'e2e';
 
 test('creates an order', async ({ request }) => {
@@ -157,18 +161,18 @@ test('creates an order', async ({ request }) => {
   expect(created.url).toBe('${api.url}/api/orders?ref=r1');
   expect(await created.json()).toEqual({ received: { sku: 'A1' }, contentType: 'application/json', query: '?ref=r1', auth: 'Bearer t' });
   const cookies = await request.get('/api/cookies');
-  expect(cookies.headers['set-cookie']).toBe('a=1\\nb=2');
-  expect(Object.hasOwn((await request.get('/api/proto')).headers, '__proto__')).toBe(true);
+  expect(cookies.headers.getSetCookie()).toEqual(['a=1', 'b=2']);
+  expect((await request.get('/api/proto')).headers.get('__proto__')).toBe('kept');
+  const copy = cookies.clone();
   expect(await cookies.text()).toBe('ok');
-  const bytes = await cookies.body();
-  expect(Buffer.isBuffer(bytes) && bytes.toString('utf8')).toBe('ok');
+  expect(Buffer.from(await copy.bytes()).toString('utf8')).toBe('ok');
   const missing = await request.fetch('/api/missing', { method: 'delete' });
   expect(missing.status).toBe(404);
   expect(await missing.text()).toBe('DELETE');
   for (const [method, call] of [['PUT', request.put], ['PATCH', request.patch], ['DELETE', request.delete]] as const) {
     expect((await (await call('/api/echo')).json()).method).toBe(method);
   }
-  expect((await request.head('/api/echo')).headers['x-method']).toBe('HEAD');
+  expect((await request.head('/api/echo')).headers.get('x-method')).toBe('HEAD');
   const echoed = await (await request.post('/api/echo', { body: '{"raw":1}', headers: { cookie: 'session=abc', connection: 'Close' } })).json();
   expect(echoed).toMatchObject({ method: 'POST', cookie: 'session=abc', connection: 'close', contentType: 'text/plain;charset=UTF-8' });
   const encodingOnly = await (await request.get('/api/echo', { headers: { 'accept-encoding': 'gzip' } })).json();
@@ -202,8 +206,9 @@ test('creates an order', async ({ request }) => {
 test('redirect modes', async ({ request }) => {
   const followed = await request.get('/api/redirect');
   expect(followed.status).toBe(200);
+  expect(followed.redirected).toBe(true);
   expect(followed.url).toBe('${api.url}/api/ok');
-  expect(followed.headers['set-cookie']).toBeUndefined();
+  expect(followed.headers.getSetCookie()).toEqual([]);
   expect(await followed.text()).toBe('ok');
 
   const explicitFollow = await request.get('/api/redirect', { redirect: 'follow' });
@@ -212,9 +217,10 @@ test('redirect modes', async ({ request }) => {
 
   const manual = await request.get('/api/redirect', { redirect: 'manual' });
   expect(manual.status).toBe(302);
+  expect(manual.redirected).toBe(false);
   expect(manual.url).toBe('${api.url}/api/redirect');
-  expect(manual.headers['location']).toBe('/api/ok');
-  expect(manual.headers['set-cookie']).toBe('sid=1; Path=/\\ncsrf=2; Path=/');
+  expect(manual.headers.get('location')).toBe('/api/ok');
+  expect(manual.headers.getSetCookie()).toEqual(['sid=1; Path=/', 'csrf=2; Path=/']);
   expect(await manual.text()).toBe('redirecting');
 
   const okWithError = await request.get('/api/ok', { redirect: 'error' });
@@ -234,16 +240,24 @@ test('redirect error on redirect', async ({ request }) => {
     });
   });
 
-  it('aborts a call at the action timeout, and an afterEach call runs on its own budget after the body timed out', async () => {
-    const file = `import { test } from 'e2e';
+  it('aborts a call at the action timeout, closes unfinished bodies and gives afterEach its own budget', async () => {
+    const file = `import { test, expect } from 'e2e';
 import { log } from './log.ts';
 
 test('hangs past the action timeout', async ({ request }) => {
   await request.get('/api/hang?who=action');
 });
 
-test('stalls in the body past its own timeout', async ({ request }) => {
-  await request.get('/api/stall-body?who=body', { timeout: 300 });
+// Keep both responses reachable so garbage collection cannot close the connection for us.
+const unfinished: Response[] = [];
+test('leaves an unfinished body and its clone at attempt end', async ({ request }) => {
+  const response = await request.get('/api/stall-body?who=body', { timeout: 1_500 });
+  unfinished.push(response, response.clone());
+});
+
+test('the previous attempt closed the connection before worker exit', async ({ request }) => {
+  await expect.poll(async () => (await request.get('/api/closed')).json(), { timeout: 2_000 }).toContain('body');
+  expect(unfinished).toHaveLength(2);
 });
 
 test('hangs past its own timeout', async ({ request }) => {
@@ -260,13 +274,13 @@ test.describe('cleanup', () => {
 });
 `;
     const log = hookLog('request-fixture');
-    const { outcome } = await runFixture({ 'tests/log.ts': LOG_MODULE, 'tests/hang.e2e.ts': file }, { config: onApi({ actionTimeout: 1_500 }) });
+    const { outcome } = await runFixture({ 'tests/log.ts': LOG_MODULE, 'tests/hang.e2e.ts': file }, { config: onApi({ actionTimeout: 1_500, workers: 1 }) });
     const action = resultByTitle(outcome, 'hangs past the action timeout').attempts[0]!;
     expect(action.error?.code).toBe('ACTION_FAILED');
     expect(action.error?.message).toContain('GET /api/hang exceeded its timeout of 1500ms');
     expect(resultByTitle(outcome, 'hangs past its own timeout').attempts[0]!.error?.message).toContain('GET /api/hang exceeded its timeout of 300ms');
-    // The headers arrived; the call still waits for the whole body under the same timeout.
-    expect(resultByTitle(outcome, 'stalls in the body past its own timeout').attempts[0]!.error?.message).toContain('GET /api/stall-body exceeded its timeout of 300ms');
+    expect(resultByTitle(outcome, 'leaves an unfinished body and its clone at attempt end').status).toBe('passed');
+    expect(resultByTitle(outcome, 'the previous attempt closed the connection before worker exit').status).toBe('passed');
     const deadline = resultByTitle(outcome, 'hangs past the test timeout').attempts[0]!;
     expect(deadline.error?.code).toBe('TEST_TIMEOUT');
     expect(log.lines()).toEqual(['afterEach:200']);
@@ -483,7 +497,7 @@ interface Raw { url: string; rawHeaders: string[]; contentType: string | null; b
 
 test('bodies', async ({ request }) => {
   const sent = async (body: NonNullable<Parameters<typeof request.post>[1]>['body'], headers?: Record<string, string>): Promise<Raw> =>
-    (await request.post('/api/raw', { body, ...(headers === undefined ? {} : { headers }) })).json<Raw>();
+    (await request.post('/api/raw', { body, ...(headers === undefined ? {} : { headers }) })).json();
   const bytesOf = (raw: Raw) => [...Buffer.from(raw.body, 'base64')];
   const textOf = (raw: Raw) => Buffer.from(raw.body, 'base64').toString('utf8');
 
@@ -545,7 +559,7 @@ test('bodies', async ({ request }) => {
   // A 307 sends the body again: a multipart form is not a stream fetch could only send once.
   const again = new FormData();
   again.append('kept', 'yes');
-  const redirected = await (await request.post('/api/redirect-post', { body: again })).json<Raw>();
+  const redirected = await (await request.post('/api/redirect-post', { body: again })).json();
   expect(redirected.url).toBe('/api/raw');
   // The boundary the content type names is the one the parts are cut with, as Node 22 and 24's fetch on its own does not keep after a redirect.
   const keptAgain = await new Response(Buffer.from(redirected.body, 'base64'), { headers: { 'content-type': redirected.contentType! } }).formData();
@@ -562,7 +576,7 @@ test('bodies', async ({ request }) => {
 
 test('header inputs', async ({ request }) => {
   const sent = async (headers: NonNullable<Parameters<typeof request.get>[1]>['headers']) => {
-    const { rawHeaders } = await (await request.fetch('/api/raw', { headers })).json<{ rawHeaders: string[] }>();
+    const { rawHeaders } = await (await request.fetch('/api/raw', { headers })).json();
     return rawHeaders.flatMap((name, i) => i % 2 === 0 && name.toLowerCase() === 'x-n' ? [rawHeaders[i + 1]] : []);
   };
   expect(await sent(new Map([['x-n', 'm']]))).toEqual(['m']);
@@ -593,12 +607,10 @@ test('header inputs', async ({ request }) => {
     const PLACEHOLDER = 'params-placeholder-7343';
     const file = `import { test, expect } from 'e2e';
 
-interface Raw { url: string; rawHeaders: string[] }
-
 test('params', async ({ request }) => {
   const asked = async (url: string, params: NonNullable<Parameters<typeof request.get>[1]>['params']) => {
     const response = await request.get(url, { params });
-    return { sent: (await response.json<Raw>()).url, url: response.url };
+    return { sent: (await response.json()).url, url: response.url };
   };
   // The query already in the URL goes out as written: URL.searchParams would send "a=+b&flag=&c=1+2".
   expect((await asked('/api/raw?a=%20b&flag&c=1+2', { z: 'x y', n: 3, on: true, 'k&': '=' })).sent).toBe('/api/raw?a=%20b&flag&c=1+2&z=x+y&n=3&on=true&k%26=%3D');
@@ -622,12 +634,12 @@ test('params', async ({ request }) => {
   const fragment = await asked('${api.url}/api/raw#top', { token: '${PLACEHOLDER}' });
   expect(fragment.sent).toBe('/api/raw?token=${PLACEHOLDER}');
   expect(fragment.url).toBe('${api.url}/api/raw?token=${PLACEHOLDER}' + (process.versions.bun ? '#top' : ''));
-  expect((await (await request.post('/api/raw', { params: { dry: true }, json: { a: 1 } })).json<Raw>()).url).toBe('/api/raw?dry=true');
+  expect((await (await request.post('/api/raw', { params: { dry: true }, json: { a: 1 } })).json()).url).toBe('/api/raw?dry=true');
 });
 
 test('headers', async ({ request }) => {
   const valuesOf = async (headers: NonNullable<Parameters<typeof request.get>[1]>['headers'], name: string) => {
-    const { rawHeaders } = await (await request.get('/api/raw', { headers })).json<Raw>();
+    const { rawHeaders } = await (await request.get('/api/raw', { headers })).json();
     return rawHeaders.flatMap((item, index) => (index % 2 === 0 && item.toLowerCase() === name ? [rawHeaders[index + 1]] : []));
   };
   const entries = [['X-Tag', 'a'], ['x-tag', 'b'], ['cookie', 'a=1'], ['Cookie', 'b=2'], ['authorization', 'Bearer t']] as const;
@@ -707,8 +719,19 @@ test('a signal aborted while the server holds the response', async ({ request })
 
 test('a signal aborted while the body arrives', async ({ request }) => {
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), 150);
-  await request.get('/api/stall-body?who=caller-body', { signal: controller.signal });
+  const response = await request.get('/api/stall-body?who=caller-body', { signal: controller.signal });
+  const clone = response.clone();
+  const reads = [response.text(), clone.text()];
+  controller.abort(new Error('${REASON}'));
+  for (const read of reads) await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+test('an uncaught abort on a cloned body', async ({ request }) => {
+  const controller = new AbortController();
+  const response = await request.get('/api/stall-body?who=caller-clone', { signal: controller.signal });
+  const reading = response.clone().text();
+  controller.abort(new Error('${REASON}'));
+  await reading;
 });
 
 test('a signal that never aborts', async ({ request }) => {
@@ -769,7 +792,8 @@ test('a signal that is not one', async ({ request }) => {
     expect(errorOf('a signal aborted before the call')).toMatchObject({ code: 'ACTION_FAILED', message: 'GET /api/never-asked was aborted by its signal' });
     expect(errorOf('a signal aborted while encoding a file')).toMatchObject({ code: 'ACTION_FAILED', message: 'POST /api/never-asked was aborted by its signal' });
     expect(errorOf('a signal aborted while the server holds the response')).toMatchObject({ code: 'ACTION_FAILED', message: 'GET /api/hang was aborted by its signal' });
-    expect(errorOf('a signal aborted while the body arrives')).toMatchObject({ code: 'ACTION_FAILED', message: 'GET /api/stall-body was aborted by its signal' });
+    expect(resultByTitle(outcome, 'a signal aborted while the body arrives').status).toBe('passed');
+    expect(errorOf('an uncaught abort on a cloned body')?.message).toContain('aborted');
     const unaborted = resultByTitle(outcome, 'a signal that never aborts');
     expect(unaborted.status, JSON.stringify(unaborted.attempts[0]?.error)).toBe('passed');
     expect(unaborted.attempts[0]!.steps.map(({ label, status, error }) => ({ label, status, code: error?.code }))).toEqual([
@@ -790,7 +814,7 @@ test('a signal that is not one', async ({ request }) => {
     expect(tie.attempts[0]!.steps.filter((step) => step.status === 'failed' && step.error?.code === 'ACTION_FAILED')).toHaveLength(20);
     // A signal aborted before the call sends nothing; one aborted later drops the connection, as the timeout and the budget do.
     expect(api.paths).not.toContain('/api/never-asked');
-    await vi.waitFor(() => expect(api.closed.toSorted()).toEqual(expect.arrayContaining(['caller', 'caller-body', 'caught', 'cleanup-deadline', 'cleanup-signal', 'deadline-with-signal', 'own-with-signal'])));
+    await vi.waitFor(() => expect(api.closed.toSorted()).toEqual(expect.arrayContaining(['caller', 'caller-body', 'caller-clone', 'caught', 'cleanup-deadline', 'cleanup-signal', 'deadline-with-signal', 'own-with-signal'])));
     expect(JSON.stringify(outcome.report)).not.toContain(REASON);
   });
 

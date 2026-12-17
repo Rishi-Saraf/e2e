@@ -940,25 +940,26 @@ export interface RecordedVideoLink {
 /**
  * The `request` fixture: HTTP calls from a test. A path resolves against the
  * app URL; an absolute http(s) URL goes where it names. Each call is a step,
- * bounded by the action timeout and the running test's or hook's budget, and
- * returns once the whole body is read. It does not send the browser's
- * cookies or keep cookies between calls.
+ * bounded by the action timeout and the running test's or hook's budget.
+ * It resolves at headers with a Fetch Response. Read the body once, or
+ * clone it before reading. The fixture neither sends the browser's cookies
+ * nor keeps cookies between calls.
  */
 export interface APIRequest {
   /** Sends a request with `options.method`, GET by default. */
-  fetch(url: string, options?: APIRequestFetchOptions): Promise<WebResponse>;
+  fetch(url: string, options?: APIRequestFetchOptions): Promise<Response>;
   /** Sends a GET request. */
-  get(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  get(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a POST request. */
-  post(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  post(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a PUT request. */
-  put(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  put(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a PATCH request. */
-  patch(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  patch(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a DELETE request. */
-  delete(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  delete(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a HEAD request. */
-  head(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  head(url: string, options?: APIRequestOptions): Promise<Response>;
 }
 
 type RequestHeaderValue = string | number | boolean | bigint | null | undefined;
@@ -981,11 +982,11 @@ export interface APIRequestOptions {
    * bytes (a `Blob`, an `ArrayBuffer`, a `DataView`, or a typed array such as a `Buffer`). Not with `json`.
    */
   readonly body?: string | URLSearchParams | FormData | Blob | ArrayBuffer | ArrayBufferView;
-  /** Timeout in milliseconds; defaults to `actionTimeout`. 0 sets none of its own, so only the running test's or hook's budget bounds the call. */
+  /** Milliseconds to wait for headers. Defaults to `actionTimeout`. Use 0 for only the test or hook budget. */
   readonly timeout?: number;
   /** How redirects are handled; `'follow'` by default. `'manual'` returns the 3xx response as is; `'error'` fails the call with `ACTION_FAILED`. */
   readonly redirect?: 'follow' | 'manual' | 'error';
-  /** Ends the call when it aborts: the call fails with `ACTION_FAILED`. The timeout and the running test's or hook's budget still bound the call. */
+  /** Cancels the request, including reading the body after the headers arrive. */
   readonly signal?: AbortSignal;
 }
 
@@ -996,28 +997,19 @@ export interface APIRequestFetchOptions extends APIRequestOptions {
 }
 
 /**
- * An HTTP response: what `request` calls, the web engine's
- * `context.waitForResponse`, and `route.fetch()` return.
- *
- * `request` reads the body before returning and rejects the call with
- * `ACTION_FAILED` if the body cannot be read. For `route.fetch()` and
- * `context.waitForResponse()`, the returned response's body readers reject
- * with `ACTION_FAILED` if the body cannot be read. `context.waitForResponse()`
- * can return before the body finishes, so its readers may wait for it.
+ * A response from the web engine's `context.waitForResponse` or `route.fetch`.
+ * Its body readers are repeatable and may wait for the body to finish.
  */
 export interface WebResponse {
   /** Response URL. */
   readonly url: string;
   /** HTTP status. */
   readonly status: number;
-  /**
-   * Whether the status is 2xx (200 to 299), the statuses `toBeOK` passes on. `request` always sets it.
-   * Optional in the type because an `@e2e-dev/web` from before this field sets none on what it returns.
-   */
-  readonly ok?: boolean;
-  /** The status text the server sent, such as `Not Found`; empty when it sent none, as over HTTP/2. Set where `ok` is. */
-  readonly statusText?: string;
-  /** Response headers, lower-cased names; `request` and `route.fetch()` join several `set-cookie` values with `\n`, `waitForResponse` leaves cookie headers out. */
+  /** Whether the status is 2xx (200 to 299). */
+  readonly ok: boolean;
+  /** The status text the server sent, or an empty string if it sent none. */
+  readonly statusText: string;
+  /** Lowercase names. `route.fetch()` joins set-cookie values with a newline. `waitForResponse` omits cookie headers. */
   readonly headers: Readonly<Record<string, string>>;
   /**
    * Returns the body bytes. For responses from `route.fetch()` or

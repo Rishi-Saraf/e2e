@@ -24,7 +24,7 @@ test('calls the API through the request fixture', { tags: ['network'] }, async (
   const response = await request.get('/api/users');
   expect(response.status).toBe(200);
   expect(response).toBeOK();
-  expect(response.headers['content-type']).toBe('application/json');
+  expect(response.headers.get('content-type')).toBe('application/json');
   expect(await response.json()).toEqual([{ name: 'Ada' }, { name: 'Grace' }, { name: 'Margaret' }]);
   const missing = await request.get('/api/missing');
   expect(missing.status).toBe(404);

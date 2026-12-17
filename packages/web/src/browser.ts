@@ -137,7 +137,7 @@ export interface RouteMatcher {
   readonly url: string | RegExp;
 }
 
-/** The response type `request` returns too, defined in core so the shapes cannot drift. */
+/** Browser response returned by `route.fetch()` and `context.waitForResponse()`. */
 export type { WebResponse } from '@e2e-dev/core/engine';
 
 /**

@@ -330,13 +330,16 @@ Test lines: 2, 1 failed.
   draft in the order they ran. A read is a call on `screen` or a locator
   that resolves with a value, or `snapshot()` on `app.logs`, `app.errors`,
   a screen's `logs` or `errors`, or a stream from `watch()`. Every other call on `app` or an engine member
-  of `context` joins the draft regardless of what it returns. A call that
-  returns without a promise, such as `app.logs.subscribe()`, leaves no line, so
-  add it to the test yourself. A subscription the code makes ends when the
-  call returns. An object a call
-  resolves with, such as a new tab or a `request` call's response, gets a
-  `const` line that names it, and that response's `json()`, `text()`, and
-  `body()` are reads. An argument a line can't write, such as a `FormData`,
+  of `context` joins the draft regardless of what it returns. Calls that return
+  without a promise, such as `app.logs.subscribe()`, usually leave no line.
+  Add those calls to the test yourself. Any subscription the code creates ends
+  when the call returns. An object a call resolves with, such as a new tab or
+  a `request` response, gets a `const` line that names it. Reading a response
+  with `json()` or `text()` consumes its body. Call `response.clone()` first if
+  you need a second read. The draft saves the clone in its own `const` line
+  before the original body is consumed. Read or cancel an unfinished response
+  body to free the connection before the session closes.
+  An argument a line can't write, such as a `FormData`,
   bytes, a `Map`, or a one-shot header iterator, is drafted as an expression
   that throws when the test runs and names what to build. A line that
   passes a function the server calls, such as a route handler, is drafted with

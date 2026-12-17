@@ -8,13 +8,14 @@ import { isPlainObject, rejectUnknownOptions } from '@e2e-dev/core/lib/internal/
 import { MAX_TIMER_MS, stepTimeout, withAbort, withScopedBudget } from '@e2e-dev/core/lib/internal/time';
 import type { NormalizedBaseUrl } from '@e2e-dev/core/lib/internal/urls';
 import { isSecret } from '@e2e-dev/core/lib/secrets';
-import type { APIRequest, APIRequestFetchOptions, APIRequestOptions, WebResponse } from '@e2e-dev/core/lib/types';
+import type { APIRequest, APIRequestFetchOptions, APIRequestOptions } from '@e2e-dev/core/lib/types';
 import type { ClientEnvironment } from '@e2e-dev/core/lib/run/client';
-import { isOkStatus } from './http-status.ts';
 
 /** What one call runs under, read when the call starts. */
 export interface RequestWiring {
   readonly environment: Pick<ClientEnvironment, 'steps' | 'budget'> & { readonly target: Pick<ClientEnvironment['target'], 'app'> };
+  /** Cancels unread bodies and clones at the end of the attempt or session. */
+  readonly lifetime: AbortSignal;
   /** The action timeout in milliseconds, read when each call starts. */
   readonly actionTimeout: () => number;
 }
@@ -41,8 +42,8 @@ type Prepared = { readonly label: string } & (
 );
 
 /**
- * Sends one request inside a `resource` step and returns its buffered
- * response. A refused call still opens the step and rejects inside it; its
+ * Sends one request inside a `resource` step that ends at response headers.
+ * A refused call still opens the step and rejects inside it. Its
  * label is `METHOD /path` once the method and URL passed, else empty, so
  * nothing a refused URL holds is shown.
  */
@@ -52,7 +53,7 @@ function send(
   readMethod: () => string,
   input: unknown,
   options: APIRequestOptions | undefined,
-): Promise<WebResponse> {
+): Promise<Response> {
   const { environment } = wiring;
   const prepared = prepare(api, readMethod, input, options, environment.target.app.base);
   return environment.steps.run('resource', api, prepared.label, () => {
@@ -65,7 +66,7 @@ function send(
         timeoutMs,
         signal,
         () => new TestError('ACTION_FAILED', `${label} exceeded its timeout of ${timeoutMs}ms`),
-        (scoped) => exchange(url, init, label, scoped, caller),
+        (scoped) => exchange(url, init, label, scoped, wiring.lifetime, caller),
       ),
       signal,
       () => new TestError('CANCELLED', `${label} cancelled`),
@@ -120,26 +121,57 @@ function requestSignal(signal: unknown): AbortSignal | undefined {
   return signal;
 }
 
+// Share one abort listener across calls using the same signal.
+const bodySignals = new WeakMap<AbortSignal, AbortSignal>();
+
 /**
- * The fetch and the body read, both under `scoped`, the timeout's and the
- * budget's signal, and under the caller's own when the call has one. A
- * network failure is `ACTION_FAILED` naming the call, and so is the caller's
- * abort, whose reason is the caller's own and is carried nowhere.
+ * Fetch forwards an arbitrary abort reason to every pending body read,
+ * including clones, after the step has ended. Forward only the abort so
+ * a failed read cannot print the caller's private text.
  */
-async function exchange(url: URL, init: RequestInit, label: string, scoped: AbortSignal, caller: AbortSignal | undefined): Promise<WebResponse> {
+function bodySignal(caller: AbortSignal): AbortSignal {
+  const existing = bodySignals.get(caller);
+  if (existing !== undefined) return existing;
+  const controller = new AbortController();
+  const abort = (): void => controller.abort();
+  // Listen on a dependent signal so another listener cannot stop propagation.
+  const source = AbortSignal.any([caller]);
+  if (source.aborted) abort();
+  else source.addEventListener('abort', abort, { once: true });
+  bodySignals.set(caller, controller.signal);
+  return controller.signal;
+}
+
+/**
+ * The action deadline ends at headers. A body can still be read in a later
+ * hook, so only the caller and the lifetime of the attempt keep controlling it.
+ */
+async function exchange(
+  url: URL,
+  init: RequestInit,
+  label: string,
+  scoped: AbortSignal,
+  lifetime: AbortSignal,
+  caller: AbortSignal | undefined,
+): Promise<Response> {
+  const untilHeaders = new AbortController();
+  const cancel = (): void => untilHeaders.abort(scoped.reason);
+  scoped.addEventListener('abort', cancel, { once: true });
+  if (scoped.aborted) cancel();
   try {
-    // A call aborted before it starts is refused before a form is encoded for it.
-    const signal = caller === undefined ? scoped : AbortSignal.any([scoped, caller]);
+    const signals = [lifetime, untilHeaders.signal];
+    if (caller !== undefined) signals.push(bodySignal(caller));
+    const signal = AbortSignal.any(signals);
     signal.throwIfAborted();
     const sent = init.body instanceof FormData ? await encodedForm(init, init.body, signal) : init;
     const response = await fetch(url, { ...sent, signal });
-    const body = new Uint8Array(await response.arrayBuffer());
-    return webResponse(response, body, label);
+    return safeResponse(response, label);
   } catch (cause) {
-    // An abort of the scope is the budget's or the timeout's: the wrappers above report it, also when the caller aborted too.
     if (scoped.aborted) throw cause;
     if (caller?.aborted === true) throw new TestError('ACTION_FAILED', `${label} was aborted by its signal`);
     throw new TestError('ACTION_FAILED', `${label} failed: ${networkReason(cause)}`, { cause });
+  } finally {
+    scoped.removeEventListener('abort', cancel);
   }
 }
 
@@ -424,34 +456,24 @@ function rawBody(raw: unknown, headers: Headers): SentBody {
 }
 
 /**
- * The body parsed as JSON. V8's own error quotes the start of the text, which
- * can be part of a secret the ledger only redacts whole, so the error names
- * the call and quotes nothing.
+ * A constructed Response loses the network URL and redirect history. Keep
+ * the original and its native clones, but don't let JSON errors quote the body.
  */
-function parseBody<T>(text: string, label: string): T {
-  try {
-    // oxlint-disable-next-line e2e/no-unchecked-json -- public API: the caller names T, unknown by default
-    return JSON.parse(text) as T;
-  } catch {
-    throw new SyntaxError(`the response body of ${label} is not valid JSON`);
-  }
-}
-
-/** A `WebResponse` whose body was read inside the call's step. */
-function webResponse(response: Response, body: Uint8Array, label: string): WebResponse {
-  // fromEntries defines each name as its own property, `__proto__` included.
-  const headers: Record<string, string> = Object.fromEntries([...response.headers].filter(([name]) => name !== 'set-cookie'));
-  const cookies = response.headers.getSetCookie();
-  if (cookies.length > 0) headers['set-cookie'] = cookies.join('\n');
-  const text = (): string => new TextDecoder().decode(body);
-  return {
-    url: response.url,
-    status: response.status,
-    ok: isOkStatus(response.status),
-    statusText: response.statusText,
-    headers,
-    body: async () => Buffer.from(body),
-    text: async () => text(),
-    json: async <T = unknown>() => parseBody<T>(text(), label),
-  };
+function safeResponse(response: Response, label: string): Response {
+  const clone = response.clone.bind(response);
+  Object.defineProperties(response, {
+    clone: { configurable: true, writable: true, value: () => safeResponse(clone(), label) },
+    json: {
+      configurable: true, writable: true,
+      value: async () => {
+        const text = await response.text();
+        try {
+          return JSON.parse(text) as unknown;
+        } catch {
+          throw new SyntaxError(`the response body of ${label} is not valid JSON`);
+        }
+      },
+    },
+  });
+  return response;
 }

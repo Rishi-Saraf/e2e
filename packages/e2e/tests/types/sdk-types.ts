@@ -3103,21 +3103,34 @@ void (expect.soft(await readBody()).toMatchSchema(userSchema) satisfies { id: nu
 void (expect(JSON.parse('{}')).toMatchSchema(userSchema) satisfies { id: number });
 void (expect.soft(JSON.parse('{}')).toMatchSchema(userSchema) satisfies { id: number } | undefined);
 
-// request: each call returns the WebResponse waitForResponse and route.fetch() return.
+// The request fixture returns a Fetch Response. Browser responses keep their own readers.
 test('request', async ({ request }) => {
   void (request satisfies APIRequest);
   const created = await request.post('/api/orders', { json: { sku: 'A1' }, headers: { authorization: 'Bearer t' } });
-  void (created satisfies WebResponse);
+  void (created satisfies Response);
   void (created.status satisfies number);
-  void (created.ok satisfies boolean | undefined);
-  void (created.statusText satisfies string | undefined);
-  // A response built by hand before `ok` and `statusText` is still one, for `toBeOK` too.
-  const byHand: WebResponse = { url: 'https://api.test/', status: 200, headers: {}, body: async () => Buffer.from(''), json: async <T>() => ({}) as T, text: async () => '' };
+  void (created.ok satisfies boolean);
+  void (created.statusText satisfies string);
+  void (created.headers.getSetCookie() satisfies string[]);
+  void (created.headers.get('content-type') satisfies string | null);
+  void (created.body satisfies ReadableStream<Uint8Array> | null);
+  void (created.bodyUsed satisfies boolean);
+  void (created.redirected satisfies boolean);
+  void (created.type satisfies string);
+  void (created.clone() satisfies Response);
+  void ((await created.clone().arrayBuffer()) satisfies ArrayBuffer);
+  void ((await created.clone().bytes()) satisfies Uint8Array);
+  void ((await created.clone().blob()) satisfies Blob);
+  void ((await created.clone().formData()) satisfies FormData);
+  // @ts-expect-error a Fetch body is a stream, not a repeatable method
+  await created.body();
+  // @ts-expect-error native JSON reads take no type parameter
+  await created.json<{ id: number }>();
+  const byHand: WebResponse = { url: 'https://api.test/', status: 200, ok: true, statusText: 'OK', headers: {}, body: async () => Buffer.from(''), json: async <T>() => ({}) as T, text: async () => '' };
   expect(byHand).toBeOK();
-  void ((await created.body()) satisfies Buffer);
-  // @ts-expect-error json() is unknown unless the caller names a type
-  void (await created.json()).id;
-  void ((await created.json<{ id: number }>()).id satisfies number);
+  void (byHand.ok satisfies boolean);
+  void (byHand.statusText satisfies string);
+  void ((await byHand.body()) satisfies Buffer);
   void (expect(await created.json()).toMatchSchema(userSchema) satisfies { id: number });
   expect(created.status).toBe(201);
   await request.fetch('/api/orders', { method: 'PUT', body: 'raw' });
@@ -3155,7 +3168,7 @@ test('request', async ({ request }) => {
   // @ts-expect-error a signal is an AbortSignal, not its controller
   await request.get('/api/orders', { signal: new AbortController() });
   // toBeOK takes a response, on every expect form, and not a union that may hold something else.
-  const maybe = created as WebResponse | undefined;
+  const maybe = created as Response | undefined;
   // @ts-expect-error a response or undefined is not a response
   expect(maybe).toBeOK();
   // @ts-expect-error a response or undefined is not a response, negated too

@@ -796,9 +796,10 @@ expect(users.map((user) => user.name)).toContain('Ada');
 
 #### `toBeOK`
 
-Requires a [`WebResponse`](/reference/request#webresponse) whose status is
-2xx, from 200 to 299. It takes what `request`, `context.waitForResponse`, and
-`route.fetch()` return.
+Requires status 200 through 299 on a Fetch
+[`Response`](/reference/request#response) from `request` or a
+[`WebResponse`](/reference/request#webresponse) from `context.waitForResponse` or
+`route.fetch()`.
 
 ```ts
 const created = await request.post('/api/orders', { json: { sku: 'A1' } });
@@ -809,10 +810,9 @@ expect(created).toBeOK();
 - The failure names the status and the origin and path of `response.url`,
   without its credentials, query, or fragment. A URL that is not an absolute
   `http` or `https` one is left out. The body is never read.
-- A status number and other types that are not `WebResponse` fail to
-  compile, and so does `WebResponse | undefined` under `strictNullChecks`. A
-  value typed `any` compiles. In a generic helper, type the parameter as
-  `WebResponse`: `R extends WebResponse` does not compile.
+- Pass the response itself. A status number fails to compile, as does `Response |
+  undefined` under `strictNullChecks`. A value typed `any` compiles. In a generic
+  helper, type the parameter as `Response | WebResponse`.
 - At run time, an object with a numeric `status` and a string `url` is
   checked as a response. A value with either field missing or of another
   type fails as `ASSERTION_FAILED`, negated too.
@@ -1303,7 +1303,7 @@ export interface ValueExpectation<T> {
   toBeInstanceOf(expected: Class): void;
   toThrow(expected?: ThrowExpectation): void;
   toMatchSchema<Schema extends StandardSchemaV1>(schema: Schema): StandardSchemaV1.InferOutput<Schema>;
-  toBeOK(...valueIsNotAResponse: [unknown] extends [T] ? [] : [T] extends [WebResponse] ? [] : [never]): void;
+  toBeOK(...valueIsNotAResponse: [unknown] extends [T] ? [] : [T] extends [Response | WebResponse] ? [] : [never]): void;
 }
 
 export type ValueMatcherName = Exclude<keyof ValueExpectation<unknown>, 'not' | 'resolves' | 'rejects'>;
