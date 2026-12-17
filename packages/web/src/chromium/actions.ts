@@ -34,7 +34,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { actionableTarget, confirmUnderPointer, op, requireEditableFocus, waitReady, whole, type ActionableTarget, type Box, type NodeTarget } from './actionability.ts';
 import type { MouseButton } from './cdp/input.ts';
-import { classifyCdpActionError, classifyCdpInputError, isPreMutationDetached, isStaleProtocolError, lostFocus, notActionable, stale } from './errors.ts';
+import { classifyCdpActionError, classifyCdpInputError, isDisconnectedError, isNavigationRaceError, isPreMutationDetached, isStaleProtocolError, lostFocus, notActionable, stale } from './errors.ts';
 import { nextFrame, type NodeOps } from './in-page/node-ops.ts';
 import { locate } from './locate.ts';
 import { newObjectGroup, type CdpPage } from './page.ts';
@@ -347,6 +347,20 @@ const CLEANUP_SENSITIVE_FILL_GUARD = `(() => {
   return { blocked: Boolean(result), delivered: false };
 })()`;
 
+/** Installs the foreign-frame sensitive-fill blocker, refusing dispatch unless the frame is genuinely gone. */
+async function guardForeignFrame(page: CdpPage, frameId: string): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await page.evaluateMainWorld<void>(frameId, BLOCK_FOREIGN_BEFOREINPUT);
+      return;
+    } catch (cause) {
+      if (page.frame(frameId) === undefined && (isStaleProtocolError(cause) || isDisconnectedError(cause))) return;
+      if (attempt === 0 && isNavigationRaceError(cause)) continue;
+      throw notActionable('unable to guard another frame on the page during sensitive fill');
+    }
+  }
+}
+
 /**
  * Date, time, color, and range inputs take their value directly; a text
  * field is focused and selected in the page, then filled through CDP
@@ -369,7 +383,9 @@ async function fill(step: Step, value: string, sensitive = false): Promise<void>
     else await budget.send(() => page.keyboard.insertText(value));
     return;
   }
-  const removeInitScript = await page.addTemporaryInitScript(BLOCK_FOREIGN_BEFOREINPUT);
+  const initGuard = await page.addTemporaryInitScript(BLOCK_FOREIGN_BEFOREINPUT).catch(() => {
+    throw notActionable('unable to guard new frames on the page during sensitive fill');
+  });
   let targetGuarded = false;
   let blocked = false;
   let missedTarget = false;
@@ -381,9 +397,8 @@ async function fill(step: Step, value: string, sensitive = false): Promise<void>
         .filter((frame) => frame.frameId !== step.frameId)
         .map((frame) => frame.frameId),
     );
-    await Promise.all([...preForeign].map((frameId) =>
-      page.evaluateMainWorld<void>(frameId, BLOCK_FOREIGN_BEFOREINPUT).catch(() => undefined)));
-    const outcome = await sendOp(budget, step, 'fillValue', value, true);
+    await Promise.all([...preForeign].map((frameId) => guardForeignFrame(page, frameId)));
+    const outcome = await sendOp(budget, step, 'fillValue', value, true, step.home.secure === true);
     if (outcome.kind === 'set') {
       if (!outcome.result.ok) throw notActionable(outcome.result.reason);
       return;
@@ -395,13 +410,17 @@ async function fill(step: Step, value: string, sensitive = false): Promise<void>
       .filter((frame) => frame.frameId !== step.frameId && !preForeign.has(frame.frameId))
       .map((frame) => frame.frameId);
     if (postForeign.length > 0) {
-      await Promise.all(postForeign.map((frameId) =>
-        page.evaluateMainWorld<void>(frameId, BLOCK_FOREIGN_BEFOREINPUT).catch(() => undefined)));
+      await Promise.all(postForeign.map((frameId) => guardForeignFrame(page, frameId)));
+    }
+    try {
+      initGuard.check();
+    } catch {
+      throw notActionable('unable to guard new frames on the page during sensitive fill');
     }
     if (value === '') await budget.send(() => page.keyboard.press('Delete', gesture(budget)));
     else await budget.send(() => page.keyboard.insertText(value));
   } finally {
-    await removeInitScript();
+    await initGuard.dispose();
     const frameIds = new Set<string>(page.frames().map((frame) => frame.frameId));
     if (targetGuarded) frameIds.add(step.frameId);
     const results = await Promise.all([...frameIds].map(async (frameId) => {

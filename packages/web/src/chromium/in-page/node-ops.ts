@@ -127,7 +127,7 @@ export interface NodeOps {
   /** A wheel needs a hit point but does not press the element. */
   swipeBox(align?: ScrollAlign): ActionableProbe;
   /** Runs `setValue`, else `selectContents` + `insertText`, in one call. */
-  fillValue(value: string, sensitive?: boolean): Promise<FillOutcome>;
+  fillValue(value: string, sensitive?: boolean, expectSecure?: boolean): Promise<FillOutcome>;
   /** Reads checked state and native-radio refusal for `check`/`uncheck` in one call. */
   checkState(want: boolean): CheckState;
   /** Checks whether a node is a file chooser trigger, a busy file input, an invalid file input, or ready for `count` files. */
@@ -1086,13 +1086,15 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         ? { ok: false, reason: 'it has no box on screen to swipe', final: true }
         : { ok: false, reason: 'it has no box on screen to swipe' };
     },
-    async fillValue(value, sensitive = false) {
+    async fillValue(value, sensitive = false, expectSecure = false) {
       const ready = ops.checkEditable();
       if (!ready.ok) return { kind: 'set', result: ready };
+      const initial = live();
+      const requireSecure = sensitive && (expectSecure || (initial instanceof HTMLInputElement && typeOf(initial) === 'password'));
+      // Validate expected secure state before setValue() too so flipping password -> date/color/text cannot commit a secret.
+      if (requireSecure && !(initial instanceof HTMLInputElement && typeOf(initial) === 'password')) return { kind: 'lostFocus' };
       const set = ops.setValue(value);
       if (set !== null) return { kind: 'set', result: set };
-      const initial = live();
-      const wasSecure = initial instanceof HTMLInputElement && typeOf(initial) === 'password';
       if (!ops.selectContents()) return { kind: 'lostFocus' };
       const target = live(false);
       const empty = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
@@ -1107,19 +1109,36 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const current = live(false);
       const host = editingHost(current);
       if (current !== initial || !holdsFocus(host)) return { kind: 'lostFocus' };
-      if (wasSecure && !(current instanceof HTMLInputElement && typeOf(current) === 'password')) return { kind: 'lostFocus' };
-      // Guard the CDP Input.insertText boundary against macrotask/timer focus shifts or type changes.
+      if (requireSecure && !(current instanceof HTMLInputElement && typeOf(current) === 'password')) return { kind: 'lostFocus' };
+      // Guard the CDP Input.insertText boundary against macrotask/timer focus shifts,
+      // page beforeinput callbacks that move focus or flip type, and type mutations.
       const guardKey = Symbol.for('e2e.sensitiveFillGuard');
       const win = current.ownerDocument.defaultView;
       if (win !== null) {
-        const previous = Reflect.get(win, guardKey) as { cleanup(): boolean } | undefined;
+        const previous = Reflect.get(win, guardKey) as { cleanup(): unknown } | undefined;
         previous?.cleanup();
         let blocked = false;
+        let delivered = false;
+        let revalidated = false;
+        let activeEvent: Event | null = null;
+        const prevValue = initial instanceof HTMLInputElement || initial instanceof HTMLTextAreaElement ? initial.value : undefined;
+        const restoreValue = (): void => {
+          if (prevValue === undefined) return;
+          if (initial instanceof HTMLInputElement) {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+            if (setter !== undefined) setter.call(initial, prevValue);
+            else initial.value = prevValue;
+          } else if (initial instanceof HTMLTextAreaElement) {
+            const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+            if (setter !== undefined) setter.call(initial, prevValue);
+            else initial.value = prevValue;
+          }
+        };
         const isInitialTarget = (eventTarget: EventTarget | null): boolean =>
           eventTarget !== null
           && (eventTarget === initial || (host instanceof HTMLElement && host.isContentEditable && typeof (eventTarget as Node).nodeType === 'number' && host.contains(eventTarget as Node)));
         const stillSecure = (): boolean =>
-          !wasSecure || (initial instanceof HTMLInputElement && typeOf(initial) === 'password');
+          !requireSecure || (initial instanceof HTMLInputElement && typeOf(initial) === 'password');
         const closedHosts: { root: ShadowRoot; host: Element }[] = [];
         for (let at: Element = initial; ;) {
           const root = at.getRootNode();
@@ -1129,11 +1148,16 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           at = sr.host;
         }
         const outermostClosedHost = closedHosts.at(-1)?.host;
-        let delivered = false;
         const block = (event: Event): void => {
           blocked = true;
           event.preventDefault();
           event.stopImmediatePropagation();
+        };
+        const onFocusShift = (event: Event): void => {
+          if (activeEvent === null || activeEvent.eventPhase === 0) return;
+          if (event.type === 'blur' || event.type === 'focusout' || !initial.isConnected || !stillSecure() || !holdsFocus(host)) {
+            block(activeEvent);
+          }
         };
         const onWindowBeforeInput = (event: Event): void => {
           if (!initial.isConnected || !stillSecure() || !holdsFocus(host)) {
@@ -1142,18 +1166,40 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           }
           const actual = event.composedPath()[0] ?? event.target;
           if (outermostClosedHost !== undefined) {
-            if (actual !== outermostClosedHost) block(event);
-            return;
-          }
-          if (!isInitialTarget(actual)) {
+            if (actual !== outermostClosedHost) {
+              block(event);
+              return;
+            }
+          } else if (!isInitialTarget(actual)) {
             block(event);
             return;
           }
-          delivered = true;
+          activeEvent = event;
+          revalidated = false;
+          if (outermostClosedHost === undefined) delivered = true;
+        };
+        const onWindowBeforeInputBubble = (event: Event): void => {
+          if (activeEvent !== event) return;
+          activeEvent = null;
+          if (!initial.isConnected || !stillSecure() || !holdsFocus(host)) {
+            block(event);
+            return;
+          }
+          revalidated = true;
+        };
+        const onWindowInput = (event: Event): void => {
+          activeEvent = null;
+          if (!revalidated && (!initial.isConnected || !stillSecure() || !holdsFocus(host))) {
+            restoreValue();
+            blocked = true;
+            event.stopImmediatePropagation();
+            return;
+          }
+          revalidated = true;
         };
         const closedListeners = closedHosts.map(({ root }, index) => {
           const expectedHost = index > 0 ? closedHosts[index - 1]!.host : undefined;
-          const listener = (event: Event): void => {
+          const captureListener = (event: Event): void => {
             if (!initial.isConnected || !stillSecure() || !holdsFocus(host)) {
               block(event);
               return;
@@ -1169,14 +1215,45 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
             }
             delivered = true;
           };
-          root.addEventListener('beforeinput', listener, { capture: true });
-          return { root, listener };
+          const bubbleListener = (event: Event): void => {
+            if (activeEvent !== event) return;
+            if (!initial.isConnected || !stillSecure() || !holdsFocus(host)) {
+              block(event);
+            }
+          };
+          root.addEventListener('beforeinput', captureListener, { capture: true });
+          root.addEventListener('beforeinput', bubbleListener, { capture: false });
+          root.addEventListener('blur', onFocusShift, { capture: true });
+          root.addEventListener('focusout', onFocusShift, { capture: true });
+          root.addEventListener('focus', onFocusShift, { capture: true });
+          return { root, captureListener, bubbleListener };
         });
         win.addEventListener('beforeinput', onWindowBeforeInput, { capture: true });
+        win.addEventListener('beforeinput', onWindowBeforeInputBubble, { capture: false });
+        win.addEventListener('blur', onFocusShift, { capture: true });
+        win.addEventListener('focusout', onFocusShift, { capture: true });
+        win.addEventListener('focus', onFocusShift, { capture: true });
+        win.addEventListener('input', onWindowInput, { capture: true });
         Reflect.set(win, guardKey, {
           cleanup: () => {
             win.removeEventListener('beforeinput', onWindowBeforeInput, { capture: true });
-            for (const { root, listener } of closedListeners) root.removeEventListener('beforeinput', listener, { capture: true });
+            win.removeEventListener('beforeinput', onWindowBeforeInputBubble, { capture: false });
+            win.removeEventListener('blur', onFocusShift, { capture: true });
+            win.removeEventListener('focusout', onFocusShift, { capture: true });
+            win.removeEventListener('focus', onFocusShift, { capture: true });
+            win.removeEventListener('input', onWindowInput, { capture: true });
+            for (const { root, captureListener, bubbleListener } of closedListeners) {
+              root.removeEventListener('beforeinput', captureListener, { capture: true });
+              root.removeEventListener('beforeinput', bubbleListener, { capture: false });
+              root.removeEventListener('blur', onFocusShift, { capture: true });
+              root.removeEventListener('focusout', onFocusShift, { capture: true });
+              root.removeEventListener('focus', onFocusShift, { capture: true });
+            }
+            activeEvent = null;
+            if (delivered && !revalidated && (!initial.isConnected || !stillSecure() || !holdsFocus(host))) {
+              restoreValue();
+              blocked = true;
+            }
             Reflect.deleteProperty(win, guardKey);
             return { blocked, delivered };
           },

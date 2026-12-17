@@ -681,25 +681,32 @@ describe('CdpPage regressions on real Chromium', () => {
   it('blocks sensitive fills redirected into a dynamically attached iframe or an outer nested closed shadow root', async () => {
     const own = await tab('/plain');
     try {
-      // 1. Dynamically created iframe focused from a macrotask between fillValue and Input.insertText.
+      const origInsert = own.keyboard.insertText.bind(own.keyboard);
+      // 1. Dynamically created iframe attached and focused right before Input.insertText (after fillValue & postForeign).
       await own.evaluateMainWorld(own.mainFrame, `(() => {
         document.body.innerHTML = '<input id="pw-dyn" type="password">';
-        document.getElementById('pw-dyn').addEventListener('focus', () => {
-          setTimeout(() => {
-            const frame = document.createElement('iframe');
-            frame.id = 'late-frame';
-            document.body.appendChild(frame);
-            const decoy = frame.contentDocument.createElement('input');
-            decoy.id = 'decoy';
-            frame.contentDocument.body.appendChild(decoy);
-            decoy.focus();
-          }, 0);
-        });
+        window.__attachLateFrame = () => {
+          const frame = document.createElement('iframe');
+          frame.id = 'late-frame';
+          document.body.appendChild(frame);
+          const decoy = frame.contentDocument.createElement('input');
+          decoy.id = 'decoy';
+          frame.contentDocument.body.appendChild(decoy);
+          decoy.focus();
+        };
       })()`);
       const [pwDyn] = await nodesOn(own, { kind: 'custom', type: 'selector', value: '#pw-dyn' });
-      await expect(
-        performOnNode(own, registry, pwDyn!.ref, { kind: 'fill', value: 'dyn-secret', sensitive: true }, call()),
-      ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      own.keyboard.insertText = (async (text: string) => {
+        await own.evaluateMainWorld(own.mainFrame, `window.__attachLateFrame()`);
+        return origInsert(text);
+      }) as typeof own.keyboard.insertText;
+      try {
+        await expect(
+          performOnNode(own, registry, pwDyn!.ref, { kind: 'fill', value: 'dyn-secret', sensitive: true }, call()),
+        ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      } finally {
+        own.keyboard.insertText = origInsert;
+      }
       expect(
         await own.evaluateMainWorld<string>(
           own.mainFrame,
@@ -707,7 +714,7 @@ describe('CdpPage regressions on real Chromium', () => {
         ),
       ).toBe('');
 
-      // 2. Nested closed shadow roots: allow filling the inner password input, block a macrotask shift to an outer-root decoy.
+      // 2. Nested closed shadow roots: allow filling the inner password input, block a focus shift to an outer-root decoy right before Input.insertText.
       await own.evaluateMainWorld(own.mainFrame, `(() => {
         document.body.innerHTML = '<div id="outer-host"></div>';
         const outerHost = document.getElementById('outer-host');
@@ -722,9 +729,6 @@ describe('CdpPage regressions on real Chromium', () => {
         const pwHijack = document.createElement('input');
         pwHijack.type = 'password';
         pwHijack.setAttribute('aria-label', 'Nested Hijack');
-        pwHijack.addEventListener('focus', () => {
-          setTimeout(() => outerDecoy.focus(), 0);
-        });
         innerRoot.append(pwOk, pwHijack);
         outerRoot.append(outerDecoy, innerHost);
         window.__nestedTest = { pwOk, pwHijack, outerDecoy };
@@ -734,10 +738,106 @@ describe('CdpPage regressions on real Chromium', () => {
       expect(await own.evaluateMainWorld<string>(own.mainFrame, `window.__nestedTest.pwOk.value`)).toBe('inner-secret');
 
       const [pwHijack] = await nodesOn(own, role('textbox', 'Nested Hijack'));
-      await expect(
-        performOnNode(own, registry, pwHijack!.ref, { kind: 'fill', value: 'leaked-secret', sensitive: true }, call()),
-      ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      own.keyboard.insertText = (async (text: string) => {
+        await own.evaluateMainWorld(own.mainFrame, `window.__nestedTest.outerDecoy.focus()`);
+        return origInsert(text);
+      }) as typeof own.keyboard.insertText;
+      try {
+        await expect(
+          performOnNode(own, registry, pwHijack!.ref, { kind: 'fill', value: 'leaked-secret', sensitive: true }, call()),
+        ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      } finally {
+        own.keyboard.insertText = origInsert;
+      }
       expect(await own.evaluateMainWorld<string>(own.mainFrame, `window.__nestedTest.outerDecoy.value`)).toBe('');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('blocks sensitive fills across beforeinput callbacks, post-locate type flips, and failed foreign-frame guards', async () => {
+    const own = await tab('/plain');
+    try {
+      // 1. Target's own beforeinput listener moves focus or flips type (with and without stopPropagation).
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = [
+          '<input id="plain" type="text">',
+          '<input id="pw-bi-focus" type="password">',
+          '<input id="pw-bi-focus-stop" type="password">',
+          '<input id="pw-bi-type" type="password">',
+          '<input id="pw-bi-type-stop" type="password">',
+        ].join('');
+        const plain = document.getElementById('plain');
+        document.getElementById('pw-bi-focus').addEventListener('beforeinput', () => { plain.focus(); });
+        document.getElementById('pw-bi-focus-stop').addEventListener('beforeinput', (e) => { e.stopPropagation(); plain.focus(); });
+        document.getElementById('pw-bi-type').addEventListener('beforeinput', (e) => { e.target.type = 'text'; });
+        document.getElementById('pw-bi-type-stop').addEventListener('beforeinput', (e) => { e.stopPropagation(); e.target.type = 'text'; });
+      })()`);
+      for (const id of ['#pw-bi-focus', '#pw-bi-focus-stop', '#pw-bi-type', '#pw-bi-type-stop']) {
+        const [field] = await nodesOn(own, { kind: 'custom', type: 'selector', value: id });
+        await expect(
+          performOnNode(own, registry, field!.ref, { kind: 'fill', value: 'bi-secret', sensitive: true }, call()),
+        ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      }
+      expect(
+        await own.evaluateMainWorld<string[]>(
+          own.mainFrame,
+          `['#plain', '#pw-bi-focus', '#pw-bi-focus-stop', '#pw-bi-type', '#pw-bi-type-stop'].map((s) => document.querySelector(s).value)`,
+        ),
+      ).toEqual(['', '', '', '', '']);
+
+      // 2. Password input flipped to text or date (setValue path) after locate/authorization but before performOnNode.
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<input id="pw-to-text" type="password"><input id="pw-to-date" type="password">';
+      })()`);
+      const [pwToText] = await nodesOn(own, { kind: 'custom', type: 'selector', value: '#pw-to-text' });
+      const [pwToDate] = await nodesOn(own, { kind: 'custom', type: 'selector', value: '#pw-to-date' });
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.getElementById('pw-to-text').type = 'text';
+        document.getElementById('pw-to-date').type = 'date';
+      })()`);
+      await expect(
+        performOnNode(own, registry, pwToText!.ref, { kind: 'fill', value: 'post-auth-secret', sensitive: true }, call()),
+      ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      await expect(
+        performOnNode(own, registry, pwToDate!.ref, { kind: 'fill', value: '2026-01-02', sensitive: true }, call()),
+      ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(
+        await own.evaluateMainWorld<string[]>(
+          own.mainFrame,
+          `['#pw-to-text', '#pw-to-date'].map((s) => document.querySelector(s).value)`,
+        ),
+      ).toEqual(['', '']);
+
+      // 3. Live foreign frame whose guard installation fails refuses dispatch fail-closed (never calls Input.insertText).
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<input id="pw-live" type="password"><iframe id="other" srcdoc="<input id=x>"></iframe>';
+      })()`);
+      await expect.poll(() => own.frames().filter((frame) => frame.mainWorldId !== undefined).length).toBe(2);
+      const foreignFrame = own.frames().find((frame) => frame.frameId !== own.mainFrame)!;
+      const [pwLive] = await nodesOn(own, { kind: 'custom', type: 'selector', value: '#pw-live' });
+      const insertTextCalls: string[] = [];
+      const origInsert = own.keyboard.insertText.bind(own.keyboard);
+      own.keyboard.insertText = (async (text: string) => {
+        insertTextCalls.push(text);
+        return origInsert(text);
+      }) as typeof own.keyboard.insertText;
+      const origEval = own.evaluateMainWorld.bind(own);
+      own.evaluateMainWorld = (async (frameId: string, fn: string | ((...args: never[]) => unknown), args?: readonly unknown[], gesture?: boolean) => {
+        if (frameId === foreignFrame.frameId && typeof fn === 'string' && fn.includes('e2e.sensitiveFillGuard') && !fn.includes('guard.cleanup')) {
+          throw new Error('simulated live frame guard failure');
+        }
+        return origEval(frameId, fn, args, gesture);
+      }) as typeof own.evaluateMainWorld;
+      try {
+        await expect(
+          performOnNode(own, registry, pwLive!.ref, { kind: 'fill', value: 'never-sent', sensitive: true }, call()),
+        ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+        expect(insertTextCalls).toEqual([]);
+      } finally {
+        own.keyboard.insertText = origInsert;
+        own.evaluateMainWorld = origEval;
+      }
     } finally {
       await own.close();
     }

@@ -14,7 +14,7 @@ import type { WebMedia } from '../media.ts';
 import { invalidState } from '../support.ts';
 import type { Connection, Session } from './cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, type DragProbe } from './cdp/input.ts';
-import { isNavigationRaceError, PageScriptError, PRE_MUTATION_DETACHED, stale } from './errors.ts';
+import { isDisconnectedError, isNavigationRaceError, PageScriptError, PRE_MUTATION_DETACHED, stale } from './errors.ts';
 import { CLOCK_INIT_SCRIPT, clockControl } from './in-page/clock.ts';
 import { nodeOp, type NodeOps, type Readiness, type ScrollAlign } from './in-page/node-ops.ts';
 
@@ -1408,12 +1408,20 @@ export class CdpPage {
 
   /**
    * Installs a temporary new-document script on every current and future
-   * page/iframe session until the returned disposer removes it.
+   * page/iframe session until `dispose()` removes it. Fails closed if any live
+   * session rejects installation; sessions that already closed are ignored.
    */
-  async addTemporaryInitScript(source: string): Promise<() => Promise<void>> {
+  async addTemporaryInitScript(source: string): Promise<{ readonly dispose: () => Promise<void>; readonly check: () => void }> {
     const installed: { readonly session: Session; readonly identifier: string }[] = [];
     const seen = new Set<string>();
     let disposed = false;
+    let failed: unknown;
+    const dispose = async (): Promise<void> => {
+      disposed = true;
+      this.hooks.delete(hook);
+      await Promise.all(installed.map(({ session, identifier }) =>
+        session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => undefined)));
+    };
     const install = async (session: Session): Promise<void> => {
       try {
         const { identifier } = await session.send('Page.addScriptToEvaluateOnNewDocument', { source });
@@ -1422,24 +1430,35 @@ export class CdpPage {
           return;
         }
         installed.push({ session, identifier });
-      } catch {
-        // Session may close while installing.
+      } catch (cause) {
+        if (isDisconnectedError(cause) || !this.sessions.has(session.sessionId)) return;
+        throw cause;
       }
     };
     const hook: ChildSessionHook = async (session, info) => {
       if (disposed || (info.type !== 'page' && info.type !== 'iframe') || seen.has(session.sessionId)) return;
       seen.add(session.sessionId);
-      await install(session);
+      try {
+        await install(session);
+      } catch (cause) {
+        failed ??= cause;
+        throw cause;
+      }
     };
     const existing = this.allSessions();
     for (const session of existing) seen.add(session.sessionId);
     this.hooks.add(hook);
-    await Promise.all(existing.map(install));
-    return async () => {
-      disposed = true;
-      this.hooks.delete(hook);
-      await Promise.all(installed.map(({ session, identifier }) =>
-        session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => undefined)));
+    try {
+      await Promise.all(existing.map(install));
+    } catch (cause) {
+      await dispose();
+      throw cause;
+    }
+    return {
+      dispose,
+      check: () => {
+        if (failed !== undefined) throw failed;
+      },
     };
   }
 

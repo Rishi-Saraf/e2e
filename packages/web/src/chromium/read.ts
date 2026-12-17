@@ -80,6 +80,8 @@ export interface RefHome {
   readonly registryId: string;
   /** The selectors of the iframes around it, outermost first; empty in the main document. */
   readonly framePath: readonly string[];
+  /** Whether the node was a secure password field (`states.secure`) when read/authorized. */
+  readonly secure?: boolean;
   /** When a locate matched this element alone, the expression that named it, so `perform` rejects a ref that turned ambiguous. */
   readonly unique?: { readonly expression: LocatorExpression; readonly settings: ReadSettings };
 }
@@ -740,7 +742,10 @@ export async function walkFrames(walk: Walk, frameId: string, framePath: readonl
     if (!readIsApps || !isOnSiteFrame(frameNow.url, settings.site)) throw new OffSiteDocument();
   }
   const homes = new Map<string, RefHome>();
-  for (const id of ids) homes.set(id, { frameId, registryId: id, framePath });
+  for (const [index, id] of ids.entries()) {
+    const secure = nodes[index]?.states.secure === true;
+    homes.set(id, secure ? { frameId, registryId: id, framePath, secure: true } : { frameId, registryId: id, framePath });
+  }
   if (framePath.length === 0) {
     const realRoot = ids[0]!;
     registry.setRoot({ frameId, registryId: realRoot, framePath });
