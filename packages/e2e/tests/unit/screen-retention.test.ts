@@ -1049,7 +1049,12 @@ it.each(['app.open', 'screen.navigate'])('releases only the provisional screen d
   expect(survivor.deref()).toBe((await context.screens({ title: 'Survivor' }))[0]);
 });
 
-it.each(['before', 'after'])('keeps the restart error when navigation fails %s the old tabs close', async (when) => {
+it.each([
+  ['before', 'ENGINE_FAILURE'],
+  ['after', 'ENGINE_FAILURE'],
+  ['before', 'UNSUPPORTED_CAPABILITY'],
+  ['after', 'UNSUPPORTED_CAPABILITY'],
+] as const)('keeps the restart error when navigation fails %s the old tabs close (%s)', async (when, code) => {
   let builds = 0;
   let closed = false;
   const fake = createFakeEngine({
@@ -1057,7 +1062,7 @@ it.each(['before', 'after'])('keeps the restart error when navigation fails %s t
     navigation: true,
     onNavigate() {
       closed = when === 'after';
-      throw new EngineError('ENGINE_FAILURE', 'replacement offline', { retryable: false });
+      throw new EngineError(code, 'cannot read the window', { retryable: false });
     },
     extend: () => () => ({ screen: () => ({ serial: ++builds }) }),
   });
@@ -1071,14 +1076,14 @@ it.each(['before', 'after'])('keeps the restart error when navigation fails %s t
   const { ref, serial } = await current();
   const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' } as const;
   await expect(session.app.open(operation, { restart: true })).rejects.toMatchObject({
-    code: 'ENGINE_FAILURE', message: expect.stringContaining('replacement offline'),
+    code, message: expect.stringContaining('cannot read the window'),
   });
   await collect();
   if (when === 'after') expect(ref.deref()).toBeUndefined();
   else expect((await current()).serial).toBe(serial);
 });
 
-it('releases a delayed snapshot from before a restart when navigation fails after closure', async () => {
+it.each(['ENGINE_FAILURE', 'UNSUPPORTED_CAPABILITY'] as const)('releases a delayed snapshot from before a restart that fails after closure (%s)', async (code) => {
   const started = gate();
   const resume = gate();
   let closed = false;
@@ -1087,7 +1092,7 @@ it('releases a delayed snapshot from before a restart when navigation fails afte
     navigation: true,
     onNavigate() {
       closed = true;
-      throw new EngineError('ENGINE_FAILURE', 'replacement offline', { retryable: false });
+      throw new EngineError(code, 'replacement offline', { retryable: false });
     },
   });
   const windows = fake.screens!;
@@ -1112,7 +1117,7 @@ it('releases a delayed snapshot from before a restart when navigation fails afte
   const pending = context.screens().then(([screen]) => new WeakRef(screen!));
   await started.promise;
   const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' } as const;
-  await expect(session.app.open(operation, { restart: true })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+  await expect(session.app.open(operation, { restart: true })).rejects.toMatchObject({ code });
   await setImmediate();
   resume.open();
   const ref = await pending;

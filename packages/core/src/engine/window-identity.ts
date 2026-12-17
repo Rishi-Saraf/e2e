@@ -185,9 +185,9 @@ export class WindowStore {
       // A pre-reset read can deliver the old popup or its replacement while the app reopens.
       if (change === 'open' && this.unconfirmed.size > 0) this.reconcile(operation, startedMs);
     } catch (error) {
-      // A refused capability such as a persistent browser's storage reset leaves the app untouched.
       refused = (isE2EError(error) ? error.code : asEngineError(error)?.code) === 'UNSUPPORTED_CAPABILITY';
-      if (refused) throw error;
+      // A restart may have replaced the app before the driver refused to read its new windows.
+      if (refused && change !== 'restart') throw error;
       if (inFlight || before !== this.issued || known) {
         this.checkAfterFailure(operation, startedMs);
       }
