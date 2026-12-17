@@ -301,6 +301,8 @@ interface OpenHandle {
   session: { readonly id: string | undefined } | undefined;
   /** True after `app.close()` explicitly ended the session on this handle, until a later launch opens one again. */
   appClosed: boolean;
+  /** True while `app.close()` is in flight, blocking new device-only recovery opens without committing `appClosed` if close fails or aborts. */
+  closingApp: boolean;
 }
 
 /** One recording of the device: agent-device's screen recording, or the device provider's own. */
@@ -687,6 +689,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         (handle !== undefined && this.handle !== handle) ||
         handle?.session !== undefined ||
         handle?.appClosed === true ||
+        handle?.closingApp === true ||
         !isNoSession(cause)
       ) {
         throw translateError(cause, label, this.where);
@@ -696,7 +699,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     try {
       await this.ensureDeviceSession(active);
       if (handle !== undefined && this.handle !== handle) throw invalidState('the handle has closed');
-      if (this.handle?.appClosed === true) throw missingSession;
+      if (this.handle?.appClosed === true || this.handle?.closingApp === true) throw missingSession;
       return await raceAbort(() => this.track(run(client)), active, label);
     } catch (cause) {
       throw translateError(cause, label, this.where);
@@ -889,6 +892,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       launched: new Map(),
       session: undefined,
       appClosed: false,
+      closingApp: false,
     };
     this.generation = new Map();
     this.located.clear();
@@ -1378,23 +1382,33 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** Only terminate a pinned app launched by this handle. */
   closeApp(signal: AbortSignal): Promise<void> {
     return this.lifecycle(signal, async () => {
-      // Mark the handle closed before awaiting any pending recovery open so no concurrent device command starts a new recovery open.
-      if (this.handle !== undefined) this.handle.appClosed = true;
-      while (this.openingDeviceSession !== undefined) {
-        await raceAbort(this.openingDeviceSession.catch(() => undefined), signal, 'app.close');
-      }
-      const app = this.pinnedApp;
-      if (app === undefined || !this.handle?.launched.has(app)) {
-        if (this.handle?.session === undefined && !this.deviceOnlySession) return;
-        // A link or device-only recovery may have opened a session without launching the pinned app. Leave other app processes running.
-        await this.appCommand('app.close', (client) => client.sessions.close(), signal);
-        this.forgetRemovedApp(undefined, undefined, true);
+      const handle = this.handle;
+      // Block new recovery opens while close is in flight, but commit `appClosed` only once close succeeds or confirms nothing is open.
+      if (handle !== undefined) handle.closingApp = true;
+      try {
+        while (this.openingDeviceSession !== undefined) {
+          await raceAbort(this.openingDeviceSession.catch(() => undefined), signal, 'app.close');
+        }
+        const app = this.pinnedApp;
+        if (app === undefined || !this.handle?.launched.has(app)) {
+          if (this.handle?.session === undefined && !this.deviceOnlySession) {
+            if (this.handle !== undefined) this.handle.appClosed = true;
+            return;
+          }
+          // A link or device-only recovery may have opened a session without launching the pinned app. Leave other app processes running.
+          await this.appCommand('app.close', (client) => client.sessions.close(), signal);
+          this.forgetRemovedApp(undefined, undefined, true);
+          this.deviceOnlySession = false;
+          if (this.handle !== undefined) this.handle.appClosed = true;
+          return;
+        }
+        await this.appCommand('app.close', (client) => client.apps.close({ ...this.selection(), app }), signal);
+        this.forgetRemovedApp(app, app, true);
         this.deviceOnlySession = false;
-        return;
+        if (this.handle !== undefined) this.handle.appClosed = true;
+      } finally {
+        if (handle !== undefined) handle.closingApp = false;
       }
-      await this.appCommand('app.close', (client) => client.apps.close({ ...this.selection(), app }), signal);
-      this.forgetRemovedApp(app, app, true);
-      this.deviceOnlySession = false;
     });
   }
 

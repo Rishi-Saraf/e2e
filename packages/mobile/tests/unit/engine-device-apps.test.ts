@@ -1434,5 +1434,34 @@ describe('context apps and settings', () => {
       await expect(contextFor(h).setOrientation('portrait')).rejects.toMatchObject({ code: 'INVALID_STATE' });
       expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['command.orientation']);
     });
+
+    it('does not leave appClosed set when app.close() aborts while waiting for an in-flight recovery open', async () => {
+      const h = harness({ device: 'iPhone 16e' });
+      const openGate = deferred<object>();
+      let hasSession = false;
+      h.fake.respond('command.orientation', () => {
+        if (!hasSession) throw noActiveSession();
+        return {};
+      });
+      h.fake.respond('apps.open', () => openGate.promise.then((res) => {
+        hasSession = true;
+        return res;
+      }));
+      await h.start();
+      await h.open();
+      const device = contextFor(h);
+
+      const pendingRotate = device.setOrientation('portrait');
+      await vi.waitFor(() => expect(h.fake.methods()).toContain('apps.open'));
+
+      const closeAbort = new AbortController();
+      const pendingClose = h.handle.closeApp!(operation(closeAbort.signal));
+      closeAbort.abort();
+      await expect(pendingClose).rejects.toMatchObject({ code: 'CANCELLED' });
+
+      // Once the recovery open finishes after the aborted close, the waiting device command still succeeds.
+      openGate.resolve({ session: 's', identifiers: {} });
+      await expect(pendingRotate).resolves.toBeUndefined();
+    });
   });
 });
