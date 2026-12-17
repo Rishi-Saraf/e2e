@@ -357,13 +357,42 @@ describe('lifecycle', () => {
     const { h, opening, boot } = await bootingDevice(close);
     const stopping = h.worker.dispose(cleanup());
     await expect(opening).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(close).toHaveBeenCalledTimes(1);
+    boot.resolve({});
     await expect(stopping).rejects.toThrow('boot cleanup failed');
-    expect(close).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(3);
     close.mockResolvedValue({});
     await h.worker.dispose(cleanup());
-    expect(close).toHaveBeenCalledTimes(3);
+    expect(close).toHaveBeenCalledTimes(4);
+  });
+
+  it('reports a late close failure even when the cancelled boot outlives the first close', async () => {
+    const close = vi.fn().mockResolvedValueOnce({}).mockRejectedValue(new Error('post-boot refusal'));
+    const { h, opening, boot, cancel } = await bootingDevice(close);
+    cancel.abort();
+    await expect(opening).rejects.toMatchObject({ code: 'CANCELLED' });
+    const stopping = h.worker.dispose(cleanup());
+    await new Promise<void>((resolve) => setImmediate(resolve));
     boot.resolve({});
-    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(4));
+    await expect(stopping).rejects.toThrow('post-boot refusal');
+    expect(close).toHaveBeenCalledTimes(3);
+    close.mockResolvedValue({});
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(4);
+  });
+
+  it('bounds the final close after a cancelled boot by the worker deadline', async () => {
+    const closed = deferred();
+    const close = vi.fn().mockResolvedValueOnce({}).mockReturnValue(closed.promise);
+    const { h, opening, boot, cancel } = await bootingDevice(close);
+    cancel.abort();
+    await expect(opening).rejects.toMatchObject({ code: 'CANCELLED' });
+    const stopping = h.worker.dispose({ ...cleanup(), timeoutMs: 10 });
+    boot.resolve({});
+    await expect(stopping).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    closed.resolve();
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a device reserved when a cancelled boot lands after cleanup and its close fails', async () => {
@@ -502,9 +531,14 @@ describe('lifecycle', () => {
     });
     const opening = h.worker.launch({ signal: new AbortController().signal });
     await vi.waitFor(() => expect(finish).toBeDefined());
-    await h.worker.dispose({ signal: AbortSignal.timeout(5_000), timeoutMs: 5_000 });
-    finish!();
+    const stopping = h.worker.dispose({ ...cleanup(), timeoutMs: answers ? 5_000 : 10 });
     await expect(opening).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'this mobile worker was disposed while a context opened on it' });
+    if (answers) {
+      finish!();
+      await stopping;
+    } else {
+      await expect(stopping).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    }
     expect(h.runtime.open.size).toBe(0);
     await expect(h.worker.launch({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });

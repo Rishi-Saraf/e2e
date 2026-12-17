@@ -530,6 +530,12 @@ export interface SurfaceStart {
   readonly signal: AbortSignal;
 }
 
+/** The worker owns extra sessions and any boot cleanup that outlives a launch. */
+export interface ExtraDevices {
+  readonly surfaces: Set<AgentDeviceSurface>;
+  readonly track: (cleanup: Promise<void>) => void;
+}
+
 export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform> {
   private client: AgentDeviceClient | undefined;
   /** A disposed handle cannot use this client, but the worker still owes its session a close. */
@@ -612,7 +618,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     readonly pool: DevicePool,
     settings: SurfaceSettings = surfaceSettings(options),
     /** The worker keeps extra devices reserved until their sessions close, even if startup failed. */
-    private readonly extra?: Set<AgentDeviceSurface>,
+    private readonly extra?: ExtraDevices,
   ) {
     this.settleOptions = settings.settleOptions;
     this.transitionMs = settings.transitionMs;
@@ -772,9 +778,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (signal.aborted && boot !== undefined && client !== undefined) {
         const close = (): Promise<void> => {
           this.driving = driving;
-          return this.closeSession(client, undefined).catch(() => undefined);
+          return this.closeSession(client, undefined);
         };
-        void boot.then(close, close);
+        const cleanup = boot.then(close, close);
+        if (this.extra !== undefined) this.extra.track(cleanup);
+        else void cleanup.catch(() => undefined);
       }
       throw cause;
     }
@@ -1102,7 +1110,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** Only a close issued after the last boot can release the device. */
   private closeSession(client: AgentDeviceClient, recording: Recording | undefined): Promise<void> {
     if (this.extra !== undefined) {
-      this.extra.add(this);
+      this.extra.surfaces.add(this);
       this.pendingClose = client;
     }
     const closing = client.sessions.close().catch((cause: unknown) => {
@@ -1111,7 +1119,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (this.closingSession !== closing) return;
       this.pendingClose = undefined;
       this.driving = undefined;
-      this.extra?.delete(this);
+      this.extra?.surfaces.delete(this);
       if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
     }).finally(() => {
       if (this.closingSession === closing) this.closingSession = undefined;

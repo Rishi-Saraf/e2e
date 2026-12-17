@@ -12,7 +12,7 @@ import { deviceHolder } from './errors.ts';
 import { sessionHandle, type MobileHandle } from './handle.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
 import { isLocal, type DevicePool } from './pool.ts';
-import { AgentDeviceSurface, type SurfaceSettings } from './surface.ts';
+import { AgentDeviceSurface, type ExtraDevices, type SurfaceSettings } from './surface.ts';
 
 /** What every worker of one `mobile()` engine shares: its options, client factory, pool, and the surfaces with a handle open. */
 export interface MobileRuntime<Platform extends MobilePlatform = MobilePlatform> {
@@ -39,7 +39,7 @@ interface FreeDeviceStart {
   readonly runId: string;
   readonly targetName: string;
   /** Absent for the worker's own device, which follows `E2E_DEVICE`. */
-  readonly extra?: Set<AgentDeviceSurface>;
+  readonly extra?: ExtraDevices;
   readonly device?: string | undefined;
   readonly getReservedResources: ReadReservations;
 }
@@ -133,8 +133,8 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
   private disposed = false;
   /** Aborted by `dispose`, so an open still under way stops waiting on its boot. */
   private readonly closing = new AbortController();
-  /** The opens under way, which `dispose` waits for: each gives back what it took before it settles. */
-  private readonly pending = new Set<Promise<MobileHandle>>();
+  /** Launches and the final session closes that can outlive a cancelled launch. */
+  private readonly pending = new Set<Promise<unknown>>();
 
   constructor(
     private readonly runtime: MobileRuntime,
@@ -158,12 +158,24 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
     const handle = (usePrimary ? this.openPrimary(opening) : this.openAnother(opening, device)).catch((cause: unknown) => {
       throw this.disposed ? disposedWorker() : cause;
     });
-    this.pending.add(handle);
-    const settled = (): void => {
-      this.pending.delete(handle);
-    };
-    handle.then(settled, settled);
+    this.track(handle);
     return handle;
+  }
+
+  /** A failed close leaves its surface in `extra` for the worker to retry. */
+  private track(work: Promise<unknown>): void {
+    this.pending.add(work);
+    const settled = (): void => {
+      this.pending.delete(work);
+    };
+    work.then(settled, settled);
+  }
+
+  /** Cancelling a launch can register its boot cleanup after the first snapshot. */
+  private async settlePending(signal: AbortSignal): Promise<void> {
+    while (this.pending.size > 0) {
+      await raceAbort(Promise.allSettled(this.pending), signal, 'stopping an open under way');
+    }
   }
 
   /** A dedicated launch may already have resolved the requested name into the primary device's id. */
@@ -213,7 +225,7 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
       session: this.runtime.pool.contextSessionFor(this.own.session),
       runId: this.own.runId,
       targetName: this.own.targetName,
-      extra: this.extra,
+      extra: { surfaces: this.extra, track: (cleanup: Promise<void>) => this.track(cleanup) },
       getReservedResources: this.getReservedResources,
       device,
     };
@@ -287,7 +299,7 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
     const cleanup = { ...options, signal };
     const results = await Promise.allSettled([
       ...known.map((surface) => surface.dispose(cleanup)),
-      this.pending.size === 0 ? undefined : raceAbort(Promise.allSettled(this.pending), signal, 'stopping an open under way'),
+      this.settlePending(signal),
     ]);
     // An interrupted launch can add a session, even one we closed before its boot landed.
     // Leave failures we already report for the next dispose.
