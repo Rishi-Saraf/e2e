@@ -24,7 +24,7 @@ import { installedExecutable, missingBrowserLibraries } from '../install.ts';
 import { contextSettings, isPersistent, type WebLaunchOptions } from '../options.ts';
 import { credentialOrigins } from '../protected-app.ts';
 import { WorkerLeases, type BrowserLease } from '../provider.ts';
-import { cancelled, message } from '../support.ts';
+import { cancelled, isClassified, message } from '../support.ts';
 import type { WebSettings } from '../worker.ts';
 import { translateCdpError } from './errors.ts';
 import { Ffmpeg } from './ffmpeg.ts';
@@ -177,6 +177,8 @@ export class ChromiumWorker implements EngineRuntime<WebExtension, WebLaunchOpti
     try {
       return await connection.acquire((shared) => source === undefined ? this.launchLocal(shared) : this.connectRemote(source, shared), signal);
     } catch (cause) {
+      // A provider's configuration error from a replacement lease keeps its code, as at provision.
+      if (verb === 'connect' && isClassified(cause)) throw cause;
       if (cause instanceof EngineError && (verb !== 'launch' || cause.code !== 'ENGINE_FAILURE' || cause.message.includes('web({ chromiumSandbox: false })'))) {
         throw cause;
       }

@@ -464,8 +464,8 @@ const CLOCK_REPLAY = `function (call, at) {
       controller.resume();
       replay.paused = false;
     } else {
-      // The time added on the way can pass a pause a millisecond after its target, and a new document starts with 0 ticks.
-      if (call.method === 'pauseAt') controller.setSystemTime(call.ms);
+      // Pin now() to call.ms before pausing so realNow() ticking between calls cannot push current past call.ms and abort the pause.
+      if (call.method === 'pauseAt') controller.setFixedTime(call.ms);
       // No timer is due yet, so a call that advances the clock has nothing to fire: it settles with nothing to report.
       controller[call.method](call.ms)?.catch(() => {});
       if (call.method === 'pauseAt') replay.paused = true;
