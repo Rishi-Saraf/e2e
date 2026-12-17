@@ -2247,11 +2247,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         }
         case 'scrollIntoView': {
           // Only what's on screen is listed on a device, so the node is at
-          // least partly in view. A node cut off at its container's edge is
-          // dragged toward the middle, and after a scroll search's steps so
-          // is one far from the middle (`centringDrags`). A node that can't
-          // be placed in a container on the screen, or whose container is
-          // under a keyboard with unknown bounds, is left where it is.
+          // least partly in view. A node cut off at its container's edge, or
+          // far from the middle with content hidden past it, is dragged
+          // toward the middle (`centringDrags`). A node that can't be placed
+          // in a container on the screen, or whose container is under a
+          // keyboard with unknown bounds, is left where it is.
           if (target.originUnknown) return undefined;
           const { raw, projected } = await this.fullCapture(operation, input);
           const found = this.refind(target, projected.index);
@@ -2270,7 +2270,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             hiddenAbove: container.hiddenAbove || region.y > container.y + 1,
             hiddenBelow: container.hiddenBelow || region.y + region.height < container.y + container.height - 1,
           };
-          const drags = centringDrags(rect, visible, action.found === 'scrolled', this.options.platform);
+          const drags = centringDrags(rect, visible, this.options.platform);
           if (drags.length === 0) return undefined;
           // A test's centring pan waits for the screen to settle too: a
           // positioned tap reads the node's box once right after it and taps

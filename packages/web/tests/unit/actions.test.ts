@@ -280,10 +280,8 @@ function stubLocator(box = { x: 10, y: 20, width: 200, height: 100 }, aim: 'poin
   const locator = {
     hover: vi.fn(async () => undefined),
     dragTo: vi.fn(async () => undefined),
-    scrollIntoViewIfNeeded: vi.fn(async () => undefined),
     boundingBox: vi.fn(async () => box),
     evaluate: vi.fn(async () => (aim === 'blocked' ? { aim } : { aim, box })),
-    evaluateAll: vi.fn(async () => true),
     page: () => ({ viewportSize: () => ({ width: 1280, height: 720 }), mouse: { wheel, move }, evaluate: frame }),
   };
   const target: ActionTarget = { kind: 'locator', locator: locator as unknown as PwLocator };
@@ -389,18 +387,6 @@ describe('dispatchLocatorAction', () => {
     rejectChooser(Object.assign(new Error('Timeout 7ms exceeded'), { name: 'TimeoutError' }));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-
-  it.each(['read', 'scrolled'] as const)(
-    'brings a node a scroll search found (%s) in with the minimal browser scroll, and leaves Playwright to a direct call',
-    async (found) => {
-      const { locator, target } = stubLocator();
-      await dispatchLocatorAction(target, { kind: 'scrollIntoView', found }, OPERATION, lookup);
-      expect(locator.evaluateAll).toHaveBeenCalledWith(expect.any(Function));
-      expect(locator.scrollIntoViewIfNeeded).not.toHaveBeenCalled();
-      await dispatchLocatorAction(target, { kind: 'scrollIntoView' }, OPERATION, lookup);
-      expect(locator.scrollIntoViewIfNeeded).toHaveBeenCalledWith({ timeout: 7 });
-    },
-  );
 
   it('scrolls a node with a wheel gesture sized by its own box: the agent node scroll', async () => {
     const { locator, target, wheel, frame } = stubLocator({ x: 0, y: 0, width: 400, height: 300 });

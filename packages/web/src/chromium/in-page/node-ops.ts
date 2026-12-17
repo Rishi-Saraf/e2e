@@ -657,6 +657,19 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   let scrolled = false;
   const scroll = (target: Element, block: ScrollAlign, before = target.getBoundingClientRect()): void => {
     target.scrollIntoView({ block, inline: block, behavior: 'instant' });
+    // FIXME: Chromium floors the scroll offset that `block: 'nearest'` sets,
+    // so a box at a fractional position can stay under a pixel past the bottom
+    // or right edge it scrolled to. Each ancestor with such a cut scrolls one
+    // more pixel, so the whole box shows.
+    for (let at = block === 'nearest' ? flatParent(target) : null; at !== null; at = flatParent(at)) {
+      const box = target.getBoundingClientRect();
+      const page = at === target.ownerDocument.scrollingElement;
+      const outer = at.getBoundingClientRect();
+      const bottom = page ? at.clientHeight : outer.top + at.clientTop + at.clientHeight;
+      const right = page ? at.clientWidth : outer.left + at.clientLeft + at.clientWidth;
+      if (box.bottom > bottom && box.bottom < bottom + 1) at.scrollTop += 1;
+      if (box.right > right && box.right < right + 1) at.scrollLeft += 1;
+    }
     const after = target.getBoundingClientRect();
     scrolled = before.left !== after.left || before.top !== after.top;
   };

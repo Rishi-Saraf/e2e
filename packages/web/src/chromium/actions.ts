@@ -10,7 +10,7 @@ import { statSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { CLOSED_SHADOW_ROOTS_KEY } from '../closed-shadow.ts';
-import { scrollExtent } from '../support.ts';
+import { SCROLL_SETTLE_FRAMES, scrollExtent } from '../support.ts';
 import { mimeTypeForPath } from './mime.ts';
 import {
   CallBudget,
@@ -176,7 +176,7 @@ function act(step: Step, action: LocatorAction): Promise<void> {
     case 'blur':
       return waitReady(step, 'checkConnected').then(() => sendOp(step.budget, step, 'blur'));
     case 'scrollIntoView':
-      return scrollIntoView(step, action);
+      return scrollIntoView(step);
     case 'fill':
     case 'clear':
       return followLabel(step).then((target) => fill(target, action.kind === 'fill' ? action.value : ''));
@@ -277,45 +277,33 @@ async function focus(step: Step): Promise<void> {
 }
 
 /**
- * Scrolls the element into view once it lays out a box, as Playwright does:
- * one of no size counts, and it is scrolled once, so a lazy loader that fills
- * the element as it comes into view does not scroll it again.
+ * Scrolls the element into view by the least distance, as the browser's
+ * `block: 'nearest'` does, once it lays out a box: one of no size counts, and
+ * it is scrolled once, so a lazy loader that fills the element as it comes
+ * into view does not scroll it again. The browser's scroll also scrolls the
+ * pages above a frame, so an element in a frame past its parent page's fold
+ * comes into view too.
  */
-async function scrollIntoView(step: Step, action: ActionOf<'scrollIntoView'>): Promise<void> {
-  // A scroll search sets `found` for a node it just read as visible. Such
-  // a node can carry an endless animation, so it scrolls in once without
-  // the wait below for its box to stop moving, and by the least distance,
-  // as the browser's `block: 'nearest'` does.
-  if (action.found !== undefined && await sendOp(step.budget, step, 'scrollIntoViewIfNeeded', false, 'nearest')) return;
-  const noBox = 'it lays out no box (display: none, or not in the page)';
-  let reason = noBox;
+async function scrollIntoView(step: Step): Promise<void> {
   await pollCondition({
     deadline: step.deadline,
     signal: step.call.signal,
     negated: false,
     evaluate: async () => {
-      const { box, moving } = await op(step, 'stableBox');
-      // A box of no size (an empty element) still has a place to scroll to.
-      if (box === null) {
-        reason = noBox;
-        // The read above can answer after the call ended: nothing more scrolls then.
-        step.budget.check();
-        return op(step, 'scrollIntoViewIfNeeded');
+      // Each read compares the box across at least one rendered frame. A box
+      // still moving after a few reads scrolls anyway (`SCROLL_SETTLE_FRAMES`).
+      let read = await op(step, 'stableBox');
+      for (let reads = 1; read.box !== null && read.moving && reads < SCROLL_SETTLE_FRAMES; reads += 1) {
+        read = await op(step, 'stableBox');
       }
-      if (moving) {
-        reason = 'it is still moving';
-        return false;
-      }
-      // The browser's own scroll, as Playwright's: an element with display: contents scrolls by what lays out its content.
-      const frame = step.page.frame(step.frameId);
-      if (frame === undefined) throw new EngineError('NODE_STALE', 'the frame the element is in went away', { retryable: true });
-      return withHandle(step, (objectId) => step.budget.send(() => frame.session.send('DOM.scrollIntoViewIfNeeded', { objectId }))).then(() => true, (cause: unknown) => {
-        if (!(cause instanceof Error) || !/layout object/i.test(cause.message)) throw cause;
-        step.budget.check();
-        return op(step, 'scrollIntoViewIfNeeded');
-      });
+      // The read above can answer after the call ended: nothing more scrolls then.
+      step.budget.check();
+      // A box of no size (an empty element) still has a place to scroll to,
+      // while an element with none at all is only checked, not sent as input.
+      if (read.box === null) return op(step, 'scrollIntoViewIfNeeded', false, 'nearest');
+      return sendOp(step.budget, step, 'scrollIntoViewIfNeeded', false, 'nearest');
     },
-    onTimeout: () => notActionable(`the element cannot be scrolled into view: ${reason}`),
+    onTimeout: () => notActionable('the element cannot be scrolled into view: it lays out no box (display: none, or not in the page)'),
   });
 }
 

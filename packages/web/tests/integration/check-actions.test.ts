@@ -459,35 +459,44 @@ describe('a checkbox or radio an observation lists over no box', () => {
   });
 });
 
-describe('a scroll into view of a locator that never stops moving', () => {
-  test('names its timeout in whole milliseconds', async ({ page }) => {
+/** Whether the button's bottom edge sits at the viewport's, where the least scroll from above leaves it. */
+function bottomAligned(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const box = document.querySelector('button')?.getBoundingClientRect();
+    return box !== undefined && Math.abs(box.bottom - window.innerHeight) < 1;
+  });
+}
+
+describe('a scroll into view', () => {
+  test('scrolls a locator that never stops moving into view by the least distance, without waiting out its timeout', async ({ page }) => {
     await page.setContent(
       '<style>@keyframes s{from{margin-left:0}to{margin-left:200px}}</style>'
-        + '<div style="height:3000px"></div><button style="animation: s 0.1s infinite alternate">Move</button>',
+        + '<div style="height:3000px"></div><button style="animation: s 0.1s infinite alternate">Move</button><div style="height:3000px"></div>',
     );
-    const error = await perform({ kind: 'locator', locator: page.locator('button') }, { kind: 'scrollIntoView' }, 1500);
-    expect(error?.message).toMatch(
-      /^scrollIntoView did not become actionable in time: locator\.scrollIntoViewIfNeeded: Timeout \d+ms exceeded\. element is not stable/,
-    );
+    const started = Date.now();
+    expect(await perform({ kind: 'locator', locator: page.locator('button') }, { kind: 'scrollIntoView' }, 5000)).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(await bottomAligned(page)).toBe(true);
   });
-});
 
-describe('a scroll into view of a node a scroll search found', () => {
   test('brings the node in at once on a page that scrolls smoothly', async ({ page }) => {
-    await page.setContent('<html style="scroll-behavior: smooth"><body><div style="height: 3000px"></div><button>Far</button></body></html>');
+    await page.setContent('<html style="scroll-behavior: smooth"><body><div style="height: 3000px"></div><button>Far</button><div style="height: 3000px"></div></body></html>');
     const element = await targetOf(page, 'element', 'button');
-    expect(await perform(element, { kind: 'scrollIntoView', found: 'read' })).toBeUndefined();
-    expect(await page.evaluate(() => {
-      const box = document.querySelector('button')?.getBoundingClientRect();
-      return box !== undefined && box.top >= 0 && box.bottom <= window.innerHeight;
-    })).toBe(true);
+    expect(await perform(element, { kind: 'scrollIntoView' })).toBeUndefined();
+    expect(await bottomAligned(page)).toBe(true);
+  });
+
+  test('fails NOT_ACTIONABLE at its deadline for a node that lays out no box', async ({ page }) => {
+    await page.setContent('<button style="display: none">Hidden</button>');
+    const error = await perform({ kind: 'locator', locator: page.locator('button') }, { kind: 'scrollIntoView' }, REFUSAL_TIMEOUT_MS);
+    expect(error).toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('it lays out no box') });
   });
 
   test('is a retryable NODE_STALE for a node that left the document', async ({ page }) => {
     await page.setContent('<div style="height: 3000px"></div><button>Far</button>');
     const element = await targetOf(page, 'element', 'button');
     await page.evaluate(() => document.querySelector('button')?.remove());
-    expect(await perform(element, { kind: 'scrollIntoView', found: 'scrolled' })).toMatchObject({ code: 'NODE_STALE', retryable: true });
+    expect(await perform(element, { kind: 'scrollIntoView' })).toMatchObject({ code: 'NODE_STALE', retryable: true });
   });
 
   test('is a retryable NODE_STALE at once for a locator whose node left the document', async ({ page }) => {
@@ -495,7 +504,7 @@ describe('a scroll into view of a node a scroll search found', () => {
     const locator = await targetOf(page, 'locator', 'button');
     await page.evaluate(() => document.querySelector('button')?.remove());
     const started = Date.now();
-    expect(await perform(locator, { kind: 'scrollIntoView', found: 'scrolled' })).toMatchObject({ code: 'NODE_STALE', retryable: true });
+    expect(await perform(locator, { kind: 'scrollIntoView' })).toMatchObject({ code: 'NODE_STALE', retryable: true });
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });

@@ -1077,7 +1077,7 @@ dispatch on a handle without it.
 | `focus` | - | yes | - |
 | `blur` | - | yes | - |
 | `hover` | - | yes | yes |
-| `scrollIntoView` | `found?` | yes | - |
+| `scrollIntoView` | - | yes | - |
 | `selectOption` | `value` | yes | - |
 | `setInputFiles` | `paths`; empty clears the input | yes | - |
 | `setInputFilePayloads` | `files` with `name`, `mimeType`, and `Uint8Array` `buffer`. An empty `files` array clears the input. The runner uses it to clear when the engine declares this action without `setInputFiles`. | yes | - |
@@ -1109,22 +1109,15 @@ cause, using `OPERATION_TIMEOUT` if no drag was sent and
 `ACTION_MAY_HAVE_COMMITTED` if some drags already went out.
 `scrollUntilVisible` treats both as its deadline expiring.
 
-When a scroll search (`scrollUntilVisible` or the agent's `scroll_to`) finds
-the target visible, it passes `found` on `scrollIntoView`. It sets `'read'`
-if the node matched on the first check before any scroll step, and
-`'scrolled'` if it matched after scrolling. A direct
-`locator.scrollIntoView()` leaves `found` unset.
-
-| `found` | Web engine | Mobile engine |
-| --- | --- | --- |
-| unset | Runs Playwright's `scrollIntoViewIfNeeded`, which centers an off-screen node | Drags a node clipped at its scroll container's edge toward the middle |
-| `'read'` | Minimal scroll needed to show the whole node | Same as unset |
-| `'scrolled'` | Minimal scroll needed to show the whole node | Same as unset, and also drags a node toward the middle if it lands more than a fifth of the container from center toward hidden content |
-
-When `found` is set, the web engine skips waiting for animations to settle
-because the node was already confirmed visible, so continuously animated
-nodes don't hang the scroll. The mobile engine still waits for transitions
-and moving controls as it does for other actions. Both searches re-read the
+A scroll search (`scrollUntilVisible` or the agent's `scroll_to`) also sends
+`scrollIntoView` once it finds the target, even when the target was visible on
+the first check, so a node already in view should stay where it is or move only
+a little. The web engine scrolls the least distance that shows the whole node,
+and waits at most a few frames for a moving node to stop, so a node with an
+endless animation doesn't hang the scroll. The mobile engine drags a node
+toward the middle of its scroll container when the container's edge cuts it
+off, or when it sits more than a fifth of the container from center with
+hidden content on that side. Both searches re-read the
 target on a retryable `NODE_STALE`. In `scrollUntilVisible()`, the search
 still succeeds if `scrollIntoView` fails with `OPERATION_TIMEOUT` or
 `ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` cause, and fails on
@@ -1168,11 +1161,8 @@ export type LocatorAction =
         | 'clear'
         | 'focus'
         | 'blur'
-        | 'hover';
-    }
-  | {
-      readonly kind: 'scrollIntoView';
-      readonly found?: 'read' | 'scrolled';
+        | 'hover'
+        | 'scrollIntoView';
     }
   | { readonly kind: 'longPress'; readonly durationMs?: number }
   | { readonly kind: 'fill'; readonly value: string; readonly sensitive: boolean }

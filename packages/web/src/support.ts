@@ -3,7 +3,7 @@
 import { statSync, type Stats } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 import type { ElementHandle, Frame, FrameLocator, Locator as PwLocator, Mouse, Page } from 'playwright-core';
-import { EngineError, withinCleanupBudget, type EngineCall, type ScrollDirection, type ViewportPoint, type ViewportSize } from '@e2e-dev/core/engine';
+import { Deadline, EngineError, pollCondition, withinCleanupBudget, type EngineCall, type ScrollDirection, type ViewportPoint, type ViewportSize } from '@e2e-dev/core/engine';
 import { ConfigurationError, InfrastructureError, TestError } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
 import type { ClockHost } from './clock.ts';
@@ -122,7 +122,6 @@ type Actionable = Pick<
   | 'fill'
   | 'press'
   | 'hover'
-  | 'scrollIntoViewIfNeeded'
   | 'selectOption'
   | 'setInputFiles'
 >;
@@ -159,7 +158,7 @@ function targetBoundingBox(target: ActionTarget, timeout: number): Promise<Rect 
  * row, is retryable `NODE_STALE` at once instead of a wait to the deadline
  * or a scroll that does nothing.
  */
-export async function scrollIntoViewNearest(target: ActionTarget): Promise<void> {
+async function scrollIntoViewNearest(target: ActionTarget): Promise<void> {
   // Each page function is serialized on its own, so the two cannot share a helper.
   const attached = target.kind === 'locator'
     ? await target.locator.evaluateAll((els) => {
@@ -174,6 +173,106 @@ export async function scrollIntoViewNearest(target: ActionTarget): Promise<void>
       return true;
     });
   if (!attached) throw new EngineError('NODE_STALE', 'element is detached', { retryable: true });
+}
+
+/**
+ * The most frames a scroll into view waits for an element's box to stop
+ * moving. A box at the end of a transition, or shifted once by content that
+ * loaded above it, settles within a frame or two and scrolls to where it
+ * stops. One with an endless animation, such as a spinner or a marquee, never
+ * stops, and scrolls once these pass instead of failing at the timeout. Three
+ * frames at 60 Hz is 50 ms, short against any action timeout.
+ */
+export const SCROLL_SETTLE_FRAMES = 3;
+
+/**
+ * Scrolls one target into view by the least distance once it lays out a box,
+ * polling until `timeout` for one. It first waits up to
+ * `SCROLL_SETTLE_FRAMES` frames for the box to stop moving. A box of no size
+ * counts, and an element with `display: contents` scrolls by the nearest
+ * ancestor that lays out a box. Once `signal` aborts, nothing more scrolls.
+ */
+export async function scrollIntoViewSettled(target: ActionTarget, timeout: number, signal: AbortSignal): Promise<void> {
+  await pollCondition({
+    deadline: new Deadline(timeout),
+    signal,
+    negated: false,
+    evaluate: async () => {
+      signal.throwIfAborted();
+      const outcome = target.kind === 'locator'
+        ? await target.locator.evaluateAll(settleAndScroll, SCROLL_SETTLE_FRAMES)
+        : await target.element.evaluate(settleAndScroll, SCROLL_SETTLE_FRAMES);
+      if (outcome === 'detached') throw new EngineError('NODE_STALE', 'element is detached', { retryable: true });
+      return outcome === 'scrolled';
+    },
+    onTimeout: () =>
+      new EngineError('NOT_ACTIONABLE', 'the element cannot be scrolled into view: it lays out no box (display: none, or not in the page)', { retryable: false }),
+  });
+}
+
+/**
+ * Page-side: waits up to `frames` frames for the element's box to stop
+ * moving, then scrolls it into view by the least distance, instantly
+ * whatever the page's `scroll-behavior`. A locator passes its matches, which
+ * must be one element still in the document. It runs in the page's main
+ * world, so it takes the native timers Playwright's clock keeps, and a
+ * hidden document, which renders no frames, scrolls at once.
+ */
+async function settleAndScroll(subject: Element | Element[], frames: number): Promise<'detached' | 'no box' | 'scrolled'> {
+  const elements = Array.isArray(subject) ? subject : [subject];
+  const element = elements[0];
+  if (elements.length !== 1 || element === undefined || !element.isConnected) return 'detached';
+
+  let target = element;
+  if (target.getClientRects().length === 0 && getComputedStyle(target).display === 'contents') {
+    for (let at = target.parentElement; at !== null; at = at.parentElement) {
+      if (at.getClientRects().length > 0) {
+        target = at;
+        break;
+      }
+    }
+  }
+  if (target.getClientRects().length === 0) return 'no box';
+
+  const clock: ClockHost['__pwClock'] = Reflect.get(window, '__pwClock');
+  const native = clock?.builtins ?? window;
+  // A frame that never renders, as in a window the app keeps hidden, ends the wait after 100 ms.
+  const nextFrame = () => new Promise<void>((resolve) => {
+    native.setTimeout(resolve, 100);
+    native.requestAnimationFrame(() => resolve());
+  });
+  const place = () => {
+    const box = target.getBoundingClientRect();
+    return `${box.x} ${box.y} ${box.width} ${box.height}`;
+  };
+  let before = place();
+  for (let frame = 0; frame < frames && document.visibilityState !== 'hidden'; frame += 1) {
+    await nextFrame();
+    const after = place();
+    if (after === before) break;
+    before = after;
+  }
+
+  if (!element.isConnected) return 'detached';
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  // FIXME: Chromium floors the scroll offset that `block: 'nearest'` sets, so
+  // a box at a fractional position can stay under a pixel past the bottom or
+  // right edge it scrolled to. Each ancestor with such a cut scrolls one more
+  // pixel, so the whole box shows.
+  const parentOf = (at: Element): Element | null => {
+    const root = at.getRootNode();
+    return at.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+  };
+  for (let at = parentOf(target); at !== null; at = parentOf(at)) {
+    const box = target.getBoundingClientRect();
+    const page = at === document.scrollingElement;
+    const outer = at.getBoundingClientRect();
+    const bottom = page ? at.clientHeight : outer.top + at.clientTop + at.clientHeight;
+    const right = page ? at.clientWidth : outer.left + at.clientLeft + at.clientWidth;
+    if (box.bottom > bottom && box.bottom < bottom + 1) at.scrollTop += 1;
+    if (box.right > right && box.right < right + 1) at.scrollLeft += 1;
+  }
+  return 'scrolled';
 }
 
 /**

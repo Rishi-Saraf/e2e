@@ -1111,7 +1111,7 @@ describe('deterministic actions', () => {
 
     it("drags a node that reaches past its scroll container's edge to the middle", async () => {
       const h = await listHarness();
-      await h.handle.perform!((await observed(h, 'Row 13')).ref, { kind: 'scrollIntoView', found: 'read' }, operation());
+      await h.handle.perform!((await observed(h, 'Row 13')).ref, { kind: 'scrollIntoView' }, operation());
       // Row 13's centre is 300 below the list's middle.
       expect(pans(h)).toEqual([{ x: 195, y: 550, dx: 0, dy: -300, durationMs: 800 }]);
     });
@@ -1135,10 +1135,10 @@ describe('deterministic actions', () => {
       expect(pans(h)).toEqual([{ x: 195, y: 550, dx: 0, dy: -290, durationMs: 800 }]);
     });
 
-    it('centres a node found after scroll steps when it sits more than a fifth of its container from the middle toward hidden content', async () => {
+    it('centres a node that sits more than a fifth of its container from the middle toward hidden content', async () => {
       const h = await listHarness(hiddenPast(false, true));
       for (const name of ['Row 9', 'Row 5', 'Row 1']) {
-        await h.handle.perform!((await observed(h, name)).ref, { kind: 'scrollIntoView', found: 'scrolled' }, operation());
+        await h.handle.perform!((await observed(h, name)).ref, { kind: 'scrollIntoView' }, operation());
       }
       // Row 9's centre is 270 below the list's middle, more than a fifth of the list. Row 5's is at the middle.
       // Row 1 is far above the middle, but nothing is hidden above it, so a drag would pull the list to refresh.

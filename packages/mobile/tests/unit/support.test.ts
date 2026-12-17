@@ -112,44 +112,44 @@ describe('support helpers', () => {
   describe('bringing a node into view in its scroll container', () => {
     const list = { x: 0, y: 100, width: 200, height: 400, hiddenAbove: true, hiddenBelow: true };
 
-    it('leaves a node inside its container where it is, however far from the middle, unless asked to centre it', () => {
-      expect(centringDrags({ x: 0, y: 120, width: 200, height: 40 }, list, false, 'ios')).toEqual([]);
-      expect(centringDrags({ x: 0, y: 280, width: 200, height: 40 }, list, true, 'ios')).toEqual([]);
+    it('leaves a node inside its container within a fifth of the container from the middle where it is', () => {
+      expect(centringDrags({ x: 0, y: 200, width: 200, height: 40 }, list, 'ios')).toEqual([]);
+      expect(centringDrags({ x: 0, y: 280, width: 200, height: 40 }, list, 'ios')).toEqual([]);
     });
 
     it('drags a node cut off at an edge to the middle', () => {
-      expect(centringDrags({ x: 0, y: 480, width: 200, height: 40 }, list, false, 'ios')).toEqual([{ x: 100, y: 400, dx: 0, dy: -200 }]);
-      expect(centringDrags({ x: 0, y: 80, width: 200, height: 40 }, list, false, 'ios')).toEqual([{ x: 100, y: 200, dx: 0, dy: 200 }]);
+      expect(centringDrags({ x: 0, y: 480, width: 200, height: 40 }, list, 'ios')).toEqual([{ x: 100, y: 400, dx: 0, dy: -200 }]);
+      expect(centringDrags({ x: 0, y: 80, width: 200, height: 40 }, list, 'ios')).toEqual([{ x: 100, y: 200, dx: 0, dy: 200 }]);
     });
 
     it('counts a row flush with an edge that has content past it as cut off, and one at a list end as inside', () => {
-      expect(centringDrags({ x: 0, y: 460, width: 200, height: 40 }, list, false, 'ios')).toHaveLength(1);
-      expect(centringDrags({ x: 0, y: 460, width: 200, height: 40 }, { ...list, hiddenBelow: false }, false, 'ios')).toEqual([]);
+      expect(centringDrags({ x: 0, y: 460, width: 200, height: 40 }, list, 'ios')).toHaveLength(1);
+      expect(centringDrags({ x: 0, y: 460, width: 200, height: 40 }, { ...list, hiddenBelow: false }, 'ios')).toEqual([]);
     });
 
-    it('when asked, centres a node far from the middle only toward content hidden on that side', () => {
+    it('centres a node far from the middle only toward content hidden on that side', () => {
       const far = { x: 0, y: 120, width: 200, height: 40 };
-      expect(centringDrags(far, list, true, 'ios')).toEqual([{ x: 100, y: 200, dx: 0, dy: 160 }]);
-      expect(centringDrags(far, { ...list, hiddenAbove: false }, true, 'ios')).toEqual([]);
+      expect(centringDrags(far, list, 'ios')).toEqual([{ x: 100, y: 200, dx: 0, dy: 160 }]);
+      expect(centringDrags(far, { ...list, hiddenAbove: false }, 'ios')).toEqual([]);
     });
 
     it('leaves a row a fraction of a pixel past the top of a list at its top where it is, so the list is not pulled to refresh', () => {
       const atTop = { ...list, hiddenAbove: false };
-      expect(centringDrags({ x: 0, y: 99.99, width: 200, height: 40 }, atTop, false, 'ios')).toEqual([]);
-      expect(centringDrags({ x: 0, y: 460.01, width: 200, height: 40 }, { ...list, hiddenBelow: false }, false, 'ios')).toEqual([]);
+      expect(centringDrags({ x: 0, y: 99.99, width: 200, height: 40 }, atTop, 'ios')).toEqual([]);
+      expect(centringDrags({ x: 0, y: 460.01, width: 200, height: 40 }, { ...list, hiddenBelow: false }, 'ios')).toEqual([]);
     });
 
     it('moves a node taller than its container only to fill the container, the shorter way', () => {
       // Its top shows at y 300, so the content scrolls 200 to bring the top to the container's.
-      expect(centringDrags({ x: 0, y: 300, width: 200, height: 900 }, list, false, 'ios')).toEqual([{ x: 100, y: 400, dx: 0, dy: -200 }]);
+      expect(centringDrags({ x: 0, y: 300, width: 200, height: 900 }, list, 'ios')).toEqual([{ x: 100, y: 400, dx: 0, dy: -200 }]);
       // Its bottom shows at y 400, so the content scrolls 100 the other way.
-      expect(centringDrags({ x: 0, y: -500, width: 200, height: 900 }, list, false, 'ios')).toEqual([{ x: 100, y: 200, dx: 0, dy: 100 }]);
+      expect(centringDrags({ x: 0, y: -500, width: 200, height: 900 }, list, 'ios')).toEqual([{ x: 100, y: 200, dx: 0, dy: 100 }]);
       // It already fills the container.
-      expect(centringDrags({ x: 0, y: 0, width: 200, height: 900 }, list, true, 'ios')).toEqual([]);
+      expect(centringDrags({ x: 0, y: 0, width: 200, height: 900 }, list, 'ios')).toEqual([]);
     });
 
     it('never scrolls more than the container in one move', () => {
-      expect(centringDrags({ x: 0, y: 1400, width: 200, height: 40 }, list, false, 'ios')).toEqual([
+      expect(centringDrags({ x: 0, y: 1400, width: 200, height: 40 }, list, 'ios')).toEqual([
         { x: 100, y: 400, dx: 0, dy: -200 },
         { x: 100, y: 400, dx: 0, dy: -200 },
       ]);
@@ -157,10 +157,10 @@ describe('support helpers', () => {
 
     it('sends nothing for a move shorter than the touch slop, measured in pixels on Android', () => {
       // A node taller than its container, its top 15 points below the container's.
-      expect(centringDrags({ x: 0, y: 115, width: 200, height: 420 }, list, false, 'ios')).toEqual([]);
-      expect(centringDrags({ x: 0, y: 116, width: 200, height: 420 }, list, false, 'ios')).toEqual([{ x: 100, y: 400, dx: 0, dy: -16 }]);
-      expect(centringDrags({ x: 0, y: 131, width: 200, height: 420 }, list, false, 'android')).toEqual([]);
-      expect(centringDrags({ x: 0, y: 132, width: 200, height: 420 }, list, false, 'android')).toEqual([{ x: 100, y: 400, dx: 0, dy: -32 }]);
+      expect(centringDrags({ x: 0, y: 115, width: 200, height: 420 }, list, 'ios')).toEqual([]);
+      expect(centringDrags({ x: 0, y: 116, width: 200, height: 420 }, list, 'ios')).toEqual([{ x: 100, y: 400, dx: 0, dy: -16 }]);
+      expect(centringDrags({ x: 0, y: 131, width: 200, height: 420 }, list, 'android')).toEqual([]);
+      expect(centringDrags({ x: 0, y: 132, width: 200, height: 420 }, list, 'android')).toEqual([{ x: 100, y: 400, dx: 0, dy: -32 }]);
     });
   });
 

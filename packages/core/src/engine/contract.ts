@@ -406,25 +406,8 @@ export type LocatorAction =
         | 'clear'
         | 'focus'
         | 'blur'
-        | 'hover';
-    }
-  | {
-      readonly kind: 'scrollIntoView';
-      /**
-       * Set by `scrollUntilVisible` and the agent's `scroll_to` once they find
-       * the node visible. `'read'` means it matched on the first check before
-       * any scroll step, and `'scrolled'` means it appeared after scrolling.
-       * Direct `locator.scrollIntoView()` calls leave this unset.
-       *
-       * Because the node was already confirmed visible, browser engines use a
-       * minimal scroll for both values and skip waiting for animations to
-       * settle, so continuously animated nodes don't hang. Device engines drag
-       * a node toward the center when it's clipped at its scroll container's
-       * edge. With `'scrolled'`, they also recenter a node that lands more
-       * than a fifth of the container from center toward hidden content, since
-       * a row near the edge can sit under a sticky header or footer.
-       */
-      readonly found?: 'read' | 'scrolled';
+        | 'hover'
+        | 'scrollIntoView';
     }
   | { readonly kind: 'longPress'; readonly durationMs?: number }
   | { readonly kind: 'fill'; readonly value: string; readonly sensitive: boolean }

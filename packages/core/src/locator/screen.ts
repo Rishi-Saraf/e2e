@@ -391,7 +391,7 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
         // scroll then could only fail on a node that moved since the read.
         if (engine.supports('scrollIntoView') && !deadline.expired()) {
           try {
-            await engine.session.perform(node.ref, { kind: 'scrollIntoView', found: swiped ? 'scrolled' : 'read' }, engine.operationWithin(deadline));
+            await engine.session.perform(node.ref, { kind: 'scrollIntoView' }, engine.operationWithin(deadline));
           } catch (cause) {
             // A node that left the screen before the scroll reached it must
             // be read as visible again.

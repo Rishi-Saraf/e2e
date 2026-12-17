@@ -1051,13 +1051,6 @@ type SwipeAction = Extract<import('../../src/engine/index.ts').LocatorAction, { 
 // @ts-expect-error An engine swipe always names its drag duration.
 ({ kind: 'swipe', direction: 'down', distance: 0.5 }) satisfies SwipeAction;
 
-type ScrollIntoViewAction = Extract<import('../../src/engine/index.ts').LocatorAction, { kind: 'scrollIntoView' }>;
-({ kind: 'scrollIntoView' }) satisfies ScrollIntoViewAction;
-({ kind: 'scrollIntoView', found: 'read' }) satisfies ScrollIntoViewAction;
-({ kind: 'scrollIntoView', found: 'scrolled' }) satisfies ScrollIntoViewAction;
-// @ts-expect-error A scroll search found the node on its first read or after scrolling.
-({ kind: 'scrollIntoView', found: 'later' }) satisfies ScrollIntoViewAction;
-
 declare const payloadUploadAction: Extract<import('../../src/engine/index.ts').LocatorAction, { kind: 'setInputFilePayloads' }>;
 payloadUploadAction.files[0]!.buffer satisfies Uint8Array;
 // Existing engines can keep reading paths after narrowing the original action kind.

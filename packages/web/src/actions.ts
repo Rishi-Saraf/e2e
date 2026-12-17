@@ -16,7 +16,7 @@ import {
   performPointerDrag,
   performPointSwipe,
   POST_DISPATCH_PATTERN,
-  scrollIntoViewNearest,
+  scrollIntoViewSettled,
   statPath,
   translatePwError,
   targetPage,
@@ -349,15 +349,9 @@ export async function dispatchLocatorAction(
       await locator.hover({ timeout });
       return;
     case 'scrollIntoView':
-      // A scroll search sets `found` for a node it just read as visible.
-      // Playwright's scrollIntoViewIfNeeded also waits for the node to stop
-      // moving, which a node with an endless animation never does, so the
-      // browser's own minimal scroll brings it in without that wait.
-      if (action.found === undefined) {
-        await locator.scrollIntoViewIfNeeded({ timeout });
-      } else {
-        await scrollIntoViewNearest(target);
-      }
+      // Playwright's scrollIntoViewIfNeeded centres the node and waits for
+      // it to stop moving, which a node with an endless animation never does.
+      await scrollIntoViewSettled(target, timeout, operation.signal);
       return;
     case 'selectOption': {
       const value = action.value;

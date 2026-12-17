@@ -1350,8 +1350,9 @@ scrollIntoView(options?: ActionOptions): Promise<void>;
 await screen.getByRole('contentinfo').scrollIntoView();
 ```
 
-On a device, this drags an element clipped at the top or bottom edge of its
-scroll container toward the middle
+On the web, the page scrolls just enough to show the full element. On a
+device, this drags an element clipped at the top or bottom edge of its scroll
+container, or far from its middle, toward the middle
 ([Mobile scrolling](/reference/mobile#scrolling)).
 
 #### `swipe`

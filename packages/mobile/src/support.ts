@@ -270,8 +270,8 @@ export function dragWithin(box: Rect, direction: ScrollDirection, distance: numb
  * - A node taller than its container can't fit, so it moves only to fill
  *   the container, by the shorter way: its top to the container's top, or
  *   its bottom to the container's bottom.
- * - With `center`, a node also moves when its centre is more than a fifth
- *   of the container from the middle, as with Maestro's `centerElement`. A
+ * - A node also moves when its centre is more than a fifth of the
+ *   container from the middle, as with Maestro's `centerElement`. A
  *   node that far out can be under a sticky header or footer. It moves only
  *   toward a side with content hidden past it, so a list at its top isn't
  *   pulled down.
@@ -282,7 +282,7 @@ export function dragWithin(box: Rect, direction: ScrollDirection, distance: numb
  * (`MIN_CENTRING_MOVE`) sends nothing, and a move never scrolls more than
  * the container's height.
  */
-export function centringDrags(rect: Rect, container: ScrollBox, center: boolean, platform: MobilePlatform): Drag[] {
+export function centringDrags(rect: Rect, container: ScrollBox, platform: MobilePlatform): Drag[] {
   const top = container.y;
   const bottom = container.y + container.height;
   const end = rect.y + rect.height;
@@ -294,7 +294,7 @@ export function centringDrags(rect: Rect, container: ScrollBox, center: boolean,
     : rect.y + rect.height / 2 - (top + container.height / 2);
   const direction = offset > 0 ? 'down' : 'up';
   if (!cutAbove && !cutBelow) {
-    const far = center && Math.abs(offset) > container.height / 5;
+    const far = Math.abs(offset) > container.height / 5;
     const hidden = direction === 'down' ? container.hiddenBelow : container.hiddenAbove;
     if (!far || !hidden) return [];
   }

@@ -1613,10 +1613,10 @@ so does the focused field.
 - `scrollIntoView` drags an element toward the middle when it's clipped at
   the top or bottom edge of its scroll container. Because agent-device clips
   a row's box to the screen, a row flush with an edge also counts as clipped
-  if the container reports hidden content past that edge. Elements already
-  clear of the edges, or outside any scroll container, don't move. Drags are
-  vertical only, so horizontally clipped elements stay put, and an element
-  taller than its container moves only until it fills it. The container is
+  if the container reports hidden content past that edge. Elements clear of
+  the edges and near the middle, or outside any scroll container, don't move.
+  Drags are vertical only, so horizontally clipped elements stay put, and an
+  element taller than its container moves only until it fills it. The container is
   the element's nearest scroll container. Because iOS doesn't report a
   `ScrollView`'s direction, an element in a horizontal carousel on iOS is
   dragged within the carousel instead of the vertical list around it, which
@@ -1624,15 +1624,13 @@ so does the focused field.
 - Drags start within the visible part of the container above the soft
   keyboard, so an element behind the keyboard counts as clipped. If the
   keyboard is open without reported bounds, the element stays where it is.
-- When `scrollUntilVisible` or the agent's `scroll_to` finds an element after
-  scrolling, it also drags it toward the middle if it lands more than a fifth
-  of the container's height from center with hidden content on that side. A
-  list already at the top reports no hidden content above, so it won't
-  trigger pull-to-refresh. Because a plain React Native `View` doesn't appear
-  in the accessibility tree, an element at the edge can sit under a sticky
-  header or footer and still count as visible; the drag moves it away from
-  the edge without re-checking what covers it afterwards. An element found on
-  the first check, before any scroll, only moves if it's clipped.
+- `scrollIntoView` also drags an element toward the middle if it sits more
+  than a fifth of the container's height from center with hidden content on
+  that side. A list already at the top reports no hidden content above, so it
+  won't trigger pull-to-refresh. Because a plain React Native `View` doesn't
+  appear in the accessibility tree, an element at the edge can sit under a
+  sticky header or footer and still count as visible; the drag moves it away
+  from the edge without re-checking what covers it afterwards.
 
 ## Video recording cleanup
 

@@ -7,6 +7,9 @@
  *
  * Not ported:
  * - should throw for detached element: a handle to a removed element; a locator re-resolves.
+ * - should wait for element to stop moving: e2e scrolls an element that is
+ *   still moving after a few frames, so one with an endless animation doesn't
+ *   wait out the timeout.
  */
 
 import { test, type WebScreen } from '@e2e-dev/web';
@@ -82,7 +85,7 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
     await testWaiting(screen, "div => div.parentElement.style.display = 'block'");
   });
 
-  test('should wait for element to stop moving', async ({ screen }) => {
+  test('scrolls an element that never stops moving into view', async ({ screen }) => {
     await screen.navigate(content(`
       <style>
         @keyframes move {
@@ -93,9 +96,11 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
           animation: 2s linear 0s infinite alternate move;
         }
       </style>
-      <div class=animated>moving</div>
+      <div style="height: 3000px"></div>
+      <div id=target class=animated>moving</div>
     `));
-    await testWaiting(screen, "div => div.classList.remove('animated')");
+    await screen.locator('#target').scrollIntoView({ timeout: 3000 });
+    await expect(screen.locator('#target')).toBeInViewport();
   });
 
   test('should timeout waiting for visible', async ({ screen }) => {

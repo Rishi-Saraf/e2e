@@ -757,16 +757,14 @@ export class ActionDispatcher {
         const found = readFound(observation);
         if (found !== undefined) {
           // An engine that can bring a node in does, whatever the box says: a
-          // windowed list renders a row a little before it is visible. It's
-          // told whether paging came first, as `scrollUntilVisible` does, so
-          // a device can center a row that landed far from the middle. If
+          // windowed list renders a row a little before it is visible. If
           // the engine doesn't support `scrollIntoView`, the loop pages once
           // more when the row is still past the edge.
           if (!this.verbs.has('scrollTo')) {
             if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
           } else {
             try {
-              await this.session.perform(found.ref, { kind: 'scrollIntoView', found: screens > 0 ? 'scrolled' : 'read' }, this.accounting.actionOperation());
+              await this.session.perform(found.ref, { kind: 'scrollIntoView' }, this.accounting.actionOperation());
             } catch (cause) {
               // A row a windowed list remounted between the look and the
               // scroll is read again from a fresh look.

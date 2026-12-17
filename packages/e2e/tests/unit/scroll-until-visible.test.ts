@@ -123,7 +123,7 @@ async function scrollScreen(script: ScrollScript) {
                 staleOnce = false;
                 throw new EngineError('NODE_STALE', 'the node changed since it was read', { retryable: true });
               }
-              broughtIntoView.push(`${ref.id} ${action.found ?? 'direct'}`);
+              broughtIntoView.push(ref.id);
               return;
             }
             if (action.kind !== 'swipe') throw new Error(`unexpected ${action.kind}`);
@@ -204,21 +204,21 @@ describe('screen.scrollUntilVisible', () => {
     const { screen, swipes, broughtIntoView, located } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true });
     await screen.scrollUntilVisible(screen.getByText('Accept'));
     expect(swipes).toEqual([]);
-    expect(broughtIntoView).toEqual(['target read']);
+    expect(broughtIntoView).toEqual(['target']);
     expect(located).toEqual(['target']);
   });
 
-  it('brings the target into view after a step, saying it scrolled there', async () => {
+  it('brings the target into view after a step', async () => {
     const { screen, swipes, broughtIntoView } = await scrollScreen({ screens: [[], [TARGET]], bringsIntoView: true });
     await screen.scrollUntilVisible(screen.getByText('Accept'));
     expect(swipes).toEqual([{ ref: 'root', direction: 'down', ...STEP }]);
-    expect(broughtIntoView).toEqual(['target scrolled']);
+    expect(broughtIntoView).toEqual(['target']);
   });
 
   it('locates the target again when the node it read went stale', async () => {
     const { screen, broughtIntoView, located } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'stale' });
     await screen.scrollUntilVisible(screen.getByText('Accept'));
-    expect(broughtIntoView).toEqual(['target read']);
+    expect(broughtIntoView).toEqual(['target']);
     expect(located).toEqual(['target', 'target']);
   });
 
