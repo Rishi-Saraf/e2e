@@ -1014,7 +1014,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const rect = target.getBoundingClientRect();
       const inside = rect.top >= 0 && rect.left >= 0 && rect.bottom <= viewHeight() && rect.right <= viewWidth();
       // A box the window holds whole can still sit past the visible part of a scrolling ancestor.
-      if (!inside || (rect.width > 0 && rect.height > 0 && intersection(target, rect).ratio < 1)) scroll(target, align, rect);
+      // These checks only see the element's own document, so they miss a
+      // frame that sits past its parent page's fold. 'nearest' moves nothing for
+      // a box already in view, and the browser's scroll also scrolls the parents.
+      if (align === 'nearest' || !inside || (rect.width > 0 && rect.height > 0 && intersection(target, rect).ratio < 1)) scroll(target, align, rect);
       return true;
     },
     selectAll() {

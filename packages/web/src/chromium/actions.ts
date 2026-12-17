@@ -286,7 +286,7 @@ async function scrollIntoView(step: Step, action: ActionOf<'scrollIntoView'>): P
   // a node can carry an endless animation, so it scrolls in once without
   // the wait below for its box to stop moving, and by the least distance,
   // as the browser's `block: 'nearest'` does.
-  if (action.found !== undefined && await op(step, 'scrollIntoViewIfNeeded', false, 'nearest')) return;
+  if (action.found !== undefined && await sendOp(step.budget, step, 'scrollIntoViewIfNeeded', false, 'nearest')) return;
   const noBox = 'it lays out no box (display: none, or not in the page)';
   let reason = noBox;
   await pollCondition({
