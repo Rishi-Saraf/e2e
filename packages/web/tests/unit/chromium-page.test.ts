@@ -1038,7 +1038,7 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('scrolls an element into view without waiting for a pending ancestor scale animation, and at once under a running fade', async () => {
+  it('waits for a newly mounted ancestor scale animation to commit and settle before scrollIntoView completes', async () => {
     const own = await tab('/plain');
     try {
       await own.evaluateMainWorld(
@@ -1052,7 +1052,7 @@ describe('CdpPage regressions on real Chromium', () => {
         document.head.append(style);
         document.body.innerHTML = '<div id="host" class="enter"><button id="target" style="width:100px;height:40px">Go</button></div>';`,
       );
-      // Hold the ancestor in a pending running animation across three rAFs so the pending window spans stableBox's two-frame check.
+      // Hold the ancestor in a pending running animation across three rAFs so the pending window deterministically spans stableBox's two-frame check.
       await own.evaluateMainWorld(
         own.mainFrame,
         `(() => {
@@ -1077,7 +1077,9 @@ describe('CdpPage regressions on real Chromium', () => {
         })()`,
       );
       const target = await onlyNode(own, '#target');
-      await expect(performOnNode(own, registry, target.ref, { kind: 'scrollIntoView' }, call(2_000))).resolves.toBeUndefined();
+      await performOnNode(own, registry, target.ref, { kind: 'scrollIntoView' }, call(2_000));
+      const width = await own.evaluateMainWorld<number>(own.mainFrame, `document.querySelector('#target').getBoundingClientRect().width`);
+      expect(width).toBeCloseTo(100, 1);
 
       // A running animation that does not change geometry settles as soon as the compositor commits it.
       await own.evaluateMainWorld(

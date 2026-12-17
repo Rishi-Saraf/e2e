@@ -53,6 +53,8 @@ const DEFAULT_LONG_PRESS_MS = 500;
 const RELEASE_MARGIN_MS = 100;
 /** The time between two moves of a paced drag: one frame at 60 Hz. */
 const FRAME_MS = 16;
+/** How long a moving box can hold a scroll into view: long enough for most transitions to end, short of a deadline an endless animation would use up. */
+const MOVING_SCROLL_WAIT_MS = 500;
 /** Below this much budget no `scrollTo` jump starts: a jump is a round trip and a rendered frame. */
 const MIN_JUMP_MS = 50;
 /** The most bytes one upload carries to a browser on another machine: they cross the protocol in one message. */
@@ -283,19 +285,22 @@ async function focus(step: Step): Promise<void> {
  */
 async function scrollIntoView(step: Step): Promise<void> {
   const noBox = 'it lays out no box (display: none, or not in the page)';
+  let movingSince: number | undefined;
   await pollCondition({
     deadline: step.deadline,
     signal: step.call.signal,
     negated: false,
     evaluate: async () => {
-      // A box still moving after this read's frames scrolls anyway: one with
-      // an endless animation never stops, and would hold the scroll to the deadline.
-      const { box } = await op(step, 'stableBox');
+      const { box, moving } = await op(step, 'stableBox');
       // A box of no size (an empty element) still has a place to scroll to.
       if (box === null) {
         // The read above can answer after the call ended: nothing more scrolls then.
         step.budget.check();
         return op(step, 'scrollIntoViewIfNeeded');
+      }
+      if (moving) {
+        movingSince ??= Date.now();
+        if (Date.now() - movingSince < MOVING_SCROLL_WAIT_MS) return false;
       }
       // The browser's own scroll, as Playwright's: an element with display: contents scrolls by what lays out its content.
       const frame = step.page.frame(step.frameId);
