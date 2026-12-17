@@ -178,7 +178,11 @@ async function replayAfter(
 }
 
 /** The same Save button exists on every tab. Only the active tab tells them apart. */
-async function tabReplay(initial: number | undefined, observed: readonly (number | undefined)[], tabs = [1]): Promise<number> {
+async function tabReplay(
+  initial: number | undefined,
+  observed: readonly (number | undefined)[],
+  options: { popup?: boolean; live?: boolean; counts?: readonly number[]; loading?: boolean } = {},
+): Promise<number> {
   let switched = false;
   let done = false;
   let captures = 0;
@@ -195,23 +199,38 @@ async function tabReplay(initial: number | undefined, observed: readonly (number
       observe: async () => {
         if (switched && !done) captures += 1;
         const active = switched ? observed[Math.min(captures, observed.length) - 1] : initial;
+        const count = options.counts?.[captures - 1] ?? 3;
         const nodes: SemanticNode[] = [{ ref: { id: 'save', revision: '' }, role: 'button', name: 'Save' }];
+        if (options.popup === true) nodes.push({ ref: { id: 'open', revision: '' }, role: 'button', name: 'Open' });
+        if (options.loading === true && switched && captures <= 2) {
+          return snapshot([{ ref: { id: 'doc', revision: '' }, role: 'document' }], { location: EDITOR_URL, screens: { count, active: 1 } });
+        }
         // A delayed render ends the wait in the controls even if focus never arrives.
         if (captures >= 6) nodes.push({ ref: { id: 'saved', revision: '' }, role: 'status', text: 'Saved' });
         if (done) nodes.push({ ref: { id: 'done', revision: '' }, role: 'status', text: 'Done' });
-        return snapshot(nodes, { location: EDITOR_URL, ...(active === undefined ? {} : { screens: { count: 3, active } }) });
+        return snapshot(nodes, { location: EDITOR_URL, ...(active === undefined ? {} : { screens: { count, active } }) });
       },
       actions: { kinds: LOCATOR_ACTION_KINDS },
-      perform: async () => { done = true; },
+      perform: async (ref) => { if (ref.id === 'save') done = true; },
     }),
   });
-  await replayAndSave(engine, tabs.map((tab) => ({ name: 'switchTab', tab, summary: `switch to tab ${String(tab + 1)}` })));
+  if (options.live === true) {
+    await liveLookAfter({ engine }, (actions) => actions.switchTab(2));
+  } else {
+    const actions: RecordedAction[] = [];
+    if (options.popup === true) {
+      actions.push({ name: 'tap', summary: 'tap Open', target: { role: 'button', name: 'Open' } });
+      actions.push({ name: 'switchTab', tab: 2, summary: 'switch to tab 3' });
+    }
+    actions.push({ name: 'switchTab', tab: 1, summary: 'switch to tab 2' });
+    await replayAndSave(engine, actions);
+  }
   return captures;
 }
 
 /** Runs one live step that observes, acts once, and observes again; returns the second look. */
 async function liveLookAfter(
-  fake: FakeApp,
+  fake: Pick<FakeApp, 'engine'>,
   act: (actions: StepExecutorContext['actions']) => Promise<void>,
 ): Promise<ExecutorObservation> {
   let after: ExecutorObservation | undefined;
@@ -247,8 +266,28 @@ describe('the change wait after an agent action', () => {
     expect(await tabReplay(0, [1])).toBe(2);
   });
 
-  it('recognizes a return to the original tab when the popup opened between captures', async () => {
-    expect(await tabReplay(undefined, [0], [1, 0])).toBe(2);
+  it('preserves a pending render from a tap across a popup switch and return', async () => {
+    expect(await tabReplay(undefined, [1], { popup: true })).toBeGreaterThanOrEqual(6);
+  });
+
+  it('preserves the wait for an earlier action even across a switch to a different known tab', async () => {
+    expect(await tabReplay(0, [1], { popup: true })).toBeGreaterThanOrEqual(6);
+  });
+
+  it('keeps waiting when the starting tab was unknown', async () => {
+    expect(await tabReplay(undefined, [1])).toBeGreaterThanOrEqual(6);
+  });
+
+  it('keeps waiting after a live tab switch', async () => {
+    expect(await tabReplay(0, [1], { live: true })).toBeGreaterThanOrEqual(6);
+  });
+
+  it('requires the original tab count to hold for both captures', async () => {
+    expect(await tabReplay(0, [1], { counts: [2, 2, 3, 3] })).toBe(4);
+  });
+
+  it('does not count a transitional document as the new tab settling', async () => {
+    expect(await tabReplay(0, [1], { loading: true })).toBe(4);
   });
 
   it('waits for the requested tab to hold after a delayed switch and a transient match', async () => {
