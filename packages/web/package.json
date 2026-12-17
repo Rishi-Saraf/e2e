@@ -60,7 +60,7 @@
   },
   "dependencies": {
     "@e2e-dev/dom": "workspace:*",
-    "playwright-core": "1.65.2",
+    "playwright-core": "1.66.0",
     "ws": "8.23.2"
   },
   "peerDependencies": {
