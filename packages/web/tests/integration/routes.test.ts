@@ -474,11 +474,13 @@ describe('browser route and waitForResponse decisions', () => {
         code: 'ACTION_FAILED',
         message: expect.stringContaining('net::ERR_ABORTED'),
       });
+      expect(seen).toEqual(['beforeunload']);
       await expect(browser.shown.reload()).rejects.toMatchObject({
         code: 'ACTION_FAILED',
         message: expect.stringContaining('net::ERR_ABORTED'),
       });
-      expect(seen).toEqual(['beforeunload', 'beforeunload']);
+      // Chromium can abort a back-to-back reload directly without re-showing beforeunload; every shown dialog must still be beforeunload.
+      expect(seen.every((type) => type === 'beforeunload')).toBe(true);
       expect(await browser.shown.url()).toBe(`${origin}/draft-nav`);
     } finally {
       await off();

@@ -1362,12 +1362,23 @@ export class CdpPage {
     }
   }
 
-  /** Runs `work` and fails immediately with `NavigationError` if a `beforeunload` dialog is dismissed. */
-  private async abortOnBeforeUnloadDismissed<T>(url: string, work: (signal: AbortSignal) => Promise<T>, outerSignal?: AbortSignal): Promise<T> {
+  /** Runs `work` and fails immediately with `NavigationError` if a `beforeunload` dialog is dismissed or the main frame stops loading without committing. */
+  private async abortOnBeforeUnloadDismissed<T>(
+    url: string,
+    hasCommitted: () => boolean,
+    work: (signal: AbortSignal) => Promise<T>,
+    outerSignal?: AbortSignal,
+  ): Promise<T> {
     let beforeUnload = false;
-    let dismissed = false;
+    let started = false;
+    let aborted = false;
     const cancel = new AbortController();
     const signal = outerSignal === undefined ? cancel.signal : AbortSignal.any([outerSignal, cancel.signal]);
+    const triggerAbort = (): void => {
+      aborted = true;
+      cancel.abort();
+      this.changed();
+    };
     const offOpen = this.session.on('Page.javascriptDialogOpening', ({ type }) => {
       if (type === 'beforeunload') beforeUnload = true;
     });
@@ -1375,18 +1386,27 @@ export class CdpPage {
       if (!beforeUnload) return;
       beforeUnload = false;
       if (result) return;
-      dismissed = true;
-      cancel.abort();
-      this.changed();
+      triggerAbort();
+    });
+    const offStart = this.session.on('Page.frameStartedLoading', ({ frameId }) => {
+      if (frameId === this.mainFrameId) started = true;
+    });
+    const offStop = this.session.on('Page.frameStoppedLoading', ({ frameId }) => {
+      if (frameId !== this.mainFrameId || !started) return;
+      if (hasCommitted() || this.hasOpenDialog()) return;
+      // Chromium can abort a reload/traversal (e.g. a suppressed back-to-back beforeunload) via frameStartedLoading -> frameStoppedLoading with no commit.
+      triggerAbort();
     });
     try {
       return await work(signal);
     } catch (cause) {
-      if (dismissed) throw new NavigationError('net::ERR_ABORTED', url);
+      if (aborted) throw new NavigationError('net::ERR_ABORTED', url);
       throw cause;
     } finally {
       offOpen();
       offClose();
+      offStart();
+      offStop();
     }
   }
 
@@ -1399,26 +1419,31 @@ export class CdpPage {
     let wasErrorPage = current.unreachableUrl !== undefined || current.url.startsWith('chrome-error://');
     let beforeCommit = this.documents;
     options.signal?.throwIfAborted();
-    await this.abortOnBeforeUnloadDismissed(current.url, async (signal) => {
-      for (let attempt = 0; ; attempt += 1) {
-        try {
-          await this.raceWait(this.session.send('Page.reload', {}), Math.max(1, deadline - Date.now()), signal, 'reload');
-          break;
-        } catch (cause) {
-          // Right after a failed navigation (e.g. offline), Chromium may still be swapping to its error-page RenderFrameHost.
-          if (!(cause instanceof ProtocolError) || !cause.message.includes('Not attached to an active page') || this.closed || this.connection.isClosed() || attempt >= 20 || deadline - Date.now() <= 25) {
-            throw cause;
+    await this.abortOnBeforeUnloadDismissed(
+      current.url,
+      () => this.documents !== beforeCommit || this.frameStates.get(this.mainFrameId)?.loaderId !== before,
+      async (signal) => {
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            await this.raceWait(this.session.send('Page.reload', {}), Math.max(1, deadline - Date.now()), signal, 'reload');
+            break;
+          } catch (cause) {
+            // Right after a failed navigation (e.g. offline), Chromium may still be swapping to its error-page RenderFrameHost.
+            if (!(cause instanceof ProtocolError) || !cause.message.includes('Not attached to an active page') || this.closed || this.connection.isClosed() || attempt >= 20 || deadline - Date.now() <= 25) {
+              throw cause;
+            }
+            await new Promise<void>((resolve) => setTimeout(resolve, 25));
+            signal.throwIfAborted();
+            current = this.live(this.mainFrameId);
+            before = current.loaderId;
+            wasErrorPage = current.unreachableUrl !== undefined || current.url.startsWith('chrome-error://');
+            beforeCommit = this.documents;
           }
-          await new Promise<void>((resolve) => setTimeout(resolve, 25));
-          signal.throwIfAborted();
-          current = this.live(this.mainFrameId);
-          before = current.loaderId;
-          wasErrorPage = current.unreachableUrl !== undefined || current.url.startsWith('chrome-error://');
-          beforeCommit = this.documents;
         }
-      }
-      await this.settle(before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), signal, 'reload', undefined, beforeCommit);
-    }, options.signal);
+        await this.settle(before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), signal, 'reload', undefined, beforeCommit);
+      },
+      options.signal,
+    );
     const ended = this.frameStates.get(this.mainFrameId);
     if (ended?.unreachableUrl !== undefined) {
       const aborted = options.checkRouteAbort?.();
@@ -1455,18 +1480,23 @@ export class CdpPage {
     const before = this.live(this.mainFrameId).loaderId;
     const documents = this.documents;
     const within = this.withinDocument;
-    await this.abortOnBeforeUnloadDismissed(entry.url, async (signal) => {
-      await this.raceWait(this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id }), Math.max(1, deadline - Date.now()), signal, 'navigation');
-      // A move to an entry of the same document commits no document: the move itself is the navigation.
-      await this.waitFor(() => (this.documents !== documents || this.withinDocument !== within ? true : undefined), Math.max(1, deadline - Date.now()), 'navigation', signal);
-      if (this.documents === documents) {
-        if ((options.waitUntil ?? 'load') === 'networkidle') {
-          await this.settle(undefined, 'networkidle', Math.max(1, deadline - Date.now()), signal, 'navigation');
+    await this.abortOnBeforeUnloadDismissed(
+      entry.url,
+      () => this.documents !== documents || this.withinDocument !== within || this.frameStates.get(this.mainFrameId)?.loaderId !== before,
+      async (signal) => {
+        await this.raceWait(this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id }), Math.max(1, deadline - Date.now()), signal, 'navigation');
+        // A move to an entry of the same document commits no document: the move itself is the navigation.
+        await this.waitFor(() => (this.documents !== documents || this.withinDocument !== within ? true : undefined), Math.max(1, deadline - Date.now()), 'navigation', signal);
+        if (this.documents === documents) {
+          if ((options.waitUntil ?? 'load') === 'networkidle') {
+            await this.settle(undefined, 'networkidle', Math.max(1, deadline - Date.now()), signal, 'navigation');
+          }
+          return;
         }
-        return;
-      }
-      await this.settle(before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), signal, 'navigation', undefined, documents);
-    }, options.signal);
+        await this.settle(before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), signal, 'navigation', undefined, documents);
+      },
+      options.signal,
+    );
     if (this.documents !== documents) this.throwIfErrorPage();
   }
 
