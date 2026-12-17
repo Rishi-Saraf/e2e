@@ -102,6 +102,12 @@ export type ActionTarget =
   | { readonly kind: 'locator'; readonly locator: PwLocator }
   | { readonly kind: 'element'; readonly element: ElementHandle<Element> };
 
+/** Which step of `scrollIntoViewSettled` a page call runs, and how many frames the `settle` step waits at most. */
+type ScrollStepOptions = { readonly step: 'settle' | 'scroll'; readonly frames: number };
+
+/** What a step of `scrollIntoViewSettled` found: the element left the document, lays out no box, or is ready for the next step. */
+type ScrollStepOutcome = 'detached' | 'no box' | 'ready';
+
 interface Rect {
   x: number;
   y: number;
@@ -150,29 +156,13 @@ function targetBoundingBox(target: ActionTarget, timeout: number): Promise<Rect 
     : target.element.boundingBox();
 }
 
-/**
- * Minimal scroll that brings one target into view, without centring it. The
- * scroll is instant whatever the page's `scroll-behavior`, so the next read
- * never races a smooth scroll. A locator is read once, without Playwright's
- * wait for a match: an element that left the document, such as a windowed
- * row, is retryable `NODE_STALE` at once instead of a wait to the deadline
- * or a scroll that does nothing.
- */
+/** Minimal scroll that brings one target into view, without centring it. */
 async function scrollIntoViewNearest(target: ActionTarget): Promise<void> {
-  // Each page function is serialized on its own, so the two cannot share a helper.
-  const attached = target.kind === 'locator'
-    ? await target.locator.evaluateAll((els) => {
-      const el = els[0];
-      if (els.length !== 1 || el === undefined || !el.isConnected) return false;
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-      return true;
-    })
-    : await target.element.evaluate((el) => {
-      if (!el.isConnected) return false;
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-      return true;
-    });
-  if (!attached) throw new EngineError('NODE_STALE', 'element is detached', { retryable: true });
+  const scroll = (el: Element): void => {
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
+  if (target.kind === 'locator') await target.locator.evaluate(scroll);
+  else await target.element.evaluate(scroll);
 }
 
 /**
@@ -186,24 +176,31 @@ async function scrollIntoViewNearest(target: ActionTarget): Promise<void> {
 export const SCROLL_SETTLE_FRAMES = 3;
 
 /**
- * Scrolls one target into view by the least distance once it lays out a box,
- * polling until `timeout` for one. It first waits up to
- * `SCROLL_SETTLE_FRAMES` frames for the box to stop moving. A box of no size
- * counts, and an element with `display: contents` scrolls by the nearest
- * ancestor that lays out a box. Once `signal` aborts, nothing more scrolls.
+ * Scrolls one target into view once it lays out a box, polling until
+ * `timeout` for one. It waits up to `SCROLL_SETTLE_FRAMES` frames for the box
+ * to stop moving, then centres it unless the whole box is in view already.
+ * Playwright's `scrollIntoViewIfNeeded` centres the same way, but waits for
+ * the box to stop moving until the timeout, which a box with an endless
+ * animation never does. The wait and the scroll are separate page calls, so
+ * nothing scrolls once `signal` aborts.
  */
 export async function scrollIntoViewSettled(target: ActionTarget, timeout: number, signal: AbortSignal): Promise<void> {
+  const run = (options: ScrollStepOptions): Promise<ScrollStepOutcome> => target.kind === 'locator'
+    ? target.locator.evaluateAll(scrollStep, options)
+    : target.element.evaluate(scrollStep, options);
   await pollCondition({
     deadline: new Deadline(timeout),
     signal,
     negated: false,
     evaluate: async () => {
       signal.throwIfAborted();
-      const outcome = target.kind === 'locator'
-        ? await target.locator.evaluateAll(settleAndScroll, SCROLL_SETTLE_FRAMES)
-        : await target.element.evaluate(settleAndScroll, SCROLL_SETTLE_FRAMES);
+      let outcome = await run({ step: 'settle', frames: SCROLL_SETTLE_FRAMES });
+      if (outcome === 'ready') {
+        signal.throwIfAborted();
+        outcome = await run({ step: 'scroll', frames: 0 });
+      }
       if (outcome === 'detached') throw new EngineError('NODE_STALE', 'element is detached', { retryable: true });
-      return outcome === 'scrolled';
+      return outcome === 'ready';
     },
     onTimeout: () =>
       new EngineError('NOT_ACTIONABLE', 'the element cannot be scrolled into view: it lays out no box (display: none, or not in the page)', { retryable: false }),
@@ -211,70 +208,114 @@ export async function scrollIntoViewSettled(target: ActionTarget, timeout: numbe
 }
 
 /**
- * Page-side: waits up to `frames` frames for the element's box to stop
- * moving, then scrolls it into view by the least distance, instantly
- * whatever the page's `scroll-behavior`. A locator passes its matches, which
- * must be one element still in the document. It runs in the page's main
- * world, so it takes the native timers Playwright's clock keeps, and a
- * hidden document, which renders no frames, scrolls at once.
+ * Page-side, one step of `scrollIntoViewSettled` on its element: a locator
+ * passes its matches, which must be one element still in the document. An
+ * element with `display: contents` shows where its content lays out a box.
+ *
+ * The `settle` step waits up to `frames` frames for the box to stop moving. A
+ * hidden document renders no frames, so it doesn't wait. It runs in the
+ * page's main world, so it takes the native timers Playwright's clock keeps.
+ *
+ * The `scroll` step centres the box, instantly whatever the page's
+ * `scroll-behavior`, in each scroll container that doesn't hold all of it:
+ * from the innermost out, and on through the pages above a same-origin
+ * frame, as the browser's own scroll into view does. A box larger than a
+ * container lines up with its start instead. `scrollIntoView` cannot take an
+ * element's content, so the containers scroll by hand.
  */
-async function settleAndScroll(subject: Element | Element[], frames: number): Promise<'detached' | 'no box' | 'scrolled'> {
+async function scrollStep(subject: Element | Element[], { step, frames }: ScrollStepOptions): Promise<ScrollStepOutcome> {
   const elements = Array.isArray(subject) ? subject : [subject];
   const element = elements[0];
   if (elements.length !== 1 || element === undefined || !element.isConnected) return 'detached';
 
-  let target = element;
-  if (target.getClientRects().length === 0 && getComputedStyle(target).display === 'contents') {
-    for (let at = target.parentElement; at !== null; at = at.parentElement) {
-      if (at.getClientRects().length > 0) {
-        target = at;
-        break;
-      }
-    }
-  }
-  if (target.getClientRects().length === 0) return 'no box';
-
-  const clock: ClockHost['__pwClock'] = Reflect.get(window, '__pwClock');
-  const native = clock?.builtins ?? window;
-  // A frame that never renders, as in a window the app keeps hidden, ends the wait after 100 ms.
-  const nextFrame = () => new Promise<void>((resolve) => {
-    native.setTimeout(resolve, 100);
-    native.requestAnimationFrame(() => resolve());
-  });
-  const place = () => {
-    const box = target.getBoundingClientRect();
-    return `${box.x} ${box.y} ${box.width} ${box.height}`;
+  // Content inside a display: none ancestor lays out no box either.
+  const boxOf = (): DOMRect | null => {
+    if (element.getClientRects().length > 0) return element.getBoundingClientRect();
+    if (getComputedStyle(element).display !== 'contents') return null;
+    const range = element.ownerDocument.createRange();
+    range.selectNodeContents(element);
+    return range.getClientRects().length > 0 ? range.getBoundingClientRect() : null;
   };
-  let before = place();
-  for (let frame = 0; frame < frames && document.visibilityState !== 'hidden'; frame += 1) {
-    await nextFrame();
-    const after = place();
-    if (after === before) break;
-    before = after;
+  const box = boxOf();
+  if (box === null) return 'no box';
+
+  if (step === 'settle') {
+    const clock: ClockHost['__pwClock'] = Reflect.get(window, '__pwClock');
+    const native = clock?.builtins ?? window;
+    // A window the app keeps hidden can hold back frames: one that doesn't come within 100 ms ends the wait.
+    const nextFrame = () => new Promise<void>((resolve) => {
+      const timer = native.setTimeout(() => {
+        native.cancelAnimationFrame(request);
+        resolve();
+      }, 100);
+      const request = native.requestAnimationFrame(() => {
+        native.clearTimeout(timer);
+        resolve();
+      });
+    });
+    const place = (rect: DOMRect | null) => (rect === null ? '' : `${rect.x} ${rect.y} ${rect.width} ${rect.height}`);
+    let before = place(box);
+    for (let frame = 0; frame < frames && document.visibilityState !== 'hidden'; frame += 1) {
+      await nextFrame();
+      const after = place(boxOf());
+      if (after === before) break;
+      before = after;
+    }
+    return 'ready';
   }
 
-  if (!element.isConnected) return 'detached';
-  target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-  // FIXME: Chromium floors the scroll offset that `block: 'nearest'` sets, so
-  // a box at a fractional position can stay under a pixel past the bottom or
-  // right edge it scrolled to. Each ancestor with such a cut scrolls one more
-  // pixel, so the whole box shows.
+  const outerFrames: Element[] = [];
+  // The box in the viewport of the document the walk is in.
+  const position = (): { left: number; top: number; right: number; bottom: number } | null => {
+    const own = boxOf();
+    if (own === null) return null;
+    let { left, top } = own;
+    for (const frame of outerFrames) {
+      const rect = frame.getBoundingClientRect();
+      left += rect.left + frame.clientLeft;
+      top += rect.top + frame.clientTop;
+    }
+    return { left, top, right: left + own.width, bottom: top + own.height };
+  };
   const parentOf = (at: Element): Element | null => {
     const root = at.getRootNode();
-    return at.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    return at.assignedSlot ?? at.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
   };
-  for (let at = parentOf(target); at !== null; at = parentOf(at)) {
-    const box = target.getBoundingClientRect();
-    const page = at === document.scrollingElement;
-    const outer = at.getBoundingClientRect();
-    const bottom = page ? at.clientHeight : outer.top + at.clientTop + at.clientHeight;
-    const right = page ? at.clientWidth : outer.left + at.clientLeft + at.clientWidth;
-    if (box.bottom > bottom && box.bottom < bottom + 1) at.scrollTop += 1;
-    if (box.right > right && box.right < right + 1) at.scrollLeft += 1;
-  }
-  return 'scrolled';
-}
+  // How far a container scrolls along one axis to centre the box in it, or none when it holds the whole box.
+  const along = (start: number, end: number, viewStart: number, viewEnd: number): number => {
+    if (start >= viewStart && end <= viewEnd) return 0;
+    if (end - start > viewEnd - viewStart) return start - viewStart;
+    return (start + end - viewStart - viewEnd) / 2;
+  };
 
+  let from: Element = element;
+  for (;;) {
+    const doc = from.ownerDocument;
+    // `body` scrolls the viewport, not itself, while the root element shows its overflow.
+    const bodyIsViewport = getComputedStyle(doc.documentElement).overflow === 'visible';
+    for (let at = parentOf(from); at !== null; at = parentOf(at)) {
+      const page = at === doc.scrollingElement;
+      if (!page && ((at === doc.body && bodyIsViewport) || !/auto|scroll|hidden|overlay/.test(getComputedStyle(at).overflow))) {
+        continue;
+      }
+      const shown = position();
+      if (shown === null) return 'no box';
+      const outer = page ? { left: 0, top: 0 } : at.getBoundingClientRect();
+      const left = outer.left + (page ? 0 : at.clientLeft);
+      const top = outer.top + (page ? 0 : at.clientTop);
+      at.scrollBy({
+        left: along(shown.left, shown.right, left, left + at.clientWidth),
+        top: along(shown.top, shown.bottom, top, top + at.clientHeight),
+        behavior: 'instant',
+      });
+    }
+    const frame = doc.defaultView?.frameElement;
+    if (frame === null || frame === undefined) break;
+    outerFrames.push(frame);
+    from = frame;
+  }
+  return 'ready';
+}
 /**
  * Drags one target onto another with the pointer.
  *

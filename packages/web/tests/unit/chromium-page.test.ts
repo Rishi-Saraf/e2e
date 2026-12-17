@@ -1124,4 +1124,44 @@ describe('CdpPage regressions on real Chromium', () => {
       await own.close();
     }
   });
+
+  it('centres an element with an endless animation instead of failing that it is still moving', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = \`
+          <style>@keyframes sway { from { margin-left: 0; } to { margin-left: 200px; } }</style>
+          <div style="height: 3000px"></div>
+          <button id="sway" style="height: 40px; animation: sway 100ms linear infinite alternate">Sway</button>
+          <div style="height: 3000px"></div>
+        \`;`,
+      );
+      const button = await onlyNode(own, '#sway');
+      await performOnNode(own, registry, button.ref, { kind: 'scrollIntoView' }, call(2_000));
+      const middle = await own.evaluateMainWorld<number>(own.mainFrame, `(() => { const box = document.querySelector('#sway').getBoundingClientRect(); return box.top + box.height / 2 - innerHeight / 2; })()`);
+      expect(Math.abs(middle)).toBeLessThan(1);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('centres the content of a display: contents element whose boxed ancestor is taller than the viewport', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<div style="height: 3000px"><div style="height: 1500px"></div><span id="deep" style="display: contents">Deep text</span></div>';`,
+      );
+      const deep = await onlyNode(own, '#deep');
+      await performOnNode(own, registry, deep.ref, { kind: 'scrollIntoView' }, call(2_000));
+      const middle = await own.evaluateMainWorld<number>(
+        own.mainFrame,
+        `(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('#deep')); const box = range.getBoundingClientRect(); return box.top + box.height / 2 - innerHeight / 2; })()`,
+      );
+      expect(Math.abs(middle)).toBeLessThan(1);
+    } finally {
+      await own.close();
+    }
+  });
 });

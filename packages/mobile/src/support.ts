@@ -270,11 +270,6 @@ export function dragWithin(box: Rect, direction: ScrollDirection, distance: numb
  * - A node taller than its container can't fit, so it moves only to fill
  *   the container, by the shorter way: its top to the container's top, or
  *   its bottom to the container's bottom.
- * - A node also moves when its centre is more than a fifth of the
- *   container from the middle, as with Maestro's `centerElement`. A
- *   node that far out can be under a sticky header or footer. It moves only
- *   toward a side with content hidden past it, so a list at its top isn't
- *   pulled down.
  *
  * The drags are vertical only. A node in a vertical list often sits off the
  * list's horizontal middle, and a sideways drag on a row can trigger the
@@ -288,17 +283,12 @@ export function centringDrags(rect: Rect, container: ScrollBox, platform: Mobile
   const end = rect.y + rect.height;
   const cutAbove = rect.y < top - 1 || (container.hiddenAbove && rect.y <= top);
   const cutBelow = end > bottom + 1 || (container.hiddenBelow && end >= bottom);
+  if (!cutAbove && !cutBelow) return [];
 
   const offset = rect.height > container.height
     ? Math.max(rect.y - top, 0) + Math.min(end - bottom, 0)
     : rect.y + rect.height / 2 - (top + container.height / 2);
   const direction = offset > 0 ? 'down' : 'up';
-  if (!cutAbove && !cutBelow) {
-    const far = Math.abs(offset) > container.height / 5;
-    const hidden = direction === 'down' ? container.hiddenBelow : container.hiddenAbove;
-    if (!far || !hidden) return [];
-  }
-
   if (Math.abs(offset) < MIN_CENTRING_MOVE[platform]) return [];
   return swipeDrags(container, direction, Math.min(Math.abs(offset) / container.height, 1));
 }

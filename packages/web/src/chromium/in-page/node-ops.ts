@@ -11,7 +11,7 @@ export interface WantedOption {
 }
 
 /** Where a scroll into view puts the element along both axes. */
-export type ScrollAlign = 'start' | 'center' | 'end' | 'nearest';
+export type ScrollAlign = 'start' | 'center' | 'end';
 
 /** Result of `probeActionable`: the viewport point and the element's own box (null when drawn only by a label), or why it cannot be acted on yet. */
 type ActionableProbe =
@@ -98,16 +98,26 @@ export interface NodeOps {
    * one-pixel box at that label's centre, which a click reaches the control
    * through. Compare the bounding rect and aim point across a frame, or
    * two rendered frames after scrolling, animation, or a layout change.
+   * `maxFrames` below 2 compares across one frame only, and `frames` is how
+   * many frames it waited.
    */
-  stableBox(): Promise<{ readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null; readonly moving: boolean }>;
+  stableBox(maxFrames?: number): Promise<{ readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null; readonly moving: boolean; readonly frames: number }>;
   /**
    * Scrolls the element to the viewport's centre unless its whole box is in
-   * view already. Whether the element lays out a box, one of no size
-   * included; an element that lays out none (`display: none`) is not scrolled.
-   * With `label`, a checkbox or radio a label draws (see `stableBox`) scrolls
-   * that label into view instead.
+   * view already. `none` when the element lays out no box (`display: none`),
+   * which is not scrolled, else whether the scroll `moved` the element or
+   * left it `still`. A box of no size counts. With `label`, a checkbox or
+   * radio a label draws (see `stableBox`) scrolls that label into view
+   * instead.
    */
-  scrollIntoViewIfNeeded(label?: boolean, align?: ScrollAlign): boolean;
+  scrollIntoViewIfNeeded(label?: boolean): 'none' | 'still' | 'moved';
+  /**
+   * Whether the whole box of the element, or of the label that draws a
+   * checkbox or radio (see `stableBox`), is in view in a top-level document.
+   * False in a frame, whose document cannot see where the page above it
+   * scrolled the frame.
+   */
+  wholeInView(): boolean;
   /** Selects the whole content of the element, which holds focus: a field's value, or an editing host's text. False, with nothing selected, when the element takes no text (focus fell back to the page) or is a frame, whose content is another document's. */
   selectAll(): boolean;
   /**
@@ -250,7 +260,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   /** The element a scroll moves into view for `target`: itself, or for one with display: contents (no box of its own), its nearest ancestor that lays one out. */
   const laidOut = (target: Element): Element => {
     if (target.getClientRects().length > 0 || getComputedStyle(target).display !== 'contents') return target;
-    for (let at = flatParent(target); at !== null; at = flatParent(at)) if (at.getClientRects().length > 0) return at;
+    // An ancestor that is not display: contents and lays out no box (display: none) hides the element too.
+    for (let at = flatParent(target); at !== null; at = flatParent(at)) {
+      if (at.getClientRects().length > 0) return at;
+      if (getComputedStyle(at).display !== 'contents') break;
+    }
     return target;
   };
 
@@ -554,6 +568,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (own !== null && ownPointReachable(element, own)) return null;
     return labelFallback(element)?.label ?? null;
   };
+  /** Whether the window holds `target`'s whole box, past what its scrolling ancestors clip. */
+  const shownWhole = (target: Element, rect: DOMRect): boolean => {
+    const inside = rect.top >= 0 && rect.left >= 0 && rect.bottom <= viewHeight() && rect.right <= viewWidth();
+    // A box the window holds whole can still sit past the visible part of a scrolling ancestor.
+    return inside && !(rect.width > 0 && rect.height > 0 && intersection(target, rect).ratio < 1);
+  };
   /** How much of `target`'s box is inside the window, past what its scrolling ancestors clip. */
   const intersection = (target: Element, box = target.getBoundingClientRect()): { readonly intersects: boolean; readonly ratio: number } => {
     if (box.width <= 0 || box.height <= 0) return { intersects: false, ratio: 0 };
@@ -657,19 +677,6 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   let scrolled = false;
   const scroll = (target: Element, block: ScrollAlign, before = target.getBoundingClientRect()): void => {
     target.scrollIntoView({ block, inline: block, behavior: 'instant' });
-    // FIXME: Chromium floors the scroll offset that `block: 'nearest'` sets,
-    // so a box at a fractional position can stay under a pixel past the bottom
-    // or right edge it scrolled to. Each ancestor with such a cut scrolls one
-    // more pixel, so the whole box shows.
-    for (let at = block === 'nearest' ? flatParent(target) : null; at !== null; at = flatParent(at)) {
-      const box = target.getBoundingClientRect();
-      const page = at === target.ownerDocument.scrollingElement;
-      const outer = at.getBoundingClientRect();
-      const bottom = page ? at.clientHeight : outer.top + at.clientTop + at.clientHeight;
-      const right = page ? at.clientWidth : outer.left + at.clientLeft + at.clientWidth;
-      if (box.bottom > bottom && box.bottom < bottom + 1) at.scrollTop += 1;
-      if (box.right > right && box.right < right + 1) at.scrollLeft += 1;
-    }
     const after = target.getBoundingClientRect();
     scrolled = before.left !== after.left || before.top !== after.top;
   };
@@ -931,7 +938,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     box() {
       return firstArea(Array.from(live().getClientRects()));
     },
-    async stableBox() {
+    async stableBox(maxFrames = 2) {
       const element = live();
       // Picked again in each frame: a checkbox can lay out a box of its own as it scrolls in, and its label can hide or leave.
       const read = () => {
@@ -957,7 +964,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         return { own: ownBox, point: null, left, top, width, height };
       };
       const initial = read();
-      if (initial === null) return { box: null, moving: false };
+      if (initial === null) return { box: null, moving: false, frames: 0 };
       // A transition can show its starting position twice while waiting for its first rendered frame.
       const animated = (): boolean => {
         for (let at: Element | null = element; at !== null; at = flatParent(at)) {
@@ -1005,33 +1012,36 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         before.point?.x !== after.point?.x ||
         before.point?.y !== after.point?.y;
       await frame();
+      let frames = 1;
       let after = read();
-      let moving = false;
-      if (needsTwoFrames || changed(initial, after) || animated()) {
+      let moving = maxFrames < 2 && changed(initial, after);
+      if (maxFrames >= 2 && (needsTwoFrames || changed(initial, after) || animated())) {
         const before = after;
         const hadPending = pendingAnimation();
         const rendered = await frame();
+        frames = 2;
         after = read();
         moving = changed(before, after) || (rendered && (hadPending || pendingAnimation()));
       }
-      if (after === null) return { box: null, moving: false };
-      if (after.own !== null) return { box: after.own, moving };
+      if (after === null) return { box: null, moving: false, frames };
+      if (after.own !== null) return { box: after.own, moving, frames };
       const aimX = after.point?.x ?? Math.round(after.left + after.width / 2);
       const aimY = after.point?.y ?? Math.round(after.top + after.height / 2);
-      return { box: { x: aimX - 0.5, y: aimY - 0.5, width: 1, height: 1 }, moving };
+      return { box: { x: aimX - 0.5, y: aimY - 0.5, width: 1, height: 1 }, moving, frames };
     },
-    scrollIntoViewIfNeeded(label = false, align: ScrollAlign = 'center') {
+    scrollIntoViewIfNeeded(label = false) {
       const element = live();
       const target = laidOut((label ? drawingLabel(element) : null) ?? element);
-      if (target.getClientRects().length === 0) return false;
+      if (target.getClientRects().length === 0) return 'none';
       const rect = target.getBoundingClientRect();
-      const inside = rect.top >= 0 && rect.left >= 0 && rect.bottom <= viewHeight() && rect.right <= viewWidth();
-      // A box the window holds whole can still sit past the visible part of a scrolling ancestor.
-      // These checks only see the element's own document, so they miss a
-      // frame that sits past its parent page's fold. 'nearest' moves nothing for
-      // a box already in view, and the browser's scroll also scrolls the parents.
-      if (align === 'nearest' || !inside || (rect.width > 0 && rect.height > 0 && intersection(target, rect).ratio < 1)) scroll(target, align, rect);
-      return true;
+      if (shownWhole(target, rect)) return 'still';
+      scroll(target, 'center', rect);
+      return scrolled ? 'moved' : 'still';
+    },
+    wholeInView() {
+      const element = live();
+      const target = laidOut(drawingLabel(element) ?? element);
+      return window === window.top && target.getClientRects().length > 0 && shownWhole(target, target.getBoundingClientRect());
     },
     selectAll() {
       const target = live();

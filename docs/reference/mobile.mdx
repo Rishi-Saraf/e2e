@@ -280,10 +280,9 @@ moved. Raise it for slower transitions.
 
 - An unmoved control is acted on at once only when keyboard visibility is
   unchanged. Opening or closing the keyboard also uses the remaining budget.
-- A screen swipe in a test waits out the remaining budget. Within one
-  `screen.scrollUntilVisible()` call, the first swipe uses that budget and
-  repeat swipes cap it at 500 ms. Checking for the target counts toward
-  the wait. Later taps still use `transition`.
+- A screen swipe in a test waits out the remaining budget. Inside
+  `screen.scrollUntilVisible()`, repeat swipes cap that wait at 500 ms, while
+  later taps still use `transition`.
 
 If the control changes during the wait, the action finds it again within its timeout before acting.
 
@@ -1602,35 +1601,21 @@ so does the focused field.
 
 ## Scrolling
 
-- A scroll container is any visible node with a non-zero area that is a
-  scroll view, table, collection view, Android list (`RecyclerView`,
-  `ListView`, `GridView`), or view Android marks as scrollable. Screen swipes
-  scroll the smallest container under the screen's center, or the whole
-  screen if there isn't one. Because agent-device doesn't report scroll
-  direction for most containers, a vertical swipe still measures against a
-  horizontal carousel sitting under the center. Vertical swipes skip
-  Android's `HorizontalScrollView`.
-- `scrollIntoView` drags an element toward the middle when it's clipped at
-  the top or bottom edge of its scroll container. Because agent-device clips
-  a row's box to the screen, a row flush with an edge also counts as clipped
-  if the container reports hidden content past that edge. Elements clear of
-  the edges and near the middle, or outside any scroll container, don't move.
-  Drags are vertical only, so horizontally clipped elements stay put, and an
-  element taller than its container moves only until it fills it. The container is
-  the element's nearest scroll container. Because iOS doesn't report a
-  `ScrollView`'s direction, an element in a horizontal carousel on iOS is
-  dragged within the carousel instead of the vertical list around it, which
-  doesn't move it.
-- Drags start within the visible part of the container above the soft
-  keyboard, so an element behind the keyboard counts as clipped. If the
-  keyboard is open without reported bounds, the element stays where it is.
-- `scrollIntoView` also drags an element toward the middle if it sits more
-  than a fifth of the container's height from center with hidden content on
-  that side. A list already at the top reports no hidden content above, so it
-  won't trigger pull-to-refresh. Because a plain React Native `View` doesn't
-  appear in the accessibility tree, an element at the edge can sit under a
-  sticky header or footer and still count as visible; the drag moves it away
-  from the edge without re-checking what covers it afterwards.
+- Screen swipes target the smallest scroll container under the screen's center,
+  or the whole screen if none is there. A vertical screen swipe can still
+  target a horizontal carousel under the center, except Android's
+  `HorizontalScrollView`. Call `locator.swipe()` on the vertical list instead.
+- `scrollIntoView` drags an element vertically toward the middle of its nearest
+  scroll container when the top or bottom edge clips it. Elements already
+  inside the container or outside a scroll container don't move, and a list at
+  the top won't trigger pull-to-refresh.
+- `scrollIntoView` drags vertically only, so horizontally clipped elements stay
+  put. On iOS, an element inside a horizontal carousel targets the carousel
+  instead of the vertical list around it, so it doesn't move.
+- An element behind the soft keyboard counts as clipped and scrolls above it,
+  unless the device reports no keyboard bounds.
+- `scrollIntoView` doesn't check for overlapping sticky headers or footers
+  after moving an element away from the edge.
 
 ## Video recording cleanup
 

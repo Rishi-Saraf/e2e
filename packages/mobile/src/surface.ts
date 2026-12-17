@@ -2247,11 +2247,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         }
         case 'scrollIntoView': {
           // Only what's on screen is listed on a device, so the node is at
-          // least partly in view. A node cut off at its container's edge, or
-          // far from the middle with content hidden past it, is dragged
-          // toward the middle (`centringDrags`). A node that can't be placed
-          // in a container on the screen, or whose container is under a
-          // keyboard with unknown bounds, is left where it is.
+          // least partly in view. A node cut off at its container's edge is
+          // dragged toward the middle (`centringDrags`). A node that can't be
+          // placed in a container on the screen, or whose container is under
+          // a keyboard with unknown bounds, is left where it is.
           if (target.originUnknown) return undefined;
           const { raw, projected } = await this.fullCapture(operation, input);
           const found = this.refind(target, projected.index);

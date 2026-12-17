@@ -277,31 +277,50 @@ async function focus(step: Step): Promise<void> {
 }
 
 /**
- * Scrolls the element into view by the least distance, as the browser's
- * `block: 'nearest'` does, once it lays out a box: one of no size counts, and
- * it is scrolled once, so a lazy loader that fills the element as it comes
- * into view does not scroll it again. The browser's scroll also scrolls the
- * pages above a frame, so an element in a frame past its parent page's fold
- * comes into view too.
+ * Scrolls the element into view once it lays out a box, as Playwright does:
+ * one of no size counts, and it is scrolled once, so a lazy loader that fills
+ * the element as it comes into view does not scroll it again. A box still
+ * moving after `SCROLL_SETTLE_FRAMES` frames scrolls anyway, so an endless
+ * animation doesn't hold the scroll to the deadline. Input is marked sent
+ * only for a scroll that can move something.
  */
 async function scrollIntoView(step: Step): Promise<void> {
+  // The page's own scroll, for an element the browser's scroll cannot place.
+  // Input it didn't send, when it left the element still and nothing went
+  // out earlier in the call, is taken back.
+  const scrollInPage = async (sentBefore: boolean): Promise<boolean> => {
+    const result = await sendOp(step.budget, step, 'scrollIntoViewIfNeeded');
+    if (result !== 'moved' && !sentBefore) step.budget.withdraw();
+    return result !== 'none';
+  };
   await pollCondition({
     deadline: step.deadline,
     signal: step.call.signal,
     negated: false,
     evaluate: async () => {
-      // Each read compares the box across at least one rendered frame. A box
-      // still moving after a few reads scrolls anyway (`SCROLL_SETTLE_FRAMES`).
+      // A read waits one frame, or two after a change, and the last one
+      // waits only as many as are left.
       let read = await op(step, 'stableBox');
-      for (let reads = 1; read.box !== null && read.moving && reads < SCROLL_SETTLE_FRAMES; reads += 1) {
-        read = await op(step, 'stableBox');
+      let frames = read.frames;
+      while (read.box !== null && read.moving && frames < SCROLL_SETTLE_FRAMES) {
+        step.budget.check();
+        read = await op(step, 'stableBox', SCROLL_SETTLE_FRAMES - frames);
+        frames += read.frames;
       }
       // The read above can answer after the call ended: nothing more scrolls then.
       step.budget.check();
-      // A box of no size (an empty element) still has a place to scroll to,
-      // while an element with none at all is only checked, not sent as input.
-      if (read.box === null) return op(step, 'scrollIntoViewIfNeeded', false, 'nearest');
-      return sendOp(step.budget, step, 'scrollIntoViewIfNeeded', false, 'nearest');
+      const sentBefore = step.budget.sent;
+      // A box of no size (an empty element) still has a place to scroll to.
+      if (read.box === null) return scrollInPage(sentBefore);
+      if (await op(step, 'wholeInView')) return true;
+      // The browser's own scroll, as Playwright's: an element with display: contents scrolls by what lays out its content.
+      const frame = step.page.frame(step.frameId);
+      if (frame === undefined) throw new EngineError('NODE_STALE', 'the frame the element is in went away', { retryable: true });
+      return withHandle(step, (objectId) => step.budget.send(() => frame.session.send('DOM.scrollIntoViewIfNeeded', { objectId }))).then(() => true, (cause: unknown) => {
+        if (!(cause instanceof Error) || !/layout object/i.test(cause.message)) throw cause;
+        step.budget.check();
+        return scrollInPage(sentBefore);
+      });
     },
     onTimeout: () => notActionable('the element cannot be scrolled into view: it lays out no box (display: none, or not in the page)'),
   });

@@ -676,49 +676,44 @@ await screen.swipe({
 await screen.swipe({ from: { x: '50%', y: '80%' }, to: { x: '50%', y: '20%' } });
 ```
 
-Pass `{ direction, distance?, duration? }` for a scroll gesture. On both web
-and mobile, it scrolls the container under the screen's center, or the whole
-screen if none is there.
+Pass `{ direction, distance?, duration? }` to scroll. On web and mobile, this
+scrolls the container under the screen's center, or the whole screen if none is
+there.
 
-- `direction` sets which way the content moves, not the finger. For example,
-  `'down'` reveals content below.
+- `direction` sets which way the content moves, not the finger. `'down'`
+  reveals content below.
 - `distance` is the fraction of the container to scroll along that axis,
   greater than `0` and up to `1`. Defaults to `0.5`.
 - `duration` is how long each touch drag takes, an integer from `16` to
   `10000` ms. Defaults to `400`.
 
-On a device, a swipe runs as one or more touch drags:
-
-- Each drag starts a quarter of the way in from the incoming edge, staying
-  clear of footers or tab bars, and stops at least a tenth from the far edge.
-  One drag covers at most `0.65` of the container, so larger `distance`
-  values split into equal drags.
-- Content keeps coasting after the finger lifts, just like a real swipe, so
-  it can travel past `distance`. Shorter `duration` values fling it further.
+On a device, a swipe runs as touch drags. One drag covers at most `0.65` of the
+container, so larger `distance` values split into equal drags. Content coasts
+after the finger lifts and can travel past `distance`. Shorter `duration`
+values fling it further.
 
 On the web, the pointer moves to the screen's center and fires one wheel
 event for `distance` of the container, ignoring `duration`. Moving the
-pointer can trigger hover states. A pane inside an iframe is measured against
-the whole viewport, so call `locator.swipe()` on the pane if you want a
+pointer can trigger hover states. For a pane inside an iframe, `distance` uses
+the viewport size. Call [`locator.swipe()`](#swipe) on the pane to scroll a
 fraction of its own size.
 
-Pass `{ from, to, duration? }` to swipe along a path between two viewport
-points. It runs as a touch swipe on a device and a pointer drag on document
-platforms. Use it to reveal row actions, dismiss a sheet, or drag a card
-between columns.
+Pass `{ from, to, duration? }` to swipe between two viewport points, such as to
+reveal row actions or dismiss a sheet. It runs as a touch swipe on a device and
+a pointer drag elsewhere.
 
 - `from` and `to` are `ScreenPoint` values of numbers or percentages, in the
   same unit as [`tapAt`](#screen-tapat).
 - `duration` is the gesture length in milliseconds, an integer from `16` to
-  `10000`. When omitted, the engine uses its own default.
+  `10000`. Omitting it uses the engine's default.
 
-Uses `config.actionTimeout` and doesn't accept a `timeout` option.
+Uses `config.actionTimeout` and doesn't accept `timeout`.
 
 | Throws | When |
 | --- | --- |
 | `ACTION_FAILED` | The engine rejects the gesture. |
 | `INVALID_ARGUMENT` | Mixing both option shapes, a `direction` other than `'up'`, `'down'`, `'left'`, or `'right'`, a `distance` not greater than `0` and up to `1`, an out-of-range `duration`, a coordinate off the plane or not a percentage from `'0%'` through `'100%'`, or a `timeout` option. |
-| `UNSUPPORTED_CAPABILITY` | The engine doesn't declare `swipe` in its actions (for directional swipes) or `swipeTo` in its pointer actions (for path swipes). |
+| `UNSUPPORTED_CAPABILITY` | The engine doesn't support `swipe` (for directional swipes) or `swipeTo` (for path swipes). |
 
 #### `screen.scrollUntilVisible`
 
@@ -741,33 +736,29 @@ await feed.scrollUntilVisible(feed.getByText('Design review'));
 | `options.duration` | `number` | `800` |
 | `options.timeout` | `number` | `30000` |
 
-- Each step scrolls `distance` of the container, just like
-  [`screen.swipe`](#screen-swipe). Larger steps scroll faster, but keep them
-  small enough that a virtualized list doesn't scroll the target past the
-  screen unseen.
-- `duration` controls how long each touch drag takes on a device. The `800`
-  ms default limits coasting after the finger lifts so short rows aren't
-  skipped.
-- `timeout` defaults to `30000` ms instead of `config.actionTimeout` and
-  covers the entire search, including every swipe.
-- Called on `screen`, each step scrolls the screen as
-  [`screen.swipe`](#screen-swipe) does. Called on a locator, each step swipes
-  that element directly, so a scrollable feed or table pages without needing
-  the pointer over it first.
+- Each step scrolls `distance` of the container, like
+  [`screen.swipe`](#screen-swipe). Keep steps small enough that a virtualized
+  list doesn't scroll the target past the screen unseen.
+- `duration` sets how long each touch drag takes on a device. A slower drag
+  limits coasting so short rows aren't skipped.
+- `timeout` ignores `config.actionTimeout` and covers the whole search,
+  including every swipe.
+- On `screen`, each step swipes the screen. On a locator, each step swipes that
+  element directly.
 - Scrolling stops at the first visible match. On a device, an element behind
   the soft keyboard counts as hidden, so scrolling continues
   ([Mobile visibility](/reference/mobile#visibility)).
-- Once found, it calls [`scrollIntoView`](#scrollintoview) when the engine
-  supports it, even if the element matched on the first check. On the web,
-  the page scrolls just enough to show the full element. On a device, it may
-  drag the element toward the middle of its container
+- Once found, it runs [`scrollIntoView`](#scrollintoview) if the engine
+  supports it, even on the first check. On the web, the page centers the
+  element unless all of it is already in view. On a device, it may drag the
+  element toward the middle of its container
   ([Mobile scrolling](/reference/mobile#scrolling)).
 
 | Throws | When |
 | --- | --- |
 | `INVALID_LOCATOR` | `target` isn't a runner locator, or came from another target's screen. |
 | `INVALID_ARGUMENT` | An unsupported option, a `direction` other than `'up'`, `'down'`, `'left'`, or `'right'`, a `distance` not greater than `0` and up to `1`, or an out-of-range `duration`. |
-| `LOCATOR_NOT_FOUND` | The timeout expires before a match appears, including when a swipe is cut short or a device skips a step whose drags wouldn't finish in time. |
+| `LOCATOR_NOT_FOUND` | The timeout expires before a match appears. |
 
 #### `screen.scrollTo`
 
@@ -1350,10 +1341,10 @@ scrollIntoView(options?: ActionOptions): Promise<void>;
 await screen.getByRole('contentinfo').scrollIntoView();
 ```
 
-On the web, the page scrolls just enough to show the full element. On a
-device, this drags an element clipped at the top or bottom edge of its scroll
-container, or far from its middle, toward the middle
-([Mobile scrolling](/reference/mobile#scrolling)).
+On the web, the page centers the element unless all of it is already in
+view, and waits only briefly for an element that keeps moving. On a device, it
+drags an element clipped at the top or bottom edge of its scroll container
+toward the middle ([Mobile scrolling](/reference/mobile#scrolling)).
 
 #### `swipe`
 
@@ -1365,11 +1356,10 @@ swipe(options: SwipeOptions & ActionOptions): Promise<void>;
 await screen.getByTestId('feed').swipe({ direction: 'down', distance: 0.25 });
 ```
 
-Takes `{ direction, distance?, duration? }` from [`screen.swipe`](#screen-swipe)
-plus an optional `timeout` (which `screen.swipe` doesn't accept), and has no
-`{ from, to }` form. `distance` is a fraction of the element's height for
-vertical swipes or its width for horizontal ones. On a device, the drag runs
-across the element; on the web, it fires a wheel event over it.
+Takes the directional options from [`screen.swipe`](#screen-swipe) plus
+`timeout`, with no `{ from, to }` form. `distance` is a fraction of the
+element's size along the swipe axis. On a device, the drag runs across the
+element. On the web, it fires a wheel event over it.
 
 #### `scrollTo`
 

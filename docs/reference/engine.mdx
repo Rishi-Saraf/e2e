@@ -1091,44 +1091,29 @@ an agent tool an engine adds through [`extend`](#agent-tools).
 
 #### Locator actions
 
-A `swipe` scrolls `distance` (greater than `0` and up to `1`) of the target
-box along `direction`. On a locator, that box is the node itself. On the
-root, the web and mobile engines target the scroll container under the
-viewport's center, the desktop engine uses the window's native scroll target,
-and the Electron engine uses the window. Touch drags run for `durationMs`,
-and the mobile engine splits any `distance` above `0.65` into multiple drags.
-Wheel-based engines scroll the full distance in one event and ignore
-`durationMs`. The harness always populates both fields. `screen.swipe()` and
-the agent's `scroll` default to `0.5` and `400` ms, while each step of
-`scrollUntilVisible` and the agent's `scroll_to` defaults to `SCROLL_STEP`
-(`0.65` and `800` ms).
+A `swipe` scrolls `distance`, greater than `0` and up to `1`, of the target box
+along `direction`. On a locator, the target is the node itself. On the
+observation root, scroll the viewport or the scroll container under its center.
+Touch engines run each drag for `durationMs`, while wheel-based engines ignore
+`durationMs`. The harness always sets both fields. `screen.swipe()` and the
+agent's `scroll` default to `0.5` and `400` ms, while `scrollUntilVisible()`
+and `scroll_to` default to `SCROLL_STEP`.
 
-When an engine refuses a `swipe` or `scrollIntoView` because the remaining
-timeout isn't enough for its drags, it gives the error an `OPERATION_TIMEOUT`
-cause, using `OPERATION_TIMEOUT` if no drag was sent and
-`ACTION_MAY_HAVE_COMMITTED` if some drags already went out.
-`scrollUntilVisible` treats both as its deadline expiring.
+When a `swipe` or `scrollIntoView` runs out of time before sending input, throw
+`OPERATION_TIMEOUT` with an `OPERATION_TIMEOUT` cause. If input may have gone
+out, throw `ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` cause. On a
+`swipe`, `scrollUntilVisible()` treats both as its deadline expiring. On
+`scrollIntoView`, `scrollUntilVisible()` still succeeds on either timeout error
+because the target is already visible, while `scroll_to` fails on them.
 
-A scroll search (`scrollUntilVisible` or the agent's `scroll_to`) also sends
-`scrollIntoView` once it finds the target, even when the target was visible on
-the first check, so a node already in view should stay where it is or move only
-a little. The web engine scrolls the least distance that shows the whole node,
-and waits at most a few frames for a moving node to stop, so a node with an
-endless animation doesn't hang the scroll. The mobile engine drags a node
-toward the middle of its scroll container when the container's edge cuts it
-off, or when it sits more than a fifth of the container from center with
-hidden content on that side. Both searches re-read the
-target on a retryable `NODE_STALE`. In `scrollUntilVisible()`, the search
-still succeeds if `scrollIntoView` fails with `OPERATION_TIMEOUT` or
-`ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` cause, and fails on
-any other error. An engine whose timeout cuts off input that may have gone
-out reports `ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` cause. The agent's `scroll_to` retries only on a retryable
-`NODE_STALE` and fails on all other errors.
+`scrollUntilVisible()` and the agent's `scroll_to` call `scrollIntoView` once
+they find the target, even if it was already visible. Leave a node that is
+wholly in view where it is. For example, the web engine centers a node only
+when part of it is out of view, and the mobile engine drags a node toward the
+middle of its scroll container only when the container's edge cuts it off.
 
-On a viewport swipe, `continuation: true` signals that the same
-`screen.scrollUntilVisible()` call has already swiped and re-checked the
-target. Engines can use this to shorten the wait between swipes. The first
-swipe, standalone swipes, and agent replay all omit it.
+Only repeat viewport swipes inside `screen.scrollUntilVisible()` set
+`continuation: true`, so engines can shorten the wait between swipes.
 
 ```ts
 async perform(ref, action, call) {

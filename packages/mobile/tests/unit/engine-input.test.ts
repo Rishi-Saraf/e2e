@@ -1135,14 +1135,13 @@ describe('deterministic actions', () => {
       expect(pans(h)).toEqual([{ x: 195, y: 550, dx: 0, dy: -290, durationMs: 800 }]);
     });
 
-    it('centres a node that sits more than a fifth of its container from the middle toward hidden content', async () => {
-      const h = await listHarness(hiddenPast(false, true));
-      for (const name of ['Row 9', 'Row 5', 'Row 1']) {
+    it('does not drag a node inside its scroll container far from the middle, even with content hidden past that edge', async () => {
+      const h = await listHarness(hiddenPast(true, true));
+      for (const name of ['Row 9', 'Row 5']) {
         await h.handle.perform!((await observed(h, name)).ref, { kind: 'scrollIntoView' }, operation());
       }
-      // Row 9's centre is 270 below the list's middle, more than a fifth of the list. Row 5's is at the middle.
-      // Row 1 is far above the middle, but nothing is hidden above it, so a drag would pull the list to refresh.
-      expect(pans(h)).toEqual([{ x: 195, y: 550, dx: 0, dy: -270, durationMs: 800 }]);
+      // Row 9's centre is 270 below the list's middle, but its box is inside the list.
+      expect(pans(h)).toEqual([]);
     });
 
     it('swipes the vertical scroll container under the screen centre on a vertical screen swipe, past a horizontal one', async () => {

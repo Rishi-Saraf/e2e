@@ -349,8 +349,6 @@ export async function dispatchLocatorAction(
       await locator.hover({ timeout });
       return;
     case 'scrollIntoView':
-      // Playwright's scrollIntoViewIfNeeded centres the node and waits for
-      // it to stop moving, which a node with an endless animation never does.
       await scrollIntoViewSettled(target, timeout, operation.signal);
       return;
     case 'selectOption': {
@@ -487,9 +485,9 @@ const BLOCKER_PATTERN =
 
 /**
  * A fractional timeout in the headline Playwright writes for an API call,
- * `<call>: Timeout <ms>ms exceeded`. `scrollIntoViewIfNeeded` on a locator
- * resolves the element first and hands the element call the time left on a
- * float clock, which its timeout error prints as is:
+ * `<call>: Timeout <ms>ms exceeded`. A call on a locator can resolve the
+ * element first and hand the element call the time left on a float clock,
+ * which its timeout error prints as is:
  * `Timeout 1622.4099999999999ms`. Only the headline matches: the call log
  * below it quotes page text and locators.
  */
