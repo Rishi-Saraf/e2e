@@ -1021,13 +1021,13 @@ async function touchGesture(page: CdpPage, budget: CallBudget, modifiers: readon
       throw cause;
     }
   };
-  const held = page.keyboard.mask();
   let pressed = false;
+  // Noted as each key goes out: a keydown handler can close the tab before the press answers.
+  const pressing = (): void => {
+    if (!page.isClosed()) pressed = true;
+  };
   try {
-    await page.keyboard.withModifiers(modifiers, gesture(budget), () => {
-      pressed = page.keyboard.mask() !== held;
-      return run(touch);
-    });
+    await page.keyboard.withModifiers(modifiers, { ...gesture(budget), pressing }, () => run(touch));
   } catch (cause) {
     // A modifier that went down is input the page took: a tab its handler closed was closed by this gesture, though what
     // failed next, such as the wait for the element, reports that nothing was sent.

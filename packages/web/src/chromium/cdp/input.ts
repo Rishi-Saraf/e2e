@@ -14,6 +14,8 @@ interface Gesture {
   readonly signal?: AbortSignal;
   /** Throws once the call that sends the gesture ended, with its signal not aborted: run before each new press, move, or insertion, never before a release. */
   readonly check?: () => void;
+  /** Runs as each modifier `withModifiers` presses for itself goes out. */
+  readonly pressing?: () => void;
 }
 
 /** Refuses a gesture's next input once its caller stopped waiting for it. */
@@ -66,8 +68,10 @@ export class HeldInput {
 export class Keyboard {
   /** Keys currently held on this tab, in press order (`id -> name`). */
   private readonly heldKeys = new Map<string, string>();
-  /** How many times each held key went down (`id -> count`): one pressed again while held is no longer only its first presser's. */
-  private readonly presses = new Map<string, number>();
+  /** Held keys the test pressed itself: an action that asks for one leaves it down, for the test to release. */
+  private readonly testKeys = new Set<string>();
+  /** How many actions hold each key they pressed for themselves (`id -> count`): it goes up once the last of them ends. */
+  private readonly actionHolds = new Map<string, number>();
 
   constructor(
     private readonly session: Session,
@@ -95,7 +99,8 @@ export class Keyboard {
   /** Drops the keys a closed or crashed tab held. */
   reset(): void {
     this.heldKeys.clear();
-    this.presses.clear();
+    this.testKeys.clear();
+    this.actionHolds.clear();
     this.held.keyboards.delete(this);
   }
 
@@ -107,12 +112,17 @@ export class Keyboard {
 
   /** Presses a physical key, or a Unicode character with no physical key on a US keyboard. */
   async down(name: string): Promise<void> {
+    await this.keyDown(name, true);
+  }
+
+  /** Presses a key, the test's own when `byTest`. */
+  private async keyDown(name: string, byTest: boolean): Promise<void> {
     const key = this.describe(name);
     const id = key.code || key.key;
     const previous = this.heldKeys.get(id);
-    const pressed = this.presses.get(id) ?? 0;
+    const wasTests = this.testKeys.has(id);
     this.heldKeys.set(id, name);
-    this.presses.set(id, pressed + 1);
+    if (byTest) this.testKeys.add(id);
     this.held.keyboards.add(this);
     const modifiers = this.modifiers();
     const chord = [...(['Shift', 'Control', 'Alt', 'Meta'] as const).filter((mod) => modifiers.has(mod)), key.code].join('+');
@@ -128,8 +138,7 @@ export class Keyboard {
       if (this.heldKeys.get(id) === name) {
         if (previous === undefined) this.heldKeys.delete(id);
         else this.heldKeys.set(id, previous);
-        if (pressed === 0) this.presses.delete(id);
-        else this.presses.set(id, pressed);
+        if (!wasTests) this.testKeys.delete(id);
       }
       if (this.heldKeys.size === 0) this.held.keyboards.delete(this);
       throw cause;
@@ -138,15 +147,20 @@ export class Keyboard {
 
   /** Releases a key before sending its event so a closed tab cannot leave it held. */
   async up(name: string): Promise<void> {
+    await this.keyUp(name, platformKey(name) === modifierOf(name));
+  }
+
+  /** Releases a key, and with `everySide` every held key of the modifier it names. */
+  private async keyUp(name: string, everySide: boolean): Promise<void> {
     const key = this.describe(name);
-    this.heldKeys.delete(key.code || key.key);
-    this.presses.delete(key.code || key.key);
-    if (platformKey(name) === modifierOf(name)) {
-      for (const [id, heldName] of this.heldKeys) {
-        if (modifierOf(heldName) !== key.key) continue;
-        this.heldKeys.delete(id);
-        this.presses.delete(id);
-      }
+    const released = [key.code || key.key];
+    if (everySide) {
+      for (const [id, heldName] of this.heldKeys) if (modifierOf(heldName) === key.key) released.push(id);
+    }
+    for (const id of released) {
+      this.heldKeys.delete(id);
+      this.testKeys.delete(id);
+      this.actionHolds.delete(id);
     }
     if (this.heldKeys.size === 0) this.held.keyboards.delete(this);
     await this.session.send('Input.dispatchKeyEvent', {
@@ -159,8 +173,10 @@ export class Keyboard {
    * Applies `modifiers` for `action` and unwinds changes afterward. With
    * `replace`, any currently-held modifiers not in `modifiers` are temporarily
    * released for `action` and re-pressed on exit, matching Playwright `click({ modifiers })`.
-   * A modifier it pressed that went down again while `action` ran (the test
-   * pressed it) stays down: it is the test's to release.
+   * A modifier the test holds stays down, and one another action pressed for
+   * itself is held too until the last action that holds it ends. A key it
+   * pressed that the test pressed again while `action` ran stays down: it is
+   * the test's to release.
    */
   async withModifiers(modifiers: readonly string[], gesture: Gesture, action: () => Promise<void>, replace = false): Promise<void> {
     // Validate the full modifier list before dispatching any input so an unknown modifier fails as INVALID_ARGUMENT.
@@ -170,38 +186,62 @@ export class Keyboard {
       if (modifier === undefined) throw new TestError('INVALID_ARGUMENT', `Unknown modifier ${JSON.stringify(name)}`);
       wanted.add(modifier);
     }
-    const paused: string[] = [];
-    const added: { readonly name: string; readonly id: string; readonly presses: number | undefined }[] = [];
+    const paused: { readonly name: string; readonly id: string; readonly byTest: boolean; readonly holds: number | undefined }[] = [];
+    const holding: string[] = [];
     const failures: unknown[] = [];
     try {
       if (replace) {
-        for (const heldName of [...this.heldKeys.values()].toReversed()) {
+        for (const [id, heldName] of [...this.heldKeys].toReversed()) {
           const mod = modifierOf(heldName);
           if (mod !== undefined && !wanted.has(mod)) {
             proceed(gesture);
+            const pause = { name: heldName, id, byTest: this.testKeys.has(id), holds: this.actionHolds.get(id) };
             await this.up(heldName);
-            paused.push(heldName);
+            paused.push(pause);
           }
         }
       }
       for (const name of modifiers) {
         proceed(gesture);
         const modifier = modifierOf(name)!;
-        if (this.modifiers().has(modifier)) continue;
-        await this.down(name);
+        const held = [...this.heldKeys].find(([, heldName]) => modifierOf(heldName) === modifier)?.[0];
+        if (held !== undefined) {
+          if (this.actionHolds.has(held) && !this.testKeys.has(held)) {
+            this.actionHolds.set(held, (this.actionHolds.get(held) ?? 0) + 1);
+            holding.push(held);
+          }
+          continue;
+        }
         const key = this.describe(name);
         const id = key.code || key.key;
-        added.push({ name, id, presses: this.presses.get(id) });
+        gesture.pressing?.();
+        await this.keyDown(name, false);
+        this.actionHolds.set(id, (this.actionHolds.get(id) ?? 0) + 1);
+        holding.push(id);
       }
       proceed(gesture);
       await action();
     } catch (cause) {
       failures.push(cause);
     } finally {
-      for (const { name, id, presses } of added.toReversed()) {
-        if (this.presses.get(id) === presses) await this.up(name).catch((error: unknown) => failures.push(error));
+      for (const id of holding.toReversed()) {
+        const holds = (this.actionHolds.get(id) ?? 0) - 1;
+        if (holds > 0) {
+          this.actionHolds.set(id, holds);
+          continue;
+        }
+        this.actionHolds.delete(id);
+        const name = this.heldKeys.get(id);
+        if (name !== undefined && !this.testKeys.has(id)) await this.keyUp(name, false).catch((error: unknown) => failures.push(error));
       }
-      for (const name of paused.toReversed()) await this.down(name).catch((error: unknown) => failures.push(error));
+      for (const { name, id, byTest, holds } of paused.toReversed()) {
+        try {
+          await this.keyDown(name, byTest);
+          if (holds !== undefined) this.actionHolds.set(id, holds);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
     }
     if (failures.length > 0) throw failures[0];
   }
