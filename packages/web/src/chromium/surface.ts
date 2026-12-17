@@ -1752,6 +1752,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
           check();
         }
         const generation = page.generation;
+        const frameChanges = page.frameChanges;
         const mainWorldId = page.frame(page.mainFrame)?.mainWorldId;
         try {
           // Chrome can leave Page.captureScreenshot pending if a navigation interrupts the first paint.
@@ -1759,13 +1760,14 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
           if (!loader || this.painted.get(page.session) !== loader) {
             await page.evaluateIsolated(page.mainFrame, waitForPaint);
             check();
-            if (page.generation !== generation) continue;
+            if (page.generation !== generation || page.frameChanges !== frameChanges) continue;
           }
           const image = await captureScreenshot(page, options, { ...current, timeoutMs: deadline.remaining() });
           check();
-          if (generation === page.generation) return image;
+          if (generation === page.generation && frameChanges === page.frameChanges) return image;
         } catch (cause) {
           const navigating = page.generation !== generation
+            || page.frameChanges !== frameChanges
             || page.frame(page.mainFrame)?.mainWorldId !== mainWorldId
             || page.hasPendingFrameWorld();
           if (!navigating && !isNavigationRaceError(cause) && !(cause instanceof EngineError && cause.code === 'NODE_STALE')) throw cause;

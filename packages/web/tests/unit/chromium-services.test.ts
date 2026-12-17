@@ -253,6 +253,69 @@ describe('direct Chromium services', () => {
     }
   });
 
+  it('waits on in-flight dispose without rethrowing prior cleanup failures on a second caller', async () => {
+    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    try {
+      const opened = await openHandle(worker);
+      const surface = chromiumOf(opened.handle);
+      await testPage(surface);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      using abandonSpy = vi.spyOn(VideoRecorder.prototype, 'abandon').mockImplementationOnce(() => gate);
+      const origForget = (surface as unknown as { worker: { forget: (s: unknown) => void } }).worker.forget.bind(
+        (surface as unknown as { worker: { forget: (s: unknown) => void } }).worker,
+      );
+      using forgetSpy = vi.spyOn(
+        (surface as unknown as { worker: { forget: (s: unknown) => void } }).worker,
+        'forget',
+      ).mockImplementationOnce((handle) => {
+        origForget(handle);
+        throw new Error('cleanup boom');
+      });
+      const first = surface.dispose({ signal: AbortSignal.timeout(5_000) });
+      const second = surface.dispose({ signal: AbortSignal.timeout(5_000) });
+      let secondDone = false;
+      void second.then(() => { secondDone = true; });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(secondDone).toBe(false);
+      release();
+      await expect(first).rejects.toThrow('cleanup boom');
+      await expect(second).resolves.toBeUndefined();
+      expect(abandonSpy).toHaveBeenCalledTimes(1);
+      expect(forgetSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      await worker.dispose({ signal: AbortSignal.timeout(10_000) });
+    }
+  });
+
+  it('retries screenshot capture with fresh masks when a child iframe navigates inside the capture window', async () => {
+    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    try {
+      const opened = await openHandle(worker);
+      const surface = chromiumOf(opened.handle);
+      const tab = await testPage(surface);
+      await tab.setContent('<iframe id="sub" srcdoc="<p>v1</p>"></iframe>');
+      const cdpPage = surface.target(undefined).page;
+      await vi.waitFor(() => expect(cdpPage.frames().length).toBe(2));
+      const origSend = cdpPage.session.send.bind(cdpPage.session) as (method: string, params?: unknown) => Promise<unknown>;
+      let triggered = false;
+      vi.spyOn(cdpPage.session, 'send').mockImplementation((async (method: string, params?: unknown) => {
+        if (!triggered && method === 'Page.captureScreenshot') {
+          triggered = true;
+          // Navigate the child iframe mid-capture so page.frameChanges increments and captureScreenshot denies once.
+          await tab.evaluate("document.getElementById('sub').srcdoc = '<p>v2</p>'");
+          await cdpPage.waitForFrameWorlds(2_000, new AbortController().signal);
+        }
+        return origSend(method, params);
+      }) as typeof cdpPage.session.send);
+      const image = await opened.handle.artifacts!.screenshot!({}, call());
+      expect(triggered).toBe(true);
+      expect(image.size).toBeGreaterThan(0);
+    } finally {
+      await worker.dispose({ signal: AbortSignal.timeout(10_000) });
+    }
+  });
+
   it('lets a one-shot route replace itself during first-screen navigation', async () => {
     const { worker } = await startWorker({}, { app: appAt(app.origin) });
     try {
@@ -964,6 +1027,36 @@ echo libvpx-vp9
     await writeFile(path.join(dir, 'video.webm'), 'partial');
     await recorder.arm(session);
     await expect(recorder.stop()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('could not be finalized') });
+  });
+
+  it('feeds repeat frames while idle and respects stdin backpressure in VideoRecorder', async () => {
+    const binaries = new Ffmpeg();
+    const fakeFfmpeg = path.join(dir, 'fake-ffmpeg.mjs');
+    const countsFile = path.join(dir, 'frame-bytes.txt');
+    await writeFile(fakeFfmpeg, `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+const out = process.argv.at(-1);
+let total = 0;
+process.stdin.on('data', (chunk) => {
+  total += chunk.length;
+  process.stdin.pause();
+  setTimeout(() => process.stdin.resume(), 15);
+});
+process.stdin.on('end', () => {
+  writeFileSync(out, Buffer.from('webm-data'));
+  writeFileSync(${JSON.stringify(countsFile)}, String(total));
+  process.exit(0);
+});
+`, { mode: 0o755 });
+    vi.spyOn(binaries, 'ensure').mockResolvedValue(fakeFfmpeg);
+    const recorder = new VideoRecorder(dir, binaries);
+    await navigate(session);
+    await recorder.arm(session);
+    // Let the 1s idle repeat ticker fire at least once while the page is static.
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    const segments = await recorder.stop();
+    expect(segments.length).toBe(1);
+    expect(Number(await readFile(countsFile, 'utf8'))).toBeGreaterThan(0);
   });
 
   it('sends upload bytes to a connected browser without exposing the local path', async () => {
