@@ -72,6 +72,14 @@ export function storageOf(surface: PlaywrightSurface): EngineStorage {
   };
 }
 
+/** Typed-array kinds Playwright's `setStorageState` decoder supports, mapped to bytes per element. */
+const PLAYWRIGHT_TYPED_ARRAY_BPE = new Map<string, number>([
+  ['i8', 1], ['ui8', 1], ['ui8c', 1],
+  ['i16', 2], ['ui16', 2],
+  ['i32', 4], ['ui32', 4], ['f32', 4],
+  ['f64', 8], ['bi64', 8], ['bui64', 8],
+]);
+
 /** Translates Chromium's extended IndexedDB tags (sliced/shared views, sparse holes) into Playwright v1 wire records. */
 function normalizeEncodedForPlaywright(root: unknown): unknown {
   const buffers = new Map<number, Buffer>();
@@ -92,23 +100,41 @@ function normalizeEncodedForPlaywright(root: unknown): unknown {
       return { ab: { b: node.ab.b } };
     }
     if (isRecord(node.ta) && typeof node.ta.k === 'string') {
+      const bpe = PLAYWRIGHT_TYPED_ARRAY_BPE.get(node.ta.k);
+      if (bpe === undefined) {
+        throw new ConfigurationError('SESSION_INVALID', `Playwright storage restore does not support typed array kind "${node.ta.k}"`);
+      }
       if (node.ta.buf !== undefined) {
         const resolved = rewrite(node.ta.buf);
-        if (isRecord(resolved) && isRecord(resolved.ab) && typeof resolved.ab.b === 'string') {
-          const full = Buffer.from(resolved.ab.b, 'base64');
-          const offset = typeof node.ta.o === 'number' ? node.ta.o : 0;
-          const length = typeof node.ta.l === 'number' ? node.ta.l : full.byteLength - offset;
-          const b = full.subarray(offset, offset + length).toString('base64');
-          const view = { k: node.ta.k, b };
-          if (typeof node.id === 'number') views.set(node.id, view);
-          return { ta: view };
+        if (!isRecord(resolved) || !isRecord(resolved.ab) || typeof resolved.ab.b !== 'string') {
+          throw new ConfigurationError('SESSION_INVALID', 'malformed IndexedDB typed array buffer reference');
         }
+        const full = Buffer.from(resolved.ab.b, 'base64');
+        const offset = node.ta.o === undefined ? 0 : node.ta.o;
+        const length = node.ta.l === undefined ? full.byteLength - (typeof offset === 'number' ? offset : 0) : node.ta.l;
+        if (
+          typeof offset !== 'number' || typeof length !== 'number'
+          || !Number.isInteger(offset) || !Number.isInteger(length)
+          || offset < 0 || length < 0 || offset + length > full.byteLength
+          || offset % bpe !== 0 || length % bpe !== 0
+        ) {
+          throw new ConfigurationError('SESSION_INVALID', 'malformed IndexedDB typed array bounds');
+        }
+        const b = full.subarray(offset, offset + length).toString('base64');
+        const view = { k: node.ta.k, b };
+        if (typeof node.id === 'number') views.set(node.id, view);
+        return { ta: view };
       }
       if (typeof node.ta.b === 'string') {
+        const raw = Buffer.from(node.ta.b, 'base64');
+        if (raw.byteLength % bpe !== 0) {
+          throw new ConfigurationError('SESSION_INVALID', 'malformed IndexedDB typed array alignment');
+        }
         const view = { k: node.ta.k, b: node.ta.b };
         if (typeof node.id === 'number') views.set(node.id, view);
         return { ta: view };
       }
+      throw new ConfigurationError('SESSION_INVALID', 'malformed IndexedDB typed array record');
     }
     if (Array.isArray(node.a)) return { ...node, a: node.a.map(rewrite) };
     if (Array.isArray(node.s)) return { ...node, s: node.s.map(rewrite) };
@@ -160,8 +186,9 @@ function toPlaywrightStorageState(state: StorageState): StorageState {
 
 /** Seed only the unpublished context so a provider refusing a new context remains an engine error. */
 export async function restoreStorage(context: BrowserContext, state: StorageState): Promise<void> {
+  const normalized = toPlaywrightStorageState(state);
   try {
-    await context.setStorageState(toPlaywrightStorageState(state));
+    await context.setStorageState(normalized);
   } catch {
     // Playwright's message and cause can contain credentials from the blob.
     throw new ConfigurationError('SESSION_INVALID', 'the browser rejected the saved storage state');

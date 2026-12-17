@@ -177,15 +177,26 @@ async function originStorage(origin: string, seed?: Origin): Promise<Origin | un
       if (tag.ta) {
         const ArrayType = arrays.get(tag.ta.k);
         if (!ArrayType) throw new Error('invalid typed array');
+        const bpe = ArrayType.BYTES_PER_ELEMENT ?? 1;
         let view: ArrayBufferView;
         if (tag.ta.buf !== undefined) {
-          const ab = decode(tag.ta.buf) as ArrayBuffer;
+          const ab = decode(tag.ta.buf);
+          if (!(ab instanceof ArrayBuffer)) throw new Error('invalid typed array buffer');
           const offset = tag.ta.o ?? 0;
           const byteLength = tag.ta.l ?? ab.byteLength - offset;
-          const bpe = ArrayType.BYTES_PER_ELEMENT;
-          view = new ArrayType(ab, offset, bpe === undefined ? byteLength : byteLength / bpe);
+          if (
+            !Number.isInteger(offset) || !Number.isInteger(byteLength)
+            || offset < 0 || byteLength < 0 || offset + byteLength > ab.byteLength
+            || offset % bpe !== 0 || byteLength % bpe !== 0
+          ) {
+            throw new Error('invalid typed array bounds');
+          }
+          view = new ArrayType(ab, offset, ArrayType.BYTES_PER_ELEMENT === undefined ? byteLength : byteLength / bpe);
         } else {
-          view = new ArrayType(buffer(tag.ta.b!));
+          if (typeof tag.ta.b !== 'string') throw new Error('invalid typed array bytes');
+          const ab = buffer(tag.ta.b);
+          if (ab.byteLength % bpe !== 0) throw new Error('invalid typed array alignment');
+          view = new ArrayType(ab);
         }
         if (tag.id !== undefined) refs.set(tag.id, view);
         return view;
