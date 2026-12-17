@@ -142,14 +142,23 @@ const FRAME_HIT_TEST = `(frame, point) => {
 /** Page-side: whether a point of the document's viewport reaches the iframe a handle names (`FRAME_HIT_TEST`). */
 const FRAME_HIT = `function (x, y) { return (${FRAME_HIT_TEST})(this, { x, y }); }`;
 
-/** Page-side: the size the iframe a handle names lays its document out at: its content box, before any transform draws it. */
+/**
+ * Page-side: the size the iframe a handle names lays its document out at, its
+ * content box before any transform draws it, and whether it or an element
+ * above it is animating, as `FRAME_BOX` reads it.
+ */
 const FRAME_CONTENT_SIZE = `function () {
   const style = getComputedStyle(this);
   const px = (value) => parseFloat(value) || 0;
   const border = style.boxSizing === 'border-box';
+  let animated = false;
+  for (let at = this; at !== null && !animated; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode().host ?? null)) {
+    animated = at.getAnimations?.().some((animation) => animation.pending || animation.playState === 'running') ?? false;
+  }
   return {
     width: px(style.width) - (border ? px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth) : 0),
     height: px(style.height) - (border ? px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth) : 0),
+    animated,
   };
 }`;
 
@@ -1261,7 +1270,8 @@ export class CdpPage {
    * Where a point of a frame's viewport shows in the page's viewport, placed
    * through the corners the browser draws each frame on the way at, and
    * whether a touch there reaches each of those frames in the document
-   * around it (`FRAME_HIT_TEST`). The corners place a frame whatever the
+   * around it (`FRAME_HIT_TEST`), and whether a frame's element or one above
+   * it is animating, so a caller can read it once more. The corners place a frame whatever the
    * transforms around it do, perspective, 3D composition, and transforms
    * that do not apply to it included, where `frameOffset` composes the CSS
    * transforms it reads. Null when a frame on the way is not drawn as an
@@ -1273,6 +1283,7 @@ export class CdpPage {
     readonly point: { readonly x: number; readonly y: number };
     readonly hit: boolean;
     readonly ancestorFrameIds: readonly string[];
+    readonly animated: boolean;
   } | null | undefined> {
     const chain: { readonly frame: FrameState; readonly holder: FrameState }[] = [];
     let frame = this.frameStates.get(frameId);
@@ -1291,17 +1302,19 @@ export class CdpPage {
       const placed = await Promise.all(chain.map(async ({ frame: child, holder }) => {
         const { backendNodeId } = await holder.session.send('DOM.getFrameOwner', { frameId: child.frameId });
         const owner = await this.resolveBackendNode(holder.frameId, backendNodeId, objectGroup);
-        const laid = await this.callOn<{ width: number; height: number }>(holder.frameId, owner, FRAME_CONTENT_SIZE);
+        const laid = await this.callOn<{ width: number; height: number; animated: boolean }>(holder.frameId, owner, FRAME_CONTENT_SIZE);
         // The frame's document starts at its content box, inside its border and padding.
         const box = await this.drawnBox(holder, backendNodeId, 'content');
         const upright = box !== null && box !== undefined && laid.width > 0 && laid.height > 0;
-        return { holder, owner, drawn: box !== undefined, origin: { x: box?.x ?? Number.NaN, y: box?.y ?? Number.NaN }, scale: upright ? { x: box.width / laid.width, y: box.height / laid.height } : null };
+        return { holder, owner, drawn: box !== undefined, origin: { x: box?.x ?? Number.NaN, y: box?.y ?? Number.NaN }, scale: upright ? { x: box.width / laid.width, y: box.height / laid.height } : null, animated: laid.animated };
       }));
+      const ancestorFrameIds = chain.map((link) => link.holder.frameId);
+      const animated = placed.some((each) => each.animated);
       let at = point;
       let hit = true;
       for (const [index, { holder, owner, drawn, origin, scale }] of placed.entries()) {
         // A frame the browser draws no box for shows nothing of its document: there is no point of it to touch.
-        if (!drawn) return { point: at, hit: false, ancestorFrameIds: chain.map((link) => link.holder.frameId) };
+        if (!drawn) return { point: at, hit: false, ancestorFrameIds, animated };
         if (scale === null) return null;
         const inRoot = { x: origin.x + at.x * scale.x, y: origin.y + at.y * scale.y };
         // A document around the frame that shares its session with the one around it is drawn into that session's root
@@ -1315,7 +1328,7 @@ export class CdpPage {
         }
         if (hit) hit = await this.callOn<boolean>(holder.frameId, owner, FRAME_HIT, [at.x, at.y]);
       }
-      return { point: at, hit, ancestorFrameIds: chain.map((link) => link.holder.frameId) };
+      return { point: at, hit, ancestorFrameIds, animated };
     } catch (cause) {
       if (this.frameStates.get(frameId) === undefined || isNavigationRaceError(cause)) return undefined;
       throw cause;

@@ -201,7 +201,7 @@ export async function actionableTarget(
     const placed = await target.page.drawnPoint(target.frameId, point);
     if (placed === undefined) throw stale('the frame the element is in went away');
     if (placed === null) throw notActionable(`the element cannot take the action: ${NOT_UPRIGHT}`);
-    return { ...placed, boxes: [], animated: false };
+    return { ...placed, boxes: [] };
   };
   const probe = async (): Promise<ActionableTarget | string> => {
     const align = covered && scroll ? RETRY_ALIGNS[retries++ % RETRY_ALIGNS.length] : undefined;

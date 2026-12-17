@@ -1284,11 +1284,16 @@ async function touchSwipeNode(step: Step, action: ActionOf<'swipe'>): Promise<vo
           const rested = await page.drawnPoint(step.frameId, local);
           if (rested === undefined) throw stale('the frame the element is in went away');
           if (rested === null) throw notActionable(`the element cannot take the swipe: ${NOT_UPRIGHT}`);
-          if (Math.abs(rested.point.x - route.from.x) > 0.5 || Math.abs(rested.point.y - route.from.y) > 0.5) {
+          // A transition can show its starting position twice while it waits for its first frame, as a tap's wait reads it.
+          const settled = framed.animated || rested.animated ? await waitFrames(page, [...framed.ancestorFrameIds, step.frameId]).then(() => page.drawnPoint(step.frameId, local)) : rested;
+          if (settled === undefined) throw stale('the frame the element is in went away');
+          if (settled === null) throw notActionable(`the element cannot take the swipe: ${NOT_UPRIGHT}`);
+          const { from } = route;
+          if ([rested, settled].some(({ point }) => Math.abs(point.x - from.x) > 0.5 || Math.abs(point.y - from.y) > 0.5)) {
             reason = 'the frame it is in is still moving';
             return false;
           }
-          if (rested.hit) return true;
+          if (settled.hit) return true;
         }
       }
       covered = true;

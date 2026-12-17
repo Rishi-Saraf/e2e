@@ -974,8 +974,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       // Animations on an inactive timeline (such as `animation-timeline: scroll()` with no scroll range) stay pending until the timeline activates.
       const pendingAnimation = (): boolean => {
         if (document.visibilityState === 'hidden') return false;
+        const pending = (animation: Animation): boolean => animation.playState === 'running' && animation.pending && animation.timeline !== null && animation.timeline.currentTime !== null;
+        // An element with display: contents moves with its content, as `animated` reads it.
+        if (getComputedStyle(element).display === 'contents' && element.getAnimations?.({ subtree: true }).some(pending)) return true;
         for (let at: Element | null = element; at !== null; at = flatParent(at)) {
-          if (at.getAnimations?.().some((animation) => animation.playState === 'running' && animation.pending && animation.timeline !== null && animation.timeline.currentTime !== null)) return true;
+          if (at.getAnimations?.().some(pending)) return true;
         }
         return false;
       };
