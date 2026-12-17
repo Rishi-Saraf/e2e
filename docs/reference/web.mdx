@@ -481,7 +481,8 @@ web({ touchscreen: true }); // default: false
 | `ACTION_FAILED` | A touch swipe is shorter than 16 px, lacks visible room, or, for a swipe on an element, starts under another element. A swipe between two points checks distance only. |
 | `ACTION_FAILED` | An element touch in a frame that isn't drawn upright, such as one rotated, skewed, mirrored, tilted by perspective, or turned by a motion path. Transforms that cancel out to an upright rectangle still work. `tap({ position })` in such a frame fails with `LOCATOR_NOT_FOUND` instead, while `screen.tapAt()`, `screen.doubleTapAt()`, and `screen.swipe()` touch what is drawn at those points. |
 | `ACTION_FAILED` | A touch `dragTo()` whose target is off screen or covered once the source is in view, since `dragTo()` doesn't scroll to the target, or whose source moves before the drag starts. |
-| `ACTION_FAILED` | A long press, drag, or swipe cut short by the action's `timeout`. The active touch is cancelled before the action fails. |
+| `ACTION_FAILED` | A tap, long press, drag, or swipe cut short by the action's `timeout`. The active touch is cancelled before the action fails. |
+| `ACTION_FAILED` | A touch on an element drawn smaller than one whole pixel. The message says "it is drawn too small to cover a whole pixel". |
 
 #### `userAgent`
 
