@@ -1180,10 +1180,12 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
   const rawGetRootNode = nodeProto !== null && typeof nodeProto === 'object'
     ? (Object.getOwnPropertyDescriptor(nodeProto, 'getRootNode')?.value as ((this: Node) => Node) | undefined)
     : undefined;
+  const rawOwnerDocument = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'ownerDocument')?.get : undefined;
   const rawMatches = Element.prototype.matches;
   const tagOf = (el: Element): string => (rawTagName !== undefined ? rawTagName.call(el) : el.tagName);
   const nodeNameOf = (node: Node): string => (rawNodeName !== undefined ? rawNodeName.call(node) : node.nodeName);
   const rootNodeOf = (node: Node): Node => (typeof rawGetRootNode === 'function' ? rawGetRootNode.call(node) : node.getRootNode());
+  const ownerDocumentOf = (node: Node): Document => (node.nodeType === 9 ? (node as Document) : ((rawOwnerDocument !== undefined ? (rawOwnerDocument.call(node) as Document | null) : node.ownerDocument) ?? document));
   const elMatches = (el: Element, sel: string): boolean => rawMatches.call(el, sel);
   // Node kinds by number: the page may have replaced `Element` or `Node`, so no `instanceof` on its globals.
   // CSS stops at a closed shadow root, as Playwright's does: only a scope inside one searches it.
@@ -1982,7 +1984,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     }
     const hasPseudo = items.some((item) => item.compounds.some((c) => c.pseudos.length > 0));
     if (candidates.length === 0) {
-      const doc = scope.nodeType === 9 ? (scope as Document) : (scope.ownerDocument ?? document);
+      const doc = ownerDocumentOf(scope);
       const probe = doc.createElement('div');
       for (const item of items) {
         for (const compound of item.compounds) {
@@ -2577,16 +2579,21 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
           // Under name-from-content, descendants whose role prohibits content contribution (e.g. img, status, note, tablist, math, document) contribute only explicit labels, captions, or title.
           const childRole = implicitRoleOf(childEl);
           if (fromContent && childRole !== null && !addsContentToName(childRole) && !EMBEDDED_CONTROL_ROLES.has(childRole)) {
+            if (visited.has(childEl)) continue;
+            visited.add(childEl);
             let childLabel: string | null = null;
             const refTargets = inReference ? [] : labelledByTargetsOf(childEl);
             if (refTargets.length > 0) {
-              visited.add(childEl);
               const named = refTargets
                 .filter((node) => !visited.has(node))
                 .map((node) => normalizeText(rawAccTextOf(node, visited, true, hiddenAllowed || isAriaHidden(node), false, false)))
                 .filter(Boolean)
                 .join(' ');
               if (named !== '') childLabel = named;
+            }
+            if (childLabel === null) {
+              const childAriaLabel = childEl.getAttribute('aria-label');
+              if (childAriaLabel !== null && childAriaLabel.trim() !== '') childLabel = childAriaLabel;
             }
             if (childLabel === null) {
               const childTag = tagOf(childEl).toLowerCase();
@@ -2606,8 +2613,8 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
                 ? Array.from(childEl.children).find((c) => tagOf(c).toLowerCase() === 'title')?.textContent ?? null
                 : null;
               const candidates = childRole === 'img'
-                ? [childEl.getAttribute('aria-label'), childEl.getAttribute('alt'), svgTitle, childEl.getAttribute('title')]
-                : [childEl.getAttribute('aria-label'), childEl.getAttribute('title')];
+                ? [childEl.getAttribute('alt'), svgTitle, childEl.getAttribute('title')]
+                : [childEl.getAttribute('title')];
               for (const candidate of candidates) {
                 if (candidate !== null && candidate.trim() !== '') {
                   childLabel = candidate;
@@ -2955,7 +2962,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     const found = new Set<Element>();
     if (scopes.length === 0) {
       // Validate later parts even when an earlier chain prefix matched nothing so invalid CSS/XPath/role suffixes still throw.
-      const doc = initialRoot !== undefined ? (initialRoot.nodeType === 9 ? (initialRoot as Document) : (initialRoot.ownerDocument ?? document)) : document;
+      const doc = initialRoot !== undefined ? ownerDocumentOf(initialRoot) : document;
       queryPart(doc.createElement('div'), part);
     } else {
       for (const scope of scopes) for (const element of queryPart(scope, part)) found.add(element);

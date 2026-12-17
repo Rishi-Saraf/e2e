@@ -102,6 +102,8 @@ describe('Chromium CDP selector and role-query parity', () => {
       <button data-testid="note-btn">Inbox <span role="note">3</span></button>
       <button data-testid="tablist-btn">Inbox <span role="tablist">3</span></button>
       <button data-testid="math-btn">Inbox <math><mi>3</mi></math></button>
+      <div role="button" data-testid="fig-aria-btn">Open <figure aria-label="Photo"><figcaption>Caption</figcaption></figure></div>
+      <div role="button" aria-owns="owned-fig" data-testid="fig-owns-btn">Open <figure id="owned-fig" aria-label="Snap"></figure></div>
       <select disabled><option data-testid="opt-enabled">Berlin</option><option disabled data-testid="opt-disabled">Paris</option></select>
     `);
     await tab.evaluate(() => {
@@ -119,6 +121,8 @@ describe('Chromium CDP selector and role-query parity', () => {
     expect(await rawIds('role=paragraph[name="Label"]')).toEqual([]);
     expect(await rawIds('role=button[name="Inbox"]')).toEqual(['note-btn', 'tablist-btn', 'math-btn']);
     expect(await rawIds('role=button[name="Inbox 3"]')).toEqual([]);
+    expect(await rawIds('role=button[name="Open Photo"]')).toEqual(['fig-aria-btn']);
+    expect(await rawIds('role=button[name="Open Snap"]')).toEqual(['fig-owns-btn']);
     expect(await rawIds('role=option[name="Berlin"][disabled=false]')).toEqual(['opt-enabled']);
     expect(await rawIds('role=option[name="Paris"][disabled=true]')).toEqual(['opt-disabled']);
   });
@@ -141,6 +145,7 @@ describe('Chromium CDP selector and role-query parity', () => {
   it('handles form controls named ownerDocument during text queries and fallback ARIA role lists in check()', async () => {
     const tab = await testPage(handle);
     await tab.setContent(`
+      <form id="empty-shadow-form"></form><input form="empty-shadow-form" name="ownerDocument">
       <form><input name="ownerDocument"><button data-testid="save">Save</button></form>
       <div id="cb" role="toggle checkbox" aria-checked="false" tabindex="0">Subscribe</div>
       <div id="btn" role="button checkbox" aria-checked="false" tabindex="0">NotCheckbox</div>
@@ -153,6 +158,7 @@ describe('Chromium CDP selector and role-query parity', () => {
     });
     const found = await handle.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Save', exact: true } } }, op);
     expect(found.map((node) => node.testId)).toEqual(['save']);
+    expect(await rawIds('#empty-shadow-form >> form:has(button)')).toEqual([]);
 
     const [cb] = await handle.locate(byRole('checkbox', 'Subscribe'), op);
     await handle.perform(cb!.ref, { kind: 'check' }, op);
