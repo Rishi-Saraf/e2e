@@ -403,8 +403,9 @@ impl Pointer {
 pub fn move_to(x: f64, y: f64) -> Outcome<()> {
     unsafe { SetCursorPos(x.round() as i32, y.round() as i32) }
         .map_err(|error| Failure::refused(codes::ACTION_FAILED, format!("the pointer could not be moved: {}", error.message())))?;
-    // A move event, so the app under the pointer hears it moved there.
-    send(&[mouse(MOUSEEVENTF_MOVE)])
+    // A move event, so the app under the pointer hears it moved there. `SetCursorPos` already moved the host cursor,
+    // so a SendInput failure after it counts as delivered rather than refused.
+    send(&[mouse(MOUSEEVENTF_MOVE)]).map_err(Failure::delivered)
 }
 
 /// Fails, sending nothing, unless the real pointer is still at a point on screen, in physical pixels: a click goes
