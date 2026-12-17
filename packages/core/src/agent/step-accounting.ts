@@ -88,6 +88,8 @@ export class StepAccounting {
     this.callSignal = options.callSignal;
     this.deadline = runtime.engine.deadline(options.timeoutMs);
     this.stepSignal = AbortSignal.any([runtime.engine.signal, this.stepAbort.signal]);
+    // Expose live metrics to the step record so abandonment snapshots real counts before `finish()`.
+    runtime.steps.attachAgentDetails({ metrics: this.metrics });
   }
 
   /** The cancellation signal for the current call or step. */

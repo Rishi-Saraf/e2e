@@ -458,6 +458,12 @@ export interface UnitDoneMessage {
   readonly aiTrace?: AiTraceSnapshot;
 }
 
+/** A failed worker fixture must reach the runner even if the worker never finishes the next teardown. */
+export interface CleanupErrorMessage {
+  readonly type: 'cleanup-error';
+  readonly runError: RunError;
+}
+
 /**
  * The worker's last word before it exits: engine disposal happens after the
  * final unit drained its errors, so its outcome rides here.
@@ -507,6 +513,7 @@ export type WorkerToMain =
   | SerialMemberMessage
   | SerialAttemptMessage
   | UnitDoneMessage
+  | CleanupErrorMessage
   | ShutdownDoneMessage
   | FatalMessage
   | RunAbortMessage;

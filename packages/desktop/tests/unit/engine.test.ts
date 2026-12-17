@@ -5,7 +5,8 @@ import { defineDesktop, desktop } from '../../src/engine.ts';
 import type { DesktopExtension } from '../../src/fixtures.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { DesktopSurface } from '../../src/surface.ts';
-import { fakeDriver, killSpawned, snapshotAnswer, type Answer, type FakeDriver } from '../helpers/fake-driver.ts';
+import { alive, fakeDriver, killSpawned, snapshotAnswer, type Answer, type FakeDriver } from '../helpers/fake-driver.ts';
+import { gone } from '../helpers/surface.ts';
 
 const signal = new AbortController().signal;
 const runtimes: EngineRuntime<DesktopExtension>[] = [];
@@ -152,6 +153,58 @@ describe('desktop(): runtime and handles', () => {
     await expect(first.openApp?.({ restart: true }, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     const second = await runtime.launch({ signal });
     await second.dispose({ signal });
+  });
+
+  it.each(['restores the clipboard', 'quits its app'] as const)("keeps the screen taken while a closing context still %s, so its close never quits the next one's app", async (step) => {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const fake = fakeDriver({
+      snapshot: [snapshotAnswer('macos/sign-in-form')],
+      ...(step === 'restores the clipboard' ? { releaseClipboard: [{ ok: true, data: { restored: false }, until: held }] } : {}),
+    });
+    const { runtime } = await started(fake);
+    const first = await runtime.launch({ signal });
+    await first.openApp?.({ restart: true }, call());
+    const firstApp = fake.pid;
+    if (step === 'quits its app') {
+      // The quit looks up the processes the app started before it kills any: held there, the app still runs.
+      const lookUp = fake.processesCarrying.bind(fake);
+      vi.spyOn(fake, 'processesCarrying').mockImplementationOnce(async (token) => {
+        await held;
+        return lookUp(token);
+      });
+    }
+    const closing = first.dispose({ signal });
+    try {
+      await vi.waitFor(() => expect(step === 'restores the clipboard' ? fake.of('releaseClipboard') : vi.mocked(fake.processesCarrying).mock.calls).toHaveLength(1));
+      await expect(runtime.launch({ signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/still closing/) });
+      // A second dispose of the closing handle shares its close: it frees nothing early, and starts no close of its own.
+      void first.dispose({ signal });
+      await expect(runtime.launch({ signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      expect(alive(firstApp)).toBe(true);
+      expect(fake.of('launch')).toHaveLength(1);
+    } finally {
+      finish();
+    }
+    await closing;
+    expect(fake.of('releaseClipboard')).toHaveLength(1);
+    expect(await gone(firstApp)).toBe(true);
+    const second = await runtime.launch({ signal });
+    await second.openApp?.({ restart: true }, call());
+    expect(alive(fake.pid)).toBe(true);
+    await second.dispose({ signal });
+  });
+
+  it('frees the screen for the next context when a close fails', async () => {
+    const { runtime, fake } = await started();
+    const first = await runtime.launch({ signal });
+    await first.openApp?.({ restart: true }, call());
+    fake.lookupFails = true;
+    await expect(first.dispose({ signal })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    fake.lookupFails = false;
+    const second = await runtime.launch({ signal });
+    await second.dispose({ signal });
+    expect(await gone(fake.pid)).toBe(true);
   });
 
   it('refuses an open whose signal already aborted, and leaves the runtime free for the next one', async () => {

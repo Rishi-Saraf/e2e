@@ -203,6 +203,8 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   private readonly routes: StoredRoute[] = [];
   /** Reports one event to the harness; a listener that throws is ignored. */
   readonly emit: (event: EngineEvent) => void;
+  /** Effective context DPR for full-page `scale: 'device'` capture, or `undefined` when the launch viewport is `null`. */
+  private captureDeviceScaleFactor: number | undefined;
 
   /** `dir` is the handle's own directory for its video segments and downloads, removed when it closes. */
   private constructor(readonly worker: WebWorker, options: EngineLaunchOptions<WebLaunchOptions>, readonly dir: string) {
@@ -246,6 +248,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     const { worker } = this;
     const { app } = worker;
     const settings = contextSettings(worker.settings, options.overrides);
+    this.captureDeviceScaleFactor = settings.viewport === null ? undefined : (settings.deviceScaleFactor ?? 1);
     if (settings.dedicatedProcess) this.dedicated = new BrowserConnection();
     const credentials = options.basicAuth === undefined ? undefined : httpCredentials(options.basicAuth, worker.credentialScope, this.browserName);
     const persistent = await worker.persistentBinding(this.attemptId, options.signal, this.leaseLog);
@@ -1021,15 +1024,16 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    * the same chain; a frame-scoped `count` is 0 until that frame's document
    * has loaded, which is what makes `FRAME_NOT_FOUND` worth retrying. Returns
    * the innermost frame's content box in the top-level viewport, where its
-   * document's viewport starts (undefined for an expression in the main
-   * document, null for a frame with no box), and
+   * document's viewport starts, with the box of every frame around it, each
+   * of which clips what shows of the ones inside (undefined for an expression
+   * in the main document, null for a frame with no box), and
    * whether a frame along the chain is hidden: a frame element's own `hidden`
    * state, read in the document around it, so a cross-origin frame reads too.
    * Every node in a hidden frame is hidden, and so are the frames under it.
    */
   private async frameOf(page: Page, expression: LocatorExpression): Promise<{ box: LocatedFrame; hidden: boolean }> {
     let scope: Page | FrameLocator = page;
-    let element: Locator | undefined;
+    const elements: Locator[] = [];
     let hidden = false;
     for (const selector of frameSelectors(expression)) {
       let count: number;
@@ -1049,19 +1053,26 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
           retryable: false,
         });
       }
-      element = scope.locator(selector);
+      elements.push(scope.locator(selector));
       scope = scope.frameLocator(selector);
     }
-    if (element === undefined) return { box: undefined, hidden };
+    if (elements.length === 0) return { box: undefined, hidden };
     try {
-      const border = await element.boundingBox();
-      if (border === null) return { box: null, hidden };
-      const inset = await element.evaluate(readSemanticsFunction<{ kind: 'frameInset' }>, {
-        testIdAttribute: this.testIdAttribute,
-        secureFieldSelector: SECURE_FIELD_SELECTOR,
-        mode: { kind: 'frameInset' as const },
-      });
-      return { box: { border, inset }, hidden };
+      const boxes = await Promise.all(elements.map(async (element) => {
+        const border = await element.boundingBox();
+        if (border === null) return null;
+        const inset = await element.evaluate(readSemanticsFunction<{ kind: 'frameInset' }>, {
+          testIdAttribute: this.testIdAttribute,
+          secureFieldSelector: SECURE_FIELD_SELECTOR,
+          mode: { kind: 'frameInset' as const },
+        });
+        return { border, inset };
+      }));
+      const boxed = boxes.filter((box) => box !== null);
+      const innermost = boxed.at(-1);
+      // A frame with no box shows nothing of the frames inside it.
+      if (innermost === undefined || boxed.length !== boxes.length) return { box: null, hidden };
+      return { box: { ...innermost, ancestors: boxed.slice(0, -1) }, hidden };
     } catch (cause) {
       throw translatePwError(cause, 'frame resolution');
     }
@@ -1126,7 +1137,10 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     const { refs, page } = tab;
     const capture = refs.beginCapture();
     const captured = await captureObservation(page, refs, {
-      testIdAttribute: this.testIdAttribute, site: this.worker.app.site, base64Transfer: prefersBase64Transfer(this.browserName),
+      testIdAttribute: this.testIdAttribute,
+      site: this.worker.app.site,
+      base64Transfer: prefersBase64Transfer(this.browserName),
+      deviceScaleFactor: this.captureDeviceScaleFactor,
     }, operation, options);
     const { snapshot, generation } = captured;
     try {

@@ -87,10 +87,10 @@ function mergeTimings(
 }
 
 export interface WriteTimingsOptions {
-  /** The timings file to read and rewrite. */
+  /** The timings file to rewrite. */
   readonly timingsPath: string;
-  /** The `report.json` an absent timings file falls back to. */
-  readonly reportPath: string;
+  /** History read before the run replaces the report it may fall back to. */
+  readonly history: ReadonlyMap<string, number>;
   /** The project root the report's files are relative to. */
   readonly projectRoot: string;
   /** The names of the config's targets. */
@@ -105,9 +105,8 @@ export interface WriteTimingsOptions {
 export async function writeTimings(document: Report1Document, options: WriteTimingsOptions): Promise<void> {
   const measured = fileDurationsOf(document);
   if (measured.size === 0) return;
-  const history = await loadTimings(options.timingsPath, options.reportPath);
   const files = mergeTimings(
-    history,
+    options.history,
     measured,
     (target, file) => options.targets.has(target) && existsSync(path.resolve(options.projectRoot, file)),
   );

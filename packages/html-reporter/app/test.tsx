@@ -16,7 +16,7 @@ import {
   type Step,
   type TimedVideo,
 } from './data.ts';
-import { CodeFrame, ErrorBlock, hasFrame } from './failure.tsx';
+import { CodeFrame, ErrorBlock, errorNote, hasFrame } from './failure.tsx';
 import { failurePrompt } from './prompt.ts';
 import { routeHref } from './route.ts';
 import { isPortrait, VideoPlayer, type VideoShape } from './player.tsx';
@@ -107,7 +107,7 @@ function AttemptPanel({ attempt, model, prompt, platform }: { attempt: AttemptVi
       if (element === null) return;
       const go = () => {
         element.currentTime = position.seconds;
-        void element.play();
+        void element.play().catch(() => {});
       };
       if (element.readyState >= 1) go();
       else element.addEventListener('loadedmetadata', go, { once: true });
@@ -115,7 +115,7 @@ function AttemptPanel({ attempt, model, prompt, platform }: { attempt: AttemptVi
     });
   };
 
-  // The error points at the statement; the failed step at the call in it, where the caret belongs.
+  // The error points at the statement; the failed step at the call in it, which is the one the frame marks.
   const failedStep = attempt.steps.findLast((step) => step.status === 'failed');
   const depthOf = stepDepths(attempt.steps);
   const thrownAt = attempt.error?.source;
@@ -137,7 +137,7 @@ function AttemptPanel({ attempt, model, prompt, platform }: { attempt: AttemptVi
       {attempt.secondaryErrors.map((error) => (
         <ErrorBlock key={`${error.code}:${error.message}`} error={error} model={model} secondary />
       ))}
-      <div className={portrait ? 'grid items-start gap-e2e-4 md:grid-cols-[22rem_minmax(0,1fr)]' : 'flex flex-col gap-e2e-4'}>
+      <div className={portrait && videos.length > 0 ? 'grid items-start gap-e2e-4 md:grid-cols-[22rem_minmax(0,1fr)]' : 'flex flex-col gap-e2e-4'}>
         {videos.length === 0 ? null : (
           <VideoPlayer
             videos={videos}
@@ -324,7 +324,14 @@ function StepRow({
       {open && hasDetail ? (
         <div className="flex flex-col gap-e2e-2 pr-e2e-1 pb-e2e-2 pl-e2e-6">
           {error === undefined ? null : <ErrorBlock error={error} model={model} />}
-          {hasFrame(step.source, model) ? <CodeFrame source={step.source} model={model} failed={step.status !== 'passed' && step.status !== 'cancelled'} /> : null}
+          {hasFrame(step.source, model) ? (
+            <CodeFrame
+              source={step.source}
+              model={model}
+              failed={step.status !== 'passed' && step.status !== 'cancelled'}
+              note={step.error === undefined ? undefined : errorNote(step.error)}
+            />
+          ) : null}
           {step.explanation === undefined ? null : (
             <Detail label="explanation">
               <p className="type-body-s text-shade-200">{step.explanation}</p>
@@ -435,10 +442,15 @@ function FailureEvidence({ attempt, model }: { attempt: AttemptView; model: Repo
 function Screenshot({ artifact, model }: { artifact: Artifact; model: ReportModel }) {
   const url = artifactUrl(artifact, model.media);
   if (url === undefined) return null;
+  // Use the raw data URL for <img> when embedded so strict iframe CSPs (img-src data: without blob:) still render it.
+  const imgSrc =
+    model.media.mode === 'embed' && artifact.path !== undefined && Object.hasOwn(model.media.files, artifact.path)
+      ? model.media.files[artifact.path]
+      : url;
   const name = artifact.path?.split('/').at(-1) ?? artifact.id;
   return (
     <a href={url} target="_blank" rel="noreferrer" className="e2e-panel block w-fit max-w-full">
-      <img src={url} alt={name} loading="lazy" className="block max-h-[32rem] max-w-full" />
+      <img src={imgSrc} alt={name} loading="lazy" className="block max-h-[32rem] max-w-full" />
     </a>
   );
 }

@@ -132,7 +132,9 @@ describe('e2e init', () => {
     expect(read('e2e.config.ts')).toContain("import { gateway } from 'ai';");
     expect(read('e2e.config.ts')).toContain("model: gateway('openai/gpt-6-luna-fast'),");
     expect(read('e2e.config.ts')).toContain('// The Vercel AI Gateway serves the model id and reads AI_GATEWAY_API_KEY, or the OIDC token of a linked Vercel project.');
-    expect(read('tests/example.e2e.ts')).toContain('// With the model key in the environment, uncomment:');
+    expect(read('tests/example.e2e.ts')).toContain('// Adapt and uncomment this example to use Vercel AI Gateway.');
+    expect(read('tests/example.e2e.ts')).toContain("//   await agent.act('open the settings page');");
+    expect(read('tests/example.e2e.ts')).toContain("//   await expect(screen.getByRole('heading', 'Settings')).toBeVisible();");
     expect(read('e2e.config.ts')).toContain("engine: web(),\n    app: {\n      url: process.env.APP_URL ?? 'http://localhost:3000',");
     expect(read('e2e.config.ts')).toContain('// command: {');
     expect(read('e2e.config.ts')).toContain("import { defineConfig } from 'e2e';");
@@ -275,6 +277,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     { engine: 'web', ai: true },
     { engine: 'mobile', ai: true },
     { engine: 'electron', ai: false },
+    { engine: 'electron', ai: true },
     { engine: 'desktop', ai: true },
   ] as const)('matches imports and dependencies to engine=$engine, ai=$ai', async ({ engine, ai }) => {
     answers.engines = [engine];
@@ -306,6 +309,13 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     // The scaffold uses no deprecated member: windows are the context's screens.
     expect(read('tests/example.e2e.ts').includes('expect((await context.screens()).length).toBeGreaterThan(0);')).toBe(engine === 'electron');
     expect(read('tests/example.e2e.ts')).not.toContain('windows()');
+    const example = read('tests/example.e2e.ts');
+    expect(example.includes('uncomment this example to use OpenRouter')).toBe(ai);
+    expect(example.includes('agent.act(')).toBe(ai);
+    if (ai && engine === 'electron') {
+      expect(example).toContain("// test('the agent opens settings', async ({ agent, app, screen }) => {");
+      expect(example).toContain("//   await expect(screen.getByRole('heading', 'Settings')).toBeVisible();");
+    }
     expect(read('e2e.config.ts').includes("{ name: 'macos', engine: desktop(), app: { bundleId: 'com.apple.calculator' } }")).toBe(engine === 'desktop');
     expect(read('tests/e2e-fixtures.ts')).toContain('export const test = createTest(config);');
     expect(read('tests/example.e2e.ts')).toContain("import { expect } from 'e2e';");
@@ -386,7 +396,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 }`);
     expect(existsSync(path.join(dir, 'tests/example.e2e.ts'))).toBe(false);
     expect(read('tests/web.e2e.ts')).toContain("test('app opens', { platforms: ['web'] }, async ({ screen }) => {");
-    expect(read('tests/web.e2e.ts')).toContain("// test('the agent drives a flow', { platforms: ['web'] }, async ({ agent, screen }) => {");
+    expect(read('tests/web.e2e.ts')).toContain("// test('the agent opens settings', { platforms: ['web'] }, async ({ agent, screen }) => {");
     expect(read('tests/mobile.e2e.ts')).toContain("test('Settings opens', { platforms: ['ios'] }, async ({ app, screen }) => {");
     expect(read('tests/mobile.e2e.ts')).toContain("// test('the agent opens General', { platforms: ['ios'] }, async ({ agent, app, screen }) => {");
     expect(output()).toContain('  - Create tests/web.e2e.ts\n');
@@ -698,6 +708,19 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(await init(dir, { yes: true, engines: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
     expect(output()).toContain('A new config needs at least one engine: pick one, or pass --engine with web, mobile, electron, desktop');
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it.each([
+    ['copilot', 'GitHub Copilot subscription'],
+    ['chatgpt', 'ChatGPT Plus/Pro subscription'],
+    ['claude-code', 'Claude Code'],
+    ['codex', 'Codex'],
+    ['openai-compatible', 'OpenAI-compatible / local endpoint'],
+  ])('names %s in the example without requiring a model key', async (gateway, label) => {
+    expect((await init(dir, { yes: true, gateway })).exitCode).toBe(0);
+    const example = read('tests/example.e2e.ts');
+    expect(example).toContain(`// Adapt and uncomment this example to use ${label}.`);
+    expect(example).not.toContain('model key');
   });
 
   it('writes no model, skill, or MCP config when each flag says none', async () => {

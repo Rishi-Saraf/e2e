@@ -62,6 +62,12 @@ membuat validasi konfigurasi gagal. Selalu bungkus tool dengan `defineTool`,
 dan jangan gabungkan `tools` dengan `executor` kustom.
 </Note>
 
+Jauhkan nilai secret dari definisi tool. Agent membaca `<secret:name>` sebagai
+pengganti nilai pada deskripsi tool dan pada teks `description`, `title`, dan
+`$comment` di skema inputnya. Bagian definisi lainnya, seperti nama, nama
+field, nilai yang diizinkan, dan contoh, dikirim apa adanya. Lihat
+[Di mana penyamaran berhenti](/reference/security#where-redaction-stops).
+
 ## Berikan tool untuk satu panggilan
 
 Untuk menawarkan tool hanya pada satu langkah, berikan tool tersebut di
@@ -74,15 +80,14 @@ await agent.act('seed the cart with SKU {sku}, then check out', {
 });
 ```
 
-Agent menerima tool tersebut bersama tool yang dikonfigurasi, hanya untuk
-panggilan itu. Tool di sini menggantikan tool terkonfigurasi dengan nama yang
-sama. Executor kustom harus [menyatakan `tools: true`](/executors#what-the-executor-handles)
-agar dapat menggunakannya.
-
-Nilai yang diketik agent setelah tool mengembalikannya atau gagal dengannya
-tidak [diputar ulang](/cache#limits-and-gaps): bagian langkah itu dijalankan
-langsung pada setiap run. Berikan nilai yang tetap sama antar-run melalui
-`params`.
+Agent menerima tool ini bersama tool yang dikonfigurasi, hanya untuk
+panggilan tersebut. Tool yang diberikan di sini menggantikan tool
+terkonfigurasi dengan nama yang sama, termasuk [service factory](#use-a-service-from-a-tool).
+Berikan nilai `defineTool`, bukan factory; tes membaca service melalui fixture
+`services`. Executor kustom harus
+[menyatakan `tools: true`](/executors#what-the-executor-handles) agar dapat
+menggunakan tool ini. Tool hanya-baca yang diberikan di sini dapat diputar
+ulang seperti tool terkonfigurasi pada [eksekusi dengan cache](#cached-runs).
 
 ## Nyatakan fungsi tool
 
@@ -91,14 +96,159 @@ langsung pada setiap run. Berikan nilai yang tetap sama antar-run melalui
 | Anotasi | Artinya |
 | --- | --- |
 | `mutates: true` | Mengubah state. Panggilan ini mengambil satu slot dari anggaran tindakan langkah sebelum dijalankan, berhasil atau gagal, dan berjalan berurutan dengan tindakan lain. [Cache replay](/cache) tidak dapat memutarnya ulang, sehingga agent menjalankan bagian langkah itu secara langsung. |
-| `mutates: false` | Hanya-baca. Berjalan tanpa slot tindakan dan boleh mengamati layar. |
+| `mutates: false` | Hanya-baca. Berjalan tanpa slot tindakan dan boleh mengamati layar. Eksekusi [yang memakai cache](#cached-runs) menjalankan tool ini kembali. |
 | `platforms: ['ios', 'android']` | Menawarkan tool hanya pada platform tersebut. Hilangkan untuk menawarkan tool di setiap target. |
 
-## Amati dari dalam tool
+## Eksekusi yang memakai cache
+
+Langkah yang memanggil tool hanya-baca (`mutates: false`) dapat diputar ulang
+dari [cache](/cache#limits-and-gaps) tanpa memanggil model.
+
+Saat replay, e2e menjalankan tool kembali dengan input yang direkam lalu
+membandingkan hasilnya. Jika hasilnya sama, replay berlanjut, termasuk teks
+yang diketik agent berdasarkan hasil tersebut. Jika hasil berubah, tool
+melempar error, atau hasilnya tidak dapat di-cache, sisa langkah diserahkan
+kepada agent, atau gagal dengan `REPLAY_MISSING` bila
+[`cache.strict`](/cache#fail-on-a-stale-recording) aktif. Jika tool yang
+direkam diganti nama, dihapus, diubah menjadi `mutates: true`, atau skemanya
+menolak input yang direkam, replay berhenti karena rekaman sudah usang
+(`action-failed`). Eksekusi `read-write` mengganti rekaman setelah tes lolos
+dan langkah dikonfirmasi.
+
+Saat langkah diserahkan, agent menerima hasil setiap tool hanya-baca yang
+sudah berjalan, termasuk hasil yang berubah. Hasil tool yang berisi secret
+tidak pernah diberikan kepada agent, bahkan jika nilai itu baru menjadi
+secret setelah perekaman. Jika hasil tool mengandung secret terkonfigurasi
+saat dikembalikan, replay berhenti pada pemanggilan tersebut. Dalam mode
+`read-write`, hasil berubah mengganti rekaman setelah tes lolos dan langkah
+dikonfirmasi. Jika tool yang direkam melempar error saat replay, e2e
+mempertahankan rekaman lama bila langkah gagal atau lolos tanpa agent
+memanggil tool itu lagi. Jika agent memanggil tool itu sendiri setelah
+penyerahan, rekaman baru menggantikan yang lama dalam mode `read-write`
+setelah tes lolos dan langkah dikonfirmasi. Jika tool melempar error saat
+direkam, atau mengembalikan hasil yang tidak dapat di-cache, e2e merekam
+sampai pemanggilan tersebut.
+
+Tool hanya-baca harus bebas efek samping (misalnya memindahkan kursor,
+menandai pesan sudah dibaca, atau mengubah state ke depan) dan hanya
+bergantung pada inputnya. Replay memberikan array `messages` kosong ke
+`execute` dan memanggil tool tepat setelah tindakan sebelumnya selesai.
+Karena itu, tool yang membaca sistem lain harus menunggu data yang dipicu
+oleh tindakan tersebut. Tool yang selalu mengembalikan nilai baru, seperti
+kode sekali pakai, menyerahkan langkah kepada agent di setiap eksekusi dan
+mengganti rekaman dalam mode `read-write` setelah tes lolos dan langkah
+dikonfirmasi.
+
+<Accordion title="Contoh: menunggu kode sekali pakai">
+```ts
+const readCode = defineTool(
+  tool({
+    description: 'Read the sign-in code last sent to an address',
+    inputSchema: z.object({ address: z.string() }),
+    execute: async ({ address }) => {
+      const message = await inbox.waitForCodeSince(address, inbox.lastSendTime(address));
+      return { code: message.code };
+    },
+  }),
+  { mutates: false },
+);
+```
+
+Service inbox ini mencatat kapan kode terakhir dikirim, lalu menunggu pesan
+yang diterima setelahnya. Dengan demikian, input tetap berupa alamat dan
+pemanggilan berikutnya mengembalikan pesan yang sama. Tool yang mengembalikan
+email terbaru yang ditemukan dapat mengembalikan email dari eksekusi
+sebelumnya.
+</Accordion>
+
+Agar tool hanya-baca dapat diputar ulang:
+
+- **Gunakan input JSON biasa yang stabil.** Berikan nilai yang tetap sama antar-eksekusi, seperti teks dari instruksi atau param [`unique()`](/reference/agent#unique). Nilai `unique()` dalam bentuk angka membuat panggilan menjadi celah rekaman; berikan sebagai teks agar langkah tetap dapat diputar ulang. Input harus berupa JSON biasa berukuran maksimal 16 KB, tiap string maksimal 4.096 karakter, tanpa instance class seperti `Date`, dan tanpa nilai yang dibaca dari layar, screenshot, atau tanggal saat ini. Jika tidak, e2e merekam panggilan sebagai celah dan berhenti merekam di sana.
+- **Kembalikan output JSON biasa yang stabil.** Hilangkan field yang berubah di setiap eksekusi dan tidak dibutuhkan langkah, seperti timestamp atau ID yang dibuat otomatis. Nilai [`unique()`](/reference/agent#unique) di output tool hanya cocok antar-eksekusi bila menjadi seluruh string, bukan bagian dari string seperti `order-<id>`. Output yang berisi secret terkonfigurasi atau nilai yang tidak dapat disimpan JSON (seperti siklus atau `bigint`) membuat panggilan menjadi celah.
+- **Hindari opsi dan pola yang membuat celah.** e2e merekam celah lalu berhenti untuk tool dengan `needsApproval` atau `toModelOutput`, tanpa `inputSchema`, skema `jsonSchema()` tanpa `validate`, panggilan yang berjalan bersamaan dengan tindakan atau tool mutasi, atau tool yang dibawa sendiri oleh [executor kustom](/executors#replay-cache).
+
+<Accordion title="Kasus khusus input, output, dan skema">
+- **Hanya JSON biasa.** Berikan dan kembalikan JSON biasa agar e2e dapat menyimpan pemanggilan. Nilai `undefined` disimpan sebagai `null`.
+- **Pemanggilan yang tidak dapat disimpan.** Jika `inputSchema` melempar error saat memeriksa input, panggilan tetap berjalan dan e2e berhenti merekam di sana. Setiap panggilan yang tidak dapat disimpan e2e mengakhiri rekaman sebagai celah dan menyerahkan langkah kepada model.
+</Accordion>
+
+## Gunakan service dari tool
+
+Untuk memanggil [service](/services) dari tool, jadikan entri `tools`
+sebuah fungsi. Fungsi menerima
+`services` dari konfigurasi Anda dan mengembalikan tool:
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { defineTool } from 'e2e/agent';
+import { web } from '@e2e-dev/web';
+import { gateway, tool } from 'ai';
+import { z } from 'zod';
+import { email } from './services/email.ts';
+
+export default defineConfig({
+  services: { email },
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: {
+      model: gateway('openai/gpt-6-luna-fast'),
+      tools: {
+        readInbox: ({ services }) =>
+          defineTool(
+            tool({
+              description: 'Read the subjects of emails sent to an address',
+              inputSchema: z.object({ address: z.string() }),
+              execute: async ({ address }) =>
+                (await services.email.received(address)).map((message) => message.subject),
+            }),
+            { mutates: false },
+          ),
+      },
+    },
+  },
+});
+```
+
+Kembalikan nilai `defineTool` secara sinkron dan panggil service di dalam
+`execute`. e2e dapat memanggil fungsi ini lebih dari sekali, jadi jangan
+memulai apa pun atau menyimpan state di dalamnya.
+
+Eksekusi yang memakai [cache](#cached-runs) menjalankan tool
+kembali, sehingga tool membaca data terbaru dari service.
+
+Kembalikan hanya data yang dibutuhkan langkah, misalnya subject alih-alih
+seluruh email. Secret terkonfigurasi disamarkan dari hasil tool bila cocok,
+tetapi data service lainnya dikirim sebagai teks biasa kepada model.
+
+<Accordion title="Definisikan tool di file terpisah">
+  Tipekan parameter dengan `ServiceValues` dari `e2e` agar `defineConfig`
+  memeriksa bahwa konfigurasi Anda menjalankan service yang dibaca tool:
+
+  ```ts title="tools/inbox.ts"
+  import type { ServiceValues } from 'e2e';
+  import { defineTool } from 'e2e/agent';
+  import { tool } from 'ai';
+  import { z } from 'zod';
+  import type { email } from '../services/email.ts';
+
+  export const readInbox = ({ services }: { services: ServiceValues<{ email: typeof email }> }) =>
+    defineTool(
+      tool({
+        description: 'Read the subjects of emails sent to an address',
+        inputSchema: z.object({ address: z.string() }),
+        execute: async ({ address }) =>
+          (await services.email.received(address)).map((message) => message.subject),
+      }),
+      { mutates: false },
+    );
+  ```
+</Accordion>
+
+## Amati layar dari tool
 
 Tool hanya-baca dapat mengamati layar yang sudah disamarkan melalui
-`getToolContext`. Contoh ini menyimpan screenshot yang disamarkan sebagai
-bukti laporan ketika piksel tersedia:
+`getToolContext`. Contoh ini menyimpan screenshot yang sudah dimask sebagai
+bukti laporan jika piksel tersedia:
 
 ```ts
 import { defineTool, getToolContext } from 'e2e/agent';
@@ -126,18 +276,20 @@ const captureEvidence = defineTool(
 
 - `observe()` mengembalikan snapshot teks yang sudah disamarkan. `tree: true`
   menambahkan pohon node dan `pixels: true` menambahkan screenshot yang
-  disamarkan, sesuai aturan agent bawaan.
-- Pada tool `mutates: true`, `observe()` gagal dengan `POLICY_DENIED`.
-  Lakukan pengamatan di tool hanya-baca yang terpisah.
+  dimask, mengikuti aturan agent bawaan.
+- Dalam tool `mutates: true`, `observe()` gagal dengan `POLICY_DENIED`.
+  Lakukan observasi dalam tool hanya-baca terpisah.
 - `attachScreenshot(pixels, label)` menambahkan gambar ke artefak langkah dan
-  mengembalikan ID artefaknya. Label yang dipakai ulang akan mendapat nama file
+  mengembalikan ID artefaknya. Label yang dipakai lagi mendapat nama file
   bernomor (`evidence-2.png`).
+- Eksekusi [dengan cache](#cached-runs) menjalankan tool ini lagi. ID `evidence`
+  berubah pada setiap eksekusi, sehingga replay berhenti di sini. Kembalikan
+  nilai stabil, misalnya `{ saved: true }`, agar langkah dapat diputar ulang.
 
-## Toolkit perangkat
+## Paket tool perangkat
 
-`@e2e-dev/mobile` memiliki paket tool siap pakai, `mobileTools`, yang berisi
-`open_app` dan `alert`. Sebarkan (spread) untuk menambahkan tool
-Anda sendiri di sampingnya:
+`@e2e-dev/mobile` menyediakan paket tool `mobileTools` dengan `open_app` dan
+`alert`. Gunakan spread untuk menambahkan tool Anda sendiri di sampingnya:
 
 ```ts
 tools: { ...mobileTools(iphone, pixel), seedCart },

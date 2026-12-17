@@ -16,7 +16,7 @@ import picocolors from 'picocolors';
 import { z } from 'zod';
 import { installedPackage } from '../internal/installed-package.ts';
 import { detectWorkspacePackageManager, execCommand, installCommand, LOCKFILE_NAMES, type PackageManager } from '../internal/package-manager.ts';
-import { isCiMode } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode } from '@e2e-dev/core/lib/config/ci';
 import { insideProjectRoot, realpathOfExisting } from '@e2e-dev/core/lib/internal/paths';
 import { DEPENDENCY_SECTIONS, RUNNER } from '../internal/project-package.ts';
 import { compareVersions, parseVersion, satisfies } from '../internal/semver.ts';

@@ -50,7 +50,7 @@ export interface WebConnectOptions {
 export interface WebScreencastOptions {
   /** Frame size in pixels; default the viewport's, or the window's under `viewport: null`. A smaller size makes a smaller file. */
   readonly size?: ViewportSize;
-  /** JPEG quality of each captured frame, 0 through 100; Playwright's default when unset. */
+  /** JPEG quality of each captured frame, 0 through 100; 90 on Chromium, Playwright's default on Firefox and WebKit. */
   readonly quality?: number;
 }
 
@@ -83,7 +83,8 @@ export interface WebOptions {
    * on a high-density display, and every saved screenshot
    * (`screen.screenshot()`, a failure's, an `agent.assert`'s) is twice the
    * viewport's size on each side. The factor does not change the image the
-   * model reads or the one `toHaveScreenshot` compares. It needs a viewport
+   * model reads or the default `'css'` image `toHaveScreenshot` compares; pass
+   * `scale: 'device'` to `toHaveScreenshot` to compare native device pixels. It needs a viewport
    * size, so `viewport: null` refuses it, and a persistent context
    * (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`)
    * refuses it.

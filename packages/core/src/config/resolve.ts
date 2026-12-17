@@ -1,7 +1,7 @@
 /** Options needed to drive an automation client, independent of test scheduling and reporting. */
 import os from 'node:os';
 import path from 'node:path';
-import { envFlag, envValue } from '../internal/env.ts';
+import { envValue } from '../internal/env.ts';
 import { ConfigurationError } from '../internal/errors.ts';
 import { didYouMean } from '../internal/suggest.ts';
 import { isStepExecutor } from '../agent/executor.ts';
@@ -13,6 +13,7 @@ import { TARGET_NAME_PATTERN } from './targets.ts';
 import { declaredBasicAuthPasswords, registerBasicAuthPasswords, type BasicAuthPassword } from './basic-auth.ts';
 import { credentialSecretName, envName, isSecretValue, secretValueProblem } from './secrets.ts';
 
+export { isCiMode } from './ci.ts';
 export type { ResolvedAgentConfig, ResolvedLimits } from './agent.ts';
 export type { ResolvedApp } from './app.ts';
 export type { ResolvedTarget } from './targets.ts';
@@ -85,11 +86,6 @@ export interface CacheStrictSource {
 
 const CACHE_KEYS = new Set(['mode', 'store', 'dir', 'strict']);
 const CACHE_MODES = new Set(['off', 'read-only', 'read-write']);
-
-/** True when CI mode is active. */
-export function isCiMode(env: NodeJS.ProcessEnv = process.env): boolean {
-  return envFlag(env, 'CI');
-}
 
 /** Applies a project's environment overrides, including overrides of providers. */
 export function withProjectSecrets<Config extends SecretConfig>(raw: Config, env: NodeJS.ProcessEnv): Omit<Config, 'secrets'> & SecretConfig {

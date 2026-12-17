@@ -8,7 +8,7 @@
  * decorators, class field semantics, and import elision.
  */
 
-import remapping, { type EncodedSourceMap } from '@jridgewell/remapping';
+import type { default as remapping, EncodedSourceMap } from '@jridgewell/remapping';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type * as OxcParser from 'oxc-parser';
@@ -474,6 +474,8 @@ export function compileTypeScript(file: string, source: string, kind: CompiledEx
   const own = { version: 3 as const, mappings, names: result.map?.names ?? [], sources: [pathToFileURL(file).href] };
   const encoded = INLINE_MAP.exec(source)?.[1];
   const incoming = encoded === undefined ? undefined : inlineSourceMap(encoded);
-  const map = incoming === undefined ? own : remapping([own, incoming], () => null);
+  const map = incoming === undefined
+    ? own
+    : (ownRequire('@jridgewell/remapping') as typeof remapping)([own, incoming], () => null);
   return `${code}\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString('base64')}\n`;
 }

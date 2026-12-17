@@ -175,6 +175,8 @@ export class DesktopSurface {
   private readonly appProcess = new AppProcess({ driver: () => this.driver, requireDriver: () => this.requireDriver(), onGone: () => this.forget() });
   /** Two handles would share one screen and one app. */
   private handle: OpenHandle | undefined;
+  /** How many closes still restore the clipboard or quit the app: a handle opened before they settle could launch the app they then quit. */
+  private closing = 0;
   /**
    * The text the handle last copied or cut from an app in the background, which the driver does through accessibility
    * and keeps off the system clipboard; a Paste into an app in the background inserts it. Never logged or reported.
@@ -262,12 +264,16 @@ export class DesktopSurface {
   }
 
   /**
-   * Opens the one handle this runtime serves. A second while one is open is
-   * `UNSUPPORTED_CAPABILITY`: both would drive the one app on the one screen.
+   * Opens the one handle this runtime serves. A second while one is open, or
+   * while the last one still closes, is `UNSUPPORTED_CAPABILITY`: both would
+   * drive the one app on the one screen.
    */
   open(options: Pick<EngineLaunchOptions, 'traced' | 'onEvent'>): void {
     if (this.handle !== undefined) {
       throw unsupported('the desktop runtime supports one context at a time on this screen. Close the open one first');
+    }
+    if (this.closing > 0) {
+      throw unsupported('the desktop runtime supports one context at a time on this screen, and the last one is still closing. Wait for its close to finish first');
     }
     this.handle = { traced: options.traced === true, ...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }) };
     this.copied = undefined;
@@ -281,15 +287,22 @@ export class DesktopSurface {
 
   /**
    * Closes the handle and quits the app it launched, so the next one starts
-   * from a closed app as the first one did. A quit that fails is reported,
-   * and the engine keeps the process as its own, so `dispose` tries again.
+   * from a closed app as the first one did. The handle stops reaching the app
+   * at once, and the surface stays taken until the close settles. A quit that
+   * fails is reported, and the engine keeps the process as its own, so
+   * `dispose` tries again.
    */
   async close(signal: AbortSignal, timeoutMs = QUIT_CEILING_MS): Promise<void> {
     this.handle = undefined;
     this.copied = undefined;
     this.forget();
-    await this.releaseClipboard(signal, timeoutMs);
-    await this.appProcess.quit(signal, timeoutMs);
+    this.closing += 1;
+    try {
+      await this.releaseClipboard(signal, timeoutMs);
+      await this.appProcess.quit(signal, timeoutMs);
+    } finally {
+      this.closing -= 1;
+    }
   }
 
   async dispose(signal: AbortSignal, timeoutMs = QUIT_CEILING_MS): Promise<void> {

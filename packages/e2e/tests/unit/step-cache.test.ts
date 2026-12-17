@@ -117,7 +117,7 @@ function makeSession(cache: AgentCacheContext, host: StepCacheHost, overrides: P
     redact: (text) => text,
     redactCut: (text) => text,
     maxActions: 25,
-    stepIndex: 1,
+    step: { index: 1, firstCheck: 2, completionOrder: 1 },
     ...overrides,
   });
 }
@@ -1018,7 +1018,7 @@ describe('StepTraceSession', () => {
     // A kept entry carries no payload, so the replay's expansion of it can
     // never be written: confirmed, the file stands as it is; unconfirmed, it
     // is evicted. The passing screen is never captured for it.
-    expect(context.staged).toEqual([{ kind: 'keep', keyHash: 'a'.repeat(64), stepIndex: 1, recordedFor: exampleStep }]);
+    expect(context.staged).toEqual([{ kind: 'keep', keyHash: 'a'.repeat(64), step: { index: 1, firstCheck: 2, completionOrder: 1 }, recordedFor: exampleStep }]);
     expect(captures).toBe(2);
   });
 
@@ -1234,7 +1234,7 @@ describe('settleStagedTraces and a re-recorded flow', () => {
     });
     const flush = async (staged: ActionTrace) => {
       const current = context();
-      current.staged.push({ kind: 'write', keyHash: 'c'.repeat(64), stepIndex: 0, trace: staged });
+      current.staged.push({ kind: 'write', keyHash: 'c'.repeat(64), step: { index: 0, firstCheck: 1, completionOrder: 1 }, trace: staged });
       await settleStagedTraces(current, { lastVerifiedStepIndex: 1, implicatesUnconfirmed: true });
     };
 
@@ -1277,7 +1277,7 @@ describe('settleStagedTraces and a re-recorded flow', () => {
         replayEligible: true,
         strict: false,
         claimKey: () => claimedKey('d'.repeat(64)),
-        staged: [{ kind: 'write', keyHash: 'd'.repeat(64), stepIndex: 0, trace: staged }],
+        staged: [{ kind: 'write', keyHash: 'd'.repeat(64), step: { index: 0, firstCheck: 1, completionOrder: 1 }, trace: staged }],
       };
       await settleStagedTraces(context, { lastVerifiedStepIndex: 1, implicatesUnconfirmed: true });
     };
@@ -1309,7 +1309,7 @@ describe('settleStagedTraces and a re-recorded flow', () => {
         replayEligible: true,
         strict: false,
         claimKey: () => claimedKey('e'.repeat(64)),
-        staged: [{ kind: 'write', keyHash: 'e'.repeat(64), stepIndex: 0, trace }],
+        staged: [{ kind: 'write', keyHash: 'e'.repeat(64), step: { index: 0, firstCheck: 1, completionOrder: 1 }, trace }],
       };
       const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 1, implicatesUnconfirmed: true });
       return writes.get(0);

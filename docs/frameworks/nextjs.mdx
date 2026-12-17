@@ -7,11 +7,11 @@ import { SetupPrompt } from '../snippets/setup-prompt-card.jsx';
 
 export const setupPrompt = `Set up e2e end-to-end tests in this Next.js app. Docs: \`https://e2e.com/docs/frameworks/nextjs.md\`
 
-1. Run \`npx e2e init --yes\` (or the pnpm or bun equivalent for this project).
-2. Check that the target init wrote in e2e.config.ts matches the one on the page: \`next dev\` locally, \`next start\` when CI is set, on the port and with the package manager this app uses. Fix it if not.
-3. Ask me which model to use for agent steps, and configure it as https://e2e.com/docs/models.md says.
-4. Install dependencies, run the example test, and fix errors until it passes. Check the page's "Fix Next.js problems" section first.
-5. Write one test for the most important user flow in this app, run it, and iterate until it passes.`;
+1. If I chose locators only, skip agent setup. Otherwise keep my provider or ask about Claude Code, Codex, GitHub Copilot or another plan before offering local models, API access or locators only.
+2. For a new config, run \`npx e2e init --yes --gateway <id>\` (use \`none\` for locators only). Follow the e2e \`SKILL.md\`.
+3. Check \`next dev\` locally and \`next start\` in CI with this app's port and package manager.
+4. Install dependencies. If I need to sign in, show the command and wait.
+5. Run the example and test the main flow. Fix failures using "Fix Next.js problems".`;
 
 Add e2e to an existing Next.js app. e2e starts `next dev` locally and
 `next start` in CI, and runs your tests in Chromium. Starting from scratch?

@@ -341,8 +341,9 @@ Test lines: 2, 1 failed.
   [`expect.timeout`](/reference/config#expect-timeout), or (for a
   navigation) [`timeout`](/reference/config#timeout) when that is
   shorter. Engine members with an `action`, `assertion`, or `navigation` budget
-  follow the same rule. Members with a `lifecycle` or `test` budget keep
-  their test timeouts, as do `app.open()`, `app.close()`, and `context.storage`.
+  follow the same rule. Members with a `lifecycle` budget keep their test
+  timeouts, as do `app.open()`, `app.close()`, and `context.storage`. Members
+  with a `test` budget share the call's 5-minute limit.
 - `await import()` takes a Node built-in or a file's absolute path. A
   relative path resolves from e2e's own install, not the project.
 - The whole call may run 5 minutes, the lines it left running included. Code that never yields, such as
@@ -368,10 +369,6 @@ name with the line it was thrown on.
 
 Returns, in order, the test lines from session actions and passing
 [`run_code`](#run_code) statements. Takes no arguments.
-
-For a new test, the suggested signature lists `screen` first, followed by
-the other fixtures the draft uses. Names in comments don't count. A
-callback's local variables don't hide fixtures used outside it.
 
 After `open_session {test}`, the lines continue that test from where it
 stopped. After `open_session {attach}`, they belong at the held test's
@@ -432,7 +429,7 @@ The masked viewport as an image.
 
 | Argument | Type | Description |
 | --- | --- | --- |
-| `path` | `string` | Optional. Also saves the screenshot as a PNG file, resolved against the project root, and returns its absolute path as the filesystem spells it. A path outside the project, a hidden file, or one under a hidden directory is `POLICY_DENIED`, checked on that spelling; one the filesystem cannot resolve (a symlink loop, an unreadable directory) is `INVALID_ARGUMENT`. |
+| `path` | `string` | Optional. Also saves the screenshot as a PNG file, resolved against the project root, and returns its absolute path. A path outside the project, a hidden file, or one under a hidden directory is `POLICY_DENIED`. |
 
 ```json
 { "tool": "screenshot", "args": { "path": "screenshots/checkout.png" } }
@@ -588,8 +585,10 @@ writes your package manager's command: `npx e2e mcp`, `pnpm exec e2e mcp`,
   in a terminal with `EBADDEVENGINES`, the project's `devEngines` pins
   another package manager. Register that manager's command, such as
   `pnpm exec e2e mcp`.
-- **Services.** The first session on a config file starts its
-  [services](/services), and the last one to close stops them.
+- **Services.** The first session on a config file that sees a
+  [service](/services) starts it, and the last of those sessions to close
+  stops it. An app command that read a service keeps it running until the
+  command stops.
 
 The server is also listed in the
 [MCP Registry](https://registry.modelcontextprotocol.io) as

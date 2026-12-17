@@ -11,7 +11,7 @@ The finish line is a PR labeled `Ready for Human Review`: verified against built
 
 ## 1. Checks
 
-If you edited docs, follow [authoring-docs](../authoring-docs/SKILL.md) before checking. Then build **once** and run targeted tests:
+If you edited docs or skills, follow [authoring-docs](../authoring-docs/SKILL.md) before checking. Then build **once** and run targeted tests:
 
 ```bash
 pnpm check                                     # builds dist + lint, dead code, typecheck, error codes, peer ranges, changesets, examples, plugins, docs
@@ -22,7 +22,7 @@ Skip full-repo `pnpm test`, `pnpm test:testbed`, and `pnpm test:web-benchmark` l
 
 Double-check what `pnpm check` can't see:
 - Changeset for user-visible `packages/*` changes ([writing-changesets](../writing-changesets/SKILL.md)).
-- English docs and `skills/e2e/` updated for behavior changes (vendor SVG logo + overview card for new integration/CI/migration pages).
+- English docs updated for user-facing API or behavior changes (vendor SVG logo + overview card for new integration/CI/migration pages). Skip docs for bug fixes that just make expected behavior work or only affect implementation details ([authoring-docs](../authoring-docs/SKILL.md#where-a-fact-goes)). Edit `skills/e2e/` only when an existing rule, command, example, or doc-table route changed, and run `pnpm plugins:sync` after any `skills/` edit.
 - Public API diffs checked in emitted `.d.ts` + `packages/e2e/tests/types/sdk-types.ts`; wire changes update schema + valid/invalid fixtures + producer.
 - New build inputs or benchmark deps added to `.github/filters.yml`.
 

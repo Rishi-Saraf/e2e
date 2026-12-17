@@ -243,37 +243,63 @@ reporters: ['list', 'ctrf'],
 #### `github()`
 
 `@e2e-dev/github` posts the run as one pull request comment from GitHub
-Actions, keeps it current on reruns, and writes the same text to the job
-summary.
+Actions, keeps it current on reruns, writes the same text to the job
+summary, and can publish an HTML or Markdown report to the pull request's
+**Artifacts** tab.
 
 ```ts
 import { github } from '@e2e-dev/github';
+import { htmlReport } from '@e2e-dev/html-reporter';
 
-const reporter = github({ key: 'chromium' });
+const reporter = github({ key: 'chromium', artifact: htmlReport() });
 ```
 
-- `key` tells one job's comment apart from another's when the workflow, job,
-  and project are the same, as in a matrix. Without it, matrix replicas of
-  one job share a comment, and the last one to finish wins. Never use the
-  run id: a rerun must find the old comment. The key also names the comment
-  in its headline: `e2e chromium: 77 passed`.
+- `key` tells one job's comment (and pull request artifact) apart from
+  another's when the workflow, job, and project are the same, as in a matrix.
+  Without it, matrix replicas of one job share a comment, and the last one to
+  finish wins. Never use the run id: a rerun must find the old comment. The
+  key also names the comment in its headline: `e2e chromium: 77 passed`.
+- `comment` defaults to `true`. Set `comment: false` to skip the pull request
+  comment (leaving the job summary and any configured `artifact`).
+- `artifact` publishes a document to the pull request's **Artifacts** tab,
+  associated with the pull request's head commit when known:
+  - `'markdown'`: publishes the built-in Markdown summary (`type: 'generic'`).
+  - `(run, signal) => { format: 'html' | 'markdown', body, name? } | undefined`:
+    a renderer function such as `htmlReport()` from `@e2e-dev/html-reporter`,
+    or a custom function that renders your own HTML or Markdown (returning
+    `undefined` skips publishing). Receives the folded `--last-failed` run so
+    reruns match the comment.
+  - `{ report, name? }`: pairs `'markdown'` or a renderer with an explicit
+    artifact name (overrides any `name` returned by the renderer). Explicit
+    names must follow GitHub's rules (1-231 Unicode characters, starting with
+    a letter or number, ending with a letter, number, or combining mark, using
+    only letters, numbers, combining marks attached to letters/numbers,
+    spaces, periods, hyphens, and underscores, and not all ASCII digits).
+  - Default names distinguish HTML (`e2e report`) from Markdown
+    (`e2e summary`), separate `e2e explore` runs, and append `key` (or the
+    Actions job name when `key` is unset and the job is not `e2e`). Jobs that
+    share the same `key` share an artifact name unless each sets a distinct
+    `artifact.name`.
+  - Comment and artifact run independently, so an error in one prints its own
+    summary row without hiding the other.
 - It reads the token, the event, and the repository when the run finishes,
   never when the config loads.
 - With `--last-failed`, it folds the rerun into [`lastRun`](#onrunfinished)
-  to show every run as one comment.
+  to show every run as one comment and one artifact.
 - Setup and permissions are on [Pull request comments](/github).
 
 #### `htmlReporter()`
 
 `@e2e-dev/html-reporter` writes the run as one page you open in a browser:
 the tests by file with status tabs and a search box, and for each test its
-attempts, error, steps, screenshots, and video. See
+attempts, error, steps, screenshots, and video. It also exports `htmlReport()`
+to render the same page in memory for [`github({ artifact })`](#github). See
 [HTML report](/html-report) for setup and screenshots.
 
 ```ts
 import { htmlReporter } from '@e2e-dev/html-reporter';
 
-const reporter = htmlReporter({ media: 'embed' });
+const reporter = htmlReporter({ media: 'screenshots' });
 ```
 
 - Its [`reportFiles`](#reportfiles) writes `report.html` beside the report,
@@ -286,13 +312,18 @@ const reporter = htmlReporter({ media: 'embed' });
   | `media` | The page | To share it |
   |---|---|---|
   | `'link'` (default) | links them from `<output>/results/` by relative path | keep the output directory together, as one CI artifact |
-  | `'embed'` | holds them, so the one file is the whole report | send the file; device videos make it tens of megabytes per minute |
+  | `'screenshots'` | embeds screenshot files only, skipping video, download, and log files (redacted `appLog` entries in the report remain) | send the file |
+  | `'embed'` | holds every eligible file, so the one file is the whole report | send the file; device videos make it tens of megabytes per minute |
   | `'none'` | leaves them out and shows text only | send the file |
 
   A download link saves the file instead of opening it. A download the
   runner could not scan for secrets, such as a PDF or a zip, stays out of an
   embedded page, and a video a hosted browser or device service keeps stays
   a link to it.
+- `htmlReport({ media?, name? })` returns a renderer function for in-memory
+  consumers such as `github({ artifact: htmlReport() })`. `media` accepts
+  `'screenshots'` (default), `'embed'`, or `'none'`, and returns `undefined`
+  when the run wrote no report.
 - `outputFile` puts the page elsewhere, as a path from the project root (pass that path to `e2e report <path>` when running from the project root).
 - The page shows only the run that wrote it: after `--last-failed`, the
   rerun's tests without the failures it carried over, and under
@@ -933,9 +964,6 @@ cancelled (`net::ERR_ABORTED`, `NS_BINDING_ABORTED`, or an error containing
 For console output, `web()` captures `log`, `info`, `warn`, `error`, and failed
 `assert` calls. It skips other methods such as `debug` and any console
 message that starts with `Failed to load resource:`.
-
-On `electron()`, a string over 100 characters inside a logged object or array
-is written as `…` instead of its first 50 and last 49 characters.
 
 A serial group's tests have no `attempts` of their own. Their results are in
 `run.serialGroups`, one member for each test in each attempt. A retry the run

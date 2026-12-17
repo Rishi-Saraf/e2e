@@ -117,16 +117,17 @@ export const TEST_FIXTURE_NAME = 'e2e-fixtures';
  * one file per engine, each test scoped to its engine's platform so the other
  * engines' targets skip it.
  */
-function exampleTests(engines: NonEmpty<EnginePreset>, ai: boolean): ScaffoldTest[] {
+function exampleTests(engines: NonEmpty<EnginePreset>, provider: string | undefined): ScaffoldTest[] {
   const imports = `import { expect } from 'e2e';
 import { test } from './${TEST_FIXTURE_NAME}.js';
 
 `;
   return engines.map((preset) => {
     const options = engines.length === 1 ? '' : `{ platforms: ['${preset.platform}'] }, `;
+    const agentExample = provider === undefined ? '' : `\n// Adapt and uncomment this example to use ${provider}.${preset.aiExample(options)}`;
     return {
       name: engines.length === 1 ? 'example' : preset.file,
-      content: imports + preset.example(options) + (ai ? preset.aiExample(options) : ''),
+      content: imports + preset.example(options) + agentExample,
     };
   });
 }
@@ -182,7 +183,7 @@ ${configFields.join('\n')}
 });
 `,
     fixture: TEST_FIXTURE,
-    tests: exampleTests(engines, gateway !== undefined),
+    tests: exampleTests(engines, gateway?.label),
     // A detected app's target has its own URL.
     needsAppUrl: engines.some((engine) => engine.needsAppUrl && !(engine.id === 'web' && webApp !== undefined)),
     /** Whether the config starts the app, which a fresh CI machine needs. */

@@ -9,15 +9,15 @@ import { SetupPrompt } from '../snippets/setup-prompt-card.jsx';
 
 export const migrationPrompt = `Migrate this project's Playwright tests to e2e, one spec at a time. Docs: \`https://e2e.com/docs/migrate/playwright.md\`
 
-1. Read the migration guide above. It maps the Playwright config keys, APIs, and CLI flags that work in e2e, and lists what e2e doesn't have yet.
-2. If the project has no e2e config (\`e2e.config.ts\`, \`.mts\`, \`.js\`, or \`.mjs\`), run \`npx e2e init --yes\` (or the pnpm or bun equivalent). It writes a config and an example test, and installs nothing yet.
-3. Read the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\`, or \`node_modules/e2e/skills/e2e/SKILL.md\`; if none exist yet, run \`npx skills add e2e-inc/e2e\` or install dependencies first) and follow it for every step below.
-4. If you ran init, ask me which model to use for agent steps: a ChatGPT, GitHub Copilot, OpenCode Console, or SuperGrok subscription, an API key, or a local model. Configure it with its provider package. If it needs a sign-in, give me the \`npx e2e login\` command and wait until I confirm.
+1. Read the migration guide.
+2. If I chose locators only, skip agent setup. Otherwise keep my provider or ask about Claude Code, Codex, GitHub Copilot or another subscription before offering a local model, API access or locators only.
+3. For a new config, run \`npx e2e init --yes\` in the test project (or the pnpm or bun equivalent). Choose \`--gateway <id>\` from \`e2e init --help\` or \`--gateway none\` for locators only.
+4. Follow the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` or \`node_modules/e2e/skills/e2e/SKILL.md\`). For a new provider, configure it and show any required login command. Wait for me to sign in if prompted.
 5. Port \`playwright.config.ts\` into the e2e config with the guide's config table. Keep \`@playwright/test\` installed and the two file patterns apart.
 6. Install dependencies.
 7. List the Playwright specs and ask me which one to move first. Suggest a flow whose steps change often, such as a wizard or a checkout.
 8. Check each Playwright API in that spec against "What e2e doesn't have yet". Use the "Use today" or "Use instead" entry, or leave that test in Playwright and tell me why. Then rewrite the spec as a \`.e2e.ts\` file under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default). Map each \`page\` call to \`screen\`, \`app\`, or \`context\` with the guide. Where a Playwright query matched a fragment, add \`{ exact: false }\` or a RegExp.
-9. Keep navigation and the final assertions deterministic, with \`screen.navigate()\` and locator assertions. Where a run of scripted interactions breaks often, propose an \`agent.act\` goal for it instead.
+9. Start with \`screen.navigate()\`. When using agent steps, prefer \`agent.act\` for user flows. End with locator assertions.
 10. Run the new file with \`npx e2e run <file>\` and fix it until it passes. Keep the Playwright spec until I confirm it can go.
 11. Summarize which tests moved, which stayed in Playwright, and why.`;
 
@@ -415,7 +415,8 @@ purpose. Use the workaround, or keep the test in Playwright.
   so there is no `.auth/user.json` to reuse.
 - Tests do not receive a raw `Page` directly, because Playwright calls on one
   are not recorded, redacted, or masked. Use [`surfaceOf(context)`](/reference/web#surfaceof)
-  only as an explicit escape hatch bound to a specific web `context`.
+  only as an explicit escape hatch bound to a specific Firefox or WebKit
+  `context` (returns `undefined` on Chromium).
 
 ## Defaults that differ
 

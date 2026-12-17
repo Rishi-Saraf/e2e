@@ -13,7 +13,7 @@
  */
 
 import { deltaEvidenced, deltaMismatch, describeDelta, type DeltaMismatch } from '../cache/anchors.ts';
-import type { AgentCacheContext, ClaimedKey } from '../cache/context.ts';
+import type { AgentCacheContext, ClaimedKey, TraceStep } from '../cache/context.ts';
 import { decideTraceReplay, opensWithNavigate, type TraceReplayMissReason } from '../cache/decide.ts';
 import { sameRoute } from '../cache/route.ts';
 import { keyContextChanges, type CacheAgentIdentity } from '../cache/identity.ts';
@@ -70,8 +70,8 @@ export interface StepCacheOptions {
   /** `redact` for a field cut at its observed limit (`SecretLedger.redactCut`). */
   readonly redactCut: (text: string) => string;
   readonly maxActions: number;
-  /** Timeline index of the step being dispatched. */
-  readonly stepIndex: number;
+  /** The recorder marks the step complete after the recording is staged. */
+  readonly step: Readonly<TraceStep>;
 }
 
 /**
@@ -449,13 +449,13 @@ export class StepTraceSession {
           this.cache.staged.push({
             kind: 'keep',
             keyHash: this.keyHash,
-            stepIndex: this.options.stepIndex,
+            step: this.options.step,
             recordedFor: recordedProvenance(this.claim.step, this.options.redact),
           });
         } else {
           const staged = await this.stage(recorder, verdictSummary, recordedBy);
           if (staged !== 'staged' && this.readEntryHit) await this.evict();
-          else if (staged === 'no-change') this.cache.staged.push({ kind: 'decided', outcome: 'no-change', keyHash: this.keyHash, stepIndex: this.options.stepIndex });
+          else if (staged === 'no-change') this.cache.staged.push({ kind: 'decided', outcome: 'no-change', keyHash: this.keyHash, step: this.options.step });
         }
         return;
     }
@@ -787,7 +787,7 @@ export class StepTraceSession {
     }
     const templated = templateTrace(trace, this.options.templates);
     if (templated === undefined) return 'skipped';
-    this.cache.staged.push({ kind: 'write', keyHash: this.keyHash, trace: templated, stepIndex: this.options.stepIndex });
+    this.cache.staged.push({ kind: 'write', keyHash: this.keyHash, trace: templated, step: this.options.step });
     return 'staged';
   }
 
@@ -799,7 +799,7 @@ export class StepTraceSession {
   private async evict(): Promise<void> {
     if (this.cache.store.delete === undefined) return;
     const deleted = await this.cache.store.delete(this.keyHash).then(() => true, () => false);
-    if (deleted) this.cache.staged.push({ kind: 'decided', outcome: 'evicted', keyHash: this.keyHash, stepIndex: this.options.stepIndex });
+    if (deleted) this.cache.staged.push({ kind: 'decided', outcome: 'evicted', keyHash: this.keyHash, step: this.options.step });
   }
 
   private countAfterEndMismatch(): void {

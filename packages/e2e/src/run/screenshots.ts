@@ -5,7 +5,9 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { TestTargetPair } from '../collect/select.ts';
 import type { ResolvedConfig } from '../config/project.ts';
+import type { ImageTolerance } from '@e2e-dev/core/lib/internal/image';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
+import type { ScreenshotScale } from '@e2e-dev/core/lib/types';
 import { renderSnapshotPath } from '../config/snapshot-path.ts';
 
 /** Where one attempt keeps its screenshots, and how it names them. */
@@ -31,7 +33,9 @@ export interface ScreenshotContext {
   /** `ignoreSnapshots`: every call passes without reading the screen or a stored screenshot. */
   readonly ignore: boolean;
   /** The tolerance a call starts from; each of its own options wins. */
-  readonly tolerance: ResolvedConfig['toHaveScreenshot'];
+  readonly tolerance: ImageTolerance;
+  /** The capture scale a call starts from; a call's own `scale` wins. */
+  readonly scale: ScreenshotScale;
 }
 
 /**
@@ -83,7 +87,12 @@ export function testArtifacts(config: ResolvedConfig, pair: TestTargetPair, writ
       ci: config.ci,
       written,
       ignore: config.ignoreSnapshots,
-      tolerance: config.toHaveScreenshot,
+      tolerance: {
+        threshold: config.toHaveScreenshot.threshold,
+        maxDiffPixels: config.toHaveScreenshot.maxDiffPixels,
+        maxDiffPixelRatio: config.toHaveScreenshot.maxDiffPixelRatio,
+      },
+      scale: config.toHaveScreenshot.scale,
     },
   };
 }

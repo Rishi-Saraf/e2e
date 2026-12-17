@@ -33,6 +33,40 @@ const HOOK = [
 /** `--import` this and `ai` is unresolvable for the rest of the process. */
 const WITHOUT_AI = ['--import', `data:text/javascript,${encodeURIComponent(HOOK)}`];
 
+describe('CLI version flags', () => {
+  const hook = [
+    "import { registerHooks } from 'node:module';",
+    'registerHooks({',
+    '  load(url, context, next) {',
+    "    if (url.endsWith('/dist/cli/index.js')) process.stderr.write('CLI loaded');",
+    '    return next(url, context);',
+    '  },',
+    '});',
+  ].join('\n');
+  const traceCli = ['--import', `data:text/javascript,${encodeURIComponent(hook)}`];
+
+  it.each(['--version', '-v'])('prints %s without loading the command registry', async (flag) => {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [...traceCli, CLI, flag]);
+    expect(stdout).toBe(`${VERSION}\n`);
+    expect(stderr).toBe('');
+  });
+
+  it.each([['run', '--version'], ['--version', '--help'], ['-v', '--help']])('lets the CLI parse %s %s', async (...args) => {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [...traceCli, CLI, ...args]);
+    expect(stdout).toBe(`${VERSION}\n`);
+    expect(stderr).toBe('CLI loaded');
+  });
+
+  it.each(['--version', '-v'])('rejects %s on an unsupported runtime', async (flag) => {
+    const preload = "Object.defineProperty(process.versions, 'node', { value: '20.0.0' });";
+    await expect(execFileAsync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, CLI, flag])).rejects.toMatchObject({
+      code: 2,
+      stdout: '',
+      stderr: expect.stringContaining('this is Node.js 20.0.0'),
+    });
+  });
+});
+
 describe('the CLI without the ai package', () => {
   it('answers --version and --help', async () => {
     const script = "await import('ai').then(() => process.stdout.write('resolved'), (error) => process.stdout.write(error.code));";

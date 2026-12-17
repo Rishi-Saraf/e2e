@@ -9,7 +9,7 @@ import { Deadline, MAX_TIMER_MS, withTimeout } from '../internal/time.ts';
 import type { SecretLedger } from '../internal/redact.ts';
 import { AttemptBudget } from './budget.ts';
 import type { EngineHost, RestoredState, SessionPlan } from './engine-host.ts';
-import { createClient, type ArtifactSink, type Client, type ClientEnvironment } from './client.ts';
+import { createClient, preloadAgentIfNeeded, type ArtifactSink, type Client, type ClientEnvironment } from './client.ts';
 import { routeDownloads } from './downloads.ts';
 import { redactForSession, sessionLedger } from './secrecy.ts';
 import { StepRecorder, type StepRecorderOptions } from './steps.ts';
@@ -135,6 +135,7 @@ export async function launchSession(
     throw cause;
   };
   try {
+    await preloadAgentIfNeeded();
     session = await engine.launchSession(
       { attemptId, overrides: options.overrides, session: options.state, traced: false, video, onEvent: host.onEvent, holdSecrets: host.holdSecrets }, artifacts.dir, attemptSignal,
       (cause) => recordFailure(cause, 'cleanup'),

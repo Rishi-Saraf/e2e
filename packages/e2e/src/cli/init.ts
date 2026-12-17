@@ -77,7 +77,7 @@ import {
 } from './init/examples.ts';
 import { chooseModel, DEFAULT_GATEWAY } from './init/model-choice.ts';
 import { isCancelled } from './init/prompts.ts';
-import { isCiMode } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode } from '@e2e-dev/core/lib/config/ci';
 import { isLoopbackHost } from '@e2e-dev/core/lib/internal/urls';
 import { planAgentInstructions } from './init/agent-instructions.ts';
 import { findRegisteredMcpFiles, linkOnPath, planMcpRegistration } from './init/mcp-config.ts';

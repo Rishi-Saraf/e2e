@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { unsupportedRuntimeMessage } from '../internal/runtime.ts';
+import nodeModule from 'node:module';
+import { onBun, unsupportedRuntimeMessage } from '../internal/runtime.ts';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { ignoreBrokenPipes } from './broken-pipe.ts';
 import type { DoctorReport } from './doctor.ts';
@@ -26,8 +27,15 @@ if (unsupported !== undefined) {
   process.exit(2);
 }
 
-const { main } = await import('./index.ts');
-await main(process.argv);
-const { exitAfterGrace, exitIfStopped } = await import('./run-output.ts');
-await exitIfStopped();
-exitAfterGrace();
+if (process.argv.length === 3 && (process.argv[2] === '--version' || process.argv[2] === '-v')) {
+  const version = packageVersion(import.meta.url, '../../package.json', '0.0.0');
+  process.stdout.write(`${version}\n`);
+} else {
+  if (!onBun) nodeModule.enableCompileCache?.();
+
+  const { main } = await import('./index.ts');
+  await main(process.argv);
+  const { exitAfterGrace, exitIfStopped } = await import('./run-output.ts');
+  await exitIfStopped();
+  exitAfterGrace();
+}

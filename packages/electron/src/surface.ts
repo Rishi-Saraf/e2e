@@ -334,7 +334,12 @@ export class ElectronSurface {
       const left = this.leftApp(raw.window);
       if (left !== undefined) throw new ConfigurationError('POLICY_DENIED', left);
       const snapshot = snapshotOf(raw, this.windowList.open());
-      return options.pixels === true ? await withPixels(this.devtools, raw, snapshot, { fullPage: options.fullPage === true }) : snapshot;
+      return options.pixels === true
+        ? await withPixels(this.devtools, raw, snapshot, {
+          fullPage: options.fullPage === true,
+          ...(options.scale === undefined ? {} : { scale: options.scale }),
+        })
+        : snapshot;
     });
   }
 

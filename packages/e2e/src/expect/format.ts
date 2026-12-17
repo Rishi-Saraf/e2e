@@ -1,8 +1,8 @@
 /** How a value reads in a value matcher's failure message. */
 
 import { inspect, types } from 'node:util';
-import { isAsymmetric } from '@vitest/expect';
 import type { AsymmetricMatcher } from '../types/expect.ts';
+import { vitestExpect } from './vitest-expect.ts';
 
 /**
  * An asymmetric matcher as it reads in a failure: `Any<Number>` and
@@ -77,13 +77,13 @@ function formatWithin(value: unknown, open: Set<Error>): string {
   if (typeof value === 'bigint') return `${value}n`;
   if (typeof value === 'function') return `[Function ${value.name || 'anonymous'}]`;
   if (typeof value === 'symbol') return value.toString();
-  if (isAsymmetric(value)) return describeMatcher(value);
+  if (vitestExpect().isAsymmetric(value)) return describeMatcher(value);
   if (types.isRegExp(value)) return String(value);
   if (isError(value)) return describeError(value, open);
   try {
     const json = JSON.stringify(value, (_key, nested: unknown) => {
       if (typeof nested === 'bigint') return `${nested}n`;
-      if (isAsymmetric(nested)) return describeMatcher(nested);
+      if (vitestExpect().isAsymmetric(nested)) return describeMatcher(nested);
       // An Error has no enumerable properties, so it would print as {}.
       return isError(nested) ? describeError(nested, open) : nested;
     });
@@ -113,7 +113,7 @@ function inspectsAs(text: () => string): object {
  */
 function forInspect(value: unknown, seen: Map<object, unknown>): unknown {
   if (typeof value !== 'object' || value === null) return value;
-  if (isAsymmetric(value)) return inspectsAs(() => describeMatcher(value));
+  if (vitestExpect().isAsymmetric(value)) return inspectsAs(() => describeMatcher(value));
   if (isError(value)) return inspectsAs(() => format(value));
   const known = seen.get(value);
   if (known !== undefined) return known;

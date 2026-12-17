@@ -27,11 +27,13 @@ type ServiceFunction = (args: readonly unknown[]) => unknown;
  * Serialized service values sent to a worker. `data` holds the base64-encoded
  * values keyed by service name, with `null` in place of each function.
  * `functions` lists the path to each replaced function so calls can reference
- * them by index.
+ * them by index. `hiddenNames` lists the configured services the target
+ * doesn't see.
  */
 export type ServiceWire = {
   readonly data: string;
   readonly functions: readonly ValuePath[];
+  readonly hiddenNames?: readonly string[];
 };
 
 /**
@@ -102,6 +104,98 @@ export const NO_SERVICES: RunServices = {
 };
 
 /**
+ * The services to start for `targets`, in config order: every service that
+ * starts on its own, and each service with `autoStart: false` that one of
+ * `targets` lists in `needs`.
+ */
+export function neededServices(
+  services: readonly (readonly [string, Service<object, boolean>])[],
+  targets: readonly { readonly needs: readonly string[] }[],
+): readonly (readonly [string, Service<object, boolean>])[] {
+  return services.filter(([name, service]) => service.autoStart !== false || targets.some((target) => target.needs.includes(name)));
+}
+
+/**
+ * The values of `services` named in `names`, for a target that sees only
+ * those. Each function call goes to the same function in `services`.
+ */
+export function pickServices(services: Pick<RunServices, 'wire' | 'call'>, names: readonly string[]): Pick<RunServices, 'wire' | 'call'> {
+  if (names.length === 0) {
+    return NO_SERVICES;
+  }
+
+  const data = decode(services.wire.data);
+
+  if (!isPlainObject(data) || Object.keys(data).every((name) => names.includes(name))) {
+    return services;
+  }
+
+  // A null prototype keeps a service named `__proto__` as a plain key.
+  const values: Record<string, unknown> = Object.create(null);
+
+  for (const name of names) {
+    if (Object.hasOwn(data, name)) {
+      values[name] = data[name];
+    }
+  }
+
+  const functions = services.wire.functions.flatMap((path, index) => (names.includes(String(path[0])) ? [{ path, call: services.call, index }] : []));
+
+  return {
+    wire: { data: encode(values), functions: functions.map(({ path }) => path) },
+    call: forwardCalls(functions),
+  };
+}
+
+/**
+ * The values of `parts`, services started one at a time, as one set. Each
+ * function call goes to the part that started the function, and `stop`
+ * stops the parts in reverse order, once.
+ */
+export function mergeServices(parts: readonly RunServices[]): RunServices {
+  // A null prototype keeps a service named `__proto__` as a plain key.
+  const values: Record<string, unknown> = Object.create(null);
+
+  for (const part of parts) {
+    const data = decode(part.wire.data);
+
+    if (isPlainObject(data)) {
+      Object.assign(values, data);
+    }
+  }
+
+  const functions = parts.flatMap((part) => part.wire.functions.map((path, index) => ({ path, call: part.call, index })));
+  const remaining = [...parts];
+
+  return {
+    wire: { data: encode(values), functions: functions.map(({ path }) => path) },
+    call: forwardCalls(functions),
+    stop: async (onFailure) => {
+      for (const part of remaining.splice(0).toReversed()) {
+        try {
+          await part.stop(onFailure);
+        } catch (cause) {
+          onFailure(cause);
+        }
+      }
+    },
+  };
+}
+
+/** Sends each call to the function at the same position in `functions`, by its index in its own set of services. */
+function forwardCalls(functions: readonly { readonly call: ServiceCaller; readonly index: number }[]): ServiceCaller {
+  return async (call, args) => {
+    const entry = functions[call];
+
+    if (entry === undefined) {
+      return errorReply(new Error(`no service function has index ${call}`));
+    }
+
+    return entry.call(entry.index, args);
+  };
+}
+
+/**
  * Starts `services` in order and validates each yielded value. If `signal`
  * aborts, remaining services don't start. If a service fails to start, any
  * services already created are stopped before the error is rethrown.
@@ -114,7 +208,7 @@ export const NO_SERVICES: RunServices = {
  * `e2e run` installs it for the whole run instead.
  */
 export async function startServices(
-  services: readonly (readonly [string, Service])[],
+  services: readonly (readonly [string, Service<object, boolean>])[],
   signal: AbortSignal,
   force: AbortSignal,
   hooks: ServiceHooks,
@@ -125,7 +219,6 @@ export async function startServices(
   // A null prototype keeps a service named `__proto__` as a plain key.
   const values: Record<string, unknown> = Object.create(null);
   const functions: { readonly path: ValuePath; readonly call: ServiceFunction }[] = [];
-  const copies = new Map<object, unknown>();
 
   const stop = async (onFailure: (cause: unknown) => void): Promise<void> => {
     const stopping = started.splice(0).toReversed();
@@ -193,7 +286,9 @@ export async function startServices(
 
           return null;
         },
-        copies,
+        // Each service gets its own copies, so an object two services yield
+        // is copied into each, and picking one service keeps its functions.
+        copies: new Map(),
       });
 
       hooks.ready(name, Date.now() - startedAt);
@@ -250,7 +345,7 @@ export async function startServices(
  * was cancelled). The service's signal aborts when the run is cancelled or
  * when startup doesn't yield within the service's `startupTimeout`.
  */
-async function startService(name: string, service: Service, signal: AbortSignal, started: StartedService[]): Promise<unknown> {
+async function startService(name: string, service: Service<object, boolean>, signal: AbortSignal, started: StartedService[]): Promise<unknown> {
   const limitMs = service.startupTimeout ?? 60_000;
 
   const controller = new AbortController();
@@ -664,6 +759,16 @@ function errorReply(thrown: unknown): ServiceReply {
 export function copyServiceValues(wire: ServiceWire, caller: ServiceCaller): Readonly<Record<string, unknown>> {
   const data = decode(wire.data);
   const values = isPlainObject(data) ? data : {};
+
+  // A service the target doesn't see, named like a member of
+  // `Object.prototype` such as `toString`, must read as `undefined`, not as
+  // the inherited member. Only those names are shadowed, so `values` keeps
+  // the members of `Object.prototype` for every other name.
+  for (const name of wire.hiddenNames ?? []) {
+    if (name in Object.prototype) {
+      Object.defineProperty(values, name, { value: undefined, enumerable: false, configurable: true });
+    }
+  }
 
   // Patch in place so objects referenced by multiple paths stay shared.
   for (const [index, path] of wire.functions.entries()) {

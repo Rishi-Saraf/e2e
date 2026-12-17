@@ -1030,6 +1030,12 @@ export type PassOptions = {
   intervals?: readonly number[];
 };
 
+/**
+ * Pixel density of a `toHaveScreenshot` capture: `'css'` for one image pixel
+ * per CSS pixel or coordinate unit, `'device'` for native device pixels.
+ */
+export type ScreenshotScale = 'css' | 'device';
+
 /** Options of `toHaveScreenshot`. */
 export interface ScreenshotOptions {
   /** How far one pixel's color may drift and still count as the same, from 0 (exact) to 1. Default `config.expect.toHaveScreenshot.threshold`, else `0.2`. */
@@ -1038,6 +1044,12 @@ export interface ScreenshotOptions {
   maxDiffPixels?: number;
   /** What share of the pixels may differ, from 0 to 1. Default `0`, or `config.expect.toHaveScreenshot`'s when the call sets no `maxDiffPixels` either. */
   maxDiffPixelRatio?: number;
+  /**
+   * Pixel density of the captured image: `'css'` captures one image pixel per
+   * CSS pixel or coordinate unit, `'device'` keeps native device pixels without
+   * downscaling. Default `config.expect.toHaveScreenshot.scale`, else `'css'`.
+   */
+  scale?: ScreenshotScale;
   /** Locators painted over before comparing, for content that changes from run to run. */
   mask?: readonly Locator[];
   /** Color of the `mask` boxes, `#rrggbb`. Default `#ff00ff`. */
@@ -1116,6 +1128,12 @@ export interface AppConfig {
    * across them.
    */
   identity?: string | undefined;
+  /**
+   * Separates replay recordings and sessions for the same app. Defaults to
+   * `test` for loopback, `.localhost` and `.test` hosts, a file URL or no URL,
+   * and `production` otherwise. The runner also shows it in the report.
+   */
+  environment?: 'test' | 'staging' | 'production' | undefined;
   /**
    * Arguments a device app is launched with on every fresh launch
    * (`app.open()`, `app.open({ restart: true })`). Arguments that

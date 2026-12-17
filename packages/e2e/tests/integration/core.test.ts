@@ -317,10 +317,13 @@ test('needs db', async () => {});
       await expect(launch(web(), { cwd: dir, ...removed } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining(`has no key "${Object.keys(removed)[0]}"`) });
     }
     await expect(launch(web(), { cwd: dir, storage: 'saved' as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('Blob') });
-    for (const refused of [{ environment: 'staging' }, { command: 'pnpm dev' }, { readyUrl: 'http://127.0.0.1:9/health' }]) {
+    await expect(host(web(), { app: { ...FAKE_APP, environment: 'preview' as never } })).rejects.toMatchObject({
+      code: 'INVALID_CONFIG', message: expect.stringContaining('app.environment must be one of test, staging, production'),
+    });
+    for (const refused of [{ command: 'pnpm dev' }, { readyUrl: 'http://127.0.0.1:9/health' }]) {
       await expect(host(web(), { app: { ...FAKE_APP, ...refused } as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining(`launch app does not take ${Object.keys(refused)[0]}`) });
     }
-    // Every other key is the engine's to check: one its validate takes passes, one it refuses is a config error.
+    // Core leaves engine-specific app keys like flavor to the engine's validate hook.
     const validated: unknown[] = [];
     const flavored = defineEngine({ name: 'flavored', version: '1.0.0', platform: 'fake', start: createFakeEngine().engine.start!, validate: (declared) => {
       validated.push(declared['flavor']);
@@ -1360,6 +1363,32 @@ test('needs db', async () => {});
       expect(brain.calls).toBe(1);
       const entry = readdirSync(cacheDir, { recursive: true }).find((file) => String(file).endsWith('.json'));
       expect(readFileSync(path.join(cacheDir, String(entry)), 'utf8')).toMatch(/"targetId":\s*"fake"/);
+    });
+
+    it('replays a local checkout on a preview host only in the same app environment', async () => {
+      const brain = scripted();
+      const agents = { default: { executor: brain } };
+      const engine = createFakeEngine({ scene: shop }).engine;
+      const local = await host(engine, { app: { ...FAKE_APP, identity: 'shop' }, agents, cache: 'read-write' });
+      await local.screen.navigate('/');
+      await local.agent.act('checkout with the coupon');
+      await local.screen.getByRole('status', 'Paid').waitFor();
+      await local.dispose();
+
+      const preview = { url: 'https://preview.example.com', identity: 'shop' };
+      const cache = { mode: 'read-only', strict: true } as const;
+      await using runtime = prepare(engine, { cwd: dir, app: { ...preview, environment: 'test' }, agents, cache });
+      await using session = await launch(runtime);
+      await session.screen.navigate('/');
+      expect((await session.agent.act('checkout with the coupon')).cache?.mode).toBe('self-finalized');
+      await session.screen.getByRole('status', 'Paid').waitFor();
+      expect(brain.calls).toBe(1);
+
+      await using production = await host(engine, { app: preview, agents, cache });
+      await production.screen.navigate('/');
+      await expect(production.agent.act('checkout with the coupon')).rejects.toMatchObject({
+        code: 'REPLAY_STALE', message: expect.stringContaining('environment changed'),
+      });
     });
 
     it('keeps a confirmed recording when the context closes after a failure the program caught', async () => {

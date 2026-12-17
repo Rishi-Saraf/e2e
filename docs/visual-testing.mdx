@@ -155,11 +155,12 @@ await expect(screen).toHaveScreenshot('dashboard.png', {
 | `threshold` | `0.2` | How far one pixel's color can drift and still count as the same, 0 to 1 |
 | `maxDiffPixels` | `0` | How many pixels can differ |
 | `maxDiffPixelRatio` | `0` | What share of the pixels can differ, 0 to 1 |
+| `scale` | `'css'` | `'css'` captures one image pixel per CSS pixel or logical point; `'device'` keeps native device pixels without downscaling |
 | `mask` | none | Locators painted over before the comparison, for content that changes between runs |
 | `maskColor` | `#ff00ff` | Color of the mask boxes |
 | `timeout` | `expect.timeout` | Assertion budget in milliseconds |
 
-To set a tolerance for every call, put it in the config. An option a call sets wins over it:
+To set defaults for every call, put them in the config. An option a call sets wins over it:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';

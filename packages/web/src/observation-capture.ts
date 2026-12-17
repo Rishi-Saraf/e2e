@@ -15,7 +15,10 @@ const SETTLE_TIMEOUT_MS = 5_000;
 /** Leave time for a fresh masked screenshot after semantic capture expires. */
 const PIXEL_FALLBACK_RESERVE_MS = 2_000;
 
-export type CaptureSettings = Pick<CaptureDeps, 'testIdAttribute' | 'site' | 'base64Transfer'>;
+export type CaptureSettings = Pick<CaptureDeps, 'testIdAttribute' | 'site' | 'base64Transfer'> & {
+  /** Trusted context DPR when a viewport is configured, so full-page `scale: 'device'` never trusts page JS. */
+  readonly deviceScaleFactor?: number | undefined;
+};
 
 /** Captures under one deadline, retaining no refs from a failed or abandoned document. */
 export async function captureObservation(
@@ -35,7 +38,11 @@ export async function captureObservation(
     })).catch(() => undefined);
     if (operation.signal.aborted) throw callAborted(operation.signal, 'observe');
     const viewport = await currentViewport(page);
-    const capture = { fullPage: options?.fullPage === true };
+    const capture = {
+      fullPage: options?.fullPage === true,
+      ...(options?.scale === undefined ? {} : { scale: options.scale }),
+      ...(settings.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: settings.deviceScaleFactor }),
+    };
     const semanticDeadline = options?.pixelFallback === true
       ? deadline - Math.min(PIXEL_FALLBACK_RESERVE_MS, (deadline - Date.now()) / 4)
       : deadline;

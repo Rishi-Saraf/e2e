@@ -1,0 +1,405 @@
+---
+title: context
+description: "e2e में context फ़िक्स्चर का API रेफ़रेंस: ऐप का टेस्ट का अपना क्लाइंट, स्क्रीन के रूप में उसके टैब और विंडो, और दूसरे यूज़र के लिए context.create()।"
+---
+
+`context` फ़िक्स्चर ऐप का एक अलग-थलग क्लाइंट होता है: वेब पर एक ब्राउज़र कॉन्टेक्स्ट,
+Electron और डेस्कटॉप पर एक ऐप प्रोसेस, और डिवाइस पर वह ऐप।
+इसमें वही `app`, `screen`, और `agent` होते हैं जो टेस्ट को मिलते हैं। टैब या विंडो वाले
+इंजन पर इसमें वे सारी दूसरी स्क्रीन भी होती हैं जो ऐप ने खोलीं।
+
+`e2e` 0.27.0 से उपलब्ध, `@e2e-dev/web` 0.18.0,
+`@e2e-dev/electron` 0.2.0, `@e2e-dev/desktop` 0.2.0, या `@e2e-dev/mobile`
+0.14.0 के साथ। इससे पहले के रिलीज़ में `context` नहीं था, और `screen` एक्टिव टैब या
+विंडो को फ़ॉलो करती थी।
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByRole('button', 'Confirm').tap();
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+`context` और `screen` को उस इंजन के जोड़े हुए टाइप के साथ पाने के लिए इंजन के पैकेज से
+`test` इम्पोर्ट करें।
+
+## रेफ़रेंस
+
+### कॉन्टेक्स्ट
+
+| मेंबर | रिटर्न |
+| --- | --- |
+| [`name`, `target`](#name-target) | `string` |
+| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
+| [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
+| [`newScreen`](#newscreen) | `Promise<WebScreen>`, bidi पर `Promise<BidiScreen>` |
+| [`create`](#create) | `Promise<this>` |
+| [`close`](#dispose) | `Promise<void>` |
+
+`screens`, `waitForScreen`, और `newScreen` सिर्फ़ उन्हीं इंजन पर मिलते हैं
+[जिनमें ये होते हैं](#what-each-engine-has)।
+
+#### `name`, `target`
+
+टेस्ट के अपने कॉन्टेक्स्ट के लिए `name` की वैल्यू `default` होती है, और टेस्ट के बनाए
+कॉन्टेक्स्ट के लिए वह नाम जो [`create`](#create) को दिया गया था। `target` उस कॉन्फ़िग
+टारगेट का नाम है जिस पर यह कॉन्टेक्स्ट चलता है।
+
+#### `app`, `screen`, `agent`
+
+कॉन्टेक्स्ट के अपने [`app`](/reference/app), [`screen`](/reference/screen), और
+[`agent`](/reference/agent)। टेस्ट के अपने कॉन्टेक्स्ट पर ये इन्हीं नामों के फ़िक्स्चर
+होते हैं।
+
+```ts
+test('same objects', async ({ screen, context }) => {
+  expect(context.screen === screen).toBe(true);
+});
+```
+
+पूरे टेस्ट के दौरान `screen` कॉन्टेक्स्ट की [पहली स्क्रीन](#which-screen-a-call-goes-to)
+ही रहती है।
+
+#### `screens`
+
+खुली हुई स्क्रीन लौटाता है: सबसे पहले `screen`, और उसके बाद बाकी स्क्रीन उनके खुलने के
+क्रम में। यह किसी स्क्रीन के खुलने का इंतज़ार नहीं करता। अगर इंजन लिस्ट न बना पाए, तो
+कॉल का टाइमआउट खत्म होने तक इसे रीट्राई किया जाता है, ठीक वैसे ही जैसे `waitForScreen`,
+`screen.title`, और `screen.isClosed` के लिए होता है।
+
+```ts
+const all = await context.screens();
+const [receipt] = await context.screens({ title: /^Receipt/ });
+```
+
+- `title` स्क्रीन को उसके टाइटल से चुनता है: स्ट्रिंग पूरे टाइटल से मैच होती है, और
+  `RegExp` को उस टाइटल पर टेस्ट किया जाता है।
+- `url` ठीक इसी तरह URL से स्क्रीन चुनता है। डेस्कटॉप विंडो का कोई URL नहीं होता,
+  इसलिए वह किसी से मैच नहीं होती।
+- पूरे टेस्ट के दौरान एक ही स्क्रीन के लिए वही ऑब्जेक्ट मिलता है, इसलिए `===` से दो
+  रिज़ल्ट की तुलना की जा सकती है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | `title` और `url` के अलावा कोई ऑप्शन, या ऐसी वैल्यू जो न स्ट्रिंग हो और न `RegExp`। |
+
+#### `waitForScreen`
+
+एक ट्रिगर चलाता है और उससे खुली स्क्रीन के साथ रिज़ॉल्व होता है: कोई पॉप-अप, नया टैब, या
+नई विंडो।
+
+```ts
+const settings = await context.waitForScreen(
+  () => screen.getByRole('button', 'Open settings').tap(),
+  { timeout: 10_000 }, // default: actionTimeout
+);
+```
+
+- नई स्क्रीन [एक्टिव स्क्रीन](#which-screen-a-call-goes-to) नहीं बनती, और `screen` पहली
+  स्क्रीन ही रहती है।
+- यह उस पहली स्क्रीन को लेता है जो ट्रिगर चलने से पहले खुली नहीं थी, और ट्रिगर के
+  लौटने के बाद भी इंतज़ार जारी रखता है।
+- टाइमआउट कॉल शुरू होते ही गिना जाता है और इसमें ट्रिगर का अपना समय भी शामिल होता है।
+- जो स्क्रीन खुलते ही खुद बंद हो जाए, जैसे प्रिंट या साइन-इन पॉप-अप, वह छूट जाती है।
+- अगर ट्रिगर एरर थ्रो करे, तो कॉल उसी एरर के साथ फ़ेल होती है।
+- यह `context.waitForScreen` नाम के रिकॉर्ड किए गए स्टेप के रूप में चलता है।
+
+जो स्क्रीन ऐप अपने आप खोलता है, उसके लिए ट्रिगर की जगह एक
+[मैचर](#screens) पास करें। यह मैच होने वाली पहली खुली स्क्रीन के साथ रिज़ॉल्व होता है,
+जिसमें पहले से खुली स्क्रीन भी शामिल है, और अगर ऐसी कोई स्क्रीन न हो तो उसके खुलने का
+इंतज़ार करता है।
+
+```ts
+const updates = await context.waitForScreen({ title: 'Updates' });
+const docs = await context.waitForScreen({ url: /\/docs\// });
+```
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | पहला आर्ग्युमेंट न फ़ंक्शन हो और न `title` या `url` वाला मैचर हो, या `timeout` के अलावा कोई और ऑप्शन दिया हो। |
+| `ACTION_FAILED` | समय पर कोई नई स्क्रीन, या मैच होने वाली कोई स्क्रीन, खुली नहीं मिली। मैचर के मामले में मैसेज में खुली हुई स्क्रीन के टाइटल की लिस्ट होती है। |
+
+#### `newScreen`
+
+सिर्फ़ वेब और bidi पर। कॉन्टेक्स्ट की कुकी और स्टोरेज के साथ एक खाली टैब खोलता है।
+यह न तो एक्टिव टैब बनता है और न ही `screen`।
+
+```ts
+const second = await context.newScreen();
+await second.goto('/settings');
+```
+
+#### `create`
+
+उसी टारगेट पर टेस्ट का एक और कॉन्टेक्स्ट बनाता है: एक दूसरा यूज़र, जिसकी अपनी अलग कुकी,
+स्टोरेज, और ऐप डेटा होता है।
+
+```ts
+test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  await reviewer.app.open('/inbox');
+  await reviewer.screen.getByRole('link', 'Drafts').tap();
+});
+```
+
+| ऑप्शन | टाइप | डिफ़ॉल्ट |
+| --- | --- | --- |
+| `name` | `string` | ज़रूरी |
+| `session` | `string` | - |
+
+- `name` वह नाम है जिससे रिपोर्ट में इस कॉन्टेक्स्ट को दिखाया जाता है। यह 1 से 64 कैरेक्टर का
+  होता है, और इसमें सिर्फ़ ASCII अक्षर, अंक, `_`, `.`, या `-` हो सकते हैं। यह टेस्ट के खुले
+  हुए कॉन्टेक्स्ट के बीच यूनीक होना चाहिए। नामों की तुलना बिना लेटर केस के होती है: `Reviewer` और
+  `reviewer` एक ही नाम माने जाते हैं, और `default`, `video`, और `launch-<n>` नाम
+  मना हैं।
+- `session` वह सेशन है जिसे किसी सेटअप टेस्ट ने सेव किया था। टेस्ट को इसका नाम अपने
+  [`sessions`](/reference/test#sessions) या `session` ऑप्शन में लिखना ज़रूरी है, ताकि
+  सेटअप टेस्ट पहले चले। `session` के बिना कॉन्टेक्स्ट साइन आउट स्थिति में शुरू होता है।
+- वेब इंजन पर नया कॉन्टेक्स्ट टेस्ट के अपने ब्राउज़र में ही दूसरा ब्राउज़र कॉन्टेक्स्ट
+  होता है: कोई दूसरा ब्राउज़र शुरू नहीं होता, और ब्राउज़र प्रोवाइडर कोई नई लीज़ नहीं
+  लेता। bidi पर यह दूसरा ब्राउज़र होता है, और Electron पर दूसरा ऐप प्रोसेस। यह टारगेट
+  के कॉन्फ़िगर किए गए ऐप को ही इस्तेमाल करता है और कोई नई ऐप कमांड शुरू नहीं करता।
+- इसके अपने `app`, `screen`, और `agent` होते हैं, और वही स्क्रीन मेंबर मिलते हैं जो
+  टेस्ट के कॉन्टेक्स्ट में होते हैं। इसमें कोई `browser` या `electron` फ़िक्स्चर नहीं
+  होता: इसकी स्क्रीन के `url` और `evaluate` इस्तेमाल करें, और वेब पर `goto`।
+- रिपोर्ट में इसके स्टेप्स `name` के नीचे दिखते हैं। जब टेस्ट वीडियो रिकॉर्ड करता है, तो
+  इसका वीडियो `video/<name>.webm` के रूप में सेव होता है, और बाद के हिस्से
+  `video/<name>~part<n>.webm` के रूप में। इसके एजेंट स्टेप्स की अपनी अलग रिकॉर्डिंग होती
+  हैं।
+- अगर कोई कॉन्टेक्स्ट बंद होने के बाद वही नाम दोबारा इस्तेमाल किया जाए, तो उसकी फ़ाइलें
+  अलग रखी जाती हैं: पहले `<name>~2` के नीचे, फिर `<name>~3` के नीचे।
+- यह टेस्ट खत्म होने पर बंद होता है, या उससे पहले [`close`](#dispose) कॉल करने पर।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | ऐसा `name` जो ऊपर के नियम तोड़े या जो किसी खुले कॉन्टेक्स्ट का पहले से हो, कोई अनजान ऑप्शन, या ऐसा `session` जो मान्य नाम न हो। |
+| `INVALID_CONFIG` | `session` ऐसे सेशन का नाम देता है जो टेस्ट के न `sessions` में है और न `session` में। |
+| `UNSUPPORTED_CAPABILITY` | इंजन हर टेस्ट में एक ही कॉन्टेक्स्ट चला सकता है: डेस्कटॉप, मोबाइल, और ऐसा वेब टारगेट जो `connect.reconnectEndpoint` पर हो या `scope: 'attempt'` वाले ब्राउज़र प्रोवाइडर पर हो या ऐसे प्रोवाइडर पर हो जो हर ब्राउज़र के साथ ऐप चलाता है, जैसे `app` के साथ [smol](/integrations/smol)। `beforeAll` या `afterAll` हुक में, और `e2e mcp` सेशन में भी यही एरर आता है, जहाँ कॉन्टेक्स्ट बंद करने के लिए कोई टेस्ट नहीं होता। |
+
+#### `close`
+
+`create` से बनाए गए कॉन्टेक्स्ट को बंद करता है और उस पर अभी चल रही कॉल को कैंसल कर देता
+है, जो `CANCELLED` के साथ फ़ेल होती हैं। इसे दो बार बंद करने से कुछ नहीं होता।
+
+```ts
+await reviewer.close();
+```
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | टेस्ट के अपने कॉन्टेक्स्ट पर कॉल किया गया, जो टेस्ट खत्म होने पर खुद बंद होता है। |
+
+### स्क्रीन
+
+वेब पर स्क्रीन एक टैब होती है, Electron और डेस्कटॉप पर एक विंडो, और डिवाइस पर ऐप।
+कॉन्टेक्स्ट की हर स्क्रीन पर पूरा [`screen` API](/reference/screen) मिलता है, और टैब या
+विंडो वाले इंजन पर नीचे दिए गए मेंबर भी मिलते हैं, हर मेंबर उन्हीं इंजन पर
+[जिनमें वह होता है](#what-each-engine-has):
+
+| मेंबर | रिटर्न |
+| --- | --- |
+| [`title`](#screen-title) | `Promise<string>` |
+| [`isClosed`](#screen-isclosed) | `Promise<boolean>` |
+| [`isActive`](#screen-isactive) | `Promise<boolean>` |
+| [`activate`](#screen-activate) | `Promise<void>` |
+| [`close`](#screen-close) | `Promise<void>` |
+| [`url`](#screen-url) | `Promise<string>` |
+| [`goto`](/reference/screen#screen-navigate) | `Promise<void>` |
+| [`locator`](#screen-locator) | `Locator` |
+| [`evaluate`](#screen-evaluate) | `Promise<T>` |
+| [`reload`](#screen-reload) | `Promise<void>` |
+
+हर कॉल बैकग्राउंड में उसी स्क्रीन पर जाती है। सिर्फ़ `activate()` उसे एक्टिव स्क्रीन
+बनाता है। `screen` फ़िक्स्चर पर भी ये सारे मेंबर होते हैं।
+
+```ts
+const popup = await context.waitForScreen(() => screen.getByRole('link', 'Receipt').tap());
+expect(await popup.title()).toBe('Receipt');
+await popup.getByRole('button', 'Print').tap();
+await popup.close();
+```
+
+#### `screen.title`
+
+वह टाइटल जो यूज़र को दिखता है: डॉक्यूमेंट का टाइटल, या विंडो का टाइटल बार। स्क्रीन बंद
+हो जाने के बाद यह `ACTION_FAILED` से फ़ेल होता है:
+`the screen has closed; context.screens() lists the open ones`।
+
+#### `screen.isClosed`
+
+स्क्रीन बंद हो चुकी है या नहीं।
+
+#### `screen.isActive`
+
+यह [एक्टिव स्क्रीन](#which-screen-a-call-goes-to) है या नहीं। बंद हो जाने के बाद यह
+`false` लौटाता है।
+
+#### `screen.activate`
+
+इसे [एक्टिव स्क्रीन](#which-screen-a-call-goes-to) बनाता है। Bidi और Electron इसे सबसे
+आगे भी ले आते हैं। `@e2e-dev/web` पर हेडेड ब्राउज़र वही टैब दिखाता रहता है जो पहले दिख
+रहा था, और डेस्कटॉप विंडो को वहीं छोड़ देता है जहाँ वह है। यह `screen.activate` नाम का
+रिकॉर्ड किया गया स्टेप है।
+
+#### `screen.close`
+
+स्क्रीन बंद करता है। पहले से बंद स्क्रीन को बंद करने से कुछ नहीं होता। यह `screen.close`
+नाम का रिकॉर्ड किया गया स्टेप है।
+
+#### `screen.url`
+
+वेब, bidi, और Electron। पेज का मौजूदा URL।
+
+#### `screen.goto`
+
+वेब और bidi। इस टैब को नेविगेट करता है, ठीक वैसे ही जैसे
+[`browser.goto`](/reference/web#goto) एक्टिव टैब को करता है, उन्हीं ऑप्शन के साथ।
+
+#### `screen.locator`
+
+वेब, bidi, और Electron। इस स्क्रीन पर एक CSS लोकेटर, ऐसे एलिमेंट के लिए जिसे रोल,
+लेबल, टेक्स्ट, या टेस्ट id से नहीं पकड़ा जा सकता। वेब पर यह XPath और `{ within }` भी लेता है, जैसा
+[`browser.locator`](/reference/web#locator) लेता है।
+
+#### `screen.evaluate`
+
+वेब, bidi, और Electron। स्क्रीन के पेज में ट्रस्टेड टेस्ट कोड चलाता है, JSON इनपुट और
+आउटपुट के साथ: वेब पर [`browser.evaluate`](/reference/web#evaluate) के नियमों से और
+Electron पर [विंडो के `evaluate`](/reference/electron#windows-and-the-active-window) के
+नियमों से।
+
+#### `screen.reload`
+
+सिर्फ़ Electron। विंडो के डॉक्यूमेंट को रीलोड करता है और दोबारा लोड हो जाने पर रिज़ॉल्व
+होता है।
+
+```ts
+const theme = await popup.evaluate(() => localStorage.getItem('theme'));
+```
+
+## कॉल किस स्क्रीन पर जाती है
+
+- `screen` और `app` पूरे टेस्ट के दौरान पहली स्क्रीन पर ही टिके रहते हैं: आखिरी लॉन्च,
+  रीस्टार्ट, या `app.clearState()` के बाद ऐप ने जो पहला टैब या विंडो दिखाई थी। कोई पॉप-अप
+  या दूसरी विंडो उन्हें वहाँ से नहीं हटाती। जब कोई दूसरी स्क्रीन एक्टिव हो और `screen` पर
+  किसी लोकेटर या असर्शन को कुछ न मिले, तो उसके एरर में एक हिंट होता है जो
+  `context.waitForScreen()` और `context.screens()` की तरफ़ इशारा करता है।
+- `context.screens()`, `waitForScreen()`, या `newScreen()` से मिली स्क्रीन हमेशा खुद को
+  ही पढ़ती है और खुद पर ही एक्शन करती है, चाहे कोई भी स्क्रीन एक्टिव हो।
+- एजेंट, इंजन का अपना फ़िक्स्चर (`browser`, `electron`, `desktop`), और उस पर लगने वाले
+  मैचर जैसे `expect(browser).toHaveURL()` एक्टिव स्क्रीन पर काम करते हैं। जब तक
+  `activate()` या एजेंट का `switch_tab` इसे न बदले, पहली स्क्रीन ही एक्टिव होती है।
+- अगर कोई और स्क्रीन खुली रहते हुए पहली स्क्रीन बंद हो जाए, तो `screen` और `app` की कॉल
+  `ACTION_FAILED` से फ़ेल हो जाती हैं। वे उसकी जगह किसी दूसरी स्क्रीन को नहीं पढ़तीं।
+  `app.restart()` एक नई पहली स्क्रीन शुरू करता है। बाकी सारी स्क्रीन बंद कर देने से भी
+  यही होता है: इसके बाद खुलने वाली अगली स्क्रीन पहली स्क्रीन बन जाती है।
+- हर लोकेटर उसी स्क्रीन का होता है जिसने उसे बनाया है। उसे किसी दूसरी स्क्रीन के मेथड में
+  पास करने पर `INVALID_LOCATOR` आता है। इंजन फ़िक्स्चर से बना लोकेटर, जैसे
+  `browser.locator()`, किसी भी स्क्रीन के साथ चलता है।
+- अगर कोई लोकेटर इंजन फ़िक्स्चर के लोकेटर और किसी स्क्रीन के लोकेटर को मिलाकर बना हो
+  (`within`, `filter({ has })`, या `or()` से), तो वह उसी स्क्रीन को पढ़ता है:
+  `browser.locator('span', { within: screen.getByTestId('box') })` दूसरी स्क्रीन एक्टिव
+  होने पर भी पहली स्क्रीन को ही पढ़ता है। दो अलग-अलग स्क्रीन के हिस्से मिलाने पर
+  `INVALID_LOCATOR` आता है।
+
+इंजन फ़िक्स्चर के टैब और विंडो हैंडल `e2e` 0.27.0 से डेप्रिकेटेड हैं, और इन्हें 7 जून
+2027 से पहले नहीं हटाया जाएगा:
+
+| डेप्रिकेटेड | इसकी जगह इस्तेमाल करें |
+| --- | --- |
+| `browser.tabs()`, `electron.windows()`, `desktop.windows()` | `context.screens()` |
+| `browser.waitForPopup()`, `electron.waitForWindow()`, `desktop.waitForWindow()` | `context.waitForScreen(trigger)`, और अगर एजेंट या इंजन फ़िक्स्चर को उस पर काम करना हो तो फिर `activate()` |
+| `electron.window()`, `desktop.window()` | `context.waitForScreen({ title, url })` |
+| `browser.newTab()` | `context.newScreen()`, फिर `activate()` |
+| `electron.activeWindow()` | किसी स्क्रीन पर `isActive()` |
+| `BrowserTab`, `ElectronWindow`, `DesktopWindow`, `WindowMatcher` | `WebScreen`, `ElectronScreen`, `WindowScreen`, `ScreenMatcher` |
+
+जो डेप्रिकेटेड कॉल टैब या विंडो का इंतज़ार करती हैं, वे उसे एक्टिव भी बना देती हैं।
+`context.waitForScreen()` ऐसा नहीं करता।
+
+एजेंट को किसी पॉप-अप में काम कराने के लिए पहले उसे एक्टिव करें:
+
+```ts
+const popup = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+await popup.activate();
+await agent.act('Pay with the saved card');
+```
+
+## हर इंजन में क्या मिलता है
+
+| मेंबर | वेब, bidi | Electron | डेस्कटॉप | मोबाइल |
+| --- | --- | --- | --- | --- |
+| `context.screens`, `context.waitForScreen` | हाँ | हाँ | हाँ | - |
+| `context.newScreen` | हाँ | - | - | - |
+| स्क्रीन पर `title`, `isClosed`, `isActive`, `activate`, `close` | हाँ | हाँ | हाँ | - |
+| स्क्रीन पर `url`, `locator`, `evaluate` | हाँ | हाँ | - | - |
+| स्क्रीन पर `goto` | हाँ | - | - | - |
+| स्क्रीन पर `reload` | - | हाँ | - | - |
+| स्क्रीन पर [`keyboard.dismiss`](/reference/screen#screen-keyboard-dismiss) | - | - | - | हाँ |
+| `context.create` | हाँ | हाँ | - | - |
+| `context.create({ session })` | हाँ | - | - | - |
+
+जब `test` इंजन के पैकेज से इम्पोर्ट किया गया हो, तो - वाले मेंबर टाइप एरर देते हैं,
+बस एक अपवाद है: `context.create({ session })` Electron पर कंपाइल हो जाता है, जबकि वहाँ
+कोई सेटअप टेस्ट ऐसा सेशन सेव ही नहीं कर सकता जिसका नाम आप यहाँ दे सकें।
+बिना नए ब्राउज़र कॉन्टेक्स्ट वाले वेब टारगेट पर `context.create()`, और टेस्ट के अपने
+कॉन्टेक्स्ट पर `close()`, कंपाइल तो हो जाते हैं लेकिन रनटाइम पर फ़ेल होते हैं।
+
+मोबाइल टारगेट में एक ही स्क्रीन होती है। Electron और डेस्कटॉप इंजन कोई सेशन सेव नहीं
+करते।
+
+## टाइप
+
+```ts
+export interface Context {
+  readonly name: string;
+  readonly target: string;
+  readonly app: App;
+  readonly agent: Agent;
+  readonly screen: Screen;
+  create(options: ContextOptions): Promise<this>;
+  close(): Promise<void>;
+}
+
+export interface ContextOptions {
+  name: string;
+  session?: string;
+}
+
+export interface WindowContext<S extends WindowScreen = WindowScreen> extends Context {
+  readonly screen: S;
+  screens(match?: ScreenMatcher): Promise<readonly S[]>;
+  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
+  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
+}
+
+export interface WindowScreen extends Screen {
+  title(): Promise<string>;
+  isClosed(): Promise<boolean>;
+  isActive(): Promise<boolean>;
+  activate(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface ScreenMatcher {
+  title?: string | RegExp;
+  url?: string | RegExp;
+}
+```
+
+`@e2e-dev/web` से `WebContext` और `WebScreen`, `@e2e-dev/bidi` से
+`BidiContext` और `BidiScreen`, `@e2e-dev/electron` से `ElectronContext` और
+`ElectronScreen`, `@e2e-dev/desktop` से `DesktopContext`, और `@e2e-dev/mobile` से
+`MobileContext`, `MobileScreen`, और `MobileKeyboard` एक्सपोर्ट होते हैं।
+
+## संबंधित
+
+हर स्क्रीन की क्वेरी और एक्शन [`screen`](/reference/screen) में हैं।
+[टैब](/reference/web#tabs) में `browser` फ़िक्स्चर के टैब मेथड बताए गए हैं, और
+[ऑथेंटिकेशन](/authentication#two-users-in-one-test) में दूसरे यूज़र का उदाहरण है।

@@ -98,7 +98,7 @@ uma URL `https` ou um caminho local, resolvido em relação ao diretório do
 `e2e.config.ts` e enviado por upload. Use um `.apk` ou `.aab` no Android, um
 `.app` compactado em zip em um simulador iOS e um `.ipa` assinado em um
 dispositivo iOS real. Deixe de fora o `app.appPath` do alvo e mantenha o
-`app.bundleId` para o `app.open()`.
+`app.bundleId` para que o teste saiba qual app iniciar.
 
 <Accordion title="Exemplo de teste">
 
@@ -250,7 +250,7 @@ Uma tentativa que grava [vídeo](/reference/config#video) recebe:
   não estão disponíveis. Leia os logs no dashboard do TestMu AI e use o TestMu
   AI Tunnel para acessar um servidor na sua rede.
 - **Backspace em dispositivos Android.** `press('Backspace')` e
-  `context.keyboard.press('Backspace')` falham com `UNSUPPORTED_CAPABILITY`:
+  `screen.keyboard.press('Backspace')` falham com `UNSUPPORTED_CAPABILITY`:
   esses dispositivos recebem texto pelo WebDriver, e o agent-device não envia
   tecla de apagar ali. Use `clear()` ou `fill()`.
 - **Conexão do navegador em até 60 segundos.** A engine web espera no máximo

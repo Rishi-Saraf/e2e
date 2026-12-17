@@ -14,7 +14,7 @@
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createFakeEngine, FAKE_APP, type FakeEngineBehavior, type FakeEngineHandle } from '../helpers/fake-engine.ts';
 import { freePort } from '../helpers/free-port.ts';
@@ -755,6 +755,36 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(ran.isError === true, text).toBe(false);
     expect(text).toMatch(/^Returned: "undefined undefined undefined kept kept too fake"\n/);
     await coded.close('done');
+  });
+
+  it('fails run_code at its time limit even when the code catches the failure the limit causes', async () => {
+    const coded = host(() => createFakeEngine({ gadget: true }));
+    const id = sessionId(await coded.open({}));
+    // The limit is five minutes: a fake clock reaches it, and keeps moving so the call can observe the screen after.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const running = coded.call(id, 'run_code', { code: "try { await context.gadget.pace(600_000); } catch { return 'caught'; }" }, { signal: new AbortController().signal });
+      const finished = running.then((result) => ({ result }));
+      let outcome: Awaited<typeof finished> | undefined;
+
+      for (let step = 0; outcome === undefined && step < 40; step++) {
+        await vi.advanceTimersByTimeAsync(10_000);
+        // A call that has finished wins the race with a value that is already there.
+        outcome = await Promise.race([finished, undefined]);
+      }
+
+      if (outcome === undefined) {
+        throw new Error('run_code did not finish within 400 s of fake time');
+      }
+
+      const ran = outcome.result;
+      const text = ran.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(ran.isError, text).toBe(true);
+      expect(text).toContain('run_code: the code did not finish within 300000 ms');
+    } finally {
+      vi.useRealTimers();
+      await coded.close('done');
+    }
   });
 
   it('answers UNKNOWN_TOOL for a name every object inherits', async () => {

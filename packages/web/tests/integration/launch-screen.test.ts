@@ -1,17 +1,29 @@
 /**
  * A web context `launch()` opened: `launch({ timeout })` bounds a navigation
- * as it bounds an action, and `screen.keyboard` takes Playwright's key names
- * and a character no US key types.
+ * and a URL wait as it bounds an action, and `screen.keyboard` takes
+ * Playwright's key names and a character no US key types.
  */
 
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { webkit } from 'playwright-core';
 import { launch, prepare } from '@e2e-dev/core';
+import { missingBrowserLibraries } from '../../src/install.ts';
+import { ChromiumWorker } from '../../src/chromium/worker.ts';
 import { surfaceOf, web } from '../../src/engine.ts';
+
+let hasWebKit = existsSync(webkit.executablePath());
+if (hasWebKit && process.platform === 'linux') {
+  // WebKit can use a wrapper script, which ldd cannot inspect.
+  const missing = await missingBrowserLibraries('webkit', process.env, false);
+  const browser = missing.length === 0 ? await webkit.launch({ timeout: 10_000 }).catch(() => undefined) : undefined;
+  hasWebKit = browser !== undefined;
+  await browser?.close();
+}
 
 const TIMEOUT_MS = 1_500;
 
@@ -21,8 +33,13 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
 
   beforeAll(async () => {
     // A server that never answers `/hangs`, so a navigation that waits for `load` waits until its budget ends.
+    let loaded = false;
     server = createServer((request, response) => {
       if (request.url === '/hangs') return;
+      if (request.url === '/hangs-on-reload') {
+        if (loaded) return;
+        loaded = true;
+      }
       response.setHeader('content-type', 'text/html; charset=utf-8');
       if (request.url === '/stalled') {
         response.end('<title>Ready</title><img src="/hangs">');
@@ -39,96 +56,121 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  const open = (timeout?: number) => launch(web(), { app: { url }, cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
+  const open = (timeout?: number, browser: 'chromium' | 'webkit' = 'chromium') => launch(web({ browser }), { app: { url }, cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
 
-  it.each(['clear', 'restore', 'failed restore'])('lists the current tabs while storage %s prepares a replacement context', async (change) => {
-    await using context = await open();
-    await context.app.open();
-    const saved = await context.storage.get();
-    const popup = await context.newScreen();
-    const [first] = await context.screens();
-    const browser = surfaceOf(context)!.context().browser()!;
-    const create = browser.newContext.bind(browser);
-    let entered!: () => void;
-    let release!: () => void;
-    const started = new Promise<void>((resolve) => { entered = resolve; });
-    const resume = new Promise<void>((resolve) => { release = resolve; });
-    const spy = vi.spyOn(browser, 'newContext').mockImplementationOnce(async (options) => {
-      entered();
-      await resume;
-      if (change === 'failed restore') throw new Error('context creation failed');
-      return create(options);
+  for (const browserName of ['chromium', 'webkit'] as const) {
+    describe.runIf(browserName === 'chromium' || hasWebKit)(`screen listings in ${browserName}`, () => {
+      it.each(['clear', 'restore', 'failed restore'])('lists the current tabs while storage %s prepares a replacement context', async (change) => {
+        using launched = vi.spyOn(ChromiumWorker.prototype, 'launch');
+        await using context = await open(undefined, browserName);
+        const handle = await launched.mock.results.at(-1)?.value;
+        await context.app.open();
+        const saved = await context.storage.get();
+        const popup = await context.newScreen();
+        const [first] = await context.screens();
+        let entered!: () => void;
+        let release!: () => void;
+        const started = new Promise<void>((resolve) => { entered = resolve; });
+        const resume = new Promise<void>((resolve) => { release = resolve; });
+        const hold = async () => {
+          entered();
+          await resume;
+          if (change === 'failed restore') throw new Error('context creation failed');
+        };
+        if (handle !== undefined) {
+          const { connection } = handle.target(undefined).page;
+          const send = connection.send.bind(connection);
+          vi.spyOn(connection, 'send').mockImplementation(async (method, params, session) => {
+            if (method === 'Target.createBrowserContext') await hold();
+            return send(method, params, session);
+          });
+        } else {
+          const browser = surfaceOf(context)!.context().browser()!;
+          const create = browser.newContext.bind(browser);
+          vi.spyOn(browser, 'newContext').mockImplementationOnce(async (options) => {
+            await hold();
+            return create(options);
+          });
+        }
+        const cleared = change === 'clear';
+        const replacing = cleared ? context.storage.clear() : context.storage.set(saved);
+        try {
+          await Promise.race([started, replacing.then(() => { throw new Error('expected to start opening a replacement context'); })]);
+          const listing = context.screens();
+          await expect(listing).resolves.toHaveLength(cleared ? 0 : 2);
+          if (!cleared) {
+            const listed = await listing;
+            expect(listed[0]).toBe(first);
+            expect(listed[1]).toBe(popup);
+          }
+          expect(await context.screen.isClosed()).toBe(cleared);
+          expect(await popup.isClosed()).toBe(cleared);
+        } finally {
+          release();
+          if (change === 'failed restore') await expect(replacing).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+          else await replacing;
+        }
+        const after = await context.screens();
+        if (change === 'failed restore') {
+          expect(after[0]).toBe(first);
+          expect(after[1]).toBe(popup);
+        } else expect(after).toEqual([]);
+      });
+
+      it('treats screens as closed when the local browser closed before the listing', async () => {
+        using launched = vi.spyOn(ChromiumWorker.prototype, 'launch');
+        await using context = await open(TIMEOUT_MS, browserName);
+        const handle = await launched.mock.results.at(-1)?.value;
+        await context.app.open();
+        const popup = await context.newScreen();
+        if (handle !== undefined) handle.target(undefined).page.connection.close();
+        else await surfaceOf(context)!.context().browser()!.close();
+        await expect(context.screens()).resolves.toEqual([]);
+        expect(await context.screen.isClosed()).toBe(true);
+        expect(await popup.isClosed()).toBe(true);
+        await popup.close();
+        await context.screen.close();
+      });
+
+      it.each(['tab', 'browser'])('distinguishes a closed tab from a lost browser when the %s closes during listing', async (closed) => {
+        using launched = vi.spyOn(ChromiumWorker.prototype, 'launch');
+        await using context = await open(TIMEOUT_MS, browserName);
+        const handle = await launched.mock.results.at(-1)?.value;
+        await context.app.open();
+        const [primary] = await context.screens();
+        await context.newScreen();
+        const page = handle === undefined ? surfaceOf(context)!.context().pages()[1]! : handle.openTabs()[1]!.page;
+        const title = page.title.bind(page);
+        vi.spyOn(page, 'title').mockImplementationOnce(async () => {
+          if (closed === 'tab') await page.close();
+          else if (handle !== undefined) handle.target(undefined).page.connection.close();
+          else await surfaceOf(context)!.context().browser()!.close();
+          return title();
+        });
+        if (closed === 'browser') {
+          await expect(context.screens()).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+        } else {
+          const listed = await context.screens();
+          expect(listed).toHaveLength(1);
+          expect(listed[0]).toBe(primary);
+        }
+      });
     });
-    const cleared = change === 'clear';
-    const replacing = cleared ? context.storage.clear() : context.storage.set(saved);
-    try {
-      await Promise.race([started, replacing]);
-      expect(spy).toHaveBeenCalledOnce();
-      const listing = context.screens();
-      await expect(listing).resolves.toHaveLength(cleared ? 0 : 2);
-      if (!cleared) {
-        const listed = await listing;
-        expect(listed[0]).toBe(first);
-        expect(listed[1]).toBe(popup);
-      }
-      expect(await context.screen.isClosed()).toBe(cleared);
-      expect(await popup.isClosed()).toBe(cleared);
-    } finally {
-      release();
-      spy.mockRestore();
-      if (change === 'failed restore') await expect(replacing).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
-      else await replacing;
-    }
-    const after = await context.screens();
-    if (change === 'failed restore') {
-      expect(after[0]).toBe(first);
-      expect(after[1]).toBe(popup);
-    } else expect(after).toEqual([]);
-  });
-
-  it('treats screens as closed when the local browser closed before the listing', async () => {
-    await using context = await open(TIMEOUT_MS);
-    await context.app.open();
-    const popup = await context.newScreen();
-    await surfaceOf(context)!.context().browser()!.close();
-    await expect(context.screens()).resolves.toEqual([]);
-    expect(await context.screen.isClosed()).toBe(true);
-    expect(await popup.isClosed()).toBe(true);
-    await popup.close();
-    await context.screen.close();
-  });
-
-  it.each(['tab', 'browser'])('distinguishes a closed tab from a lost browser when the %s closes during listing', async (closed) => {
-    await using context = await open(TIMEOUT_MS);
-    await context.app.open();
-    const [primary] = await context.screens();
-    await context.newScreen();
-    const page = surfaceOf(context)!.context().pages()[1]!;
-    const title = page.title.bind(page);
-    vi.spyOn(page, 'title').mockImplementationOnce(async () => {
-      if (closed === 'tab') await page.close();
-      else await page.context().browser()!.close();
-      return title();
-    });
-    if (closed === 'browser') {
-      await expect(context.screens()).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
-    } else {
-      const listed = await context.screens();
-      expect(listed).toHaveLength(1);
-      expect(listed[0]).toBe(primary);
-    }
-  });
+  }
 
   it('shares a browser while keeping viewport, locale and time zone local to each launch', async () => {
     const defaults = { locale: 'en-US', timezoneId: 'UTC', viewport: { width: 1024, height: 768 } };
     const options = { locale: 'pl-PL', timezoneId: 'Europe/Warsaw', viewport: { width: 390, height: 844 } };
     const engine = web(defaults);
     await using prepared = prepare(engine, { app: { url } });
+    using acquire = vi.spyOn(ChromiumWorker.prototype, 'acquireBrowser');
     await using alice = await launch(prepared, { name: 'alice', overrides: options });
+    const browser = await acquire.mock.results.at(-1)!.value;
     await expect(launch(prepared, { overrides: { locale: '!!' } })).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT', message: expect.stringContaining('web launch overrides'),
     });
     await using bob = await launch(prepared, { name: 'bob' });
+    expect(await acquire.mock.results.at(-1)!.value).toBe(browser);
     await Promise.all([alice.app.open(), bob.app.open()]);
     const profile = () => ({
       viewport: { width: innerWidth, height: innerHeight },
@@ -139,13 +181,21 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     expect(() => surfaceOf(engine)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('surfaceOf(context)') }));
     expect(surfaceOf({ ...engine, name: 'mobile' })).toBeUndefined();
     expect(surfaceOf(prepared)).toBeUndefined();
-    const aliceSurface = surfaceOf(alice)!;
-    const browser = aliceSurface.context().browser();
+    expect(surfaceOf(alice)).toBeUndefined();
+    expect(surfaceOf(bob)).toBeUndefined();
     await alice.dispose();
-    expect(() => aliceSurface.context()).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
-    expect(() => surfaceOf(alice)!.page()).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
-    expect(surfaceOf(bob)!.context().browser()).toBe(browser);
     expect(await bob.screen.evaluate(profile)).toEqual(defaults);
+  });
+
+  it.runIf(hasWebKit)('exposes the live Playwright page and context until the client closes', async () => {
+    await using client = await launch(web({ browser: 'webkit' }), { app: { url } });
+    await client.app.open();
+    const live = surfaceOf(client)!;
+    expect(live.page().context()).toBe(live.context());
+    expect(await live.page().title()).toBe('Form');
+    await client.dispose();
+    expect(() => live.context()).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+    expect(() => live.page()).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
   });
 
   it('redacts configured secrets in override validation errors', async () => {
@@ -156,11 +206,13 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
 
   it.each([true, false])('closes only the dedicated browser with its client (dedicatedProcess default %s)', async (dedicatedProcess) => {
     await using prepared = prepare(web({ dedicatedProcess }), { app: { url } });
+    using acquire = vi.spyOn(ChromiumWorker.prototype, 'acquireBrowser');
     await using first = await launch(prepared);
+    const firstBrowser = await acquire.mock.results.at(-1)!.value;
     await using second = await launch(prepared, { overrides: { dedicatedProcess: !dedicatedProcess } });
     const [privateClient, sharedClient] = dedicatedProcess ? [first, second] : [second, first];
-    const browser = surfaceOf(privateClient)!.context().browser()!;
-    const shared = surfaceOf(sharedClient)!.context().browser()!;
+    const secondBrowser = await acquire.mock.results.at(-1)!.value;
+    const [browser, shared] = dedicatedProcess ? [firstBrowser, secondBrowser] : [secondBrowser, firstBrowser];
     expect(browser).not.toBe(shared);
     await privateClient.dispose();
     expect(browser.isConnected()).toBe(false);
@@ -249,12 +301,24 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
       await expect(context.screen.navigate('/hangs')).rejects.toMatchObject({ category: 'test' });
       expect(Date.now() - started).toBeLessThan(TIMEOUT_MS + 2_000);
 
+      await context.screen.navigate('/hangs-on-reload', { waitUntil: 'load' });
       const reloading = Date.now();
       await expect(context.screen.reload()).rejects.toBeInstanceOf(Error);
       expect(Date.now() - reloading).toBeLessThan(TIMEOUT_MS + 2_000);
     } finally {
       await context.dispose();
     }
+  });
+
+  it('fails screen.waitForURL() with no timeout of its own at the launch timeout', async () => {
+    await using context = await open(TIMEOUT_MS);
+    await context.screen.navigate('/');
+
+    const started = Date.now();
+    await expect(context.screen.waitForURL(/\/never$/)).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(1_000);
+    expect(elapsed).toBeLessThan(TIMEOUT_MS + 2_000);
   });
 
   it('presses Playwright key names and a character off the US layout on screen.keyboard', async () => {

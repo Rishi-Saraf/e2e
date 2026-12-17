@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
-import { isCiMode } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode } from '@e2e-dev/core/lib/config/ci';
 import { envValue } from '@e2e-dev/core/lib/internal/env';
 import { detectPackageManager } from '../internal/package-manager.ts';
 import { plainToken } from './token.ts';
