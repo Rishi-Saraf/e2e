@@ -1465,7 +1465,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
   const textCache = new Map<Node, string>();
   const skipForText = (el: Element): boolean => {
     const name = nodeNameOf(el);
-    const head = el.ownerDocument.head;
+    const head = ownerDocumentOf(el).head;
     return name === 'SCRIPT' || name === 'NOSCRIPT' || name === 'STYLE' || (head !== null && head.contains(el));
   };
   const textOf = (root: Node): string => {
@@ -1507,10 +1507,13 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     }
     return out;
   };
-  const immediateTextsOf = (el: Element): string[] => {
-    if (skipForText(el)) return [];
-    if (el instanceof HTMLInputElement && (el.type === 'submit' || el.type === 'button' || el.type === 'reset')) {
-      return [el.value];
+  const immediateTextsOf = (node: Element | ShadowRoot): string[] => {
+    if (node.nodeType === 1) {
+      const el = node as Element;
+      if (skipForText(el)) return [];
+      if (el instanceof HTMLInputElement && (el.type === 'submit' || el.type === 'button' || el.type === 'reset')) {
+        return [el.value];
+      }
     }
     const runs: string[] = [];
     let current = '';
@@ -1527,11 +1530,11 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       }
       flush();
     };
-    walkImmediate(el);
-    if (el.shadowRoot !== null) walkImmediate(el.shadowRoot);
+    walkImmediate(node);
+    if (node.nodeType === 1 && (node as Element).shadowRoot !== null) walkImmediate((node as Element).shadowRoot!);
     return runs;
   };
-  const makeTextTest = (raw: string, mode: 'engine' | 'has-text' | 'text' | 'text-is' | 'text-matches'): ((el: Element) => boolean) => {
+  const makeTextTest = (raw: string, mode: 'engine' | 'has-text' | 'text' | 'text-is' | 'text-matches'): ((node: Element | ShadowRoot) => boolean) => {
     const trimmed = raw.trim();
     if (mode === 'text-matches') {
       const args = split(trimmed, (index) => (trimmed[index] === ',' ? 1 : 0)).map((a) => a.trim());
@@ -1541,19 +1544,19 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       const flagsRaw = args[1] ?? '';
       const flags = (flagsRaw.startsWith('"') && flagsRaw.endsWith('"')) || (flagsRaw.startsWith("'") && flagsRaw.endsWith("'")) ? unquote(flagsRaw) : flagsRaw;
       const re = new RegExp(pat, flags);
-      return (el) => {
-        if (skipForText(el)) return false;
+      return (node) => {
+        if (node.nodeType === 1 && skipForText(node as Element)) return false;
         re.lastIndex = 0;
-        return re.test(textOf(el));
+        return re.test(textOf(node));
       };
     }
     if (trimmed.startsWith('/') && trimmed.lastIndexOf('/') > 0) {
       const last = trimmed.lastIndexOf('/');
       const re = new RegExp(trimmed.slice(1, last), trimmed.slice(last + 1));
-      return (el) => {
-        if (skipForText(el)) return false;
+      return (node) => {
+        if (node.nodeType === 1 && skipForText(node as Element)) return false;
         re.lastIndex = 0;
-        return re.test(textOf(el));
+        return re.test(textOf(node));
       };
     }
     const quoted = trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")));
@@ -1561,26 +1564,22 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     const exact = mode === 'text-is' || (mode === 'engine' && quoted);
     if (exact) {
       const needle = normalizeText(value);
-      return (el) => {
-        if (skipForText(el)) return false;
-        const immediate = immediateTextsOf(el);
+      return (node) => {
+        if (node.nodeType === 1 && skipForText(node as Element)) return false;
+        const immediate = immediateTextsOf(node);
         if (needle === '' && immediate.length === 0) return true;
         return immediate.some((run) => normalizeText(run) === needle);
       };
     }
     const needle = normalizeText(value).toLowerCase();
-    return (el) => !skipForText(el) && normalizeText(textOf(el)).toLowerCase().includes(needle);
+    return (node) => !(node.nodeType === 1 && skipForText(node as Element)) && normalizeText(textOf(node)).toLowerCase().includes(needle);
   };
-  /** Whether an immediate light child or open shadow child matches `test`, matching Playwright's text selector suppression. */
-  const hasMatchingChild = (el: Element, test: (node: Element) => boolean): boolean => {
+  /** Whether an immediate light child or open shadow root matches `test`, matching Playwright's text selector suppression. */
+  const hasMatchingChild = (el: Element, test: (node: Element | ShadowRoot) => boolean): boolean => {
     for (let child = el.firstElementChild; child !== null; child = child.nextElementSibling) {
       if (test(child)) return true;
     }
-    if (el.shadowRoot !== null) {
-      for (let child = el.shadowRoot.firstElementChild; child !== null; child = child.nextElementSibling) {
-        if (test(child)) return true;
-      }
-    }
+    if (el.shadowRoot !== null && test(el.shadowRoot)) return true;
     return false;
   };
   type LayoutKind = 'left-of' | 'right-of' | 'above' | 'below' | 'near';
@@ -1626,7 +1625,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
   };
   type PwPseudo =
     | { readonly kind: 'visible' }
-    | { readonly kind: 'has-text' | 'text' | 'text-is' | 'text-matches'; readonly test: (el: Element) => boolean }
+    | { readonly kind: 'has-text' | 'text' | 'text-is' | 'text-matches'; readonly test: (el: Element | ShadowRoot) => boolean }
     | { readonly kind: 'has' | 'not' | 'is' | 'light'; readonly arg: string }
     | { readonly kind: 'nth-match'; readonly arg: string; readonly index: number }
     | { readonly kind: LayoutKind; readonly arg: string; readonly maxDistance: number | undefined };
@@ -2662,7 +2661,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       return title === null ? '' : title.trim();
     };
     const NAME_PROHIBITED_ROLES = new Set([
-      'caption', 'code', 'deletion', 'emphasis', 'generic', 'insertion', 'none', 'paragraph', 'presentation', 'strong', 'subscript', 'superscript',
+      'caption', 'code', 'definition', 'deletion', 'emphasis', 'generic', 'insertion', 'mark', 'none', 'paragraph', 'presentation', 'strong', 'subscript', 'superscript', 'term', 'time',
     ]);
     const PLACEHOLDER_INPUT_TYPES = new Set(['text', 'password', 'number', 'search', 'tel', 'email', 'url']);
     const accTextOf = (el: Element, inReference = false, fromContent = false): string => normalizeText(rawAccTextOf(el, new Set(), inReference, includeHidden, false, fromContent));
@@ -2747,6 +2746,12 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     const isDisabledEl = (el: Element): boolean => {
       if (el instanceof HTMLOptionElement) {
         if (el.disabled || (el.parentElement instanceof HTMLOptGroupElement && el.parentElement.disabled)) return true;
+        for (let at: Element | null = el.parentElement; at !== null; at = parentOf(at)) {
+          if (at instanceof HTMLFieldSetElement && at.disabled) {
+            const firstLegend = Array.from(at.children).find((c) => c instanceof HTMLLegendElement);
+            if (firstLegend === undefined || !firstLegend.contains(el)) return true;
+          }
+        }
       } else if (elMatches(el, ':disabled')) {
         return true;
       }

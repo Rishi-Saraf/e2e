@@ -236,10 +236,8 @@ const PAGE_READ = `function (options, selectors, base64, enterFrames, textPatter
   const registryKey = ${JSON.stringify(REGISTRY_KEY)};
   const nodeProto = Object.getPrototypeOf(Element.prototype);
   const getNodeName = nodeProto ? Object.getOwnPropertyDescriptor(nodeProto, 'nodeName')?.get : undefined;
-  const getOwnerDocument = nodeProto ? Object.getOwnPropertyDescriptor(nodeProto, 'ownerDocument')?.get : undefined;
   const getRootNodeFn = nodeProto ? Object.getOwnPropertyDescriptor(nodeProto, 'getRootNode')?.value : undefined;
   const nodeNameOf = (node) => (getNodeName ? getNodeName.call(node) : node.nodeName);
-  const ownerDocumentOf = (node) => (getOwnerDocument ? getOwnerDocument.call(node) : node.ownerDocument) ?? document;
   const rootNodeOf = (node) => (typeof getRootNodeFn === 'function' ? getRootNodeFn.call(node) : node.getRootNode());
   const normalizeText = (text) => text.replace(/[\\u200b\\u00ad]/g, '').trim().replace(/\\s+/g, ' ');
   const domTexts = new Map();
@@ -248,7 +246,7 @@ const PAGE_READ = `function (options, selectors, base64, enterFrames, textPatter
     if (full !== undefined) return full;
     full = '';
     const name = nodeNameOf(root);
-    const head = ownerDocumentOf(root).head;
+    const head = root.ownerDocument.head;
     if (name === 'SCRIPT' || name === 'NOSCRIPT' || name === 'STYLE' || (head !== null && head.contains(root))) {
       domTexts.set(root, full);
       return full;
@@ -322,7 +320,7 @@ const PAGE_READ = `function (options, selectors, base64, enterFrames, textPatter
     const tests = textPatterns.map(compilePageText);
     const skipForText = (element) => {
       const name = nodeNameOf(element);
-      const head = ownerDocumentOf(element).head;
+      const head = element.ownerDocument.head;
       return name === 'SCRIPT' || name === 'NOSCRIPT' || name === 'STYLE' || (head !== null && head.contains(element));
     };
     textMatches = textPatterns.map(() => []);
@@ -383,7 +381,7 @@ const PAGE_READ = `function (options, selectors, base64, enterFrames, textPatter
       const labelledBy = element.getAttribute('aria-labelledby');
       if (labelledBy !== null && labelledBy.trim() !== '') {
         const root = rootNodeOf(element);
-        const byId = typeof root.getElementById === 'function' ? root : ownerDocumentOf(element);
+        const byId = typeof root.getElementById === 'function' ? root : element.ownerDocument;
         const parts = [];
         for (const token of labelledBy.trim().split(/\\s+/)) {
           const target = byId.getElementById(token);
