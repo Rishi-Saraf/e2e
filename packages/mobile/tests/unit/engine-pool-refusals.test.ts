@@ -165,6 +165,16 @@ describe('a device another agent-device session holds', () => {
       }
       await disposeHarnesses();
     }
+
+    // A short-lived refusal skips a free device reserved by another target and keeps the slot's own device.
+    const reserved = harness({ device: undefined });
+    reserved.fake.respond('devices.list', () => [device('A'), device('B')]);
+    reserved.fake.respond('command.prepare', refuse(transient, ['A']));
+    const kept = await reserved.prepare({ demand: 1, reservedResources: ['B'] });
+    expect(ids(...(kept.resources ?? []).map(({ binding }) => binding.deviceId ?? binding.device ?? ''))).toBe(ids('A'));
+    await reserved.start({ resource: kept.resources![0]! });
+    expect(reserved.fake.lastArgs('devices.boot')).toMatchObject({ udid: 'A' });
+    await disposeHarnesses();
   });
 
   it('never moves a leased device or a slot no device was found for, nor on a failure that is no live claim', async () => {
