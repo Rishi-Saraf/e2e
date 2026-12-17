@@ -218,11 +218,13 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
       expect(await tap()).toContain('No test line: it ran on tab 2');
 
       await act('close_tab', { tab: 1 });
-      expect(await act('navigate', { url: `${app.url}/test-lines` })).toContain('No test line: it ran on tab 1');
+      // With one tab left the observation has no tab number, so the note names a screen, not a tab.
+      const elsewhere = "it ran on another screen, not the test's pinned screen";
+      expect(await act('navigate', { url: `${app.url}/test-lines` })).toContain(`No test line: ${elsewhere}`);
       expect.soft(await tap()).toMatch(/No test line: .*context\.screens\(\)/);
       const draft = await act('test_lines');
       expect.soft(draft).not.toContain(line);
-      expect.soft(draft).toContain('// tap: no test line: it ran on tab 1');
+      expect.soft(draft).toContain(`// tap: no test line: ${elsewhere}`);
 
       // The replacement is tab 2 in opening order. The surviving tab is now tab 1.
       await act('run_code', { code: "await screen.navigate('/test-lines');" });
@@ -230,7 +232,7 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
       await act('switch_tab', { tab: 1 });
       expect.soft(await tap()).toContain('No test line: it ran on tab 1');
       await act('run_code', { code: 'await screen.close();' });
-      expect.soft(await tap()).toContain('No test line: it ran on tab 1');
+      expect.soft(await tap()).toContain(`No test line: ${elsewhere}`);
       expect((await act('test_lines')).split('\n').filter((entry) => entry === line)).toEqual([line]);
     } finally {
       await client.callTool({ name: 'close_session', arguments: {} });
