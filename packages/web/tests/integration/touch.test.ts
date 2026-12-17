@@ -1480,8 +1480,8 @@ describe('web({ touchscreen })', () => {
     await using session = await launch(touchHost);
     await session.screen.navigate('/nav');
     await session.screen.getByRole('link', 'Next').tap();
+    expect(await session.screen.url()).toBe(`${url}/slow`);
     expect(await session.screen.getByRole('heading', 'Next').textContent()).toBe('Next');
-    expect(await session.screen.evaluate<string>('location.pathname')).toBe('/slow');
   });
 
   it('drags a draggable element with touch events and starts no HTML drag and drop', async () => {
