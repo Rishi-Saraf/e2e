@@ -1305,6 +1305,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           ? new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true, composed: true })
           : new Event('beforeinput', { cancelable: true, bubbles: true, composed: true });
         if (target.dispatchEvent(beforeInput)) {
+          if (!target.isConnected || !holdsFocus(host)) return { kind: 'lostFocus' };
           doc.execCommand('delete', false);
         }
         return { kind: 'inserted' };
