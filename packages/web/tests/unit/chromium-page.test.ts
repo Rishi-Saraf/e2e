@@ -678,6 +678,71 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('blocks sensitive fills redirected into a dynamically attached iframe or an outer nested closed shadow root', async () => {
+    const own = await tab('/plain');
+    try {
+      // 1. Dynamically created iframe focused from a macrotask between fillValue and Input.insertText.
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<input id="pw-dyn" type="password">';
+        document.getElementById('pw-dyn').addEventListener('focus', () => {
+          setTimeout(() => {
+            const frame = document.createElement('iframe');
+            frame.id = 'late-frame';
+            document.body.appendChild(frame);
+            const decoy = frame.contentDocument.createElement('input');
+            decoy.id = 'decoy';
+            frame.contentDocument.body.appendChild(decoy);
+            decoy.focus();
+          }, 0);
+        });
+      })()`);
+      const [pwDyn] = await nodesOn(own, { kind: 'custom', type: 'selector', value: '#pw-dyn' });
+      await expect(
+        performOnNode(own, registry, pwDyn!.ref, { kind: 'fill', value: 'dyn-secret', sensitive: true }, call()),
+      ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(
+        await own.evaluateMainWorld<string>(
+          own.mainFrame,
+          `document.getElementById('late-frame')?.contentDocument?.getElementById('decoy')?.value ?? ''`,
+        ),
+      ).toBe('');
+
+      // 2. Nested closed shadow roots: allow filling the inner password input, block a macrotask shift to an outer-root decoy.
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<div id="outer-host"></div>';
+        const outerHost = document.getElementById('outer-host');
+        const outerRoot = outerHost.attachShadow({ mode: 'closed' });
+        const outerDecoy = document.createElement('input');
+        outerDecoy.id = 'outer-decoy';
+        const innerHost = document.createElement('div');
+        const innerRoot = innerHost.attachShadow({ mode: 'closed' });
+        const pwOk = document.createElement('input');
+        pwOk.type = 'password';
+        pwOk.setAttribute('aria-label', 'Nested Ok');
+        const pwHijack = document.createElement('input');
+        pwHijack.type = 'password';
+        pwHijack.setAttribute('aria-label', 'Nested Hijack');
+        pwHijack.addEventListener('focus', () => {
+          setTimeout(() => outerDecoy.focus(), 0);
+        });
+        innerRoot.append(pwOk, pwHijack);
+        outerRoot.append(outerDecoy, innerHost);
+        window.__nestedTest = { pwOk, pwHijack, outerDecoy };
+      })()`);
+      const [pwOk] = await nodesOn(own, role('textbox', 'Nested Ok'));
+      await performOnNode(own, registry, pwOk!.ref, { kind: 'fill', value: 'inner-secret', sensitive: true }, call());
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `window.__nestedTest.pwOk.value`)).toBe('inner-secret');
+
+      const [pwHijack] = await nodesOn(own, role('textbox', 'Nested Hijack'));
+      await expect(
+        performOnNode(own, registry, pwHijack!.ref, { kind: 'fill', value: 'leaked-secret', sensitive: true }, call()),
+      ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `window.__nestedTest.outerDecoy.value`)).toBe('');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('taps inside frames an ancestor scales, in process and out of it', async () => {
     const own = await tab('/scaled-frames');
     try {

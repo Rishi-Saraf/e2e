@@ -331,7 +331,7 @@ const BLOCK_FOREIGN_BEFOREINPUT = `(() => {
     cleanup: () => {
       window.removeEventListener('beforeinput', onBeforeInput, { capture: true });
       Reflect.deleteProperty(window, key);
-      return blocked;
+      return { blocked, delivered: false };
     },
   });
 })()`;
@@ -339,7 +339,12 @@ const BLOCK_FOREIGN_BEFOREINPUT = `(() => {
 /** Removes the window-level sensitive fill `beforeinput` guard independently of the original element's connected state. */
 const CLEANUP_SENSITIVE_FILL_GUARD = `(() => {
   const guard = Reflect.get(window, Symbol.for('e2e.sensitiveFillGuard'));
-  return guard && typeof guard.cleanup === 'function' ? Boolean(guard.cleanup()) : false;
+  if (!guard || typeof guard.cleanup !== 'function') return null;
+  const result = guard.cleanup();
+  if (result && typeof result === 'object') {
+    return { blocked: Boolean(result.blocked), delivered: Boolean(result.delivered) };
+  }
+  return { blocked: Boolean(result), delivered: false };
 })()`;
 
 /**
@@ -352,35 +357,65 @@ const CLEANUP_SENSITIVE_FILL_GUARD = `(() => {
 async function fill(step: Step, value: string, sensitive = false): Promise<void> {
   const { budget, page } = step;
   await waitReady(step, 'checkEditable');
-  const outcome = await sendOp(budget, step, 'fillValue', value, sensitive);
-  if (outcome.kind === 'set') {
-    if (!outcome.result.ok) throw notActionable(outcome.result.reason);
+  if (!sensitive) {
+    const outcome = await sendOp(budget, step, 'fillValue', value, false);
+    if (outcome.kind === 'set') {
+      if (!outcome.result.ok) throw notActionable(outcome.result.reason);
+      return;
+    }
+    if (outcome.kind === 'lostFocus') throw lostFocus();
+    if (outcome.kind === 'inserted') return;
+    if (value === '') await budget.send(() => page.keyboard.press('Delete', gesture(budget)));
+    else await budget.send(() => page.keyboard.insertText(value));
     return;
   }
-  if (outcome.kind === 'lostFocus') throw lostFocus();
-  if (outcome.kind === 'inserted') return;
-  const guardedFrames: string[] = sensitive ? [step.frameId] : [];
+  const removeInitScript = await page.addTemporaryInitScript(BLOCK_FOREIGN_BEFOREINPUT);
+  let targetGuarded = false;
   let blocked = false;
+  let missedTarget = false;
   try {
-    if (sensitive) {
-      const foreign = page.frames()
-        .filter((frame) => frame.frameId !== step.frameId && frame.mainWorldId !== undefined)
-        .map((frame) => frame.frameId);
-      await Promise.all(foreign.map(async (frameId) => {
-        const ok = await page.evaluateMainWorld<void>(frameId, BLOCK_FOREIGN_BEFOREINPUT).then(() => true, () => false);
-        if (ok) guardedFrames.push(frameId);
-      }));
+    // Guard every existing foreign frame before fillValue runs so focus/select
+    // handlers cannot redirect into an unguarded or newly attached frame.
+    const preForeign = new Set<string>(
+      page.frames()
+        .filter((frame) => frame.frameId !== step.frameId)
+        .map((frame) => frame.frameId),
+    );
+    await Promise.all([...preForeign].map((frameId) =>
+      page.evaluateMainWorld<void>(frameId, BLOCK_FOREIGN_BEFOREINPUT).catch(() => undefined)));
+    const outcome = await sendOp(budget, step, 'fillValue', value, true);
+    if (outcome.kind === 'set') {
+      if (!outcome.result.ok) throw notActionable(outcome.result.reason);
+      return;
+    }
+    if (outcome.kind === 'lostFocus') throw lostFocus();
+    if (outcome.kind === 'inserted') return;
+    targetGuarded = true;
+    const postForeign = page.frames()
+      .filter((frame) => frame.frameId !== step.frameId && !preForeign.has(frame.frameId))
+      .map((frame) => frame.frameId);
+    if (postForeign.length > 0) {
+      await Promise.all(postForeign.map((frameId) =>
+        page.evaluateMainWorld<void>(frameId, BLOCK_FOREIGN_BEFOREINPUT).catch(() => undefined)));
     }
     if (value === '') await budget.send(() => page.keyboard.press('Delete', gesture(budget)));
     else await budget.send(() => page.keyboard.insertText(value));
   } finally {
-    if (guardedFrames.length > 0) {
-      const results = await Promise.all(guardedFrames.map((frameId) =>
-        page.evaluateMainWorld<boolean>(frameId, CLEANUP_SENSITIVE_FILL_GUARD).catch(() => false)));
-      blocked = results.some(Boolean);
+    await removeInitScript();
+    const frameIds = new Set<string>(page.frames().map((frame) => frame.frameId));
+    if (targetGuarded) frameIds.add(step.frameId);
+    const results = await Promise.all([...frameIds].map(async (frameId) => {
+      const res = await page.evaluateMainWorld<{ blocked: boolean; delivered: boolean } | null>(frameId, CLEANUP_SENSITIVE_FILL_GUARD).catch(() => null);
+      return { frameId, res };
+    }));
+    blocked = results.some(({ res }) => res?.blocked === true);
+    if (targetGuarded && value !== '') {
+      const targetRes = results.find(({ frameId }) => frameId === step.frameId)?.res;
+      // If the target frame stayed on the same document (its guard was still present) yet never saw an allowed beforeinput, input went elsewhere.
+      if (targetRes !== null && targetRes !== undefined && !targetRes.delivered) missedTarget = true;
     }
   }
-  if (blocked) throw lostFocus();
+  if (blocked || missedTarget) throw lostFocus();
 }
 
 /**

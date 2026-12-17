@@ -1129,13 +1129,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           at = sr.host;
         }
         const outermostClosedHost = closedHosts.at(-1)?.host;
+        let delivered = false;
         const block = (event: Event): void => {
           blocked = true;
           event.preventDefault();
           event.stopImmediatePropagation();
         };
         const onWindowBeforeInput = (event: Event): void => {
-          if (!initial.isConnected || !stillSecure()) {
+          if (!initial.isConnected || !stillSecure() || !holdsFocus(host)) {
             block(event);
             return;
           }
@@ -1144,22 +1145,40 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
             if (actual !== outermostClosedHost) block(event);
             return;
           }
-          if (!isInitialTarget(actual)) block(event);
-        };
-        const onClosedBeforeInput = (event: Event): void => {
-          if (!initial.isConnected || !stillSecure() || !isInitialTarget(event.composedPath()[0] ?? event.target)) {
+          if (!isInitialTarget(actual)) {
             block(event);
+            return;
           }
+          delivered = true;
         };
-        const innerClosedRoot = closedHosts[0]?.root;
+        const closedListeners = closedHosts.map(({ root }, index) => {
+          const expectedHost = index > 0 ? closedHosts[index - 1]!.host : undefined;
+          const listener = (event: Event): void => {
+            if (!initial.isConnected || !stillSecure() || !holdsFocus(host)) {
+              block(event);
+              return;
+            }
+            const actual = event.composedPath()[0] ?? event.target;
+            if (expectedHost !== undefined) {
+              if (actual !== expectedHost) block(event);
+              return;
+            }
+            if (!isInitialTarget(actual)) {
+              block(event);
+              return;
+            }
+            delivered = true;
+          };
+          root.addEventListener('beforeinput', listener, { capture: true });
+          return { root, listener };
+        });
         win.addEventListener('beforeinput', onWindowBeforeInput, { capture: true });
-        innerClosedRoot?.addEventListener('beforeinput', onClosedBeforeInput, { capture: true });
         Reflect.set(win, guardKey, {
           cleanup: () => {
             win.removeEventListener('beforeinput', onWindowBeforeInput, { capture: true });
-            innerClosedRoot?.removeEventListener('beforeinput', onClosedBeforeInput, { capture: true });
+            for (const { root, listener } of closedListeners) root.removeEventListener('beforeinput', listener, { capture: true });
             Reflect.deleteProperty(win, guardKey);
-            return blocked;
+            return { blocked, delivered };
           },
         });
       }

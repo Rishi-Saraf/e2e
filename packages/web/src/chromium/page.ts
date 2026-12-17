@@ -1407,6 +1407,43 @@ export class CdpPage {
   }
 
   /**
+   * Installs a temporary new-document script on every current and future
+   * page/iframe session until the returned disposer removes it.
+   */
+  async addTemporaryInitScript(source: string): Promise<() => Promise<void>> {
+    const installed: { readonly session: Session; readonly identifier: string }[] = [];
+    const seen = new Set<string>();
+    let disposed = false;
+    const install = async (session: Session): Promise<void> => {
+      try {
+        const { identifier } = await session.send('Page.addScriptToEvaluateOnNewDocument', { source });
+        if (disposed) {
+          await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => undefined);
+          return;
+        }
+        installed.push({ session, identifier });
+      } catch {
+        // Session may close while installing.
+      }
+    };
+    const hook: ChildSessionHook = async (session, info) => {
+      if (disposed || (info.type !== 'page' && info.type !== 'iframe') || seen.has(session.sessionId)) return;
+      seen.add(session.sessionId);
+      await install(session);
+    };
+    const existing = this.allSessions();
+    for (const session of existing) seen.add(session.sessionId);
+    this.hooks.add(hook);
+    await Promise.all(existing.map(install));
+    return async () => {
+      disposed = true;
+      this.hooks.delete(hook);
+      await Promise.all(installed.map(({ session, identifier }) =>
+        session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => undefined)));
+    };
+  }
+
+  /**
    * Runs one clock call in every frame of the page, installing the clock
    * first where it is not yet, and adds it to the document scripts, so the
    * documents that come next replay it in order with the other scripts. A
