@@ -248,6 +248,8 @@ const ROUTES: Record<string, string> = {
   '/list-at-edge': `<!doctype html><style>body{margin:0}</style><div role="list" ontouchstart="window.touched = true" style="position:fixed;left:0;top:100%;width:200px;height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
   '/hidden-list-below': `<!doctype html><style>body{margin:0}</style><div style="height:2000px"></div><div role="list" aria-label="Hidden" style="visibility:hidden;height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
   '/empty-list-below': `<!doctype html><style>body{margin:0}</style><div style="height:2000px"></div><div role="list" aria-label="Empty" style="height:0;overflow:hidden"><div style="height:2000px">Rows</div></div>`,
+  // Buttons 2 px wide in a frame drawn at half size, so a button's middle falls on half a pixel of the page.
+  '/frame-halved-narrow': `<!doctype html><style>body{margin:0}</style><script>window.heard = []</script><iframe style="display:block;border:0;width:100px;height:30px;transform:scale(0.5);transform-origin:0 0" srcdoc="<style>body{margin:0;display:flex}button{width:2px;height:30px;border:0;padding:0}</style>${['A', 'B', 'C'].map((name) => `<button aria-label='${name}' onclick='parent.heard.push(&quot;${name}&quot;)'></button>`).join('')}"></iframe>`,
   '/drawer': `<!doctype html><style>body{margin:0}#drawer{position:fixed;left:0;top:0;width:300px;height:400px;transform:translateX(-300px);transition:transform 450ms linear}#drawer.open{transform:none}</style><div id="drawer"><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div></div>`,
   '/inner-list': `<!doctype html><style>body{margin:0}</style><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div><script>
     const list = document.querySelector('[role=list]');
@@ -965,6 +967,13 @@ describe('web({ touchscreen })', () => {
     await session.screen.frameLocator('iframe').getByRole('button', 'Left').tap({ timeout: 1_500 });
     await session.screen.frameLocator('iframe').getByRole('button', 'Right').tap({ timeout: 1_500 });
     expect(await session.screen.evaluate<string[]>('window.heard')).toEqual(['Left', 'Right']);
+  });
+
+  it('taps a button whose middle falls on half a pixel of the page in a frame drawn at half size', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/frame-halved-narrow');
+    await session.screen.frameLocator('iframe').getByRole('button', 'B').tap({ timeout: 1_500 });
+    expect(await session.screen.evaluate<string[]>('window.heard')).toEqual(['B']);
   });
 
   it('refuses a frame a motion path turns around', async () => {

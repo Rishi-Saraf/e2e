@@ -1271,7 +1271,8 @@ export class CdpPage {
    * through the corners the browser draws each frame on the way at, and
    * whether a touch there reaches each of those frames in the document
    * around it (`FRAME_HIT_TEST`), and whether a frame's element or one above
-   * it is animating, so a caller can read it once more. The corners place a frame whatever the
+   * it is animating, so a caller can read it once more, and how much the
+   * frames scale a length of the frame's document there. The corners place a frame whatever the
    * transforms around it do, perspective, 3D composition, and transforms
    * that do not apply to it included, where `frameOffset` composes the CSS
    * transforms it reads. Null when a frame on the way is not drawn as an
@@ -1284,6 +1285,7 @@ export class CdpPage {
     readonly hit: boolean;
     readonly ancestorFrameIds: readonly string[];
     readonly animated: boolean;
+    readonly scale: { readonly x: number; readonly y: number };
   } | null | undefined> {
     const chain: { readonly frame: FrameState; readonly holder: FrameState }[] = [];
     let frame = this.frameStates.get(frameId);
@@ -1311,10 +1313,12 @@ export class CdpPage {
       const ancestorFrameIds = chain.map((link) => link.holder.frameId);
       const animated = placed.some((each) => each.animated);
       let at = point;
+      // How much the frames so far scale a length of the frame's document.
+      let factor = { x: 1, y: 1 };
       let hit = true;
       for (const [index, { holder, owner, drawn, origin, scale }] of placed.entries()) {
         // A frame the browser draws no box for shows nothing of its document: there is no point of it to touch.
-        if (!drawn) return { point: at, hit: false, ancestorFrameIds, animated };
+        if (!drawn) return { point: at, hit: false, ancestorFrameIds, animated, scale: factor };
         if (scale === null) return null;
         const inRoot = { x: origin.x + at.x * scale.x, y: origin.y + at.y * scale.y };
         // A document around the frame that shares its session with the one around it is drawn into that session's root
@@ -1323,12 +1327,14 @@ export class CdpPage {
         if (outer !== undefined && outer.holder.session === holder.session) {
           if (outer.scale === null) return null;
           at = { x: (inRoot.x - outer.origin.x) / outer.scale.x, y: (inRoot.y - outer.origin.y) / outer.scale.y };
+          factor = { x: (factor.x * scale.x) / outer.scale.x, y: (factor.y * scale.y) / outer.scale.y };
         } else {
           at = inRoot;
+          factor = { x: factor.x * scale.x, y: factor.y * scale.y };
         }
         if (hit) hit = await this.callOn<boolean>(holder.frameId, owner, FRAME_HIT, [at.x, at.y]);
       }
-      return { point: at, hit, ancestorFrameIds, animated };
+      return { point: at, hit, ancestorFrameIds, animated, scale: factor };
     } catch (cause) {
       if (this.frameStates.get(frameId) === undefined || isNavigationRaceError(cause)) return undefined;
       throw cause;

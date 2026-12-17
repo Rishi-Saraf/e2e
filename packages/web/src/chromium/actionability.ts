@@ -130,6 +130,8 @@ interface PlacedPoint {
   readonly boxes: readonly { readonly left: number; readonly top: number; readonly width: number; readonly height: number }[];
   readonly animated: boolean;
   readonly ancestorFrameIds: readonly string[];
+  /** How much the frames on the way scale a length of the frame's document, where the browser's drawing says it. */
+  readonly scale?: { readonly x: number; readonly y: number };
 }
 
 /**
@@ -252,7 +254,28 @@ export async function actionableTarget(
       if (frameMoved(second, third)) return 'the frame it is in is still moving';
       settled = third;
     }
-    return { point: whole(settled.point), local: checked.point, ownBox: checked.ownBox };
+    const { ownBox } = checked;
+    const { scale } = settled;
+    if (ownBox === null || scale === undefined) return { point: whole(settled.point), local: checked.point, ownBox };
+    // Chromium aims a touch's tap at the whole pixel nearest the touch, which in a frame drawn small can be the first
+    // pixel of the next control. The touch goes to the whole pixel nearest it that the element draws, checked there.
+    const pixel = (at: number, local: number, start: number, size: number, factor: number): number | undefined => {
+      const from = at - (local - start) * factor;
+      const to = from + size * factor;
+      const nearest = Math.min(Math.max(Math.round(at), Math.ceil(from)), Math.ceil(to) - 1);
+      return nearest >= from && nearest < to ? nearest : undefined;
+    };
+    const x = pixel(settled.point.x, checked.point.x, ownBox.x, ownBox.width, scale.x);
+    const y = pixel(settled.point.y, checked.point.y, ownBox.y, ownBox.height, scale.y);
+    if (x === undefined || y === undefined) return 'it is drawn too small to cover a whole pixel';
+    if (x === Math.round(settled.point.x) && y === Math.round(settled.point.y)) return { point: { x, y }, local: checked.point, ownBox };
+    const local = { x: checked.point.x + (x - settled.point.x) / scale.x, y: checked.point.y + (y - settled.point.y) / scale.y };
+    const hit = await op(target, 'hitTest', local.x, local.y);
+    if (!hit.ok) return hit.reason;
+    const there = await beforeDeadline(target, place(local));
+    if (there === ENDED || target.call.signal.aborted) return reason;
+    if (!there.hit || Math.round(there.point.x) !== x || Math.round(there.point.y) !== y) return 'the frame it is in is hidden, or something covers the frame there';
+    return { point: { x, y }, local, ownBox };
   };
   await pollCondition({
     deadline: target.deadline,
