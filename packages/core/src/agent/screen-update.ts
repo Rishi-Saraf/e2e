@@ -46,7 +46,7 @@ interface ShownScreen {
   readonly nodes: number;
   /** The listing is cut short (byte limit or engine cap): nodes beyond it exist but are not listed. */
   readonly truncated: boolean;
-  /** An on-screen keyboard is among the nodes. */
+  /** Measured keyboard visibility, falling back to the listing when unavailable. */
   readonly keyboard: boolean;
   /** The open tabs when there was more than one, the shown one numbered from 1. */
   readonly tabs: ExecutorObservation['tabs'];
@@ -173,6 +173,11 @@ export class ScreenPresenter {
 
   constructor(options: ScreenPresenterOptions = {}) {
     this.fold = options.fold;
+  }
+
+  /** Whether the model's target is the named button on the screen it saw before acting. */
+  showsButton(id: string, name: string): boolean {
+    return this.shown?.byId.get(id)?.startsWith(`#${id} button ${JSON.stringify(name)}`) === true;
   }
 
   /** True once a screenshot went to the model in this step. */
@@ -515,7 +520,7 @@ function indexScreen(observation: ExecutorObservation): ShownScreen {
     byId,
     nodes: byId.size,
     truncated: observation.truncated,
-    keyboard: order.some((line) => KEYBOARD_LINE.test(line)),
+    keyboard: observation.keyboardVisible ?? order.some((line) => KEYBOARD_LINE.test(line)),
     tabs: observation.tabs,
     path: observation.path,
   };

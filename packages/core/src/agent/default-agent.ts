@@ -153,6 +153,13 @@ function rules(base: string, system: string | undefined): string {
   return system === undefined || system.trim() === '' ? base : `${base}\n\n${system}`;
 }
 
+/** Only accept a literal tap command. A change alone cannot prove an outcome in a free-form instruction. */
+function requestedButton(context: StepExecutorContext): string | undefined {
+  if (context.step.params !== undefined || context.replayedPrefix !== undefined) return undefined;
+  const match = /^(?:tap|click) (?:([\p{L}\p{N}_-]+)|"([^"\r\n]+)")(?: once)?\.?$/iu.exec(context.step.instruction.trim());
+  return match?.[1] ?? match?.[2];
+}
+
 /** The grammar for the step's kind beside the project tools that apply to it (the agent's, then the call's), each under the loop's guard. */
 function loopTools(
   context: StepExecutorContext,
@@ -160,9 +167,14 @@ function loopTools(
   tools: Readonly<Record<string, AgentTool>> = {},
   finishTap?: (summary: string) => void,
 ): ToolSet {
+  const screen = presenterFor(context);
+  const button = requestedButton(context);
   return {
     ...guardedTools(helpers, createProjectTools(context, { ...tools, ...context.step.tools })),
-    ...grammarTools(context, { guard: helpers.guard, screen: presenterFor(context), secretsListedByCaller: true, finishTap }),
+    ...grammarTools(context, {
+      guard: helpers.guard, screen, secretsListedByCaller: true,
+      finishTap: finishTap === undefined ? undefined : (id) => button !== undefined && screen.showsButton(id, button) ? finishTap : undefined,
+    }),
   };
 }
 

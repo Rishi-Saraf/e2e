@@ -14,8 +14,34 @@ describe('conditional verdict on the last tap', () => {
     expect(BASE_RULES).toContain('Conclude "passed" only when the latest result shows the outcome the step asked for.');
   });
 
+  it('accepts a quoted button name when the whole instruction is one click', async () => {
+    let clicks = 0;
+    const engine = defineEngine({
+      name: 'editor',
+      version: '1',
+      platform: 'custom',
+      start: startWith({
+        actions: { kinds: LOCATOR_ACTION_KINDS },
+        observe: async () => snapshot([
+          { ref: { id: 'save', revision: '' }, role: 'button', name: 'Save draft' },
+          { ref: { id: 'count', revision: '' }, role: 'status', text: String(clicks) },
+        ]),
+        perform: async () => { clicks += 1; },
+      }),
+    });
+    const model = installFakeLoopModel(({ prompt }) => [
+      { toolName: 'tap', input: { target: nodeIdFor(prompt, /button "Save draft"/), finish: 'Clicked Save draft.' } },
+    ]);
+    // The loop reserves the last two turns for complete_step.
+    const { fixtures } = await attemptFixtures(engine, { config: { agents: { default: { model, maxModelCalls: 3 } } } });
+    await fixtures.agent.act('Click "Save draft".');
+    expect(loopCalls).toHaveLength(1);
+    expect(clicks).toBe(1);
+  });
+
   it.each([
-    'keyboard closed', 'truncated before', 'truncated after', 'failed after updating', 'action limit', 'blank summary', 'long summary',
+    'keyboard closed', 'measured keyboard closed', 'truncated before', 'truncated after',
+    'failed after updating', 'action limit', 'blank summary', 'long summary', 'requested outcome', 'wrong button', 'more actions',
   ])('does not pass on a tap alone with %s', async (scenario) => {
     let taps = 0;
     const limited = scenario === 'action limit';
@@ -28,10 +54,13 @@ describe('conditional verdict on the last tap', () => {
         observe: async () => {
           const nodes: SemanticNode[] = [
             { ref: { id: 'plus', revision: '' }, role: 'button', name: 'Increment' },
-            { ref: { id: 'count', revision: '' }, role: 'status', text: String(taps) },
+            { ref: { id: 'count', revision: '' }, role: 'status', text: scenario === 'requested outcome' && taps > 0 ? 'Request rejected' : String(taps) },
           ];
           if (scenario === 'keyboard closed' && taps === 0) nodes.push({ ref: { id: 'keys', revision: '' }, role: 'keyboard' });
-          return snapshot(nodes, { truncated: scenario === (taps === 0 ? 'truncated before' : 'truncated after') });
+          return snapshot(nodes, {
+            truncated: scenario === (taps === 0 ? 'truncated before' : 'truncated after'),
+            ...(scenario === 'measured keyboard closed' ? { keyboardVisible: taps === 0 } : {}),
+          });
         },
         perform: async () => {
           taps += 1;
@@ -51,10 +80,17 @@ describe('conditional verdict on the last tap', () => {
     const { fixtures } = await attemptFixtures(engine, {
       config: { agents: { default: { model, maxSteps: limited ? 1 : 4, maxModelCalls: 6 } } },
     });
-    await expect(fixtures.agent.act(limited ? 'Tap Increment twice.' : 'Tap Increment once.')).rejects.toMatchObject({
+    const instructions: Record<string, string> = {
+      'action limit': 'Tap Increment twice.',
+      'requested outcome': 'Tap Increment and verify the count is one.',
+      'wrong button': 'Tap Decrement once.',
+      'more actions': 'Tap Increment, then tap Continue.',
+    };
+    await expect(fixtures.agent.act(instructions[scenario] ?? 'Tap Increment once.')).rejects.toMatchObject({
       code: limited ? 'STEP_BUDGET_EXHAUSTED' : 'ACTION_FAILED',
     });
     expect(loopCalls).toHaveLength(2);
+    if (scenario === 'requested outcome') expect(loopCalls[1]!.toolResults.join(' ')).toContain('Request rejected');
     expect(taps).toBe(1);
   });
 });

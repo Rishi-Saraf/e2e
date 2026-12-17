@@ -87,7 +87,7 @@ ${VERDICT_EVIDENCE}` as const;
 /** Built-in act can also take an explicit verdict on the final tap itself. */
 export const TAP_VERDICT_RULES = `Verdict rules:
 - Reply with tool calls only. A reply without a tool call spends a turn and does nothing.
-- When the step only asks for actions, you may conclude before seeing the last result. For a final tap sent alone, put your summary in the finish field. For a final action in a batch or any other final action, send that action and then complete_step with status "passed" in one reply. Do not claim an outcome you have not seen.
+- When the step only asks for actions, you may conclude before seeing the last result. For a single command like Tap Increment once or Click "Save draft", put your summary in the finish field of the lone tap on that exact button. For a final action in a batch or any other final action, send that action and then complete_step with status "passed" in one reply. Do not claim an outcome you have not seen.
 - The runner checks the actions before accepting either verdict. If you get another turn after sending finish, the verdict was not accepted. Read the results and continue. Calls after complete_step do not run.
 - If the step asks for an outcome (sign in, find, confirm, check), omit finish and read the result before concluding. Call complete_step exactly once when you have verified the goal or are certain you cannot achieve it.
 ${VERDICT_EVIDENCE}`;
@@ -235,7 +235,7 @@ export interface GrammarToolOptions {
 /** The package's own callers: the options, the presenter they share with what they show the model themselves, and failure causes. */
 interface GrammarToolSetup extends GrammarToolOptions {
   /** Only the built-in act loop can accept a verdict on a tap. */
-  readonly finishTap?: ((summary: string) => void) | undefined;
+  readonly finishTap?: ((id: string) => ((summary: string) => void) | undefined) | undefined;
   /**
    * Told the cause of every action that failed into a result rather than a
    * throw, before it becomes the result's text: the one place its runner
@@ -374,17 +374,18 @@ function createNodeTools(
       description: holdable ? `${description} Pass modifiers to hold keys for the click.` : description,
       inputSchema: finishTap === undefined ? schema : schema.extend({
         finish: z.string().optional().describe(
-          'Pass the step with this summary if the tap changes the screen. Only for a final tap sent alone when the step only asks for actions. Omit for an outcome to reach or verify.',
+          'Only for a single tap or click command naming this button. Omit for an outcome to reach or verify.',
         ),
       }),
       execute: (input: { readonly target: string; readonly modifiers?: readonly KeyModifier[] | undefined; readonly finish?: string | undefined }) => {
         const { target: id, modifiers: held, finish } = input;
+        const accept = held !== undefined && held.length > 0 ? undefined : finishTap?.(id);
         const run = (): Promise<void> =>
           isTapActionName(verb) && held !== undefined ? context.actions[verb]({ id }, { modifiers: held }) : context.actions[verb]({ id });
         return acting({ done: `${lead} #${id}.`, attempt: `${tool} #${id}` }, run, {
           expectChange,
-          onChange: finishTap !== undefined && finish !== undefined && finish.length <= MAX_VERDICT_SUMMARY_CHARS && finish.trim() !== ''
-            ? () => finishTap(finish)
+          onChange: accept !== undefined && finish !== undefined && finish.length <= MAX_VERDICT_SUMMARY_CHARS && finish.trim() !== ''
+            ? () => accept(finish)
             : undefined,
         });
       },
