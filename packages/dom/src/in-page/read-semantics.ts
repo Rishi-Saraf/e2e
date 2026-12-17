@@ -60,6 +60,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   // Native getters bypass HTMLFormElement named-property shadowing (`<form><input name="tagName|matches">`).
   const rawTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName')?.get;
   const rawLocalName = Object.getOwnPropertyDescriptor(Element.prototype, 'localName')?.get;
+  const rawNamespaceURI = Object.getOwnPropertyDescriptor(Element.prototype, 'namespaceURI')?.get;
   // Walk to Node.prototype through Element.prototype so pages that delete `window.Node` still resolve the native getter.
   const nodeProto: unknown = Object.getPrototypeOf(Element.prototype);
   const rawNodeName = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'nodeName')?.get : undefined;
@@ -72,6 +73,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const rawMatches = Element.prototype.matches;
   const tagOf = (el: Element): string => (rawTagName !== undefined ? rawTagName.call(el) : el.tagName);
   const localOf = (el: Element): string => (rawLocalName !== undefined ? rawLocalName.call(el) : el.localName);
+  const namespaceOf = (el: Element): string | null => (rawNamespaceURI !== undefined ? rawNamespaceURI.call(el) : el.namespaceURI);
   const nodeNameOf = (node: Node): string => (rawNodeName !== undefined ? rawNodeName.call(node) : node.nodeName);
   const parentElOf = (node: Node): HTMLElement | null => (rawParentElement !== undefined ? rawParentElement.call(node) : node.parentElement);
   const assignedSlotOf = (el: Element): HTMLSlotElement | null => (rawAssignedSlot !== undefined ? rawAssignedSlot.call(el) : el.assignedSlot);
@@ -1684,13 +1686,29 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   /** Replaced / atomic-inline elements that CSS transforms still apply to when `display: inline`. */
   const TRANSFORMABLE_INLINE_TAGS = new Set(['img', 'svg', 'video', 'canvas', 'iframe', 'input', 'select', 'textarea', 'button', 'object', 'embed', 'audio']);
 
+  /** Whether `el` is promoted to the CSS top layer (`:modal` or `:popover-open`), where ancestor transforms do not apply. */
+  const isTopLayer = (el: Element): boolean => {
+    try {
+      if (elMatches(el, ':modal')) return true;
+    } catch {
+      // Browser without :modal selector support.
+    }
+    try {
+      if (elMatches(el, ':popover-open')) return true;
+    } catch {
+      // Browser without :popover-open selector support.
+    }
+    return false;
+  };
+
   /** Cumulative 2x2 linear transform matrix `[a, b, c, d]` for `el` through its flat-tree ancestors, memoized per read. */
   const transformMatrixOf = memoized((el: Element): readonly [number, number, number, number] => {
-    const parent = flatParentOf(el);
+    const parent = isTopLayer(el) ? null : flatParentOf(el);
     let [a, b, c, d] = parent === null ? [1, 0, 0, 1] : transformMatrixOf(parent);
     const atStyle = styleOf(el);
     if (atStyle === undefined) return [a, b, c, d];
-    if (atStyle.display === 'contents' || (atStyle.display === 'inline' && !TRANSFORMABLE_INLINE_TAGS.has(localOf(el)))) return [a, b, c, d];
+    const isSvg = namespaceOf(el) === 'http://www.w3.org/2000/svg';
+    if (atStyle.display === 'contents' || (!isSvg && atStyle.display === 'inline' && !TRANSFORMABLE_INLINE_TAGS.has(localOf(el)))) return [a, b, c, d];
     const mul = (la: number, lb: number, lc: number, ld: number): void => {
       const na = a * la + c * lb;
       const nb = b * la + d * lb;
