@@ -83,7 +83,7 @@ export interface CollectedFile {
 }
 
 /** One distinct `tests` list among the targets, and the targets that run it, in config order. */
-export interface TargetGlobList {
+interface TargetGlobList {
   readonly tests: readonly string[];
   readonly targets: readonly string[];
 }
@@ -148,19 +148,6 @@ export interface Collection {
    * setup may be in one.
    */
   readonly uncollected: readonly UncollectedFile[];
-  /** Whether positionals narrowed the run: a file they did not name is not selected. */
-  readonly narrowed?: boolean;
-}
-
-/**
- * The targets whose `tests` globs found each file of a collection, collected
- * or not; a file it has no entry for (the in-memory one of `e2e explore`)
- * pairs with every target.
- */
-export function targetsOfFiles(collection: Pick<Collection, 'files' | 'uncollected'>): ReadonlyMap<string, ReadonlySet<string>> {
-  return new Map(
-    [...collection.files, ...collection.uncollected].flatMap((entry) => (entry.targets === undefined ? [] : [[entry.file, entry.targets] as const])),
-  );
 }
 
 /** A discovered file a narrowed run could not collect, and why. */
@@ -191,7 +178,7 @@ const NEAR_MISS_SUFFIXES = [
  * The directories the near-miss scan reads for `patterns`: each including
  * glob's literal prefix, or the directory beside a glob that names one file.
  */
-export function nearMissPrefixes(patterns: readonly string[]): string[] {
+function nearMissPrefixes(patterns: readonly string[]): string[] {
   const prefixes = compileGlobList(patterns).include.map((glob) => {
     const literal = literalPrefix(glob);
     // A glob with no wildcard names one file; look beside it.
@@ -538,7 +525,6 @@ export async function collect(
   const skippable = (file: string): boolean => positionals.length > 0 && !selected.has(file);
   const { files, uncollected } = await collectFiles(config, discovered, targetsOf, (file) => selected.has(file), skippable, lines, graph);
   return {
-    narrowed: positionals.length > 0,
     files,
     tests: files.flatMap((file) => file.tests),
     nearMisses:

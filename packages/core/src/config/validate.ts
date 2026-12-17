@@ -69,11 +69,6 @@ export function describeValue(value: unknown): string {
   return `a ${typeof value}`;
 }
 
-/** A value's type alone, for a message about a secret's declaration: what was written there may be the secret, or its text. */
-export function describeType(value: unknown): string {
-  return ['string', 'number', 'boolean'].includes(typeof value) ? `a ${typeof value}` : describeValue(value);
-}
-
 /** A present value that is not a boolean is a config error naming the key. */
 export function optionalBoolean(value: unknown, label: string): boolean | undefined {
   if (value === undefined) return undefined;

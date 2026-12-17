@@ -522,13 +522,12 @@ targets: [
   session name.
 - `e2e run` imports every target's files, whichever targets `--target`
   selects, so an import error in any of them fails the run, unless
-  positionals name other files. A `.only` on a test no selected target runs
-  (by the target's `tests`, `grep`, or `grepInvert`, or the test's
-  `platforms` or `targets`) doesn't focus the run, nor narrows a `describe.only` around
-  it, and CI doesn't reject it with `ONLY_IN_CI`. A
-  selected target whose own `tests`, `grep`, or `grepInvert` pair it with
-  no test runs no test, and the run prints a notice naming it; it still
-  prepares its engine and starts its `app.command`.
+  positionals name other files. A `.only` on a test left out by every
+  selected target's `tests`, `grep`, or `grepInvert` doesn't focus the run,
+  nor narrows a `describe.only` around it, and CI doesn't reject it with
+  `ONLY_IN_CI`. A selected target with no tests to run prints a notice
+  naming it and does not start its `app.command` or `autoStart: false`
+  services.
 
 ```ts
 targets: [
@@ -2000,7 +1999,7 @@ CI mode is on unless `CI` is unset, blank, `0`, or `false`.
 | `retries` | `0` | `1` |
 | `workers` | half the cores | `1` |
 | `cache` | `read-write` | `read-only` when unset |
-| `test.only`, `describe.only` | allowed | `ONLY_IN_CI`, exit code 2, on a test a selected target runs |
+| `test.only`, `describe.only` | allowed | `ONLY_IN_CI`, exit code 2, on a test a selected target's `tests` and `grep` include |
 | `command.reuseExisting` | honored | ignored, with a notice |
 
 ## Loading

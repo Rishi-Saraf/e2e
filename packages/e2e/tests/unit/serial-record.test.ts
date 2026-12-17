@@ -81,7 +81,6 @@ function makeTarget(name: string, index: number): ResolvedTarget {
     video: { mode: 'off', source: 'default' },
     fullyParallel: false,
     tests: ['tests/**/*.e2e.ts'],
-    ownTests: false,
     grep: undefined,
     grepInvert: undefined,
   };

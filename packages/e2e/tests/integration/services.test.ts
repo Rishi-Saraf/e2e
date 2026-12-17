@@ -2870,7 +2870,7 @@ test('runs on ios', { targets: ['ios'] }, async () => {});
     expect(eventLines(project)).toEqual(['start alpha', 'start gamma', 'ios sees alpha,gamma', 'stop gamma', 'stop alpha']);
   });
 
-  it('starts no service with autoStart: false for a target with no test to run, and still starts its app command without it', async () => {
+  it('starts no service with autoStart: false and no app command for a target with no test to run', async () => {
     const project = createProject({ 'server.cjs': SERVER, 'tests/a.e2e.ts': seeingTests(['ios']) });
 
     projects.push(project);
@@ -2888,7 +2888,7 @@ test('runs on ios', { targets: ['ios'] }, async () => {});
     });
 
     expect(runErrors(outcome)).toEqual([]);
-    expect(eventLines(project).map((line) => line.replace(/^app start \d+/, 'app start'))).toEqual(['start alpha', 'app start alpha', 'ios sees alpha', 'app stop', 'stop alpha']);
+    expect(eventLines(project)).toEqual(['start alpha', 'ios sees alpha', 'stop alpha']);
   });
 
   it('starts each service once, in key order, when several targets need it, and stops them in reverse', async () => {

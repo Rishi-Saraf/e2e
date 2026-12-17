@@ -112,12 +112,6 @@ describe('classifyChange and watchRoots', () => {
     const both: WatchScope = { ...split, tests: [['tests/**/*.e2e.ts', '!tests/wip/**'], ['tests/api/**/*.e2e.ts', '!tests/wip/**']] };
     expect(classifyChange(both, both.tests.map((list) => compileGlobList(list)), path.join(root, 'tests', 'wip', 'draft.e2e.ts'))).toBeUndefined();
     expect(watchRoots(split, globs).map((watched) => path.relative(root, watched.dir))).toEqual(['tests', 'api', '']);
-    // Under --target ui, a file only api takes is a source (still collected), and one every list excludes is nothing.
-    const ui = [compileGlobList(['tests/**/*.e2e.ts', '!tests/api/**', '!tests/wip/**'])];
-    const all = [...ui, compileGlobList(['tests/api/**/*.e2e.ts'])];
-    expect(classifyChange(split, ui, path.join(root, 'tests', 'api', 'users.e2e.ts'), all)).toEqual({ kind: 'source', file: 'tests/api/users.e2e.ts' });
-    expect(classifyChange(split, ui, path.join(root, 'tests', 'ui', 'home.e2e.ts'), all)).toEqual({ kind: 'test', file: 'tests/ui/home.e2e.ts' });
-    expect(classifyChange(split, ui, path.join(root, 'tests', 'wip', 'draft.e2e.ts'), all)).toBeUndefined();
   });
 
   it('ignores the --timings file itself but not saves under a --timings path that names a directory', () => {

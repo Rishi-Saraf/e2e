@@ -18,7 +18,7 @@ import type { ProjectConfig, RecordingMode } from '../types/project.ts';
 import { resolveSnapshotPathTemplate } from './snapshot-path.ts';
 import { isModelInstance, runLimits } from '@e2e-dev/core/lib/config/agent';
 import { basicAuthPasswords, checkBasicAuthSecrets } from '@e2e-dev/core/lib/config/basic-auth';
-import { isCiMode, redactedConfigError, resolveAgents, resolveCacheConfig, resolveSecrets, withProjectSecrets, type CacheDirSource, type ResolvedConfig as AutomationConfig } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode, resolveAgents, resolveCacheConfig, resolveSecrets, withProjectSecrets, type CacheDirSource, type ResolvedConfig as AutomationConfig } from '@e2e-dev/core/lib/config/resolve';
 import { resolveExpectConfig } from './expect-group.ts';
 import { bindTargets, digestTargets, resolveTargets, type PortAssignments, type ResolvedTarget } from './targets.ts';
 import { normalizeTests, titlePatterns } from './test-globs.ts';
@@ -161,11 +161,7 @@ function unknownTopLevelKeyHint(key: string): string {
  */
 export function resolveProjectConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConfig {
   const env = options.env ?? process.env;
-  try {
-    return resolveConfig(withProjectSecrets(raw, env), options);
-  } catch (cause) {
-    throw redactedConfigError(cause, raw, env);
-  }
+  return resolveConfig(withProjectSecrets(raw, env), options);
 }
 
 interface ConfigOptions {
@@ -208,7 +204,6 @@ function resolveConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConf
       video: targetRecording(recordings.video, target.video, `${where} video`, 'video'),
       fullyParallel: cli.fullyParallel ?? own ?? fullyParallel ?? false,
       tests: target.tests === undefined ? tests : normalizeTests(target.tests, options.projectRoot, `${where} tests`),
-      ownTests: target.tests !== undefined,
       grep: titlePatterns(target.grep, `${where} grep`),
       grepInvert: titlePatterns(target.grepInvert, `${where} grepInvert`),
     };

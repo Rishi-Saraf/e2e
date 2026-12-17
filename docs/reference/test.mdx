@@ -818,7 +818,8 @@ describe('legacy checkout', { fail: 'old payment form' }, () => {});
 
 Focuses the test locally, or every test in a group; see
 [`describe.only`](#describe-only). CI rejects it with `ONLY_IN_CI` on a test
-a selected target runs; see [`targets`](/reference/config#targets).
+a selected target's `tests` and `grep` include; see
+[`targets`](/reference/config#targets).
 
 ```ts
 test('pays', { only: true }, async ({ screen }) => {});

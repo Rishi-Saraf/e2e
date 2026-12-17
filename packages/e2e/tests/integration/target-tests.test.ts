@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { contentsUnder, createProject, listExisting, runExistingWithConfigFile, type FixtureProject } from '../helpers/run-project.ts';
+import { createProject, listExisting, runExistingWithConfigFile, type FixtureProject } from '../helpers/run-project.ts';
 
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 const projects: FixtureProject[] = [];
@@ -159,7 +159,7 @@ describe('a target with its own tests', () => {
     expect(rerun.report.run.carried?.results.map((result) => result.targetId) ?? []).toEqual([]);
   });
 
-  it('refuses a session consumer whose setup file no selected target matches, naming its own globs', async () => {
+  it('refuses a session consumer whose setup file no target matches', async () => {
     const created = project({
       'tests/setup/auth.e2e.ts': SETUP,
       'tests/api/users.e2e.ts': test('api users', "{ session: 'member' }"),
@@ -168,17 +168,8 @@ describe('a target with its own tests', () => {
     const outcome = await runIt(created);
     expect(outcome.exitCode).toBe(2);
     expect(outcome.report.run.errors.map((error) => error.message).join('\n')).toContain(
-      'no setup test produces it; no collected setup test declares a session; target "api" runs its own tests globs ("tests/api/**/*.e2e.ts"), so a setup test is collected for it only from a file they match',
+      'no setup test produces it; no collected setup test declares a session',
     );
-    // The note is for a target that declares tests, the config's globs written again included; a target on the config's says nothing of globs.
-    const errorsOf = async (extra: string): Promise<string> => {
-      const lone = project({ 'tests/api/users.e2e.ts': test('api users', "{ session: 'member' }"), 'e2e.config.ts': configSource([fakeTarget('api', extra)]) });
-      return (await runIt(lone)).report.run.errors.map((error) => error.message).join('\n');
-    };
-    expect(await errorsOf(", tests: 'tests/**/*.e2e.ts'")).toContain('; target "api" runs its own tests globs ("tests/**/*.e2e.ts")');
-    const inherited = await errorsOf('');
-    expect(inherited).toContain('no setup test produces it; no collected setup test declares a session');
-    expect(inherited).not.toContain('runs its own tests globs');
   });
 
   it('refuses a session consumer whose setup file only another target matches', async () => {
@@ -207,7 +198,7 @@ describe('a target with its own tests', () => {
     ).toContain('consumes session "reviewer" on target "api", but its setup test "reviewer signs in" is in tests/setup/reviewer.e2e.ts, which the target\'s tests globs do not match');
     expect(
       await errorsOf({ 'tests/setup/auth.e2e.ts': SETUP, 'tests/api/users.e2e.ts': consumer }, [fakeTarget('api', ", tests: ['tests/api/**/*.e2e.ts', 'tests/setup/auth.e2e.ts']")]),
-    ).toContain('consumes session "reviewer" but no setup test produces it; setup tests declare "member"; target "api" runs its own tests globs');
+    ).toContain('consumes session "reviewer" but no setup test produces it; setup tests declare "member"');
   });
 
   it('runs the setup when the target matches its file', async () => {
@@ -228,111 +219,12 @@ describe('a target with its own tests', () => {
     });
     const notices: string[] = [];
     const outcome = await runIt(created, { onEvent: (event) => { if (event.type === 'notice') notices.push(event.message); } });
-    expect(notices).toContain('target "idle" runs no test: its tests globs ("nowhere/**/*.e2e.ts") pair with none of the collected tests');
-    expect(notices.filter((message) => message.includes('runs no test'))).toHaveLength(1);
+    expect(notices).toContain('target "idle" has no matching tests');
+    expect(notices.filter((message) => message.includes('has no matching tests'))).toHaveLength(1);
     expect(outcome.report.run.errors).toEqual([]);
     expect(outcome.exitCode).toBe(0);
     expect(outcome.report.run.targets.map((target) => target.id)).toEqual(['api', 'idle']);
     expect(outcome.results.map((result) => [result.target.name, result.test.title, result.status])).toEqual([['api', 'api users', 'passed']]);
-  });
-
-  it('redacts a configured secret written into an idle target\'s glob, in the notice and everywhere the run writes', async () => {
-    const value = 'zz-fake-glob-secret-1';
-    const created = project({
-      ...FILES,
-      'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'tests/api/**/*.e2e.ts'"), fakeTarget('idle', `, tests: 'nowhere-${value}/**/*.e2e.ts'`)], `\n  secrets: { tok: '${value}' },`),
-    });
-    const notices: string[] = [];
-    const outcome = await runIt(created, { onEvent: (event) => { if (event.type === 'notice') notices.push(event.message); } });
-    expect(outcome.exitCode).toBe(0);
-    expect(notices).toContain('target "idle" runs no test: its tests globs ("nowhere-<secret:tok>/**/*.e2e.ts") pair with none of the collected tests');
-    const terminal = cli(created.dir, ['run']);
-    expect(terminal.status).toBe(0);
-    expect(terminal.stdout + terminal.stderr).toContain('nowhere-<secret:tok>');
-    expect(terminal.stdout + terminal.stderr).not.toContain(value);
-    expect(contentsUnder(path.join(created.dir, '.e2e')).filter(([, text]) => text.includes(value)).map(([file]) => file)).toEqual([]);
-  });
-
-  it('redacts declared and overriding values together in config errors', () => {
-    const values = ['fake-token-live-base', 'fake-token-live', 'fake-pass-base', 'fake-pass-live', 'fake-other'];
-    const created = project({
-      'e2e.config.ts': configSource([fakeTarget('api', `, tests: ['!${values.join('/')}/**']`)], `
-  secrets: { token: 'fake-token-live-base', 'declared-secret-1': 'fake-other' },
-  credentials: { login: { username: 'member', password: 'fake-pass-base' } },`),
-    });
-    const result = cli(created.dir, ['list'], { E2E_SECRET_TOKEN: 'fake-token-live', E2E_USER_LOGIN_PASSWORD: 'fake-pass-live' });
-    const output = result.stdout + result.stderr;
-    expect(result.status).toBe(2);
-    expect(output).toContain('target "api" tests');
-    expect(output).toContain('<secret:token>');
-    expect(output).toContain('<secret:login.password>');
-    expect(output).toContain('<secret:declared-secret-1>');
-    expect(output).not.toContain('<secret:token>-base');
-    for (const value of values) expect(output).not.toContain(value);
-  });
-
-  it('reports a short basic-auth password before quoting it in a root glob (guard: as on main)', () => {
-    const target = "{ name: 'api', engine: createFakeEngine().engine, app: { ...FAKE_APP, basicAuth: { username: 'member', password: '12345' } } }";
-    const created = project({ 'e2e.config.ts': configSource([target]).replace("tests: 'tests/**/*.e2e.ts'", "tests: ['!12345/**']") });
-    const result = cli(created.dir, ['list']);
-    expect(result.status).toBe(2);
-    expect(result.stdout + result.stderr).not.toContain('12345');
-    expect(result.stderr).toContain('app.basicAuth.password must be at least 6 characters');
-  });
-
-  it('keeps the duplicate target error when each target declares a basic-auth password (guard: as on main)', () => {
-    const target = "{ engine: createFakeEngine().engine, app: { ...FAKE_APP, basicAuth: { username: 'member', password: 'fake-pass' } } }";
-    const created = project({ 'e2e.config.ts': configSource([target, target]) });
-    const result = cli(created.dir, ['list']);
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain('duplicate target name');
-    expect(result.stderr).not.toContain('fake-pass');
-  });
-
-  it('redacts a basic-auth password even when its target has no name or engine', () => {
-    const created = project({
-      'e2e.config.ts': configSource([
-        fakeTarget('api', ", tests: ['!fake-pass/**']"),
-        "{ app: { ...FAKE_APP, basicAuth: { username: 'member', password: 'fake-pass' } } }",
-      ]),
-    });
-    const result = cli(created.dir, ['list']);
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain('target "api" tests');
-    expect(result.stdout + result.stderr).not.toContain('fake-pass');
-  });
-
-  it('redacts a configured secret from every config error that quotes a glob, a directory, or the output', () => {
-    const value = 'zz-fake-glob-secret-2';
-    const secrets = `\n  secrets: { tok: '${value}' },`;
-    const cases: [string, Record<string, string>, string][] = [
-      [configSource([fakeTarget('api', `, tests: ['!${value}/**']`)], secrets), {}, 'target "api" tests'],
-      [configSource([fakeTarget('api', `, tests: ['tests/{${value},b}/**/*.e2e.ts']`)], secrets), {}, 'target "api" tests'],
-      [configSource([fakeTarget('api', `, tests: './${value}'`)], secrets), { [`${value}/x.e2e.ts`]: test('x') }, 'target "api" tests entry'],
-      [configSource([fakeTarget('api', `, tests: 'out/${value}/**/*.e2e.ts'`)], `${secrets}\n  output: 'out',`), {}, 'output "out"'],
-      // The config's own globs had the same leak on main.
-      [configSource([fakeTarget('api')], `${secrets}\n  output: 'out',`).replace("tests: 'tests/**/*.e2e.ts'", `tests: 'out/${value}/**/*.e2e.ts'`), {}, 'output "out"'],
-    ];
-    for (const [config, extra, label] of cases) {
-      const created = project({ ...FILES, ...extra, 'e2e.config.ts': config });
-      for (const args of [['list'], ['run', '--reporter', 'json']]) {
-        const result = cli(created.dir, args);
-        expect(result.status).toBe(2);
-        expect(result.stdout + result.stderr).toContain(label);
-        expect(result.stdout + result.stderr).toContain('<secret:tok>');
-        expect(result.stdout + result.stderr).not.toContain(value);
-      }
-      // A config that fails to resolve writes no .e2e; search everything the runs left beside the config.
-      expect(contentsUnder(created.dir).filter(([file, text]) => !file.endsWith('e2e.config.ts') && !file.endsWith(`${value}/x.e2e.ts`) && text.includes(value)).map(([file]) => file)).toEqual([]);
-    }
-    // With a second, invalid declaration the secrets cannot be read, so the error about them stands in.
-    const broken = project({ ...FILES, 'e2e.config.ts': configSource([fakeTarget('api', `, tests: ['!${value}/**']`)], `\n  secrets: { tok: '${value}', bad: 'x' },`) });
-    for (const args of [['list'], ['run', '--reporter', 'json']]) {
-      const result = cli(broken.dir, args);
-      expect(result.status).toBe(2);
-      expect(result.stdout + result.stderr).toMatch(/secrets\.bad|"bad"/);
-      expect(result.stdout + result.stderr).not.toContain(value);
-    }
   });
 
   it('refuses one session name produced by two targets\' own setup files, naming the rule', async () => {
@@ -435,24 +327,27 @@ test('smoke elsewhere', async () => {});
     await expect(listExisting(created, { env: { ...cleanEnv(), CI: 'true' }, targets: ['all'] })).rejects.toThrow(/\.only is rejected in CI/);
   });
 
-  it('takes a .only on a test its targets option keeps off the selected target as one the run did not name', async () => {
+  it('never promotes an off-platform or skipped member inside a focused serial group', async () => {
     const created = project({
-      'tests/a.e2e.ts': "import { test } from 'e2e';\ntest('login', async () => {});\ntest('export', { only: true, targets: ['ui'] }, async () => {});\n",
-      'e2e.config.ts': configSource([fakeTarget('api'), fakeTarget('ui')]),
-    });
-    await expect(listExisting(created, { env: cleanEnv(), targets: ['api'] }).then(({ pairs }) => runPairs(pairs))).resolves.toEqual([['api', 'login']]);
-    await expect(listExisting(created, { env: { ...cleanEnv(), CI: 'true' }, targets: ['api'] }).then(({ pairs }) => runPairs(pairs))).resolves.toEqual([['api', 'login']]);
-    await expect(listExisting(created, { env: { ...cleanEnv(), CI: 'true' }, targets: ['ui'] })).rejects.toThrow(/\.only is rejected in CI/);
+      'tests/flow.e2e.ts': `import { test } from 'e2e';
+test.describe.only('flow', { serial: true }, () => {
+  test('step a', async () => {});
+  test.describe('mobile', { platforms: ['ios'] }, () => {
+    test('ios only', async () => {});
   });
-
-  it('takes a .only on a test its platforms option keeps off the selected target as one the run did not name', async () => {
-    const created = project({
-      'tests/a.e2e.ts': "import { test } from 'e2e';\ntest('login', async () => {});\ntest('export', { only: true, platforms: ['ios'] }, async () => {});\n",
-      'e2e.config.ts': configSource([fakeTarget('api'), "{ name: 'phone', engine: createFakeEngine({ storage: true, platform: 'ios' }).engine, app: FAKE_APP }"]),
+  test.describe('paused', { skip: true }, () => {
+    test('skipped step', async () => {});
+  });
+});
+`,
+      'e2e.config.ts': configSource([fakeTarget('web')]),
     });
-    await expect(listExisting(created, { env: cleanEnv(), targets: ['api'] }).then(({ pairs }) => runPairs(pairs))).resolves.toEqual([['api', 'login']]);
-    await expect(listExisting(created, { env: { ...cleanEnv(), CI: 'true' }, targets: ['api'] }).then(({ pairs }) => runPairs(pairs))).resolves.toEqual([['api', 'login']]);
-    await expect(listExisting(created, { env: { ...cleanEnv(), CI: 'true' }, targets: ['phone'] })).rejects.toThrow(/\.only is rejected in CI/);
+    const { pairs } = await listExisting(created, { env: cleanEnv() });
+    expect(pairs.map((pair) => [pair.title, pair.disposition])).toEqual([
+      ['step a', 'run'],
+      ['ios only', 'filtered'],
+      ['skipped step', 'skip'],
+    ]);
   });
 
   it('focuses a describe.only on a target whose grep keeps its inner test.only off, as a test the lines leave out', async () => {
@@ -481,19 +376,6 @@ test('smoke elsewhere', async () => {});
     );
   });
 
-  it('names a credential given as a string by its type, never its value, also beside another config error', () => {
-    const value = 'zz-fake-credential-5';
-    for (const target of [fakeTarget('api'), fakeTarget('api', ", tests: ['!x/**']")]) {
-      const created = project({ ...FILES, 'e2e.config.ts': configSource([target], `\n  credentials: { admin: '${value}' } as never,`) });
-      for (const args of [['list'], ['run', '--reporter', 'json']]) {
-        const result = cli(created.dir, args);
-        expect(result.status).toBe(2);
-        expect(result.stdout + result.stderr).toContain('credential "admin" must be an object of { username, password }, got a string');
-        expect(result.stdout + result.stderr).not.toContain(value);
-      }
-    }
-  });
-
   it('lets a serial member the target grep keeps off run only beside one it takes, so the CLI filters still leave the group out', async () => {
     const created = project({
       'tests/flow.e2e.ts': "import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test('step a', async () => {});\n  test('step b', { tags: ['slow'] }, async () => {});\n});\n",
@@ -511,22 +393,6 @@ test('smoke elsewhere', async () => {});
     expect(left.pairs.map((pair) => [pair.title, pair.disposition])).toEqual([['step b', 'filtered']]);
   });
 
-  it('names only the targets whose globs found the file when their grep leaves no title, and asks what selection asked', async () => {
-    const created = project({
-      'tests/api/a.e2e.ts': test('api a'),
-      'tests/ui/home.e2e.ts': test('home'),
-      'tests/flow.e2e.ts': "import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test('cleanup', async () => {});\n  test.describe('checks', { skip: true }, () => {\n    test('smoke', async () => {});\n  });\n});\n",
-      'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'tests/api/**/*.e2e.ts'"), fakeTarget('ui', ", tests: 'tests/ui/**/*.e2e.ts', grep: /checkout/"), fakeTarget('g', ", tests: 'tests/flow.e2e.ts', grep: /smoke/")]),
-    });
-    const home = cli(created.dir, ['list', 'tests/ui/home.e2e.ts']);
-    expect(home.status).toBe(2);
-    expect(home.stderr).toContain('NO_TESTS: target "ui" pairs with none of the selected tests: grep /checkout/ (target "ui") leaves none of their titles');
-    // A skipped match does not bring its serial sibling onto g, in selection and in the message alike.
-    const cleanup = cli(created.dir, ['list', '--target', 'g', 'tests/flow.e2e.ts:3']);
-    expect(cleanup.status).toBe(2);
-    expect(cleanup.stderr).toContain('NO_TESTS: target "g" pairs with none of the selected tests: grep /smoke/ (target "g") leaves none of their titles');
-  });
-
   it('notes a target whose globs find only setup files as one that runs no test', async () => {
     const created = project({
       ...FILES,
@@ -536,35 +402,15 @@ test('smoke elsewhere', async () => {});
     const notices: string[] = [];
     const outcome = await runIt(created, { onEvent: (event) => { if (event.type === 'notice') notices.push(event.message); } });
     expect(outcome.exitCode).toBe(0);
-    expect(notices).toContain('target "auth" runs no test: its tests globs ("tests/setup/*.e2e.ts") pair with none of the collected tests');
+    expect(notices).toContain('target "auth" has no matching tests');
   });
 
-  it('redacts a secret in the globs and paths a NO_TESTS or a setup COLLECTION_ERROR quotes at selection', () => {
-    const value = 'zz-fake-glob-secret-6';
-    const created = project({
-      'tests/ui/home.e2e.ts': test('ui home'),
-      [`${value}/a.e2e.ts`]: test('api a', "{ session: 'member' }"),
-      'tests/setup/auth.e2e.ts': SETUP,
-      'e2e.config.ts': configSource(
-        [fakeTarget('api', `, tests: '${value}/**/*.e2e.ts'`), fakeTarget('ui', `, tests: ['tests/**/*.e2e.ts', '!${value}/**']`)],
-        `\n  secrets: { tok: '${value}' },`,
-      ),
-    });
-    for (const [args, code] of [[['list', '--target', 'ui', `${value}/a.e2e.ts`], 'NO_TESTS'], [['list', '--target', 'api'], 'COLLECTION_ERROR']] as const) {
-      const result = cli(created.dir, args);
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain(code);
-      expect(result.stderr).toContain('<secret:tok>');
-      expect(result.stdout + result.stderr).not.toContain(value);
-    }
-  });
-
-  it('notes nothing for targets without tests or grep when the config globs find no test, as on main', async () => {
+  it('notes nothing when the config globs find no test across any target, as on main', async () => {
     const created = project({ 'e2e.config.ts': configSource([fakeTarget('a'), fakeTarget('b')]) });
     const notices: string[] = [];
     const outcome = await runIt(created, { passWithNoTests: true, onEvent: (event) => { if (event.type === 'notice') notices.push(event.message); } });
     expect(outcome.exitCode).toBe(0);
-    expect(notices.filter((message) => message.includes('runs no test'))).toEqual([]);
+    expect(notices.filter((message) => message.includes('has no matching tests'))).toEqual([]);
   });
 
   it('matches a frozen or a global RegExp in grep the same on every test', async () => {
@@ -580,23 +426,23 @@ test('smoke elsewhere', async () => {});
     ]);
   });
 
-  it('keeps main\'s reason for a file with setup tests only, and says a grepInvert leaves no title', () => {
+  it("keeps main's reason for a file with setup tests only, and counts target grepInvert exclusions", () => {
     const setupOnly = project({ 'tests/setup-only.e2e.ts': SETUP, 'e2e.config.ts': configSource([fakeTarget('api')]) });
     const listed = cli(setupOnly.dir, ['list']);
     expect(listed.stderr).toContain('1 setup tests, which run only for the sessions selected tests need');
     expect(listed.stderr).not.toContain('registered no tests');
     const inverted = project({ ...FILES, 'e2e.config.ts': configSource([fakeTarget('api', ', grepInvert: /./')]) });
-    expect(cli(inverted.dir, ['list']).stderr).toContain('NO_TESTS: target "api" pairs with none of the selected tests: grepInvert /./ (target "api") leaves none of their titles');
+    expect(cli(inverted.dir, ['list']).stderr).toContain('left out by the grep or grepInvert of target "api"');
   });
 
-  it('refuses a target grep that is not a RegExp, naming the target and not the value', async () => {
+  it('refuses a target grep that is not a RegExp, naming the target', async () => {
     const created = project({ ...FILES, 'e2e.config.ts': configSource([fakeTarget('api', ", grep: 'users'")]) });
-    await expect(listExisting(created, { env: cleanEnv() })).rejects.toThrow('target "api" grep must be a RegExp or a non-empty list of RegExps, got a string');
+    await expect(listExisting(created, { env: cleanEnv() })).rejects.toThrow('target "api" grep must be a RegExp or a non-empty list of RegExps, got "users"');
     const empty = project({ ...FILES, 'e2e.config.ts': configSource([fakeTarget('api', ', grepInvert: []')]) });
     await expect(listExisting(empty, { env: cleanEnv() })).rejects.toThrow('target "api" grepInvert must be a RegExp or a non-empty list of RegExps');
   });
 
-  it('says a target\'s grep matches nothing, notes it in a run, and stops carrying a failure its grep now keeps off', async () => {
+  it("says a target's grep matches nothing, notes it in a run, and stops carrying a failure its grep now keeps off", async () => {
     const created = project({
       'tests/a.e2e.ts': failsUntil('api a', 'never'),
       'e2e.config.ts': configSource([fakeTarget('api'), fakeTarget('ui')]),
@@ -604,10 +450,10 @@ test('smoke elsewhere', async () => {});
     expect((await runIt(created)).exitCode).toBe(1);
     writeFileSync(path.join(created.dir, 'e2e.config.ts'), configSource([fakeTarget('api'), fakeTarget('ui', ', grep: /nothing/')]));
     const listed = cli(created.dir, ['list', '--target', 'ui']);
-    expect(listed.stderr).toContain('NO_TESTS: target "ui" pairs with none of the selected tests: grep /nothing/ (target "ui") leaves none of their titles; change the target\'s grep or grepInvert');
+    expect(listed.stderr).toContain('left out by the grep or grepInvert of target "ui"');
     const notices: string[] = [];
     const rerun = await runIt(created, { lastFailed: true, onEvent: (event) => { if (event.type === 'notice') notices.push(event.message); } });
-    expect(notices).toContain('target "ui" runs no test: its tests globs ("tests/**/*.e2e.ts") and grep /nothing/ pair with none of the collected tests');
+    expect(notices).toContain('target "ui" has no matching tests');
     expect(rerun.results.map((result) => [result.target.name, result.status])).toEqual([['api', 'failed']]);
     expect(rerun.report.run.carried?.results.map((result) => result.targetId) ?? []).toEqual([]);
   });
@@ -658,73 +504,6 @@ test.describe('flow', { serial: true }, () => {
     ]);
   });
 
-  it('names only the targets whose files hold a selected test when their grep leaves no title, not one whose files hold only setups', () => {
-    const created = project({
-      'tests/api/setup.e2e.ts': SETUP,
-      'tests/ui/home.e2e.ts': test('home'),
-      'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'tests/api/**/*.e2e.ts'"), fakeTarget('ui', ", tests: 'tests/ui/**/*.e2e.ts', grep: /checkout/")]),
-    });
-    const listed = cli(created.dir, ['list']);
-    expect(listed.status).toBe(2);
-    expect(listed.stderr).toContain('NO_TESTS: target "ui" pairs with none of the selected tests: grep /checkout/ (target "ui") leaves none of their titles');
-    expect(listed.stderr).not.toContain('no grep');
-  });
-
-  it('says which files of the selected target register no test', () => {
-    const created = project({
-      'tests/api/users.e2e.ts': test('api users'),
-      'tests/ui/empty.e2e.ts': "import 'e2e';\n",
-      'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'tests/api/**/*.e2e.ts'"), fakeTarget('ui', ", tests: 'tests/ui/**/*.e2e.ts'")]),
-    });
-    const listed = cli(created.dir, ['list', '--target', 'ui']);
-    expect(listed.status).toBe(2);
-    expect(listed.stderr).toContain('NO_TESTS: tests/ui/empty.e2e.ts registered no tests');
-  });
-
-  it('points the no-file hint at where tests are set, and a JavaScript near miss at its own directory', () => {
-    const declared = project({
-      'tests/a.test.ts': "export {};\n",
-      'e2e.config.ts': configSource([fakeTarget('one', ", tests: 'tests/**/*.e2e.ts'"), fakeTarget('two', ", tests: 'tests/**/*.e2e.ts'")]),
-    });
-    const listed = cli(declared.dir, ['list']);
-    expect(listed.stderr).toContain('rename to *.e2e.ts, or set tests on targets "one", "two" to a glob that matches');
-    expect(listed.stderr).not.toContain('tests in the config');
-    const javascript = project({ 'api/a.e2e.js': "export {};\n", 'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'api/**/*.e2e.ts'")]) });
-    expect(cli(javascript.dir, ['list']).stderr).toContain('set tests on target "api" to a glob such as "api/**/*.e2e.js"');
-    const both = project({
-      'api/a.e2e.js': "export {};\n",
-      'ui/b.e2e.js': "export {};\n",
-      'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'api/**/*.e2e.ts'"), fakeTarget('ui', ", tests: 'ui/**/*.e2e.ts'")]),
-    });
-    expect(cli(both.dir, ['list']).stderr).toContain('set the tests globs to ones such as "api/**/*.e2e.js" (target "api"); "ui/**/*.e2e.js" (target "ui")');
-  });
-
-  it('suggests a JavaScript glob that finds the near miss when the swapped glob would not', () => {
-    const hint = (tests: string, file: string): string =>
-      cli(project({ [file]: "export {};\n", 'e2e.config.ts': configSource([fakeTarget('api', `, tests: '${tests}'`)]) }).dir, ['list']).stderr;
-    expect(hint('api/login.e2e.ts', 'api/other.e2e.js')).toContain('set tests on target "api" to a glob such as "api/**/*.e2e.js"');
-    expect(hint('api/*.e2e.ts', 'api/sub/a.e2e.js')).toContain('set tests on target "api" to a glob such as "api/**/*.e2e.js"');
-    expect(hint('api/login.e2e.ts', 'api/login.e2e.js')).toContain('set tests on target "api" to a glob such as "api/login.e2e.js"');
-  });
-
-  it("keeps a list's ! entries in the JavaScript globs it suggests", () => {
-    const hint = (files: readonly string[], targets: readonly string[]): string =>
-      cli(project({ ...Object.fromEntries(files.map((file) => [file, "export {};\n"])), 'e2e.config.ts': configSource(targets) }).dir, ['list']).stderr;
-    const api = fakeTarget('api', ", tests: ['api/login.e2e.ts', '!api/legacy/**']");
-    // The directory the scan read is suggested with the entry, so following the hint runs no file the entry leaves out.
-    expect(hint(['api/other.e2e.js', 'api/legacy/old.e2e.js'], [api])).toContain('set tests on target "api" to globs such as "api/**/*.e2e.js", "!api/legacy/**"');
-    // A file only another target's scan found, which the entry leaves out, does not widen this list's globs.
-    expect(hint(['api/login.e2e.js', 'api/legacy/old.e2e.js'], [api, fakeTarget('legacy', ", tests: 'api/legacy/**/*.e2e.ts'")])).toContain(
-      '"api/login.e2e.js", "!api/legacy/**" (target "api"); "api/legacy/**/*.e2e.js" (target "legacy")',
-    );
-  });
-
-  it('names an example test file the target globs match when no file is found', () => {
-    const hint = (tests: string): string => cli(project({ 'e2e.config.ts': configSource([fakeTarget('api', `, tests: '${tests}'`)]) }).dir, ['list']).stderr;
-    expect(hint('api/**/*.e2e.ts')).toContain('create a test file such as api/example.e2e.ts, or set tests on target "api"');
-    expect(hint('api/login.e2e.ts')).toContain('create a test file such as api/login.e2e.ts, or set tests on target "api"');
-  });
-
   it("carries no failure for a target the test's targets option now keeps it off", async () => {
     const created = project({ 'tests/a.e2e.ts': failsUntil('a', 'never'), 'e2e.config.ts': configSource([fakeTarget('api'), fakeTarget('ui')]) });
     expect((await runIt(created)).results.map((result) => [result.target.name, result.status])).toEqual([['api', 'failed'], ['ui', 'failed']]);
@@ -738,7 +517,6 @@ test.describe('flow', { serial: true }, () => {
     const flow = "import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test.describe('inner', { platforms: ['ios'] }, () => {\n    test('step a', async () => {});\n  });\n  test('step b', async () => { throw new Error('not yet'); });\n});\n";
     const created = project({ 'tests/flow.e2e.ts': flow, 'e2e.config.ts': configSource([fakeTarget('api'), fakeTarget('ui')]) });
     expect((await runIt(created)).results.filter((result) => result.status === 'failed').map((result) => result.target.name)).toEqual(['api', 'ui']);
-    // api's grep takes only step a, which its platforms keep off api, so nothing brings step b there any more.
     writeFileSync(path.join(created.dir, 'e2e.config.ts'), configSource([fakeTarget('api', ', grep: /step a/'), fakeTarget('ui')]));
     const rerun = await runIt(created, { lastFailed: true });
     expect(rerun.results.filter((result) => result.target.name === 'ui').map((result) => result.status)).toContain('failed');
@@ -749,7 +527,7 @@ test.describe('flow', { serial: true }, () => {
   it.each([
     ['its platforms now keep off the target', ", { platforms: ['ios'] }"],
     ['now skipped', ', { skip: true }'],
-  ])('reruns no passed serial member for a failed sibling %s', async (_, options) => {
+  ])('reruns no passed serial member and drops stale history for a failed sibling %s', async (_, options) => {
     const flow = (inner: string): string =>
       `import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test('step a', async () => {});\n  test.describe('inner'${inner}, () => {\n    test('step b', async () => { throw new Error('not yet'); });\n  });\n});\n`;
     const created = project({ 'tests/flow.e2e.ts': flow(''), 'e2e.config.ts': configSource([fakeTarget('g', ', grep: /step a/')]) });
@@ -758,6 +536,48 @@ test.describe('flow', { serial: true }, () => {
     const listed = cli(created.dir, ['list', '--last-failed']);
     expect(listed.status).toBe(2);
     expect(listed.stderr).toContain('NO_TESTS');
+    const rerun = await runIt(created, { lastFailed: true, passWithNoTests: true });
+    expect(rerun.report.run.carried?.results ?? []).toEqual([]);
+    const folded = JSON.parse(readFileSync(path.join(created.dir, '.e2e', 'report-with-reruns.json'), 'utf8')) as {
+      run: { status: string; results: { titlePath: string[]; status: string }[] };
+    };
+    expect(folded.run.status).toBe('passed');
+    expect(folded.run.results.find((result) => result.titlePath.at(-1) === 'step b')?.status).not.toBe('failed');
+  });
+
+  it('drops a failed setup from --last-failed history once target grep removes every consumer', async () => {
+    const created = project({
+      'tests/setup/auth.e2e.ts': "import { test } from 'e2e';\ntest.setup('sign in', { sessions: ['member'] }, async () => { throw new Error('setup failed'); });\n",
+      'tests/a.e2e.ts': "import { test } from 'e2e';\ntest('member view', { session: 'member' }, async () => {});\ntest('public view', async () => {});\n",
+      'e2e.config.ts': configSource([fakeTarget('api')]),
+    });
+    expect((await runIt(created)).exitCode).toBe(1);
+    writeFileSync(path.join(created.dir, 'e2e.config.ts'), configSource([fakeTarget('api', ', grep: /public view/')]));
+    const rerun = await runIt(created, { lastFailed: true, passWithNoTests: true });
+    expect(rerun.report.run.carried?.results ?? []).toEqual([]);
+    const folded = JSON.parse(readFileSync(path.join(created.dir, '.e2e', 'report-with-reruns.json'), 'utf8')) as {
+      run: { status: string; results: { titlePath: string[]; status: string }[] };
+    };
+    expect(folded.run.status).toBe('passed');
+    expect(folded.run.results.some((result) => result.titlePath.at(-1) === 'sign in' && result.status === 'failed')).toBe(false);
+  });
+
+  it('keeps off-platform skipped rows in report-with-reruns.json on --last-failed', async () => {
+    const created = project({
+      'tests/a.e2e.ts': `${failsUntil('web test', 'fixed')}test('ios only', { platforms: ['ios'] }, async () => {});\n`,
+      'e2e.config.ts': configSource([fakeTarget('web')]),
+    });
+    expect((await runIt(created)).exitCode).toBe(1);
+    writeFileSync(path.join(created.dir, 'tests/fixed'), '');
+    const rerun = await runIt(created, { lastFailed: true });
+    expect(rerun.exitCode).toBe(0);
+    const folded = JSON.parse(readFileSync(path.join(created.dir, '.e2e', 'report-with-reruns.json'), 'utf8')) as {
+      run: { results: { titlePath: string[]; status: string; skip?: { cause: string } }[] };
+    };
+    expect(folded.run.results.find((result) => result.titlePath.at(-1) === 'ios only')).toMatchObject({
+      status: 'skipped',
+      skip: { cause: 'platform-unavailable' },
+    });
   });
 
   it('keeps a failure only on the targets that still find a file that no longer collects', async () => {
@@ -788,18 +608,18 @@ test.describe('flow', { serial: true }, () => {
     expect(folded.run.status).toBe('passed');
   });
 
-  it('names every list and where to set it when no glob finds a file, and a near miss under a target\'s own glob', () => {
+  it('lists all target globs and near misses when no glob finds a file', () => {
     const empty = project({
       'api/login.test.ts': "export {};\n",
       'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'api/**/*.e2e.ts'"), fakeTarget('web')]),
     });
     const listed = cli(empty.dir, ['list']);
     expect(listed.status).toBe(2);
-    expect(listed.stderr).toContain('NO_TESTS: no test file matched "api/**/*.e2e.ts" (target "api"); "tests/**/*.e2e.ts" (target "web")');
-    expect(listed.stderr).toContain('found api/login.test.ts, which the pattern does not match: rename to *.e2e.ts, or set tests on target "api" and tests in the config to a glob that matches');
+    expect(listed.stderr).toContain('NO_TESTS: no test file matched "api/**/*.e2e.ts", "tests/**/*.e2e.ts"');
+    expect(listed.stderr).toContain('found api/login.test.ts, which the pattern does not match');
   });
 
-  it('names a target\'s own ! entry for a positional no target finds', () => {
+  it("names a target's own ! entry for a positional no target finds", () => {
     const created = project({
       'tests/wip/draft.e2e.ts': test('draft'),
       'tests/api/users.e2e.ts': test('api users'),
@@ -807,7 +627,7 @@ test.describe('flow', { serial: true }, () => {
     });
     const listed = cli(created.dir, ['list', 'tests/wip/draft.e2e.ts']);
     expect(listed.status).toBe(2);
-    expect(listed.stderr).toContain('NO_TESTS: no test file matched tests/wip/draft.e2e.ts (excluded by the tests entry "!tests/wip/**"); the targets\' tests globs discovered tests/api/users.e2e.ts');
+    expect(listed.stderr).toContain('NO_TESTS: no test file matched tests/wip/draft.e2e.ts (excluded by the tests entry "!tests/wip/**")');
   });
 
   it('lists through the built CLI, a target matching no file left with no pairs', () => {
@@ -822,31 +642,16 @@ test.describe('flow', { serial: true }, () => {
     expect(output.pairs.map((pair) => [pair.target, pair.title])).toEqual([['api', 'api users']]);
   });
 
-  it('says which target runs nothing in NO_TESTS: a target whose globs match no file, a file only another target runs', () => {
+  it('counts tests outside the selected target globs in NO_TESTS', () => {
     const created = project({
       ...FILES,
       'e2e.config.ts': configSource([...SPLIT.slice(0, 2), fakeTarget('empty', ", tests: 'nowhere/**/*.e2e.ts'")]),
     });
     const empty = cli(created.dir, ['list', '--target', 'empty']);
     expect(empty.status).toBe(2);
-    expect(empty.stderr).toContain('NO_TESTS: target "empty" runs no test file: "nowhere/**/*.e2e.ts" matches none of the files the other targets run; set tests on target "empty"');
-    // A target on the config's globs is told where those are set too: its own tests would fix it, and so would the config's.
-    const inherited = project({
-      ...FILES,
-      'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'tests/api/**/*.e2e.ts'"), fakeTarget('ui')]).replace("tests: 'tests/**/*.e2e.ts'", "tests: 'nowhere/**/*.e2e.ts'"),
-    });
-    const onConfig = cli(inherited.dir, ['list', '--target', 'ui']);
-    expect(onConfig.status).toBe(2);
-    expect(onConfig.stderr).toContain(
-      'NO_TESTS: target "ui" runs no test file: "nowhere/**/*.e2e.ts" matches none of the files the other targets run; set tests on target "ui", or change tests in the config, which target "ui" runs',
-    );
+    expect(empty.stderr).toContain('in files outside the tests globs of target "empty"');
     const elsewhere = cli(created.dir, ['list', '--target', 'ui', 'tests/api/users.e2e.ts']);
     expect(elsewhere.status).toBe(2);
-    expect(elsewhere.stderr).toContain(
-      'NO_TESTS: tests/api/users.e2e.ts (run by target "api"; excluded by the tests entry "!tests/api/**") is not in the tests globs of target "ui"; run it on the target that runs it, or add it to the tests of target "ui"',
-    );
-    // A positional that names the project's only file still gets the file's own reason.
-    const only = project({ 'tests/api/users.e2e.ts': test('api users'), 'e2e.config.ts': configSource(SPLIT.slice(0, 2)) });
-    expect(cli(only.dir, ['list', '--target', 'ui', 'tests/api/users.e2e.ts']).stderr).toContain('tests/api/users.e2e.ts (run by target "api"; excluded by the tests entry "!tests/api/**") is not in the tests globs of target "ui"');
+    expect(elsewhere.stderr).toContain('in files outside the tests globs of target "ui"');
   });
 });

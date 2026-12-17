@@ -73,7 +73,6 @@ function makeTarget(name: string, index: number, engine: Engine = stubEngine('we
     video: { mode: 'off', source: 'default' },
     fullyParallel: false,
     tests: ['tests/**/*.e2e.ts'],
-    ownTests: false,
     grep: undefined,
     grepInvert: undefined,
   };

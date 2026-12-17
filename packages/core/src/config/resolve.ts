@@ -6,13 +6,12 @@ import { ConfigurationError } from '../internal/errors.ts';
 import { didYouMean } from '../internal/suggest.ts';
 import { isStepExecutor } from '../agent/executor.ts';
 import { isRecord } from '../internal/objects.ts';
-import { describeType } from './validate.ts';
+import { describeValue } from './validate.ts';
 import type { CacheMode, SecretProvider, SecretPurpose, CacheStore, AgentsConfig, CacheConfig, CredentialConfig, SecretsConfig } from '../types.ts';
 import { resolveAgentConfig, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { TARGET_NAME_PATTERN } from './targets.ts';
-import { checkBasicAuthPassword, declaredBasicAuthPasswords, registerBasicAuthPasswords, type BasicAuthPassword } from './basic-auth.ts';
-import { credentialSecretName, declaredSecrets, envName, isSecretValue, secretValueProblem } from './secrets.ts';
-import { registerProviderKeys, staticOutputLedger } from '../run/secrecy.ts';
+import { declaredBasicAuthPasswords, registerBasicAuthPasswords, type BasicAuthPassword } from './basic-auth.ts';
+import { credentialSecretName, envName, isSecretValue, secretValueProblem } from './secrets.ts';
 
 export { isCiMode } from './ci.ts';
 export type { ResolvedAgentConfig, ResolvedLimits } from './agent.ts';
@@ -90,72 +89,9 @@ const CACHE_MODES = new Set(['off', 'read-only', 'read-write']);
 
 /** Applies a project's environment overrides, including overrides of providers. */
 export function withProjectSecrets<Config extends SecretConfig>(raw: Config, env: NodeJS.ProcessEnv): Omit<Config, 'secrets'> & SecretConfig {
-  try {
-    const declared = raw?.secrets;
-    if (declared === undefined) return raw;
-    const secrets = Object.fromEntries(Object.entries(declared ?? {}).map(([name, value]) => [name, env[envName('E2E_SECRET', name)] ?? value]));
-    return { ...raw, secrets };
-  } catch {
-    // A throwing getter can quote a value before the redaction ledger exists.
-    throw new ConfigurationError('INVALID_CONFIG', UNREADABLE_SECRETS);
-  }
-}
-
-const UNREADABLE_SECRETS = 'the config is invalid, and its secrets could not be read to make the message safe to print; fix secrets and credentials first';
-
-/**
- * A config error with the config's own secret values and the provider keys
- * of the process and of `env` taken out. These errors quote config text (a glob, a path, an
- * output directory) and come before the run registers the config's secrets,
- * so nothing else would redact them for a caller that is not the CLI. The
- * secret values are those the config makes available; when even those cannot
- * be read, the error about the secrets themselves stands in for it, with every
- * secret value and password the declarations hold taken out.
- */
-export function redactedConfigError(cause: unknown, raw: unknown, env: NodeJS.ProcessEnv): unknown {
-  // A config that is not an object declares no secrets, and its error quotes nothing of it.
-  if (!(cause instanceof ConfigurationError) || !isRecord(raw)) return cause;
-  const config = raw as SecretConfig & { readonly targets?: unknown };
-  try {
-    // Target names may be missing or duplicated. Registering basic auth by name here can mask the original error.
-    const { values, invalid } = collectSecrets(withProjectSecrets(config, env), env, []);
-    if (invalid !== undefined) throw invalid.cause;
-    const passwords = declaredBasicAuthPasswords(config.targets);
-    for (const entry of passwords) checkBasicAuthPassword(entry);
-    return redacted(cause, config, env, values.allSecrets, passwords);
-  } catch (secretError) {
-    if (secretError instanceof ConfigurationError) return redacted(secretError, config, env);
-    return new ConfigurationError(cause.code, UNREADABLE_SECRETS);
-  }
-}
-
-/** Keep named markers for resolved secrets and mask declarations hidden by an override or an invalid target. */
-function redacted(
-  error: ConfigurationError,
-  raw: SecretConfig & { readonly targets?: unknown },
-  env: NodeJS.ProcessEnv,
-  resolved?: ResolvedConfig['allSecrets'],
-  declared?: readonly { readonly password: string }[],
-): ConfigurationError {
-  const secrets = new Map(resolved);
-  try {
-    const passwords = declared ?? declaredBasicAuthPasswords(raw.targets);
-    const known = new Set([...secrets.values()].map(({ value }) => value));
-    const unnamed = [...declaredSecrets(raw, env, passwords)].filter((value) => !known.has(value));
-    // A user can name a secret "declared-secret-1". Never overwrite an existing marker.
-    for (let index = 1; unnamed.length > 0; index++) {
-      const name = `declared-secret-${index}`;
-      if (secrets.has(name)) continue;
-      const value = unnamed.pop()!;
-      secrets.set(name, { name, purpose: 'generic-secret', value });
-    }
-  } catch {
-    return new ConfigurationError(error.code, UNREADABLE_SECRETS);
-  }
-  // A key only the supplied environment holds, as a host's own `env` does: the ledger redacts the keys the process knows.
-  registerProviderKeys(env);
-  const message = staticOutputLedger(secrets).redact(error.message);
-  return message === error.message ? error : new ConfigurationError(error.code, message);
+  if (raw?.secrets === undefined) return raw;
+  const secrets = Object.fromEntries(Object.entries(raw.secrets ?? {}).map(([name, value]) => [name, env[envName('E2E_SECRET', name)] ?? value]));
+  return { ...raw, secrets };
 }
 
 /**
@@ -312,12 +248,8 @@ export function resolveSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv, passwo
 
 /** Publisher jobs can redact each available value, including passwords without usernames. */
 export function resolveAvailableSecrets(raw: SecretConfig & { readonly targets?: unknown }, env: NodeJS.ProcessEnv): ResolvedSecrets['allSecrets'] {
-  const passwords = declaredBasicAuthPasswords(raw.targets).filter((entry): entry is BasicAuthPassword => entry.target !== undefined);
-  const { values, invalid } = collectSecrets(withProjectSecrets(raw, env), env, passwords);
-  if (invalid !== undefined) {
-    if (invalid.cause instanceof ConfigurationError) throw redacted(invalid.cause, raw, env);
-    throw invalid.cause;
-  }
+  const { values, invalid } = collectSecrets(withProjectSecrets(raw, env), env, declaredBasicAuthPasswords(raw.targets));
+  if (invalid !== undefined) throw invalid.cause;
   return values.allSecrets;
 }
 
@@ -401,16 +333,14 @@ function checkCredentialShape(name: string, credential: unknown): void {
   if (!isRecord(credential)) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      // A string here is most likely the password itself: name its type, never the value.
-      `credential "${name}" must be an object of { username, password }, got ${describeType(credential)}`,
+      `credential "${name}" must be an object of { username, password }, got ${describeValue(credential)}`,
     );
   }
   for (const key of Object.keys(credential)) {
     if (!CREDENTIAL_KEYS.has(key)) {
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        // The key is config text a secret may have been written as: name the credential, never the key.
-        `credential "${name}" has a key other than username and password${didYouMean(key, [...CREDENTIAL_KEYS])}`,
+        `unknown key "${key}" in credential "${name}"; a credential has username and password${didYouMean(key, [...CREDENTIAL_KEYS])}`,
       );
     }
   }
@@ -418,7 +348,7 @@ function checkCredentialShape(name: string, credential: unknown): void {
   if (username !== undefined && typeof username !== 'string') {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `credential "${name}" username must be a string, got ${describeType(username)}; only password may be a provider function`,
+      `credential "${name}" username must be a string, got ${describeValue(username)}; only password may be a provider function`,
     );
   }
 }

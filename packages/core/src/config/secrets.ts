@@ -120,35 +120,6 @@ export function secretValueProblem(value: unknown): string {
     : 'must be a non-empty string or a provider function';
 }
 
-/** Collect every redactable declaration and override, even if the config is invalid. */
-export function declaredSecrets(
-  raw: { readonly credentials?: unknown; readonly secrets?: unknown },
-  env: NodeJS.ProcessEnv,
-  passwords: readonly { readonly password: string }[],
-): ReadonlySet<string> {
-  const values = new Set<string>();
-  const add = (value: unknown): void => {
-    if (typeof value === 'string' && isSecretValue(value)) values.add(value);
-  };
-  for (const { password } of passwords) add(password);
-  for (const [name, credential] of entriesOf(raw.credentials)) {
-    add(env[`${envName('E2E_USER', name)}_PASSWORD`]);
-    add(credential);
-    // A username can repeat the credential's name, which the diagnostic needs to identify.
-    for (const [key, value] of entriesOf(credential)) if (key !== 'username') add(value);
-  }
-  for (const [name, entry] of entriesOf(raw.secrets)) {
-    add(env[envName('E2E_SECRET', name)]);
-    add(entry);
-  }
-  return values;
-}
-
-/** Read even malformed declarations without enumerating primitive values. */
-function entriesOf(value: unknown): [string, unknown][] {
-  return typeof value === 'object' && value !== null ? Object.entries(value) : [];
-}
-
 /** `E2E_USER_ADMIN`, `E2E_SECRET_STRIPE_KEY`: the name uppercased, everything outside A-Z0-9 as `_`. */
 export function envName(prefix: 'E2E_USER' | 'E2E_SECRET', name: string): string {
   return `${prefix}_${name.toUpperCase().replaceAll(/[^A-Z0-9]/g, '_')}`;

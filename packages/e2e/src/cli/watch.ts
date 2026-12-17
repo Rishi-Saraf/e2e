@@ -15,8 +15,6 @@ import picocolors from 'picocolors';
 import { discoverConfig } from '../config/load.ts';
 import { compileGlob, compileGlobList, GLOB_SYNTAX, literalPrefix, matchesGlob, type CompiledGlobList } from '@e2e-dev/core/lib/internal/globs';
 import { targetGlobLists } from '../collect/collect.ts';
-import { sameTests } from '../config/targets.ts';
-import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import type { RunOptions, RunOutcome } from '../run/runner.ts';
 import { Keyboard, type Keypress } from './keyboard.ts';
 import type { SignalLadder } from './signals.ts';
@@ -96,10 +94,8 @@ export function planRun(base: RunOptions, filters: WatchFilters, trigger: WatchT
 export interface WatchScope {
   readonly projectRoot: string;
   readonly configPath: string | undefined;
-  /** The distinct `tests` lists the selected targets run, each target's own or the config's: what makes a saved file a test. None when the config did not load. */
+  /** The distinct `tests` lists across the config's targets; none when the config did not load. */
   readonly tests: readonly (readonly string[])[];
-  /** The distinct `tests` lists of every target, where the watcher looks; `tests` when absent. A save only an unselected target's list takes is a source, so a repaired import there reruns the selection. */
-  readonly watched?: readonly (readonly string[])[];
   /** Directories the run itself writes, by absolute path: the output and the cache. A change under one is the run's own, not a save. */
   readonly written: readonly string[];
   /** Files the run itself writes, by absolute path: the `--timings` file. Matched exactly, so a path naming a directory hides no save under it. */
@@ -111,16 +107,13 @@ export interface WatchScope {
  * for a config that did not load, the config file it would be, alone.
  */
 function scopeOf(config: RunOutcome['config'], cwd: string, base: RunOptions): WatchScope {
-  const { configPath, timings, targetIds } = base;
+  const { configPath, timings } = base;
   // The run writes `--timings` from its first run on, before the session sees the loaded config.
   const timingsFile = (projectRoot: string): string[] => (timings === undefined ? [] : [path.resolve(projectRoot, timings)]);
   if (config !== undefined) {
     const { projectRoot, configPath: loadedPath, targets, output, cache } = config;
-    // A file only an unselected target runs is a source here: saving it reruns the selection, not a file no selected target pairs.
-    const selected = targetIds === undefined || targetIds.length === 0 ? targets : targets.filter((target) => targetIds.includes(target.name));
-    const tests = targetGlobLists(selected).map((list) => list.tests);
-    const watched = targetGlobLists(targets).map((list) => list.tests);
-    return { projectRoot, configPath: loadedPath, tests, watched, written: [path.resolve(projectRoot, output), cache.dir], writtenFiles: timingsFile(projectRoot) };
+    const tests = targetGlobLists(targets).map((list) => list.tests);
+    return { projectRoot, configPath: loadedPath, tests, written: [path.resolve(projectRoot, output), cache.dir], writtenFiles: timingsFile(projectRoot) };
   }
   try {
     const discovered = discoverConfig(cwd, configPath);
@@ -161,7 +154,6 @@ export function classifyChange(
   scope: WatchScope,
   globs: readonly CompiledGlobList[],
   absolutePath: string,
-  watched: readonly CompiledGlobList[] = globs,
 ): WatchChange | undefined {
   if (scope.configPath !== undefined && path.resolve(absolutePath) === scope.configPath) return { kind: 'config' };
   if (scope.written.some((dir) => isInside(dir, absolutePath))) return undefined;
@@ -174,11 +166,8 @@ export function classifyChange(
   // A list takes a file when an including glob matches it and none of that list's exclusions does.
   const includes = (list: CompiledGlobList): boolean => list.include.some((glob) => matchesGlob(glob, file));
   const takes = (list: CompiledGlobList): boolean => includes(list) && !list.exclude.some((glob) => matchesGlob(glob, file));
-  // A test is a file a selected target takes. One only an unselected target takes is still collected,
-  // so a save there (a repaired import) reruns the selection. One every list that includes it excludes is nothing.
   if (globs.some(takes)) return { kind: 'test', file };
-  if (watched.some(takes)) return { kind: 'source', file };
-  if ([...globs, ...watched].some(includes)) return undefined;
+  if (globs.some(includes)) return undefined;
   return SOURCE_EXTENSIONS.has(path.extname(file)) ? { kind: 'source', file } : undefined;
 }
 
@@ -274,7 +263,6 @@ export class ChangeWatcher {
   private config = false;
   private timer: NodeJS.Timeout | undefined;
   private readonly globs: readonly CompiledGlobList[];
-  private readonly watchedGlobs: readonly CompiledGlobList[];
 
   constructor(
     private readonly scope: WatchScope,
@@ -283,13 +271,12 @@ export class ChangeWatcher {
     private readonly watch: WatchFn = fsWatch,
   ) {
     this.globs = scope.tests.map((list) => compileGlobList(list));
-    this.watchedGlobs = (scope.watched ?? scope.tests).map((list) => compileGlobList(list));
   }
 
   /** Starts watching; answers the roots that could be watched. */
   start(): WatchRoot[] {
     const watched: WatchRoot[] = [];
-    for (const root of watchRoots(this.scope, this.watchedGlobs)) {
+    for (const root of watchRoots(this.scope, this.globs)) {
       let watcher: RootWatcher;
       try {
         watcher = this.watch(root.dir, { recursive: root.recursive }, (event, filename) => this.onEvent(root, event, filename));
@@ -307,13 +294,6 @@ export class ChangeWatcher {
       watched.push(root);
     }
     return watched;
-  }
-
-  /** Reports a burst still waiting out its debounce now: what a watcher about to be replaced saw is not lost. */
-  flush(): void {
-    if (this.timer === undefined) return;
-    clearTimeout(this.timer);
-    this.report();
   }
 
   /** Stops watching; a burst still pending is dropped. */
@@ -335,7 +315,7 @@ export class ChangeWatcher {
       this.start();
       return;
     }
-    const change = classifyChange(this.scope, this.globs, absolutePath, this.watchedGlobs);
+    const change = classifyChange(this.scope, this.globs, absolutePath);
     if (change !== undefined) this.record(change);
   }
 
@@ -344,16 +324,14 @@ export class ChangeWatcher {
     else if (change.kind === 'test') this.files.add(change.file);
     else this.sources.add(change.file);
     if (this.timer !== undefined) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.report(), DEBOUNCE_MS);
-  }
-
-  private report(): void {
-    this.timer = undefined;
-    const changes: WatchChanges = { files: [...this.files].toSorted(), sources: [...this.sources].toSorted(), config: this.config };
-    this.files.clear();
-    this.sources.clear();
-    this.config = false;
-    this.onChanges(changes);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      const changes: WatchChanges = { files: [...this.files].toSorted(), sources: [...this.sources].toSorted(), config: this.config };
+      this.files.clear();
+      this.sources.clear();
+      this.config = false;
+      this.onChanges(changes);
+    }, DEBOUNCE_MS);
   }
 }
 
@@ -585,8 +563,6 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
   /** Watches `next` in place of the scope watched so far, when it differs; answers whether it did. */
   const rescope = (next: WatchScope): boolean => {
     if (scope !== undefined && sameScope(scope, next)) return false;
-    // A save the old watcher still holds was read with its globs; it joins what waits before the watcher goes.
-    watcher?.flush();
     watcher?.close();
     scope = next;
     watcher = new ChangeWatcher(
@@ -595,7 +571,7 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
         const change = triggerOf(next, changes);
         if (change !== undefined) arrive(change);
       },
-      (dir, error) => options.write(redactError(`${pc.yellow('stopped watching')} ${dir}: ${error.message}; the keys still rerun\n`)),
+      (dir, error) => options.write(`${pc.yellow('stopped watching')} ${dir}: ${error.message}; the keys still rerun\n`),
       options.watch,
     );
     watched = watcher.start();
@@ -622,8 +598,7 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
       running = cancel;
       count += 1;
       if (trigger.kind !== 'start') {
-        // The banner names the saved file, so it passes the run's redaction like any other output: a path can hold a secret's value.
-        options.write(`${options.clear ? CLEAR_SCREEN : '\n'}${redactError(bannerText(pc, trigger, filters, count))}`);
+        options.write(`${options.clear ? CLEAR_SCREEN : '\n'}${bannerText(pc, trigger, filters, count)}`);
       }
       const outcome = await options.run(planRun(options.base, filters, trigger), cancel, keyboard);
       running = undefined;
@@ -638,13 +613,7 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
         return 2;
       }
 
-      const next = scopeOf(outcome.config, options.cwd, options.base);
-      const moved = scope !== undefined && !sameGlobs(scope, next);
-      const changed = rescope(next);
-      // A save that waited for this run was read with the globs it replaced, which may have moved the file to
-      // another target or out of every list: the selection reruns, as a source change does. A scope that moved
-      // only what the run writes read the save the same way.
-      if (moved && pending?.kind === 'files') pending = { kind: 'source', files: pending.files };
+      const changed = rescope(scopeOf(outcome.config, options.cwd, options.base));
       if ((changed || count === 1) && watched.length === 0) {
         if (keyboard === undefined) {
           options.write(`${pc.yellow('nothing to watch')}: no test directory or config file to watch, and no terminal for the keys\n`);
@@ -708,16 +677,11 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
 /** What ends an idle wait: a trigger, a prompt to open, or the end of the session. */
 type Wake = WatchTrigger | 'quit' | 'p' | 't';
 
-/** Whether two runs read a saved file alike: the same root, and the same globs of the selected targets and of every target. */
-function sameGlobs(a: WatchScope, b: WatchScope): boolean {
-  const sameLists = (x: readonly (readonly string[])[], y: readonly (readonly string[])[]): boolean => x.length === y.length && x.every((list, i) => sameTests(list, y[i]!));
-  return a.projectRoot === b.projectRoot && sameLists(a.tests, b.tests) && sameLists(a.watched ?? a.tests, b.watched ?? b.tests);
-}
-
 /** Whether two runs left the same thing to watch, so the watcher can stay. */
 function sameScope(a: WatchScope, b: WatchScope): boolean {
   const same = (x: readonly string[], y: readonly string[]): boolean => x.length === y.length && x.every((item, i) => item === y[i]);
-  return sameGlobs(a, b) && a.configPath === b.configPath && same(a.written, b.written) && same(a.writtenFiles, b.writtenFiles);
+  const sameLists = (x: readonly (readonly string[])[], y: readonly (readonly string[])[]): boolean => x.length === y.length && x.every((list, i) => same(list, y[i]!));
+  return a.projectRoot === b.projectRoot && a.configPath === b.configPath && sameLists(a.tests, b.tests) && same(a.written, b.written) && same(a.writtenFiles, b.writtenFiles);
 }
 
 /** `p`: the positional the next runs select with; empty clears it. Answers nothing when cancelled or an invalid glob. */

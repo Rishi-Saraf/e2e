@@ -6,7 +6,7 @@ import { storedRecordingsFor, type StoredRecordings } from '../cache/rekeyed.ts'
 import { checkPlainTools, runLimits } from '../config/agent.ts';
 import { envName } from '../config/secrets.ts';
 import { checkTargetApp, resolveApp } from '../config/app.ts';
-import { declaredBasicAuthPasswords, checkBasicAuthSecrets, type BasicAuthPassword } from '../config/basic-auth.ts';
+import { declaredBasicAuthPasswords, checkBasicAuthSecrets } from '../config/basic-auth.ts';
 import { isCiMode, resolveAgents, resolveCacheConfig, resolveSecrets, type ResolvedConfig, type ResolvedTarget } from '../config/resolve.ts';
 import { engineProblem } from '../engine/results.ts';
 import type { SessionEvent } from '../engine/session.ts';
@@ -243,7 +243,7 @@ function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { st
     const { platform } = engine;
     // Keep the Secret handle intact while isolating the engine's app data from caller mutations.
     const { basicAuth, ...app } = options.app ?? {};
-    const passwords = declaredBasicAuthPasswords([{ name: platform, app: { basicAuth } }]).filter((entry): entry is BasicAuthPassword => entry.target !== undefined);
+    const passwords = declaredBasicAuthPasswords([{ name: platform, app: { basicAuth } }]);
     const auth = resolveSecrets(secrets === undefined ? {} : { secrets }, env, passwords);
     // Validation can echo a value from the app or the client overrides.
     withdrawSecrets = shareLaunchSecrets(auth.allSecrets);

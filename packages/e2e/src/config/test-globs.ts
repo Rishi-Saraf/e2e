@@ -60,9 +60,12 @@ export function titlePatterns(value: unknown, label: string): readonly RegExp[] 
   if (value === undefined) return undefined;
   // A spread fills holes with undefined, which `every` would otherwise skip, so `new Array(1)` is refused.
   const list: unknown[] = Array.isArray(value) ? [...value] : [value];
-  if (list.length === 0 || !list.every((pattern) => pattern instanceof RegExp)) {
-    // The value is not quoted: config text can hold a secret, and this error comes before secrets are registered.
-    const got = Array.isArray(value) ? (value.length === 0 ? 'an empty list' : 'a list holding something else') : `a ${typeof value}`;
+  if (list.length === 0) {
+    throw new ConfigurationError('INVALID_CONFIG', `${label} must be a RegExp or a non-empty list of RegExps, got an empty list`);
+  }
+  const invalid = list.find((pattern) => !(pattern instanceof RegExp));
+  if (invalid !== undefined || list.some((pattern) => !(pattern instanceof RegExp))) {
+    const got = Array.isArray(value) ? `${describeValue(invalid)} in the list` : describeValue(value);
     throw new ConfigurationError('INVALID_CONFIG', `${label} must be a RegExp or a non-empty list of RegExps, got ${got}`);
   }
   return list as readonly RegExp[];

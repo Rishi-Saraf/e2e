@@ -32,8 +32,6 @@ export interface ResolvedTarget extends AutomationTarget {
   readonly fullyParallel: boolean;
   /** The test file globs the target runs: its own `tests`, else the config's. */
   readonly tests: readonly string[];
-  /** Whether the target declares `tests` itself, the config's globs written again included. Says where the globs are written; whether two lists hold the same globs is `sameTests`. */
-  readonly ownTests: boolean;
   /** The target's `grep` patterns, a test's title path matching any of them; undefined when it sets none. */
   readonly grep: readonly RegExp[] | undefined;
   /** The target's `grepInvert` patterns, a test's title path matching none of them; undefined when it sets none. */
@@ -50,7 +48,7 @@ export function resolveTargets(
   settings: (
     target: Pick<Target, 'trace' | 'video' | 'fullyParallel' | 'tests' | 'grep' | 'grepInvert'>,
     where: string,
-  ) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel' | 'tests' | 'ownTests' | 'grep' | 'grepInvert'>,
+  ) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel' | 'tests' | 'grep' | 'grepInvert'>,
 ): readonly ResolvedTarget[] {
   if (declared === undefined) {
     throw new ConfigurationError(
@@ -182,6 +180,6 @@ export function digestTargets(targets: readonly ResolvedTarget[], configTests: r
 }
 
 /** Whether two `tests` lists hold the same globs in the same order: a target that runs the config's own. */
-export function sameTests(a: readonly string[], b: readonly string[]): boolean {
+function sameTests(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((entry, index) => entry === b[index]);
 }

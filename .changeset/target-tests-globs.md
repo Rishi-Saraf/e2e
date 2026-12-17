@@ -19,4 +19,4 @@ export default defineConfig({
 });
 ```
 
-Target filters omit excluded pairs from reports. CI ignores `.only` outside the selected targets. `--last-failed` drops failures when the target disappears or no longer runs the test. Config errors and `--watch` mask declared secrets.
+Target filters omit excluded pairs from reports. CI ignores `.only` outside the selected targets' `tests` and `grep`. `--last-failed` drops failures when a target disappears or no longer runs the test. Targets with no runnable tests skip starting their `app.command`.

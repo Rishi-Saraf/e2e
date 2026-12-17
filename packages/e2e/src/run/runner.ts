@@ -5,15 +5,15 @@ import path from 'node:path';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { isCiMode, type CliOverrides, type ResolvedTarget } from '../config/project.ts';
 import { resolveConfig, type ResolvedRunConfig, type RunCliOverrides } from '../config/resolve-run.ts';
-import { collect, collectInMemory, collectSetups, targetsOfFiles, type Collection } from '../collect/collect.ts';
+import { collect, collectInMemory, collectSetups, type Collection } from '../collect/collect.ts';
 import type { ModuleRegistration } from '../collect/registry.ts';
-import { emptyTargetNotices, runsOnPairs } from '../collect/target-tests.ts';
+import { emptyTargetNotices } from '../collect/no-tests.ts';
 import {
+  configPairs,
   consumesSession,
   repeatEach,
   select,
   selectTargets,
-  resolveOptions,
   type Selection,
   type SelectionFilters,
   type Shard,
@@ -1029,8 +1029,15 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
           rerunCollection = {
             testIds: new Set(collection.tests.map((test) => test.id)),
             uncollectedFiles: new Set(collection.uncollected.map((skipped) => skipped.file)),
-            // Only a --last-failed run reads history, so only it pays for every pair.
-            ...(lastRun === undefined ? {} : { targetsOf: targetsOfFiles(collection), runsOn: rerunPairKeys(config, collection) }),
+            // Only a --last-failed run reads history, so only it pays for config-wide pairs.
+            ...(lastRun === undefined
+              ? {}
+              : {
+                  uncollectedTargets: new Map(
+                    collection.uncollected.flatMap((entry) => (entry.targets === undefined ? [] : [[entry.file, entry.targets] as const])),
+                  ),
+                  ...configPairs(collection, config, rerunPairKey),
+                }),
           };
           if (lastRun !== undefined) {
             const history = (await readWithReruns(outputLayout(config.output).withReruns, lastRun)) ?? lastRun;
@@ -1091,7 +1098,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
 
     for (const message of options.tests?.notices ?? []) notice('run', message);
     for (const message of recordingNotices(selection.perTarget, { explore: options.tests?.explore !== undefined })) notice('run', message);
-    for (const message of emptyTargetNotices(selection)) notice('run', staticOutputLedger(config.allSecrets).redact(message));
+    for (const message of emptyTargetNotices(selection)) notice('run', message);
 
     // Workers re-load the config module themselves, so a file-backed config
     // runs across processes. A supplied `rawConfig` cannot cross a process
@@ -1221,12 +1228,11 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       return;
     }
 
-    // Each target sees the services that start on their own and the ones it
-    // needs, never a service only another target or service needs. Targets
-    // that see the same services share one copy of their values. A target
-    // with no test to run still starts its app command, and its `env`
-    // function doesn't see the `autoStart: false` services it needs, since
-    // none started for it.
+    // Each active target sees the services that start on their own and the ones
+    // it needs, never a service only another target or service needs. Targets
+    // that see the same services share one copy of their values. A target with
+    // no tests to run starts neither its `autoStart: false` services nor its
+    // app command.
     const views = new Map<string, ServiceView>();
     const serviceView = (target: ResolvedTarget): ServiceView => {
       const names = seenServices(starting, target.needs).map(({ name }) => name);
@@ -1257,7 +1263,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
         checkAgentTools(agents, view.values);
       }
 
-      processes = await startDeclaredProcesses(targets, config.projectRoot, processHooks, interrupted, debug, { services: (target) => serviceView(target).values });
+      processes = await startDeclaredProcesses(activeTargets, config.projectRoot, processHooks, interrupted, debug, { services: (target) => serviceView(target).values });
     }
 
     // A run cancelled while the app was starting runs no test: the interrupt
@@ -1460,11 +1466,6 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   } finally {
     for (const release of bridges) release();
   }
-}
-
-/** Every test and target pair the config can run (`runsOnPairs`), as the `rerunPairKey` keys `--last-failed` history is kept on. */
-function rerunPairKeys(config: ResolvedRunConfig, collection: Collection): ReadonlySet<string> {
-  return new Set(runsOnPairs(config.targets, collection, (test) => resolveOptions(test, config)).map(({ testId, target }) => rerunPairKey(testId, target)));
 }
 
 /**

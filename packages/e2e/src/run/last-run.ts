@@ -207,39 +207,45 @@ function sameHook(a: ReportError, b: ReportError): boolean {
 
 /**
  * What a rerun's collection found: the tests it collected by id, the files
- * it discovered but could not collect, by file the targets whose `tests`
- * globs found each file, and the test and target pairs (`rerunPairKey`) the
- * config can run.
+ * it discovered but could not collect, the targets whose `tests` globs found
+ * each uncollected file, and the test-target pairs (`rerunPairKey`) the
+ * config can report (`reported`) and run (`runs`).
  */
 export interface RerunCollection {
   readonly testIds: ReadonlySet<string>;
   readonly uncollectedFiles: ReadonlySet<string>;
-  readonly targetsOf?: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly runsOn?: ReadonlySet<string>;
+  readonly uncollectedTargets?: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly reported?: ReadonlySet<string>;
+  readonly runs?: ReadonlySet<string>;
 }
 
-/** A test and target pair as `RerunCollection.runsOn` keys it. */
+/** A test and target pair as `RerunCollection.reported` and `RerunCollection.runs` key it. */
 export function rerunPairKey(testId: string, targetId: string): string {
   return `${targetId}\u0000${testId}`;
 }
 
-/**
- * Whether a result's test can still run on its target: a collected test
- * the config still pairs with the target (its `tests` globs find the file
- * and its `grep` keeps the test), or a test in a file that failed to
- * collect, which the target's globs still find. Without `runsOn` or
- * `targetsOf`, every target keeps it.
- */
-function stillCollected(result: ReportResult, collection: RerunCollection): boolean {
-  if (collection.testIds.has(result.testId)) return collection.runsOn?.has(rerunPairKey(result.testId, result.targetId)) ?? true;
-  return collection.uncollectedFiles.has(result.file) && (collection.targetsOf?.get(result.file)?.has(result.targetId) ?? true);
+/** Whether a result stays in folded history: non-failing rows stay while reported; failing rows stay only while runnable. */
+function retainable(result: ReportResult, collection: RerunCollection): boolean {
+  if (collection.testIds.has(result.testId)) {
+    const allowed = didNotPass(result) ? collection.runs : collection.reported;
+    return allowed?.has(rerunPairKey(result.testId, result.targetId)) ?? true;
+  }
+  return collection.uncollectedFiles.has(result.file) && (collection.uncollectedTargets?.get(result.file)?.has(result.targetId) ?? true);
+}
+
+/** Whether an owed result can still run on its target and should be carried forward. */
+function stillRunnable(result: ReportResult, collection: RerunCollection): boolean {
+  if (collection.testIds.has(result.testId)) {
+    return collection.runs?.has(rerunPairKey(result.testId, result.targetId)) ?? true;
+  }
+  return collection.uncollectedFiles.has(result.file) && (collection.uncollectedTargets?.get(result.file)?.has(result.targetId) ?? true);
 }
 
 /** Retire deleted tests from history before the next fold can carry their old verdicts. */
 export function retainCollectedHistory(report: Report1Document, collection: RerunCollection): Report1Document {
   const { results, serialGroups, carried, ...run } = report.run;
-  const retained = results.filter((result) => stillCollected(result, collection));
-  const retainedCarried = carried?.results.filter((result) => stillCollected(result, collection));
+  const retained = results.filter((result) => retainable(result, collection));
+  const retainedCarried = carried?.results.filter((result) => stillRunnable(result, collection));
   if (retained.length === results.length && retainedCarried?.length === carried?.results.length) return report;
 
   const groups = new Set([...retained, ...(retainedCarried ?? [])].map((result) => result.serialGroupId));
@@ -288,7 +294,7 @@ export function retainCollectedHistory(report: Report1Document, collection: Reru
 export function carryForward(lastRun: Report1Document, current: Report1Document, collected: RerunCollection): ReportCarried | undefined {
   const selected = new Set(current.run.results.filter((result) => result.selected !== false).map(rerunId));
   const targets = new Set(current.run.targets.map((target) => target.id));
-  const notRun = (result: ReportResult): boolean => !selected.has(rerunId(result)) && stillCollected(result, collected) && targets.has(result.targetId);
+  const notRun = (result: ReportResult): boolean => !selected.has(rerunId(result)) && stillRunnable(result, collected) && targets.has(result.targetId);
 
   const failedAgain = current.run.errors.filter(isSuiteHookFailure);
   const hooks = [...lastRun.run.errors.filter(isSuiteHookFailure), ...(lastRun.run.carried?.errors ?? [])];
