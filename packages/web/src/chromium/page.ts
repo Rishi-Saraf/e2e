@@ -1035,13 +1035,19 @@ export class CdpPage {
   }
 
   /** Runs one of `NodeOps` that answers an element, and keeps that element as a handle in `objectGroup`; null when it answered none. */
-  async callNodeOpForObject(frameId: string, objectId: string, op: 'followLabel' | 'activeUnder', objectGroup: string): Promise<string | null> {
+  async callNodeOpForObject(
+    frameId: string,
+    objectId: string,
+    op: 'followLabel' | 'activeUnder' | 'findScrollContainer',
+    objectGroup: string,
+    args: readonly unknown[] = [],
+  ): Promise<string | null> {
     const frame = this.live(frameId);
     const contextId = await this.mainWorld(frameId);
     const { result, exceptionDetails } = await frame.session.send('Runtime.callFunctionOn', {
       objectId: await this.installed(frame, contextId, NODE_OP_SOURCE),
       functionDeclaration: CALL_SELF,
-      arguments: [{ objectId }, { value: op }, { value: [] }],
+      arguments: [{ objectId }, { value: op }, { value: args }],
       objectGroup,
     });
     if (exceptionDetails !== undefined) throw new PageScriptError(thrown(exceptionDetails));
@@ -1181,6 +1187,30 @@ export class CdpPage {
     }
     if (frame.frameId !== this.mainFrameId) return undefined;
     return { x: at.x - start.x, y: at.y - start.y, hit, boxes, animated, ancestorFrameIds };
+  }
+
+  /** Checks that every ancestor iframe element above `frameId` is visible and not inert (including parent modal dialogs). */
+  async checkFrameAncestors(frameId: string): Promise<Readiness> {
+    let frame = this.frameStates.get(frameId);
+    if (frame === undefined) throw stale('the frame the element is in went away');
+    while (frame.parentId !== undefined) {
+      const parent = this.frameStates.get(frame.parentId);
+      if (parent === undefined) throw stale('the frame the element is in went away');
+      const objectGroup = newObjectGroup();
+      try {
+        const { backendNodeId } = await parent.session.send('DOM.getFrameOwner', { frameId: frame.frameId });
+        const owner = await this.resolveBackendNode(parent.frameId, backendNodeId, objectGroup);
+        const state = await this.callNodeOp(parent.frameId, owner, 'checkFrameOwner', []);
+        if (!state.ok) return state;
+      } catch (cause) {
+        if (this.frameStates.get(frameId) === undefined || isNavigationRaceError(cause)) throw stale('the frame the element is in went away', cause);
+        throw cause;
+      } finally {
+        this.releaseGroup(parent.frameId, objectGroup);
+      }
+      frame = parent;
+    }
+    return { ok: true };
   }
 
   // --- navigation ---

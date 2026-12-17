@@ -317,8 +317,8 @@ async function scrollIntoView(step: Step): Promise<void> {
 
 /**
  * Date, time, color, and range inputs take their value directly; a text
- * field is focused and selected in the page, then filled through CDP
- * `Input.insertText` (or `Delete` when clearing), which dispatches a trusted,
+ * field is focused and selected in the page, then filled (or cleared with
+ * `""`) through CDP `Input.insertText`, which dispatches a trusted,
  * cancellable `beforeinput` event without sending keystrokes to page key
  * listeners.
  */
@@ -332,8 +332,7 @@ async function fill(step: Step, value: string): Promise<void> {
   }
   if (outcome.kind === 'lostFocus') throw lostFocus();
   if (outcome.kind === 'inserted') return;
-  if (value === '') await budget.send(() => page.keyboard.press('Delete', gesture(budget)));
-  else await budget.send(() => page.keyboard.insertText(value));
+  await budget.send(() => page.keyboard.insertText(value));
 }
 
 /**
@@ -636,6 +635,30 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
     budget,
     source.point,
     async () => {
+      // If the drop target is clipped by a scroll container or offscreen, resolving it will scroll
+      // the source away before any pointer move runs, preventing Chromium from starting an HTML5 drag.
+      // Move past Chromium's drag threshold while the source is still under the pointer.
+      const view = other.frameId === step.frameId ? await op(other, 'viewportIntersection').catch(() => undefined) : undefined;
+      if (view === undefined || view.ratio < 1) {
+        const destBox = other.frameId === step.frameId ? await op(other, 'box').catch(() => null) : null;
+        const viewport = await page.viewportSize();
+        const stepToward = (origin: number, delta: number, limit: number): number => {
+          const dir = delta === 0 ? (origin >= 10 ? -1 : 1) : Math.sign(delta);
+          const candidate = origin + dir * 10;
+          return candidate >= 0 && candidate < limit ? candidate : origin - dir * 10;
+        };
+        let start: ViewportPoint;
+        if (destBox !== null) {
+          const dx = destBox.x + destBox.width / 2 - source.local.x;
+          const dy = destBox.y + destBox.height / 2 - source.local.y;
+          start = Math.abs(dx) >= Math.abs(dy)
+            ? whole({ x: stepToward(source.point.x, dx, viewport.width), y: source.point.y })
+            : whole({ x: source.point.x, y: stepToward(source.point.y, dy, viewport.height) });
+        } else {
+          start = whole({ x: stepToward(source.point.x, 1, viewport.width), y: source.point.y });
+        }
+        await budget.send(() => page.mouse.move(start.x, start.y, gesture(budget)));
+      }
       before = await target();
       return before.point;
     },
@@ -664,11 +687,10 @@ async function swipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
  */
 async function scrollTo(step: Step, action: ActionOf<'scrollTo'>, page: boolean): Promise<void> {
   const { edge } = action;
-  if (!page) await waitReady(step, 'checkEnabled', false);
+  if (!page) await waitReady(step, 'checkVisible');
   let jumps = 0;
   let firstExtent: number | undefined;
   let grew = false;
-  const frame = (): Promise<void> => step.page.evaluateMainWorld<void>(step.frameId, nextFrame).catch(() => undefined);
   // Three causes, three reasons: no jump fit the budget, the end kept moving, or the budget ended before a jump confirmed it.
   const outOfBudget = (): EngineError => {
     const done = `${jumps} ${jumps === 1 ? 'jump' : 'jumps'}`;
@@ -679,16 +701,38 @@ async function scrollTo(step: Step, action: ActionOf<'scrollTo'>, page: boolean)
         : `the budget ran out after ${done}, before a jump confirmed the ${edge} edge`;
     return new EngineError('OPERATION_TIMEOUT', reason, { retryable: false });
   };
-  for (;;) {
-    if (step.budget.deadline.remaining() < MIN_JUMP_MS) throw outOfBudget();
-    step.call.signal.throwIfAborted();
-    const { atEdge, moved, extent } = await op(step, 'scrollToEdge', edge, page);
-    // At the edge with nothing to move: nothing loaded there since the last jump's frame.
-    if (atEdge && !moved) return;
-    jumps += 1;
-    firstExtent ??= extent;
-    if (extent > firstExtent) grew = true;
-    await frame();
+  let group: string | undefined;
+  let containerId: string | undefined;
+  const release = (): void => {
+    if (group !== undefined) step.page.releaseGroup(step.frameId, group);
+    group = undefined;
+    containerId = undefined;
+  };
+  try {
+    for (;;) {
+      if (containerId === undefined) {
+        step.call.signal.throwIfAborted();
+        if (step.budget.deadline.remaining() < MIN_JUMP_MS) throw outOfBudget();
+        group = newObjectGroup();
+        const startId = await step.page.resolveRegistryId(step.frameId, step.registryId, group);
+        const found = await step.page.callNodeOpForObject(step.frameId, startId, 'findScrollContainer', group, [edge, page]);
+        if (found === null) return;
+        containerId = found;
+      }
+      if (step.budget.deadline.remaining() < MIN_JUMP_MS) throw outOfBudget();
+      step.call.signal.throwIfAborted();
+      const result = await op({ page: step.page, frameId: step.frameId, objectId: containerId }, 'scrollToEdge', edge);
+      if (result.state === 'settled') return;
+      if (result.state === 'detached') {
+        release();
+        continue;
+      }
+      jumps += 1;
+      firstExtent ??= result.from;
+      if (result.extent > firstExtent) grew = true;
+    }
+  } finally {
+    release();
   }
 }
 

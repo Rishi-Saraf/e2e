@@ -1037,4 +1037,463 @@ describe('CdpPage regressions on real Chromium', () => {
       await own.close();
     }
   });
+
+  it('taps and hovers shadow-DOM controls with slotted light-DOM text while still rejecting shadow overlays', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<x-btn id="open">Save open</x-btn><x-btn id="closed">Save closed</x-btn><x-blk id="blocked">Blocked</x-blk>';
+          window.hits = [];
+          const attach = (el, mode, blocked) => {
+            const root = el.attachShadow({ mode });
+            root.innerHTML = blocked
+              ? '<div style="position:relative;display:inline-block"><button style="padding:10px"><slot></slot></button><div class="cover" style="position:absolute;inset:0"></div></div>'
+              : '<button style="padding:10px"><slot></slot></button>';
+            root.querySelector('button').addEventListener('click', () => window.hits.push(el.id));
+          };
+          attach(document.querySelector('#open'), 'open', false);
+          attach(document.querySelector('#closed'), 'closed', false);
+          attach(document.querySelector('#blocked'), 'open', true);
+        })()`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const byButtonName = (name: string) => ({
+        kind: 'query' as const,
+        query: { kind: 'role' as const, value: { kind: 'string' as const, value: 'button', exact: true }, name: { kind: 'string' as const, value: name, exact: true } },
+      });
+      const findRef = async (name: string) =>
+        (await locate(own, byButtonName(name), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+
+      const openRef = await findRef('Save open');
+      const closedRef = await findRef('Save closed');
+      const blockedRef = await findRef('Blocked');
+      await performOnNode(own, reg, openRef, { kind: 'hover' }, call());
+      await performOnNode(own, reg, openRef, { kind: 'tap' }, call());
+      await performOnNode(own, reg, closedRef, { kind: 'tap' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, 'window.hits')).toEqual(['open', 'closed']);
+      await expect(performOnNode(own, reg, blockedRef, { kind: 'tap' }, call(300))).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('another element (div) would receive the click'),
+      });
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('clears text fields via Input.insertText without firing Delete key events and keeps contenteditable blocks editable', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<input id="draft" value="hello"><div id="ce" contenteditable="true"><p>First</p><p>Second <b>bold</b></p></div>';
+          window.keys = [];
+          document.addEventListener('keydown', (e) => {
+            window.keys.push(e.key);
+            if (e.key === 'Delete') e.preventDefault();
+          });
+        })()`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const findRef = async (selector: string) =>
+        (await locate(own, selectorNode(selector), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await performOnNode(own, reg, await findRef('#draft'), { kind: 'fill', value: '', sensitive: false }, call());
+      const ceRef = await findRef('#ce');
+      await performOnNode(own, reg, ceRef, { kind: 'fill', value: '', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#draft').value, document.querySelector('#ce').innerHTML, window.keys]`)).toEqual(['', '<p><br></p>', []]);
+      await own.keyboard.type('New');
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#ce').innerHTML`)).toBe('<p>New</p>');
+      await performOnNode(own, reg, ceRef, { kind: 'fill', value: '', sensitive: false }, call());
+      await performOnNode(own, reg, ceRef, { kind: 'fill', value: 'Again', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#ce').innerHTML`)).toBe('<p>Again</p>');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('completes HTML5 dragTo when the drop target sits across vertical or horizontal scroll boundaries', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = \`
+            <div id="v-card" draggable="true" style="width:140px;height:60px">Card V</div>
+            <div id="v-done" style="margin-top:150vh;width:240px;height:140px">Waiting</div>
+            <div id="board" style="display:flex;overflow-x:auto;width:300px;margin-top:40px">
+              <div style="min-width:280px"><div id="h-card" draggable="true" style="width:120px;height:60px">Card H</div></div>
+              <div style="min-width:500px"></div>
+              <div id="h-done" style="min-width:240px;height:120px">Waiting H</div>
+            </div>\`;
+          const wire = (srcId, dstId, payload) => {
+            const src = document.querySelector(srcId);
+            const dst = document.querySelector(dstId);
+            src.ondragstart = (e) => e.dataTransfer.setData('text/plain', payload);
+            dst.ondragover = (e) => e.preventDefault();
+            dst.ondrop = (e) => { e.preventDefault(); dst.textContent = e.dataTransfer.getData('text/plain'); };
+          };
+          wire('#v-card', '#v-done', 'dropped-v');
+          wire('#h-card', '#h-done', 'dropped-h');
+        })()`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const findRef = async (selector: string) =>
+        (await locate(own, selectorNode(selector), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await performOnNode(own, reg, await findRef('#v-card'), { kind: 'dragTo', target: await findRef('#v-done') }, call());
+      await performOnNode(own, reg, await findRef('#h-card'), { kind: 'dragTo', target: await findRef('#h-done') }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#v-done').textContent, document.querySelector('#h-done').textContent]`)).toEqual(['dropped-v', 'dropped-h']);
+
+      // Axis-locking horizontal pointer drag to a partially clipped target must lock horizontally, not diagonally.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<div id="rail" style="display:flex;overflow-x:auto;width:300px"><div id="p-src" style="min-width:100px;height:60px">Src</div><div style="min-width:150px"></div><div id="p-dst" style="min-width:120px;height:60px">Dst</div></div>';
+          window.axis = null;
+          let down = null;
+          document.querySelector('#p-src').addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+          window.addEventListener('pointermove', (e) => {
+            if (!down || window.axis) return;
+            const dx = Math.abs(e.clientX - down.x), dy = Math.abs(e.clientY - down.y);
+            if (dx >= 5 || dy >= 5) window.axis = dx >= dy ? 'x' : 'y';
+          });
+        })()`,
+      );
+      await performOnNode(own, reg, await findRef('#p-src'), { kind: 'dragTo', target: await findRef('#p-dst') }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `window.axis`)).toBe('x');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('scrollTo waits for hidden containers, retains the container across row unmount, and settles at mandatory snap points', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = \`
+            <div style="height:2000px"></div>
+            <div id="hidden-pane" style="display:none;height:200px;overflow-y:auto"><div style="height:900px"></div></div>
+            <div id="virt" style="height:200px;overflow-y:auto"><p id="row" style="height:40px;margin:0">Row</p><div style="height:900px"></div></div>
+            <div id="snap" style="width:300px;overflow-x:auto;display:flex;scroll-snap-type:x mandatory">
+              <div style="min-width:300px;height:60px;scroll-snap-align:start">A</div>
+              <div style="min-width:300px;height:60px;scroll-snap-align:start">B</div>
+              <div style="min-width:300px;height:60px;scroll-snap-align:start">C</div>
+              <div style="min-width:100px;height:60px">Tail</div>
+            </div>\`;
+          setTimeout(() => { document.querySelector('#hidden-pane').style.display = 'block'; }, 120);
+          let batches = 0;
+          const virt = document.querySelector('#virt');
+          virt.addEventListener('scroll', () => {
+            if (batches < 2 && virt.scrollTop + virt.clientHeight >= virt.scrollHeight - 1) {
+              batches += 1;
+              document.querySelector('#row')?.remove();
+              virt.insertAdjacentHTML('beforeend', '<div style="height:400px"></div>');
+            }
+          });
+        })()`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const findRef = async (selector: string) =>
+        (await locate(own, selectorNode(selector), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await performOnNode(own, reg, await findRef('#hidden-pane'), { kind: 'scrollTo', edge: 'bottom' }, call());
+      await performOnNode(own, reg, await findRef('#row'), { kind: 'scrollTo', edge: 'bottom' }, call());
+      await performOnNode(own, reg, await findRef('#snap'), { kind: 'scrollTo', edge: 'right' }, call(2_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, `[
+        window.scrollY,
+        document.querySelector('#hidden-pane').scrollTop,
+        document.querySelector('#virt').scrollTop === document.querySelector('#virt').scrollHeight - document.querySelector('#virt').clientHeight,
+        document.querySelector('#snap').scrollLeft >= 600,
+      ]`)).toEqual([0, 700, true, true]);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('auto-scrolls and taps display:contents controls with boxed children, offscreen text, or mixed visible text and offscreen children', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = \`
+          <main id="m1" style="height:100px;overflow:auto"><section style="height:1200px"></section><button id="exp" style="display:contents" onclick="this.dataset.hit='yes'"><span style="width:0;height:0;display:inline-block"></span><span style="display:block;height:32px">Export</span></button></main>
+          <main id="m2" style="height:100px;overflow:auto"><button id="mix" style="display:contents" onclick="this.dataset.hit='mix'">Visible text<span style="display:block;margin-top:900px;height:32px">Far</span></button></main>
+          <main id="m3" style="height:100px;overflow:auto"><section style="height:1200px"></section><button id="txt" style="display:contents" onclick="this.dataset.hit='txt'">Text only</button></main>
+          <main id="m4" style="height:100px;overflow:auto;zoom:2"><section style="height:600px"></section><button id="ztxt" style="display:contents" onclick="this.dataset.hit='ztxt'">Zoomed text</button></main>
+          <main id="m5" style="height:100px;overflow:hidden;transform:scale(2);transform-origin:top left"><section style="height:600px"></section><button id="stxt" style="display:contents" onclick="this.dataset.hit='stxt'">Scaled hidden</button><section style="height:600px"></section></main>\``,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const findRef = async (selector: string) =>
+        (await locate(own, selectorNode(selector), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await performOnNode(own, reg, await findRef('#exp'), { kind: 'tap' }, call(2_000));
+      await performOnNode(own, reg, await findRef('#mix'), { kind: 'tap' }, call(2_000));
+      await performOnNode(own, reg, await findRef('#txt'), { kind: 'tap' }, call(2_000));
+      await performOnNode(own, reg, await findRef('#ztxt'), { kind: 'tap' }, call(2_000));
+      await performOnNode(own, reg, await findRef('#stxt'), { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#exp').dataset.hit, document.querySelector('#mix').dataset.hit, document.querySelector('#m2').scrollTop, document.querySelector('#txt').dataset.hit, document.querySelector('#ztxt').dataset.hit, document.querySelector('#stxt').dataset.hit]`)).toEqual(['yes', 'mix', 0, 'txt', 'ztxt', 'stxt']);
+
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<div style="height:535px"></div><button id="sticky-btn" style="display:contents" onclick="this.dataset.hit=\\'sticky\\'">Behind footer</button><div style="height:1000px"></div><footer style="position:fixed;bottom:0;left:0;right:0;height:120px;background:#ccc">Footer</footer>'`,
+      );
+      await performOnNode(own, reg, await findRef('#sticky-btn'), { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#sticky-btn').dataset.hit`)).toBe('sticky');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('refuses direct form actions on CSS interactivity:inert controls', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<main style="interactivity:inert"><select id="sel"><option>US</option><option>EU</option></select><input id="dt" type="date" value="2026-04-01"></main>'`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const findRef = async (selector: string) =>
+        (await locate(own, selectorNode(selector), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await expect(performOnNode(own, reg, await findRef('#sel'), { kind: 'selectOption', value: 'EU' }, call(300))).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('inert'),
+      });
+      await expect(performOnNode(own, reg, await findRef('#dt'), { kind: 'fill', value: '2026-05-01', sensitive: false }, call(300))).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('inert'),
+      });
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#sel').value, document.querySelector('#dt').value]`)).toEqual(['US', '2026-04-01']);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('reports invalid nth= and visible= selector values without calling them unknown engines', async () => {
+    const own = await tab('/plain');
+    try {
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const run = (selector: string) => locate(own, selectorNode(selector), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      await expect(run('li >> nth=1.5')).rejects.toMatchObject({ code: 'INVALID_LOCATOR', message: expect.stringContaining('"nth=" takes an integer index') });
+      await expect(run('li >> visible=yes')).rejects.toMatchObject({ code: 'INVALID_LOCATOR', message: expect.stringContaining('"visible=" takes "true" or "false"') });
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('scrolls and inspects forms whose inputs shadow DOM properties', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<form id="sf" aria-label="Shadowed" style="height:60px;overflow-y:auto"><button type="button" id="go" onclick="this.dataset.hit=\\'ok\\'">Go</button><div style="height:300px"></div></form><button id="after">After form</button>'`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const byBtn = {
+        kind: 'query' as const,
+        query: { kind: 'role' as const, value: { kind: 'string' as const, value: 'button', exact: true }, name: { kind: 'string' as const, value: 'Go', exact: true } },
+      };
+      const byForm = {
+        kind: 'query' as const,
+        query: { kind: 'role' as const, value: { kind: 'string' as const, value: 'form', exact: true } },
+      };
+      const formRef = (await locate(own, byForm, { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      const btnRef = (await locate(own, byBtn, { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      // Inputs exclusive to node-ops (checkVisibility, getAnimations) work end-to-end through performOnNode even before @e2e-dev/dom guards merge.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          const form = document.querySelector('#sf');
+          for (const name of ['checkVisibility', 'getAnimations']) {
+            const input = document.createElement('input');
+            input.name = name;
+            form.prepend(input);
+          }
+        })()`,
+      );
+      await performOnNode(own, reg, formRef, { kind: 'scrollTo', edge: 'bottom' }, call());
+      expect(await own.evaluateMainWorld<number>(own.mainFrame, `document.querySelector('#sf').scrollTop`)).toBeGreaterThan(100);
+      await performOnNode(own, reg, formRef, { kind: 'tap' }, call());
+      await performOnNode(own, reg, btnRef, { kind: 'tap' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#go').dataset.hit`)).toBe('ok');
+
+      // Exercise all 11 shadowed DOM properties directly against node-ops (findScrollContainer, scrollToEdge, checkVisible, stableBox, scrollIntoViewIfNeeded).
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          const form = document.querySelector('#sf');
+          form.scrollTop = 0;
+          for (const name of ['getAttribute', 'hasAttribute', 'getBoundingClientRect', 'parentElement', 'shadowRoot', 'assignedSlot', 'textContent', 'ownerDocument', 'nextElementSibling']) {
+            const input = document.createElement('input');
+            input.name = name;
+            form.prepend(input);
+          }
+        })()`,
+      );
+      const formEntry = reg.lookup(formRef)!;
+      const group = 'shadowed-form-ops';
+      try {
+        const formObj = await own.resolveRegistryId(formEntry.frameId, formEntry.registryId, group);
+        expect(await own.callNodeOp(formEntry.frameId, formObj, 'checkVisible', [])).toEqual({ ok: true });
+        expect(await own.callNodeOp(formEntry.frameId, formObj, 'stableBox', [])).not.toBeNull();
+        expect(await own.callNodeOp(formEntry.frameId, formObj, 'scrollIntoViewIfNeeded', [])).toBe(true);
+        const containerObj = await own.callNodeOpForObject(formEntry.frameId, formObj, 'findScrollContainer', group, ['bottom', false]);
+        expect(containerObj).not.toBeNull();
+        const jumped = await own.callNodeOp(formEntry.frameId, containerObj!, 'scrollToEdge', ['bottom']);
+        expect(jumped.state).toBe('moved');
+        expect(await own.evaluateMainWorld<number>(own.mainFrame, `document.querySelector('#sf').scrollTop`)).toBeGreaterThan(100);
+      } finally {
+        own.releaseGroup(formEntry.frameId, group);
+      }
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('checks a Tailwind .sr-only checkbox inside its wrapping label on whole-pixel coordinates', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<style>body{margin:16px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border-width:0}</style><label><input id="nl" type="checkbox" class="sr-only"> Newsletter</label>'`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const ref = (await locate(own, selectorNode('#nl'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await performOnNode(own, reg, ref, { kind: 'check' }, call(2_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#nl').checked`)).toBe(true);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('rejects chained microtask focus redirection during sensitive fill and preserves complex contenteditable clears', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = \`
+            <input id="ed" type="password">
+            <input id="modal-code" type="text">
+            <div id="nested" contenteditable="true"><blockquote><p>Quoted</p></blockquote></div>
+            <div id="multi" contenteditable="true"><p></p><p>two</p></div>
+            <div id="tbl" contenteditable="true"><table><tr><td>cell</td></tr></table></div>
+            <div id="deco" contenteditable="true"><p>old</p></div>
+            <div id="veto" contenteditable="true" style="min-height:20px"><p><!--marker--></p></div>
+            <input id="digits" value="123">
+            <div id="stop-prop" contenteditable="true"><p>Stopped</p></div>
+            <div id="shadow-host"></div>
+            <div id="unmount" contenteditable="true"><p>Gone</p></div>
+            <div id="transfer" contenteditable="true"><p>Old</p></div>
+            <input id="title" type="text">\`;
+          document.querySelector('#ed').addEventListener('focus', async () => {
+            await Promise.resolve();
+            queueMicrotask(() => document.querySelector('#modal-code').focus());
+          });
+          document.querySelector('#deco').addEventListener('input', () => {
+            document.querySelector('#deco').innerHTML = '<div contenteditable="false" data-decoration></div>';
+          });
+          document.querySelector('#veto').addEventListener('beforeinput', (e) => e.preventDefault());
+          document.querySelector('#digits').addEventListener('beforeinput', (e) => {
+            if (e.inputType === 'insertText' && !/^[0-9]$/.test(e.data ?? '')) e.preventDefault();
+          });
+          document.addEventListener('beforeinput', (e) => {
+            if (e.target === document.querySelector('#stop-prop')) e.stopPropagation();
+          }, true);
+          const sr = document.querySelector('#shadow-host').attachShadow({ mode: 'open' });
+          sr.innerHTML = '<div id="shadow-ed" contenteditable="true"><p>Shadow</p></div>';
+          document.querySelector('#unmount').addEventListener('input', (e) => e.currentTarget.remove());
+          document.querySelector('#transfer').addEventListener('input', () => {
+            document.querySelector('#title').focus();
+          });
+        })()`,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const findRef = async (selector: string) =>
+        (await locate(own, selectorNode(selector), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await expect(performOnNode(own, reg, await findRef('#ed'), { kind: 'fill', value: 'Secret', sensitive: true }, call())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#ed').value, document.querySelector('#modal-code').value]`)).toEqual(['', '']);
+
+      await performOnNode(own, reg, await findRef('#nested'), { kind: 'clear' }, call());
+      await own.keyboard.type('New');
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#nested').innerHTML`)).toBe('<blockquote><p>New</p></blockquote>');
+
+      const multiRef = await findRef('#multi');
+      await performOnNode(own, reg, multiRef, { kind: 'clear' }, call());
+      await performOnNode(own, reg, multiRef, { kind: 'fill', value: 'Fresh', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#multi').textContent`)).toBe('Fresh');
+
+      const tblRef = await findRef('#tbl');
+      await performOnNode(own, reg, tblRef, { kind: 'clear' }, call());
+      await performOnNode(own, reg, tblRef, { kind: 'fill', value: 'AfterTable', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#tbl').textContent`)).toBe('AfterTable');
+
+      await performOnNode(own, reg, await findRef('#deco'), { kind: 'clear' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#deco').innerHTML`)).toBe('<div contenteditable="false" data-decoration=""></div>');
+
+      await performOnNode(own, reg, await findRef('#veto'), { kind: 'clear' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#veto').innerHTML`)).toBe('<p><!--marker--></p>');
+
+      await performOnNode(own, reg, await findRef('#digits'), { kind: 'clear' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#digits').value`)).toBe('');
+
+      const stopRef = await findRef('#stop-prop');
+      await performOnNode(own, reg, stopRef, { kind: 'clear' }, call());
+      await performOnNode(own, reg, stopRef, { kind: 'fill', value: 'Resumed', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#stop-prop').textContent`)).toBe('Resumed');
+
+      const shadowRef = await findRef('#shadow-ed');
+      await performOnNode(own, reg, shadowRef, { kind: 'clear' }, call());
+      await performOnNode(own, reg, shadowRef, { kind: 'fill', value: 'InShadow', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#shadow-host').shadowRoot.querySelector('#shadow-ed').textContent`)).toBe('InShadow');
+
+      await performOnNode(own, reg, await findRef('#unmount'), { kind: 'clear' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#unmount') === null`)).toBe(true);
+
+      await performOnNode(own, reg, await findRef('#transfer'), { kind: 'clear' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.activeElement?.id`)).toBe('title');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('refuses direct form mutations inside hidden, zero-size, inert, or modal-blocked iframes', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `new Promise((resolve) => {
+          document.body.innerHTML = '<iframe id="f" style="visibility:hidden;width:200px;height:100px" srcdoc="<select id=s><option>Private</option><option>Team</option></select><input id=t value=Ada>"></iframe><dialog id="m"><button>OK</button></dialog>';
+          const frame = document.querySelector('#f');
+          if (frame.contentDocument?.querySelector('#s')) resolve(true);
+          else frame.addEventListener('load', () => resolve(true), { once: true });
+        })`,
+        [],
+        true,
+      );
+      const reg = new CdpRefRegistry();
+      const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
+      const findInFrame = async (selector: string) =>
+        (await locate(own, frameNode('#f', selectorNode(selector)), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await expect(performOnNode(own, reg, await findInFrame('#s'), { kind: 'selectOption', value: 'Team' }, call(800))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      await expect(performOnNode(own, reg, await findInFrame('#t'), { kind: 'fill', value: 'Grace', sensitive: false }, call(800))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#f').style.visibility = 'visible'; document.querySelector('#m').showModal();`);
+      await expect(performOnNode(own, reg, await findInFrame('#s'), { kind: 'selectOption', value: 'Team' }, call(800))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('inert') });
+      await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#m').close(); Object.assign(document.querySelector('#f').style, { width: '0px', height: '0px' });`);
+      await expect(performOnNode(own, reg, await findInFrame('#t'), { kind: 'fill', value: 'Grace', sensitive: false }, call(800))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(await own.evaluateMainWorld(own.mainFrame, `(() => { const d = document.querySelector('#f').contentDocument; return [d.querySelector('#s').value, d.querySelector('#t').value]; })()`)).toEqual(['Private', 'Ada']);
+    } finally {
+      await own.close();
+    }
+  });
 });
