@@ -297,7 +297,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         if (!(child instanceof Element)) continue;
         if (firstArea(Array.from(child.getClientRects())) !== null) return { kind: 'element', element: child };
         const style = getComputedStyle(child);
-        if (style.display !== 'none' && style.overflowX !== 'hidden' && style.overflowY !== 'hidden' && style.overflowX !== 'clip' && style.overflowY !== 'clip') {
+        const clipsContent = style.overflowX === 'hidden' || style.overflowY === 'hidden' || style.overflowX === 'clip' || style.overflowY === 'clip';
+        if (style.display !== 'none' && (style.display === 'contents' || !clipsContent)) {
           const nested = visit(child);
           if (nested !== null) return nested;
         }
@@ -1304,7 +1305,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         const beforeInput = typeof InputEvent === 'function'
           ? new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true, composed: true })
           : new Event('beforeinput', { cancelable: true, bubbles: true, composed: true });
-        if (target.dispatchEvent(beforeInput)) {
+        if (host.dispatchEvent(beforeInput)) {
           if (!target.isConnected || !holdsFocus(host)) return { kind: 'lostFocus' };
           doc.execCommand('delete', false);
         }

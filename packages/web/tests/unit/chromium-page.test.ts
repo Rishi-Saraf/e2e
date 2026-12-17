@@ -1273,10 +1273,11 @@ describe('CdpPage regressions on real Chromium', () => {
 
       await own.evaluateMainWorld(
         own.mainFrame,
-        `document.body.innerHTML = '<main style="height:100px;overflow:auto"><button id="zero-overflow" style="display:contents" onclick="this.dataset.hit=\\'zero\\'"><span style="display:block;width:0;height:0;white-space:nowrap">Click</span><span style="display:block;margin-top:900px;height:32px">Far</span></button></main>'`,
+        `document.body.innerHTML = '<main style="height:100px;overflow:auto"><button id="zero-overflow" style="display:contents" onclick="this.dataset.hit=\\'zero\\'"><span style="display:block;width:0;height:0;white-space:nowrap">Click</span><span style="display:block;margin-top:900px;height:32px">Far</span></button></main><main style="height:100px;overflow:auto"><button id="contents-overflow" style="display:contents" onclick="this.dataset.hit=\\'co\\'"><span style="display:contents;overflow:hidden">Click</span><span style="display:block;margin-top:900px;height:32px">Far</span></button></main>'`,
       );
       await performOnNode(own, reg, await findRef('#zero-overflow'), { kind: 'tap' }, call(2_000));
-      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#zero-overflow').dataset.hit`)).toBe('zero');
+      await performOnNode(own, reg, await findRef('#contents-overflow'), { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#zero-overflow').dataset.hit, document.querySelector('#contents-overflow').dataset.hit]`)).toEqual(['zero', 'co']);
     } finally {
       await own.close();
     }
