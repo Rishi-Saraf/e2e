@@ -791,4 +791,16 @@ describe('HTML-AAM implicit roles in Chromium role queries', () => {
     expect(radioTrue.map((node) => node.testId)).toEqual([]);
     expect(radioFalse.map((node) => node.testId)).toEqual([]);
   });
+
+  it('excludes name-prohibited titles and aria-placeholder from strict getByRole accessible names', async () => {
+    const tab = await testPage(handle);
+    await tab.setContent(`
+      <p title="Help" data-testid="para">Plain copy</p>
+      <textarea aria-placeholder="Details" data-testid="ta"></textarea>
+    `);
+    const locateIds = async (role: string, name: string) => (await handle.locate(byRole(role, name), op)).map((node) => node.testId);
+    expect(await locateIds('paragraph', 'Help')).toEqual([]);
+    expect(await locateIds('paragraph', '')).toEqual(['para']);
+    expect(await locateIds('textbox', 'Details')).toEqual([]);
+  });
 });

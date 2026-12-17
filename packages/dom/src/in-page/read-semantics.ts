@@ -1259,8 +1259,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return fits && !isHidden(parent);
   });
 
+  const prohibitsName = (role: string): boolean => role === 'none' || NAME_PROHIBITED_ROLES.indexOf(role) !== -1;
+
   /** The element's accessible name when it reads as `role`. With `accnameOnly`, only W3C accname name-from-content roles derive a name from text content. */
   const nameAs = (el: Element, role: string | null, accnameOnly = false): string | null => {
+    if (accnameOnly && role !== null && prohibitsName(role)) return null;
     // accname reads a labelledby reference (2B) before the element's own aria-label (2C).
     const referenced = referencedNamesOf(el, nameWalk([], true));
     if (referenced !== null) return referenced.join(' ');
@@ -1320,7 +1323,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const placeholder = el.getAttribute('placeholder');
       if (placeholder !== null && placeholder.trim() !== '') return placeholder.trim();
       const ariaPlaceholder = el.getAttribute('aria-placeholder');
-      if (ariaPlaceholder !== null && ariaPlaceholder.trim() !== '') return ariaPlaceholder.trim();
+      if (!accnameOnly && ariaPlaceholder !== null && ariaPlaceholder.trim() !== '') return ariaPlaceholder.trim();
       if (isEditingHost(el)) return editorPlaceholderOf(el);
     }
     return null;
@@ -2390,7 +2393,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         || hasAttribute.call(target, 'title')
         || (((target as Element & { ariaLabelledByElements?: readonly Element[] | null }).ariaLabelledByElements?.length ?? 0) > 0);
       if (
-        (NAME_FROM_CONTENT_ROLES.has(node.role) && !ACCNAME_CONTENT_ROLES.has(node.role))
+        prohibitsName(node.role)
+        || (isPlaceholderNamed(el, node.role) && hasAttribute.call(el, 'aria-placeholder'))
+        || (NAME_FROM_CONTENT_ROLES.has(node.role) && !ACCNAME_CONTENT_ROLES.has(node.role))
         || associatedLabels(el).some(needsAccname)
         || (caption !== undefined && needsAccname(caption))
         || (el instanceof HTMLInputElement && (el.type === 'file' || el.type === 'button' || el.type === 'submit' || el.type === 'reset'))
