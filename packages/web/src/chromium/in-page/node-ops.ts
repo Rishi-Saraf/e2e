@@ -1133,7 +1133,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         const observer = new IntersectionObserver(([entry]) => {
           native.clearTimeout(timer);
           observer.disconnect();
-          resolve(entry?.isIntersecting === true ? { x: entry.intersectionRect.x, y: entry.intersectionRect.y, width: entry.intersectionRect.width, height: entry.intersectionRect.height } : null);
+          // An element that only touches the edge of the view intersects it with no area: nothing of it shows.
+          const rect = entry?.isIntersecting === true ? entry.intersectionRect : null;
+          resolve(rect !== null && rect.width > 0 && rect.height > 0 ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null);
         });
         const timer = native.setTimeout(() => {
           observer.disconnect();

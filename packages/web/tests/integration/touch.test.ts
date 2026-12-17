@@ -243,6 +243,8 @@ const ROUTES: Record<string, string> = {
   </script>`,
   '/frame-drawer': `<!doctype html><style>body{margin:0}iframe{position:fixed;left:0;top:0;width:300px;height:400px;border:0;transform:translateX(300px);transition:transform 450ms linear}iframe.open{transform:none}</style><iframe srcdoc="<style>body{margin:0}</style><div role='list' ontouchstart='parent.frameAt = parent.document.querySelector(&quot;iframe&quot;).getBoundingClientRect().x' style='height:400px;overflow:auto'><div style='height:3000px'>Rows</div></div>"></iframe>`,
   '/blocking-touch': `<!doctype html><style>body{margin:0}button{display:block;width:200px;height:100px;border:0}</style><script>window.heard = []</script><button ontouchstart="if (!window.blocked) { window.blocked = true; const end = Date.now() + 1500; while (Date.now() < end); }">Block</button><button onclick="heard.push('Other')" ontouchcancel="heard.push('cancelled')">Other</button>`,
+  '/list-at-edge': `<!doctype html><style>body{margin:0}</style><div role="list" ontouchstart="window.touched = true" style="position:fixed;left:0;top:100%;width:200px;height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
+  '/hidden-list-below': `<!doctype html><style>body{margin:0}</style><div style="height:2000px"></div><div role="list" aria-label="Hidden" style="visibility:hidden;height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
   '/drawer': `<!doctype html><style>body{margin:0}#drawer{position:fixed;left:0;top:0;width:300px;height:400px;transform:translateX(-300px);transition:transform 450ms linear}#drawer.open{transform:none}</style><div id="drawer"><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div></div>`,
   '/inner-list': `<!doctype html><style>body{margin:0}</style><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div><script>
     const list = document.querySelector('[role=list]');
@@ -1372,6 +1374,23 @@ describe('web({ touchscreen })', () => {
     await session.screen.getByRole('list').swipe({ direction: 'down' });
     const top = await session.screen.evaluate<number>('document.querySelector(\'[role="list"]\').scrollTop');
     expect(Math.abs(top - 200)).toBeLessThanOrEqual(4);
+  });
+
+  it('refuses to swipe a list that only touches the edge of the viewport, and touches nothing', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/list-at-edge');
+    await expect(session.screen.getByRole('list').swipe({ direction: 'down', timeout: 800 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('outside the viewport'),
+    });
+    expect(await session.screen.evaluate('window.touched ?? false')).toBe(false);
+  });
+
+  it('refuses to swipe a hidden list below the fold without scrolling the page to it', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/hidden-list-below');
+    await expect(session.screen.locator('[role="list"]').swipe({ direction: 'down', timeout: 800 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    expect(await session.screen.evaluate('window.scrollY')).toBe(0);
   });
 
   it('swipes a list in a frame once the frame has slid into place', async () => {
