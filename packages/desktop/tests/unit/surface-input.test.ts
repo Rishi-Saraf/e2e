@@ -1315,4 +1315,43 @@ describe('DesktopSurface: mouse', () => {
       message: expect.stringMatching(/sheet opened/),
     });
   });
+
+  it('refuses mouse.down() when the window moved since mouse.move()', async () => {
+    // 1. Window moves between mouse.move() and mouse.down() (before raise).
+    const beforeRaise = await launched({ listWindows: [win(100, 100)] }, { observe: false, options: { physicalInput: true } });
+    await beforeRaise.surface.mouseMove(50, 60, undefined, operation());
+    beforeRaise.fake.rescript({ listWindows: [win(240, 100)] });
+    await expect(beforeRaise.surface.mouseDown('left', operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/window moved/),
+    });
+    expect(beforeRaise.fake.of('focusWindow')).toHaveLength(1);
+    expect(beforeRaise.fake.of('mouseDown')).toHaveLength(0);
+    // A fresh mouse.move() at the new origin lets mouse.down() succeed.
+    await beforeRaise.surface.mouseMove(50, 60, undefined, operation());
+    await beforeRaise.surface.mouseDown('left', operation());
+    expect(beforeRaise.fake.of('mouseDown')).toHaveLength(1);
+
+    // 2. Window moves during raise() inside mouse.down().
+    let listCalls = 0;
+    const shiftOnRaise = await launched(
+      {
+        listWindows: [
+          windows(() => {
+            listCalls += 1;
+            // Calls 1-3: openApp + mouseMove (before/after raise). Call 4: mouseDown initial check. Call 5+: mouseDown post-raise check.
+            return [{ id: 'w-1', is_focused: true, bounds: { x: listCalls >= 5 ? 260 : 100, y: 100, width: 300, height: 200 } }];
+          }),
+        ],
+      },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await shiftOnRaise.surface.mouseMove(50, 60, undefined, operation());
+    await expect(shiftOnRaise.surface.mouseDown('left', operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/window moved/),
+    });
+    expect(shiftOnRaise.fake.of('focusWindow')).toHaveLength(2);
+    expect(shiftOnRaise.fake.of('mouseDown')).toHaveLength(0);
+  });
 });

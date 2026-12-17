@@ -1658,18 +1658,26 @@ export class DesktopSurface {
         throw notActionable(`the ${button} mouse button is already held down; release it with screen.mouse.up() first`);
       }
       const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
+      const expectedPosition = this.pointerPosition;
       const { windowId, point: pos, screenX, screenY, sheet, takes } = await this.prepareMouseTarget(
         (target) => {
-          const position = this.pointerPosition;
-          if (position === undefined || position.windowId !== target.id) {
+          if (expectedPosition === undefined || expectedPosition.windowId !== target.id) {
             throw notActionable('screen.mouse.down() needs a pointer position in this window first; call screen.mouse.move(x, y) before screen.mouse.down()');
           }
-          return { point: { x: position.x, y: position.y }, expectedSheet: { sheet: position.sheet } };
+          if (target.bounds !== undefined && (target.bounds.x + expectedPosition.x !== expectedPosition.screenX || target.bounds.y + expectedPosition.y !== expectedPosition.screenY)) {
+            this.pointerPosition = undefined;
+            throw notActionable('the window moved since screen.mouse.move(); call screen.mouse.move(x, y) again before screen.mouse.down()');
+          }
+          return { point: { x: expectedPosition.x, y: expectedPosition.y }, expectedSheet: { sheet: expectedPosition.sheet } };
         },
         dragging,
         operation,
         'pressing the mouse button',
       );
+      if (expectedPosition !== undefined && (screenX !== expectedPosition.screenX || screenY !== expectedPosition.screenY)) {
+        this.pointerPosition = undefined;
+        throw notActionable('the window moved since screen.mouse.move(); call screen.mouse.move(x, y) again before screen.mouse.down()');
+      }
       const firstScreen = windowId === this.openWindows.firstId;
       const owner = { pressedWindowId: windowId, pressedFirstScreen: firstScreen, currentWindowId: windowId, currentFirstScreen: firstScreen };
       const holder = this.requirePointerHolder();
