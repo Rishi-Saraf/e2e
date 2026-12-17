@@ -1,5 +1,13 @@
 # @e2e-dev/smol
 
+## 0.1.5
+
+### Patch Changes
+
+- Bump `playwright-core` to 1.65.2. `@e2e-dev/smol` boots the matching `mcr.microsoft.com/playwright:v1.65.2-noble` image. ([#2697](https://github.com/e2e-inc/e2e/pull/2697))
+
+- Reject attempt-scoped browser leases without an `attemptId` before starting a machine. The web engine supplies the ID automatically. ([#2847](https://github.com/e2e-inc/e2e/pull/2847))
+
 ## 0.1.4
 
 ### Patch Changes
