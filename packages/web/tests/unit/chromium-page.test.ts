@@ -1037,4 +1037,91 @@ describe('CdpPage regressions on real Chromium', () => {
       await own.close();
     }
   });
+
+  it('waits for a newly mounted ancestor scale animation to commit and settle before scrollIntoView completes', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `const style = document.createElement('style');
+        style.textContent = \`
+          @keyframes fade { 0% { opacity: 0.2; } 100% { opacity: 1; } }
+          .enter { width: 100px; transform: scale(0.5); }
+          .fade { animation: fade 10s linear; width: 100px; }
+        \`;
+        document.head.append(style);
+        document.body.innerHTML = '<div id="host" class="enter"><button id="target" style="width:100px;height:40px">Go</button></div>';`,
+      );
+      // Hold the ancestor in a pending running animation across three rAFs so the pending window deterministically spans stableBox's two-frame check.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          const host = document.querySelector('#host');
+          const origGetAnimations = host.getAnimations.bind(host);
+          const origRaf = window.requestAnimationFrame.bind(window);
+          let pendingFrames = 3;
+          let active = true;
+          const pendingAnim = { playState: 'running', pending: true, timeline: document.timeline };
+          host.getAnimations = () => (active ? [pendingAnim] : origGetAnimations());
+          window.requestAnimationFrame = (cb) => origRaf((ts) => {
+            if (active && pendingFrames > 0) {
+              pendingFrames -= 1;
+              if (pendingFrames === 0) {
+                active = false;
+                host.style.transform = 'scale(1)';
+                window.requestAnimationFrame = origRaf;
+              }
+            }
+            cb(ts);
+          });
+        })()`,
+      );
+      const target = await onlyNode(own, '#target');
+      await performOnNode(own, registry, target.ref, { kind: 'scrollIntoView' }, call(2_000));
+      const width = await own.evaluateMainWorld<number>(own.mainFrame, `document.querySelector('#target').getBoundingClientRect().width`);
+      expect(width).toBeCloseTo(100, 1);
+
+      // A running animation that does not change geometry settles as soon as the compositor commits it.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<div class="fade"><button id="fade-target" style="width:100px;height:40px">Fade</button></div>';`,
+      );
+      expect(await own.evaluateMainWorld<boolean>(own.mainFrame, `document.querySelector('.fade').getAnimations().some((a) => a.playState === 'running')`)).toBe(true);
+      const fadeTarget = await onlyNode(own, '#fade-target');
+      const started = performance.now();
+      await performOnNode(own, registry, fadeTarget.ref, { kind: 'scrollIntoView' }, call(2_000));
+      expect(performance.now() - started).toBeLessThan(1_000);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('does not stall scrollIntoView or tap on an inactive scroll-driven animation timeline', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = \`
+          <style>
+            @keyframes grow { from { transform: scale(0.95); } to { transform: scale(1); } }
+            #scroller { width: 200px; height: 200px; overflow: auto; }
+            #item { animation: grow auto linear; animation-timeline: scroll(nearest); }
+          </style>
+          <div id="scroller"><div id="item"><button id="btn" onclick="globalThis.tapped = true">Click</button></div></div>
+        \`;
+        globalThis.tapped = false;`,
+      );
+      const state = await own.evaluateMainWorld<{ playState: string; pending: boolean; currentTime: unknown }>(
+        own.mainFrame,
+        `(() => { const [a] = document.querySelector('#item').getAnimations(); return { playState: a.playState, pending: a.pending, currentTime: a.timeline?.currentTime ?? null }; })()`,
+      );
+      expect(state).toEqual({ playState: 'running', pending: true, currentTime: null });
+      const button = await onlyNode(own, '#btn');
+      await performOnNode(own, registry, button.ref, { kind: 'scrollIntoView' }, call(2_000));
+      await performOnNode(own, registry, button.ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld<boolean>(own.mainFrame, 'globalThis.tapped')).toBe(true);
+    } finally {
+      await own.close();
+    }
+  });
 });

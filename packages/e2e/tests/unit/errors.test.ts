@@ -206,6 +206,9 @@ describe('truncateUtf8', () => {
   });
 });
 
+/** Frames as a stack keeps them when a timer rejected the work: none in the project. */
+const RUNNER_FRAMES = ['    at runNextTicks (node:internal/process/task_queues:65:5)', '    at listOnTimeout (node:internal/timers:644:9)'].join('\n');
+
 describe('error details', () => {
   it('carries structured details onto the serialized error, bounded and sanitized, and drops empty ones', () => {
     const error = new TestError('ASSERTION_FAILED', 'nope', {
@@ -242,6 +245,24 @@ describe('error details', () => {
     const serialized = serializeError(new TestError('ASSERTION_FAILED', 'nope'), { projectRoot });
     expect(serialized.source?.file).toBe('tests/unit/errors.test.ts');
     expect(serializeError(new TestError('ASSERTION_FAILED', 'nope')).source).toBeUndefined();
+  });
+
+  it('names the line from the error itself when the stack of its cause names none', () => {
+    const cause = new Error('read timed out');
+    cause.stack = `Error: read timed out\n${RUNNER_FRAMES}`;
+    const serialized = serializeError(new TestError('ASSERTION_FAILED', 'nope', { cause }), { projectRoot: process.cwd() });
+    expect(serialized.source?.file).toBe('tests/unit/errors.test.ts');
+    expect(serialized.stack).toContain('read timed out');
+  });
+
+  it('falls back to the call line of the failed step when no stack names a project line', () => {
+    const projectRoot = process.cwd();
+    const callSite = { file: 'tests/greet.e2e.ts', line: 14, column: 76 };
+    const error = new TestError('ASSERTION_FAILED', 'nope');
+    error.stack = `TestError: nope\n${RUNNER_FRAMES}`;
+    expect(serializeError(error, { projectRoot }).source).toBeUndefined();
+    expect(serializeError(error, { projectRoot, callSite }).source).toEqual(callSite);
+    expect(serializeError(new TestError('ASSERTION_FAILED', 'nope'), { projectRoot, callSite }).source?.file).toBe('tests/unit/errors.test.ts');
   });
 });
 
