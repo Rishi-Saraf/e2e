@@ -1166,6 +1166,42 @@ it.each([
   else expect((await current()).serial).toBe(serial);
 });
 
+it.each(['open', 'restart'])('rechecks a delayed listing that arrives after cleanup for a successful %s', async (route) => {
+  const captured = gate();
+  const deliver = gate();
+  const fake = createFakeEngine({ screens: {}, navigation: true });
+  const windows = fake.screens!;
+  windows.add('Popup');
+  const hooksFor = windows.hooksFor;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        const result = await hooks.list(call);
+        if (result.screens.length === 2) {
+          captured.open();
+          await deliver.promise;
+        }
+        return result;
+      },
+    };
+  };
+  const { fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  const pending = context.screens().then(([main, popup]) => [new WeakRef(main!), new WeakRef(popup!)] as const);
+  await captured.promise;
+  windows.relist((open) => open.filter((screen) => screen.title !== 'Popup'));
+  await context.app.open({ restart: route === 'restart' });
+  await setImmediate();
+  deliver.open();
+  const [main, popup] = await pending;
+  await collect();
+  expect(popup.deref()).toBeUndefined();
+  expect(main.deref()).toBeDefined();
+  expect(main.deref()).toBe((await context.screens())[0]);
+});
+
 it.each(['ENGINE_FAILURE', 'UNSUPPORTED_CAPABILITY'] as const)('releases a delayed snapshot from before a restart that fails after closure (%s)', async (code) => {
   const started = gate();
   const resume = gate();

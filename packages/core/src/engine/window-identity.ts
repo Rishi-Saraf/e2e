@@ -198,6 +198,8 @@ export class WindowStore {
     }
     if (change === 'open') return;
     if (change === 'launch') {
+      // A pending listing can still deliver an old window after the launch check finishes.
+      this.observedThrough = this.issued;
       if (known || inFlight || before !== this.issued) this.reconcile(operation, startedMs);
       return;
     }
