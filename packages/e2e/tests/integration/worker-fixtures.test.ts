@@ -278,16 +278,53 @@ test('reads ${fragment}', ({ value }) => {
     }
   }, 30_000);
 
-  it.each([false, true])('keeps worker fixtures by resolved fragment across files (importer-specific separator: %s)', (perFile) => {
+  it('collects the tests of a redirected fragment import in each importing file', () => {
     const project = createProject({
       'e2e.config.ts': `import './instrument.mjs';\n${workerFakeConfigSource(1)}`,
       'instrument.mjs': `
 import { registerHooks } from 'node:module';
 registerHooks({ resolve(specifier, context, next) {
   const result = next(specifier, context);
+  if (result.url.endsWith('#fallback')) return next('../ordinary.ts', context);
+  if (!result.url.endsWith('#alternate')) return result;
+  return { ...result, url: result.url.replace('/shared.ts', '/alternate.ts') };
+} });
+`,
+      'shared.ts': "import { test } from 'e2e'; test.beforeEach(() => {});",
+      'alternate.ts': "import { test } from 'e2e'; test('redirected', () => {});",
+      'ordinary.ts': "if (new URL(import.meta.url).search) throw new Error('inherited a discarded reload key');",
+      ...Object.fromEntries(['a', 'b'].map((file) => [`tests/${file}.e2e.ts`, `
+import { test } from 'e2e';
+import '../shared.ts';
+import '../shared.ts#alternate';
+import '../shared.ts#fallback';
+test('local ${file}', () => {});
+`])),
+    });
+    try {
+      const report = runFixtureCLI(project.dir);
+      expect(report.run.results.map((result) => result.titlePath.at(-1)).toSorted()).toEqual(['local a', 'local b', 'redirected', 'redirected']);
+    } finally {
+      project.cleanup();
+    }
+  }, 30_000);
+
+  it.each([false, true])('keeps worker fixtures by resolved fragment across files (importer-specific separator: %s)', (perFile) => {
+    const project = createProject({
+      'e2e.config.ts': `import './instrument.mjs';\n${workerFakeConfigSource(1)}`,
+      'instrument.mjs': `
+import { registerHooks } from 'node:module';
+const resolved = new Set();
+registerHooks({ resolve(specifier, context, next) {
+  const result = next(specifier, context);
   if (!result.url.endsWith('#db')) return result;
   const ampersand = ${perFile} ? new URL(context.parentURL).pathname.endsWith('/b.e2e.ts') : result.url.includes('?');
-  return { ...result, url: result.url + (ampersand ? '&' : '?') + 'variant=1' };
+  const url = result.url + (ampersand ? '&' : '?') + 'variant=1';
+  resolved.add(url);
+  return { ...result, url };
+}, load(url, context, next) {
+  if (url.includes('/shared.ts') && !resolved.has(url)) throw new Error('unexpected load URL: ' + url);
+  return next(url, context);
 } });
 `,
       'shared.ts': `

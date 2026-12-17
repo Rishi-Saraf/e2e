@@ -225,7 +225,7 @@ export function importFreshModule(absolutePath: string, key: string, graph: stri
     // Node runs the last resolver first. Wrap the hooks installed by the
     // project since the previous load, keeping only one wrapper.
     freshness.fragmentHook?.deregister();
-    freshness.fragmentHook = nodeModule.registerHooks({ resolve: finishFragment });
+    freshness.fragmentHook = nodeModule.registerHooks({ resolve: finishFragment, load: loadFragment });
   }
   return atWork.run(key, () => import(url.href));
 }
@@ -507,26 +507,38 @@ function writtenIn(url: string | undefined): Written | undefined {
  * so the final fragment alone cannot tell us which fixture to reuse.
  */
 interface FragmentResolution {
-  reload?: { readonly file: string; readonly key: string };
+  key: string | undefined;
 }
+
+/** Node passes the import attributes from resolve to load. Keep only that request's pair of URLs. */
+const fragmentLoads = new WeakMap<object, { readonly keyed: string; readonly resolved: string }>();
+
+/** Project load hooks must see the exact URL their resolve hooks returned, before our reload query. */
+const loadFragment: LoadHookSync = (url, context, next) => {
+  const pair = fragmentLoads.get(context.importAttributes);
+  return next(pair?.keyed === url ? pair.resolved : url, context);
+};
 
 /** Each synchronous resolve chain has its own slot, including nested resolutions. */
 const finishFragment: ResolveHookSync = (specifier, context, next) => {
   const previous = freshness.resolvingFragment;
-  const current: FragmentResolution = {};
+  const current: FragmentResolution = { key: undefined };
   freshness.resolvingFragment = current;
   try {
     const result = next(specifier, context);
-    if (!current.reload || !result.url.startsWith('file:')) return result;
-    const url = new URL(result.url);
-    if (fileURLToPath(url) !== current.reload.file) return result;
-    return { ...result, url: appendQuery(url, FRESH_PARAM, current.reload.key) };
+    if (current.key === undefined || !result.url.startsWith('file:') || writtenIn(result.url)) return result;
+    // A hook can redirect the import. The final file still needs the registrar's reload key.
+    const keyed = appendQuery(new URL(result.url), FRESH_PARAM, current.key);
+    fragmentLoads.set(result.importAttributes ?? context.importAttributes, { keyed, resolved: result.url });
+    return { ...result, url: keyed };
   } finally {
     freshness.resolvingFragment = previous;
   }
 };
 
 export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
+  // A project hook can discard a result and call next() again for another file.
+  if (freshness.resolvingFragment) freshness.resolvingFragment.key = undefined;
   const importer = compiledSource(context.parentURL);
   const parent = writtenIn(context.parentURL);
   const graph = parent?.graph ?? null;
@@ -547,7 +559,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   if (graph === null && fresh !== resolution && key !== undefined && freshness.resolvingFragment) {
     const hashAt = resolution.url.indexOf('#');
     if (hashAt !== -1 && !resolution.url.slice(0, hashAt).includes('?')) {
-      freshness.resolvingFragment.reload = { file: fileURLToPath(resolution.url), key };
+      freshness.resolvingFragment.key = key;
       return resolution;
     }
   }
