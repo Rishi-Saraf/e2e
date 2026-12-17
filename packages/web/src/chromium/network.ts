@@ -741,8 +741,13 @@ export class CdpNetworkManager {
 
   /** Applies the network state to one page or frame. */
   private emulate(session: Session, offline = this.offline): Promise<void> {
-    if (this.sessions.get(session)?.worker) return Promise.resolve();
-    return session.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    const conditions = { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
+    if (this.sessions.get(session)?.worker) {
+      // Chromium 160 stopped carrying a page's offline state into its dedicated workers; a Chromium without the
+      // per-rule command still carries it, so its refusal leaves nothing to apply.
+      return session.send('Network.emulateNetworkConditionsByRule', { matchedNetworkConditions: [{ urlPattern: '', ...conditions }] }).then(() => undefined, () => undefined);
+    }
+    return session.send('Network.emulateNetworkConditions', conditions);
   }
 
   /** Only an allowed server can receive credentials, once per request, never a proxy. */

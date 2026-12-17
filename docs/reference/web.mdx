@@ -1314,6 +1314,8 @@ await context.setCookies([{ url: 'http://localhost:3000', name: 'tz', value: 'UT
 ```
 
 - A relative `url` resolves against the base URL, as `screen.navigate` resolves it.
+- A `url` cookie's path is the URL's directory without its final slash (the RFC 6265
+  default): `https://example.com/api/login` sets path `/api`.
 - For the `domain` form the scheme follows the base URL, and a leading `.` is
   stripped.
 - `expires` is a Unix timestamp in whole seconds.
