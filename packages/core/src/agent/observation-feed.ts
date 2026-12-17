@@ -36,6 +36,7 @@ import {
 import { observationByteBudget } from './observation-budget.ts';
 import type { OperationQueue } from '../internal/operation-queue.ts';
 import { instrumentPhase, recordPolicyEvent, retryingObserve } from './phases.ts';
+import { ReplayTarget } from './replay.ts';
 import { HELD_STILL_MS, type SettleMode } from './settle-policy.ts';
 import type { StepAccounting } from './step-accounting.ts';
 
@@ -266,7 +267,8 @@ export class ObservationFeed {
     if (latest.kind === 'pixels') {
       throw new AgentError('LOCATOR_NOT_FOUND', 'semantic capture is unavailable; previous node ids are no longer valid, so use the current screenshot');
     }
-    return { id, node: latest.nodes.get(id) ?? this.refound(id, latest), observation: latest };
+    const node = target instanceof ReplayTarget ? target.resolve(latest.nodes) : latest.nodes.get(id) ?? this.refound(id, latest);
+    return { id, node, observation: latest };
   }
 
   /** What `id` named in the most recent observation that carried it. */
@@ -286,8 +288,8 @@ export class ObservationFeed {
    * through the queued observe: this runs inside a queued action body, and a
    * queued observation would wait on its own caller.
    */
-  async relocate(stale: RedactedNode): Promise<{ node: RedactedNode; observation: SemanticAgentObservation } | undefined> {
-    const descriptor = describeTarget(stale);
+  async relocate(stale: RedactedNode, target: ExecutorTarget): Promise<Resolved | undefined> {
+    const descriptor = target instanceof ReplayTarget ? target : describeTarget(stale);
     if (descriptor === undefined) return undefined;
     this.accounting.checkpoint();
     const observation = await instrumentPhase(
@@ -298,6 +300,10 @@ export class ObservationFeed {
     );
     this.publish(observation);
     if (observation.kind === 'pixels') return undefined;
+    if (descriptor instanceof ReplayTarget) {
+      const node = descriptor.resolve(observation.nodes);
+      return node === undefined ? undefined : { node, observation };
+    }
     const relocated = relocateDescriptor(descriptor, observation.nodes);
     if (relocated.kind !== 'found') return undefined;
     const node = observation.nodes.get(relocated.id);

@@ -149,11 +149,11 @@ model calls:
    a control waits until the point lands inside that control on screen, and
    a drag that waits for one end stops if a control named like the other
    end appears meanwhile, or leaves while the recorded point has to pick
-   between them. While it waits for a control it found by test ID, it never
-   falls back to a same-named control without that ID, and a drag whose drop
-   point is ambiguous stops even while a source already on screen is still
-   loading (hidden, without a box, or out of view); a source not on screen
-   yet still waits.
+   between them. Once replay matches a control by test ID, it keeps that ID
+   while waiting or retrying the action. A same-named replacement without
+   that ID can't take its place. A drag with an ambiguous drop point stops
+   even while a source already on screen is still loading (hidden, without
+   a box, or out of view). A source not on screen yet still waits.
 3. **Check the end state** (final route plus the controls that appeared,
    disappeared, or changed state).
 4. **Finish with zero model calls**, or hand off to the live agent with a
@@ -186,8 +186,8 @@ across preview URLs that share an `app.identity` and `app.environment`.
   long as a stable UI change also happened. A labeled count that appeared on
   the same screen (like `3 records imported`) must still match on replay.
 - Unnamed controls are matched by their position inside their named row,
-  list item, or group. If a test ID changes, e2e falls back to role and name
-  when that match is unambiguous.
+  list item, or group. If a test ID changed before replay found the control,
+  e2e can still match it by role and name when that match is unambiguous.
 </Accordion>
 
 ## Why a step was not replayed

@@ -414,7 +414,7 @@ export async function replayTrace(
         case 'targeted': {
           const relocated = await relocate(host, planned.descriptor, look);
           if (relocated.kind === 'failed') return stop(relocated.failure);
-          await planned.invoke({ id: relocated.id });
+          await planned.invoke(new ReplayTarget(planned.descriptor, relocated));
           break;
         }
         case 'free':
@@ -456,7 +456,7 @@ export async function replayTrace(
           const ends = await relocateEnds(host, planned.source, planned.destination, look);
           const [from, to] = ends?.ends ?? [];
           if (from?.kind !== 'found' || to?.kind !== 'found') return stop(endsFailure(ends));
-          await host.actions.drag({ id: from.id }, { id: to.id });
+          await host.actions.drag(new ReplayTarget(planned.source, from), new ReplayTarget(planned.destination, to));
           break;
         }
         case 'point': {
@@ -578,7 +578,7 @@ async function relocate(
       return retryable(failed, descriptor) ? undefined : last;
     }
     const node = screen.nodes.get(result.id);
-    const found = node === undefined ? undefined : { ...result, node, screen };
+    const found = node === undefined ? undefined : { ...result, node, screen, rank };
     if (found !== undefined && usable(found)) return found;
     waitingForBox ||= found !== undefined;
     // The look-alikes of an earlier look no longer stand for a node this one found.
@@ -652,7 +652,7 @@ async function relocateEnds(
     if (result.kind === 'found') {
       const node = screen.nodes.get(result.id);
       if (node === undefined) return { relocated: { kind: 'failed', failure: 'target-not-found' }, wait: true };
-      return { relocated: { ...result, node, screen }, wait: false };
+      return { relocated: { ...result, node, screen, rank }, wait: false };
     }
     if (result.failure === 'target-ambiguous' && result.twinLeft === true) refused.add(descriptor);
     // A twin refusal keeps looking for the recorded test id, also for an end found without a usable box.
@@ -780,7 +780,39 @@ function retryable(result: Extract<RelocationResult, { kind: 'failed' }>, descri
 }
 
 /** A relocation with the node it found and the screen that lists it. */
-type Found = Extract<RelocationResult, { kind: 'found' }> & { readonly node: RedactedNode; readonly screen: SemanticScreen };
+type Found = Extract<RelocationResult, { kind: 'found' }> & {
+  readonly node: RedactedNode;
+  readonly screen: SemanticScreen;
+  readonly rank: number | undefined;
+};
+
+/**
+ * A replayed action keeps its recorded descriptor and the tier that found
+ * it through dispatch. A stale retry gets a new screen for the whole action,
+ * including a drag's drop target, whose old id may now name another node.
+ */
+export class ReplayTarget implements ExecutorTarget {
+  readonly id: string;
+  readonly #descriptor: TraceTargetDescriptor;
+  readonly #original: ObservedNodes;
+  #held: number | undefined;
+
+  constructor(descriptor: TraceTargetDescriptor, found: Found) {
+    this.id = found.id;
+    this.#descriptor = descriptor;
+    this.#original = found.screen.nodes;
+    this.#held = found.rank;
+  }
+
+  /** Reuse the initial match only on the observation that established it. */
+  resolve(nodes: ObservedNodes): RedactedNode | undefined {
+    if (nodes === this.#original) return nodes.get(this.id);
+    const rank = matchedTierRank(this.#descriptor, nodes);
+    const result = heldToTier(relocateDescriptor(this.#descriptor, nodes), this.#held, rank);
+    this.#held = strongerTier(this.#held, rank);
+    return result.kind === 'found' ? nodes.get(result.id) : undefined;
+  }
+}
 
 /**
  * A relocation with the node it found, or with the screen its look-alikes are
@@ -961,7 +993,7 @@ async function scrollOnce(
 ): Promise<{ readonly kind: 'list' | 'viewport' } | { readonly kind: 'failed'; readonly failure: RelocationFailure }> {
   const relocated = await relocate(host, list.descriptor, look);
   if (relocated.kind === 'found') {
-    await host.actions.scroll(direction, { id: relocated.id });
+    await host.actions.scroll(direction, new ReplayTarget(list.descriptor, relocated));
     return { kind: 'list' };
   }
   // A list refused as the twin of the recorded one is not lost: scrolling
