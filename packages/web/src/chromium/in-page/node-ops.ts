@@ -285,7 +285,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const visit = (
       container: Element | ShadowRoot,
     ): { readonly kind: 'element'; readonly element: Element } | { readonly kind: 'text'; readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } } | null => {
-      const nodes: readonly Node[] = container instanceof HTMLSlotElement ? container.assignedNodes() : Array.from(container.childNodes);
+      const assigned = container instanceof HTMLSlotElement ? container.assignedNodes() : [];
+      const nodes: readonly Node[] = assigned.length > 0 ? assigned : Array.from(container.childNodes);
       for (const child of nodes) {
         if (child.nodeType === 3) {
           const range = doc.createRange();

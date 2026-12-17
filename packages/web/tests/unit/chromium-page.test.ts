@@ -1365,6 +1365,18 @@ describe('CdpPage regressions on real Chromium', () => {
       await performOnNode(own, reg, await findRef('#zero-overflow'), { kind: 'tap' }, call(2_000));
       await performOnNode(own, reg, await findRef('#contents-overflow'), { kind: 'tap' }, call(2_000));
       expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#zero-overflow').dataset.hit, document.querySelector('#contents-overflow').dataset.hit]`)).toEqual(['zero', 'co']);
+
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<main style="height:100px;overflow:auto"><div id="slot-host"></div></main>';
+          const root = document.querySelector('#slot-host').attachShadow({ mode: 'open' });
+          root.innerHTML = '<button id="slot-fb" style="display:contents" onclick="window.slotFbHit=true"><slot>Fallback</slot><span style="display:block;margin-top:900px;height:32px">Far</span></button>';
+          window.slotFbHit = false;
+        })()`,
+      );
+      await performOnNode(own, reg, await findRef('#slot-fb'), { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, `window.slotFbHit`)).toBe(true);
     } finally {
       await own.close();
     }

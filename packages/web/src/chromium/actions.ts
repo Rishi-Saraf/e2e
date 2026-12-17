@@ -317,10 +317,11 @@ async function scrollIntoView(step: Step): Promise<void> {
 
 /**
  * Date, time, color, and range inputs take their value directly; a text
- * field is focused and selected in the page, then filled (or cleared with
- * `""`) through CDP `Input.insertText`, which dispatches a trusted,
- * cancellable `beforeinput` event without sending keystrokes to page key
- * listeners.
+ * field is focused and selected in the page, then filled through CDP
+ * `Input.insertText` (which dispatches a trusted, cancellable `beforeinput`
+ * event without sending keystrokes to page key listeners). Clearing with `""`
+ * runs in-page inside `fillValue` via a cancellable `deleteContentBackward`
+ * `beforeinput` on the editing host followed by `document.execCommand('delete')`.
  */
 async function fill(step: Step, value: string): Promise<void> {
   const { budget, page } = step;
