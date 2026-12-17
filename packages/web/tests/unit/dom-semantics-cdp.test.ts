@@ -180,6 +180,24 @@ describe('DOM semantics in-page reader and mask guards under direct Chromium', (
       const { nodes: foNodes } = await locate(own, selectorNode('#fo'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
       const foInner = await own.evaluateMainWorld<{ x: number; y: number }>(own.mainFrame, `(() => { const r = document.getElementById('fo-in').getBoundingClientRect(); return { x: r.x, y: r.y }; })()`);
       expect(foNodes[0]?.origin).toEqual(foInner);
+
+      // Enclosing `<svg viewBox>` viewport scaling composes with `<g>` CSS/SVG transforms and CSS zoom,
+      // while the outermost `<svg>`'s own CSS border stays outside its `viewBox`.
+      const svgCases: readonly [string, string, string][] = [
+        ['viewBox cancels g scale', '<svg width="100" height="100" viewBox="0 0 200 200"><g style="transform:scale(2);transform-origin:top left"><foreignObject x="0" y="0" width="100" height="100"><div id="t" xmlns="http://www.w3.org/1999/xhtml" style="border:10px solid red;width:40px;height:20px"><span id="t-in" style="display:block;width:20px;height:10px"></span></div></foreignObject></g></svg>', '#t'],
+        ['viewBox alone', '<svg width="100" height="100" viewBox="0 0 200 200"><foreignObject x="0" y="0" width="100" height="100"><div id="t" xmlns="http://www.w3.org/1999/xhtml" style="border:10px solid red;width:40px;height:20px"><span id="t-in" style="display:block;width:20px;height:10px"></span></div></foreignObject></svg>', '#t'],
+        ['outer svg own border', '<svg id="t" width="100" height="100" viewBox="0 0 200 200" style="display:block;border:10px solid blue"><rect id="t-in" x="0" y="0" width="200" height="200"/></svg>', '#t'],
+        ['zoom + viewBox + g scale', '<div style="zoom:2"><svg width="100" height="100" viewBox="0 0 200 200"><g style="transform:scale(2);transform-origin:top left"><foreignObject x="0" y="0" width="100" height="100"><div id="t" xmlns="http://www.w3.org/1999/xhtml" style="border:10px solid red;width:40px;height:20px"><span id="t-in" style="display:block;width:20px;height:10px"></span></div></foreignObject></g></svg></div>', '#t'],
+        ['svg transform attr + html ancestor scale', '<div style="transform:scale(2);transform-origin:top left"><svg width="100" height="100" viewBox="0 0 200 200"><g transform="scale(3)"><foreignObject x="0" y="0" width="60" height="60"><div id="t" xmlns="http://www.w3.org/1999/xhtml" style="border:10px solid red;width:20px;height:10px"><span id="t-in" style="display:block;width:10px;height:5px"></span></div></foreignObject></g></svg></div>', '#t'],
+      ];
+      for (const [label, html, sel] of svgCases) {
+        await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = ${JSON.stringify(html)}`);
+        const { nodes } = await locate(own, selectorNode(sel), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+        const inner = await own.evaluateMainWorld<{ x: number; y: number }>(own.mainFrame, `(() => { const r = document.getElementById('t-in').getBoundingClientRect(); return { x: r.x, y: r.y }; })()`);
+        expect(nodes[0]?.origin, label).toBeDefined();
+        expect(nodes[0]!.origin!.x, `${label} x`).toBeCloseTo(inner.x, 3);
+        expect(nodes[0]!.origin!.y, `${label} y`).toBeCloseTo(inner.y, 3);
+      }
     } finally {
       await own.close();
     }

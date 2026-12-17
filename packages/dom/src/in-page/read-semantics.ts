@@ -71,6 +71,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     ? (Object.getOwnPropertyDescriptor(nodeProto, 'getRootNode')?.value as ((this: Node) => Node) | undefined)
     : undefined;
   const rawMatches = Element.prototype.matches;
+  const rawGetScreenCTM = typeof SVGGraphicsElement === 'function' ? SVGGraphicsElement.prototype.getScreenCTM : undefined;
   const tagOf = (el: Element): string => (rawTagName !== undefined ? rawTagName.call(el) : el.tagName);
   const localOf = (el: Element): string => (rawLocalName !== undefined ? rawLocalName.call(el) : el.localName);
   const namespaceOf = (el: Element): string | null => (rawNamespaceURI !== undefined ? rawNamespaceURI.call(el) : el.namespaceURI);
@@ -1704,10 +1705,20 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   /** Cumulative 2x2 linear transform matrix `[a, b, c, d]` for `el` through its flat-tree ancestors, memoized per read. */
   const transformMatrixOf = memoized((el: Element): readonly [number, number, number, number] => {
     const parent = isTopLayer(el) ? null : flatParentOf(el);
+    const isSvg = namespaceOf(el) === 'http://www.w3.org/2000/svg';
+    // Inside an SVG viewport (everything except an outermost `<svg>`, whose own CSS border sits outside its `viewBox`),
+    // `getScreenCTM()` composes enclosing HTML transforms, `<svg>` `viewBox`/`preserveAspectRatio`, and SVG/CSS transforms.
+    if (isSvg && (localOf(el) !== 'svg' || (parent !== null && namespaceOf(parent) === 'http://www.w3.org/2000/svg'))) {
+      const ctm = rawGetScreenCTM !== undefined && el instanceof SVGGraphicsElement ? rawGetScreenCTM.call(el) : null;
+      if (ctm !== null && Number.isFinite(ctm.a) && Number.isFinite(ctm.b) && Number.isFinite(ctm.c) && Number.isFinite(ctm.d)) {
+        const elZoom = (el as Element & { readonly currentCSSZoom?: number }).currentCSSZoom;
+        const z = typeof elZoom === 'number' && Number.isFinite(elZoom) && elZoom > 0 ? elZoom : 1;
+        return [ctm.a / z, ctm.b / z, ctm.c / z, ctm.d / z];
+      }
+    }
     let [a, b, c, d] = parent === null ? [1, 0, 0, 1] : transformMatrixOf(parent);
     const atStyle = styleOf(el);
     if (atStyle === undefined) return [a, b, c, d];
-    const isSvg = namespaceOf(el) === 'http://www.w3.org/2000/svg';
     if (atStyle.display === 'contents' || (!isSvg && atStyle.display === 'inline' && !TRANSFORMABLE_INLINE_TAGS.has(localOf(el)))) return [a, b, c, d];
     const mul = (la: number, lb: number, lc: number, ld: number): void => {
       const na = a * la + c * lb;
