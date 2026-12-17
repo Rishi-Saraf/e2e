@@ -106,7 +106,7 @@ export interface MobileContextMembers {
    */
   setLocale(locale: string): Promise<void>;
   /**
-   * Rotates the device. On a local Android 11 or newer device, when the
+   * Rotates the device. On a local Android 12 or newer device, when the
    * foreground activity declares a sensor-driven `android:screenOrientation`
    * (`fullSensor`, `sensor`, `sensorLandscape` for landscape orientations, or
    * `sensorPortrait` for portrait orientations), enables
