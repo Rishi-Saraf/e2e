@@ -177,8 +177,10 @@ electron({ touchscreen: true }); // default: false
 Emulates a touchscreen in every window and every frame the app opens, so you
 can test touch handlers. Every document has touch events from its first script,
 including the first window, so `'ontouchstart' in window` is `true`. On
-Electron 45 and newer, `navigator.maxTouchPoints` reads `1`. Older releases
-read `0`.
+Electron 45 and newer, `navigator.maxTouchPoints` reads `1`. A script that runs
+in the first window as the app starts, before the engine attaches, can still
+read `0`. After the engine attaches, the first window reads `1`, and every
+later window reads `1` from its first script. Older Electron releases read `0`.
 
 - `tap()`, `doubleTap()`, `check()`, `uncheck()`, `longPress()`, `dragTo()`,
   `swipe()`, `screen.tapAt()`, `screen.doubleTapAt()`, `screen.swipe()`,
