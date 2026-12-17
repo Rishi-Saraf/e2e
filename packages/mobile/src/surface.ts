@@ -2270,7 +2270,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             hiddenAbove: container.hiddenAbove || region.y > container.y + 1,
             hiddenBelow: container.hiddenBelow || region.y + region.height < container.y + container.height - 1,
           };
-          const drags = centringDrags(rect, visible, action.found === 'scrolled');
+          const drags = centringDrags(rect, visible, action.found === 'scrolled', this.options.platform);
           if (drags.length === 0) return undefined;
           // A test's centring pan waits for the screen to settle too: a
           // positioned tap reads the node's box once right after it and taps

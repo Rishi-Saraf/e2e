@@ -2,7 +2,7 @@
 
 import type { CaptureScreenshotResult, PressOptions } from 'agent-device';
 import { EngineError, isTimeoutReason, withTimeout, type ScrollDirection, type ViewportSize } from '@e2e-dev/core/engine';
-import type { AgentDeviceClient } from './options.ts';
+import type { AgentDeviceClient, MobilePlatform } from './options.ts';
 
 export interface Point {
   readonly x: number;
@@ -219,11 +219,13 @@ const DRAG_START = 0.25;
 const MAX_SINGLE_DRAG = 0.65;
 
 /**
- * The shortest centring move, in points, above iOS's touch slop of about
- * 11 to 12 points and Android's default of 8 dp. A shorter drag is taken as
- * a tap or moves the content by a pixel or two, for a full pan's duration.
+ * The shortest centring move, above the touch slop: iOS's of about 11 to 12
+ * points, and Android's default of 8 dp. Android's node boxes are in
+ * physical pixels, where 8 dp is 21 to 28 px at common densities. A
+ * shorter drag is taken as a tap or moves the content by a pixel or two,
+ * for a full pan's duration.
  */
-const MIN_CENTRING_MOVE = 16;
+const MIN_CENTRING_MOVE: Readonly<Record<MobilePlatform, number>> = { ios: 16, android: 32 };
 
 /**
  * Returns the drags that scroll `box`'s content in `direction` by `distance`
@@ -276,11 +278,11 @@ export function dragWithin(box: Rect, direction: ScrollDirection, distance: numb
  *
  * The drags are vertical only. A node in a vertical list often sits off the
  * list's horizontal middle, and a sideways drag on a row can trigger the
- * row's swipe action. A move shorter than the touch slop
+ * row's swipe action. A move shorter than the touch slop on `platform`
  * (`MIN_CENTRING_MOVE`) sends nothing, and a move never scrolls more than
  * the container's height.
  */
-export function centringDrags(rect: Rect, container: ScrollBox, center: boolean): Drag[] {
+export function centringDrags(rect: Rect, container: ScrollBox, center: boolean, platform: MobilePlatform): Drag[] {
   const top = container.y;
   const bottom = container.y + container.height;
   const end = rect.y + rect.height;
@@ -297,7 +299,7 @@ export function centringDrags(rect: Rect, container: ScrollBox, center: boolean)
     if (!far || !hidden) return [];
   }
 
-  if (Math.abs(offset) < MIN_CENTRING_MOVE) return [];
+  if (Math.abs(offset) < MIN_CENTRING_MOVE[platform]) return [];
   return swipeDrags(container, direction, Math.min(Math.abs(offset) / container.height, 1));
 }
 
