@@ -1142,7 +1142,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (ariaLabel !== null && ariaLabel.trim() !== '') labels.push(ariaLabel.trim());
     for (const name of referencedNamesOf(el, nameWalk([], false)) ?? []) labels.push(name);
     for (const label of associatedLabels(el)) {
-      const text = nameTextOf(label, false, label, false, isHiddenForAria(label));
+      const text = nameTextOf(label, false, label, false, isLabelSelfHidden(label));
       if (text !== '') labels.push(text);
     }
     const shown = labels.map(withoutGlyphs).filter((label) => label !== '');
@@ -1304,7 +1304,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         .trim();
     if (labels.length > 0) {
       const joined = labels
-        .map((label) => (accnameOnly ? accnameOf(label) : nameTextOf(label, true, el, false, isHiddenForAria(label))))
+        .map((label) => (accnameOnly ? accnameOf(label) : nameTextOf(label, true, el, false, isLabelSelfHidden(label))))
         .filter((text) => text !== '')
         .join(' ')
         .trim();
@@ -1532,6 +1532,15 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (style.visibility !== 'visible') return true;
     return typeof el.checkVisibility === 'function' ? !el.checkVisibility() : isSkippedContent(el) || isInClosedDetails(el);
   });
+
+  /** True when a `<label>` element itself (not merely its descendants) is excluded from the accessibility tree. */
+  const isLabelSelfHidden = (label: Element): boolean => {
+    const style = styleOf(label);
+    if (style === undefined) return true;
+    if (isOutOfAriaTree(label) || style.visibility !== 'visible') return true;
+    if (style.display === 'contents') return isSkippedContent(label) || isInClosedDetails(label);
+    return typeof label.checkVisibility === 'function' ? !label.checkVisibility() : isSkippedContent(label) || isInClosedDetails(label);
+  };
 
   /** `display: none` or `aria-hidden` on the element or any element above it across shadow hosts, or an unslotted light child. */
   const isOutOfAriaTree = memoized((el: Element): boolean => {
@@ -2296,7 +2305,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (rect !== null && (rawBorderLeft > 0 || rawBorderTop > 0 || rawBorderRight > 0 || rawBorderBottom > 0)) {
       const [ma, mb, mc, md] = transformMatrixOf(el);
       const eps = 1e-4;
-      if ((Math.abs(mb) < eps || Math.abs(mc) < eps) && Math.abs(ma) > eps && Math.abs(md) > eps) {
+      if (Math.abs(mb) < eps && Math.abs(mc) < eps && Math.abs(ma) > eps && Math.abs(md) > eps) {
         borderLeft = (ma < 0 ? rawBorderRight : rawBorderLeft) * Math.abs(ma) * zoom;
         borderTop = (md < 0 ? rawBorderBottom : rawBorderTop) * Math.abs(md) * zoom;
       } else if (Math.abs(ma) < eps && Math.abs(md) < eps && Math.abs(mb) > eps && Math.abs(mc) > eps) {

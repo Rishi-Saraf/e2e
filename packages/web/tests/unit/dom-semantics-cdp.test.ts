@@ -110,7 +110,7 @@ describe('DOM semantics in-page reader and mask guards under direct Chromium', (
     try {
       await own.evaluateMainWorld(
         own.mainFrame,
-        `document.body.innerHTML = '<label for="em" style="display:none">Email</label><input id="em" data-testid="em" placeholder="you@example.com"><label for="zh" style="display:block;height:0;overflow:visible">Phone<span aria-hidden="true">*</span></label><input id="zh" data-testid="zh"><label>Pick <button data-testid="nested">Choose</button></label>'`,
+        `document.body.innerHTML = '<label for="em" style="display:none">Email</label><input id="em" data-testid="em" placeholder="you@example.com"><label for="zh" style="display:block;height:0;overflow:visible">Phone<span aria-hidden="true">*</span></label><input id="zh" data-testid="zh"><label for="dc" style="display:contents"><span aria-hidden="true">*</span></label><input id="dc" data-testid="dc" placeholder="Notes"><label>Pick <button data-testid="nested">Choose</button></label>'`,
       );
       const reg = new CdpRefRegistry();
       const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
@@ -122,6 +122,10 @@ describe('DOM semantics in-page reader and mask guards under direct Chromium', (
       expect(email.nodes.map((node) => node.testId)).toEqual(['em']);
       const phone = await locate(own, byExactLabel('Phone'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
       expect(phone.nodes.map((node) => node.testId)).toEqual(['zh']);
+      const star = await locate(own, byExactLabel('*'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      expect(star.nodes).toEqual([]);
+      const notes = await locate(own, selectorNode('#dc'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      expect(notes.nodes[0]?.name).toBe('Notes');
       const nested = await locate(own, byExactLabel('Pick Choose'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
       expect(nested.nodes.map((node) => node.testId)).toEqual(['nested']);
       const partial = await locate(own, byExactLabel('Pick'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
