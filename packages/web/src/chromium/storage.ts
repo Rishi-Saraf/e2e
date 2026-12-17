@@ -16,7 +16,7 @@ interface Encoded {
   ref?: number;
   v?: string;
   bi?: string;
-  d?: string;
+  d?: string | null;
   u?: string;
   e?: { n: string; m: string; s: string };
   r?: { p: string; f: string };
@@ -81,8 +81,12 @@ async function originStorage(origin: string, seed?: Origin): Promise<Origin | un
         if (Array.isArray(item)) {
           const out: unknown[] = [];
           for (let i = 0; i < item.length; i += 1) {
-            if (!(i in item)) plain = false;
-            out.push(encode(item[i]));
+            if (!(i in item)) {
+              plain = false;
+              out.push({ v: 'hole' });
+            } else {
+              out.push(encode(item[i]));
+            }
           }
           return { id, a: out };
         }
@@ -115,7 +119,7 @@ async function originStorage(origin: string, seed?: Origin): Promise<Origin | un
       if (tag.v === 'undefined') return undefined;
       if (tag.v !== undefined) return Number(tag.v);
       if (tag.bi !== undefined) return BigInt(tag.bi);
-      if (tag.d !== undefined) return new Date(tag.d);
+      if (tag.d !== undefined) return new Date(tag.d === null ? Number.NaN : tag.d);
       if (tag.u !== undefined) return new URL(tag.u);
       if (tag.r) return new RegExp(tag.r.p, tag.r.f);
       if (tag.e) return Object.assign(new Error(tag.e.m), { name: tag.e.n, stack: tag.e.s });
@@ -135,8 +139,13 @@ async function originStorage(origin: string, seed?: Origin): Promise<Origin | un
       }
       if (tag.a) {
         const array: unknown[] = [];
+        array.length = tag.a.length;
         refs.set(id, array);
-        for (const value of tag.a) array.push(decode(value));
+        for (let i = 0; i < tag.a.length; i += 1) {
+          const entry = tag.a[i];
+          if (typeof entry === 'object' && entry !== null && (entry as Encoded).v === 'hole') continue;
+          array[i] = decode(entry);
+        }
         return array;
       }
       if (tag.s) {

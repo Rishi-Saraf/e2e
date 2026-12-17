@@ -869,6 +869,44 @@ describe('direct Chromium services', () => {
     ])`, tab.session)).toEqual(['Blob', 'image/png', [0, 255, 7], true, 'File', 'photo.png', 'image/png', 12345, [0, 255, 7]]);
   });
 
+  it('preserves invalid Dates and sparse array holes across IndexedDB snapshots', async () => {
+    await navigate(session);
+    await evaluate(`new Promise((resolve, reject) => {
+      const open = indexedDB.open('edge-values');
+      open.onupgradeneeded = () => {
+        const sparse = new Array(3);
+        sparse[0] = undefined;
+        sparse[2] = 1;
+        open.result.createObjectStore('items').add({ invalid: new Date(NaN), sparse }, 'key');
+      };
+      open.onsuccess = () => { open.result.close(); resolve(true); };
+      open.onerror = () => reject(open.error);
+    })`);
+    const saved = await exportStorageState(connection, contextId, [session]);
+    const restored = await context();
+    await importStorageState(connection, restored, parseStorageState(await serializeStorageState(saved).text()));
+    const tab = await page(restored);
+    await navigate(tab.session);
+    expect(await evaluate(`new Promise((resolve, reject) => {
+      const open = indexedDB.open('edge-values');
+      open.onsuccess = () => {
+        const read = open.result.transaction('items').objectStore('items').get('key');
+        read.onsuccess = () => resolve({
+          isDate: read.result.invalid instanceof Date,
+          isNaN: Number.isNaN(read.result.invalid.getTime()),
+          length: read.result.sparse.length,
+          has0: 0 in read.result.sparse,
+          v0: read.result.sparse[0] === undefined,
+          has1: 1 in read.result.sparse,
+          has2: 2 in read.result.sparse,
+          v2: read.result.sparse[2],
+        });
+        read.onerror = () => reject(read.error);
+      };
+      open.onerror = () => reject(open.error);
+    })`, tab.session)).toEqual({ isDate: true, isNaN: true, length: 3, has0: true, v0: true, has1: false, has2: true, v2: 1 });
+  });
+
   it('excludes a third-party frame when it is the only live frame for its origin', async () => {
     await navigate(session);
     const frame = await otherFrame(session);
