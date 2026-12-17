@@ -422,17 +422,18 @@ it('keeps a window the caller holds across an unreadable desktop listing', async
   expect((await context.screens())[1]).toBe(document);
 });
 
-it.each(['app.open', 'screen.navigate', 'overlapping reopen failures', 'navigation failing first'])('releases a pre-reset popup delivered during %s', async (method) => {
+it.each(['app.open', 'screen.navigate', 'overlapping reopen failures', 'navigation failing first', 'two overlapping navigations'])('releases a pre-reset popup delivered during %s', async (method) => {
   const captured = gate();
   const deliver = gate();
   const opening = gate();
   const finish = gate();
   const navigating = gate();
   const failNavigation = gate();
-  const overlap = method === 'overlapping reopen failures' || method === 'navigation failing first';
+  const twice = method === 'two overlapping navigations';
+  const overlap = twice || method === 'overlapping reopen failures' || method === 'navigation failing first';
   let id = 'old';
   const reopen = async () => {
-    id = 'new';
+    if (!twice) id = 'new';
     opening.open();
     await finish.promise;
     if (overlap) throw new EngineError('UNSUPPORTED_CAPABILITY', 'cannot reopen', { retryable: false });
@@ -445,8 +446,9 @@ it.each(['app.open', 'screen.navigate', 'overlapping reopen failures', 'navigati
       observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
       reset: async () => { id = ''; },
       openApp: reopen,
-      navigate: async () => {
-        if (!overlap) return reopen();
+      navigate: async ({ url }) => {
+        if (!overlap || url === 'https://example.test/first') return reopen();
+        id = 'new';
         navigating.open();
         await failNavigation.promise;
         throw new EngineError('ENGINE_FAILURE', 'navigation failed', { retryable: false });
@@ -470,7 +472,7 @@ it.each(['app.open', 'screen.navigate', 'overlapping reopen failures', 'navigati
   await captured.promise;
   await context.storage.clear();
   const navigate = () => context.screen.navigate('https://example.test');
-  const pending = method === 'screen.navigate' ? navigate() : context.app.open();
+  const pending = twice || method === 'screen.navigate' ? context.screen.navigate('https://example.test/first') : context.app.open();
   await opening.promise;
   deliver.open();
   const popup = await listing;
@@ -616,6 +618,7 @@ it.each([
   ['restart', true],
   ['restart', false],
   ['open', true],
+  ['open', false],
 ] as const)('keeps a replacement seen before %s reports an unsupported window read (cleanup hook: %s)', async (method, cleanup) => {
   const started = gate();
   const deliver = gate();

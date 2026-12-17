@@ -455,7 +455,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       if (handle?.openApp === undefined) return openApp(operation, openOptions);
       const restart = typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true;
       // Even a plain open can launch a new process if the old one quit on its own.
-      const change = restart ? 'restart' : handle.screens?.listForCleanup ? 'launch' : 'open';
+      const change = restart ? 'restart' : 'launch';
       await windows.changeApp(operation, change, () => openApp(operation, openOptions));
     },
     close: (operation) => windows.changeApp(operation, 'close', () => closeApp(operation)),
