@@ -1219,6 +1219,22 @@ describe('DesktopSurface: mouse', () => {
     await replaced.surface.mouseUp('left', { ...operation(), screenId: FIRST_SCREEN });
     expect(replaced.fake.of('mouseUp')).toHaveLength(1);
 
+    // 2b. Pressing through an explicit window id (not FIRST_SCREEN) does not let FIRST_SCREEN release after that window closes and is replaced.
+    const explicitReplaced = await launched(
+      { listWindows: [windows(() => [{ id: 'w-first', is_focused: true, bounds: { x: 100, y: 200, width: 400, height: 300 } }])] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await explicitReplaced.surface.mouseMove(40, 40, undefined, { ...operation(), screenId: 'w-first' });
+    await explicitReplaced.surface.mouseDown('left', { ...operation(), screenId: 'w-first' });
+    explicitReplaced.fake.rescript({ listWindows: [windows(() => [])] });
+    await explicitReplaced.surface.screens(operation());
+    explicitReplaced.fake.rescript({ listWindows: [windows(() => [{ id: 'w-replacement', is_focused: true, bounds: { x: 100, y: 200, width: 400, height: 300 } }])] });
+    await explicitReplaced.surface.screens(operation());
+    await explicitReplaced.surface.mouseUp('left', { ...operation(), screenId: FIRST_SCREEN });
+    expect(explicitReplaced.fake.of('mouseUp')).toHaveLength(0);
+    await explicitReplaced.surface.mouseUp('left', { ...operation(), screenId: 'w-first' });
+    expect(explicitReplaced.fake.of('mouseUp')).toHaveLength(1);
+
     // 3. After restart fails to release a held button, subsequent physical input retries cleanup first (and refuses if still stuck).
     const drainGate = new Promise<void>(() => {});
     const stuck = await launched(
@@ -1353,5 +1369,49 @@ describe('DesktopSurface: mouse', () => {
     });
     expect(shiftOnRaise.fake.of('focusWindow')).toHaveLength(2);
     expect(shiftOnRaise.fake.of('mouseDown')).toHaveLength(0);
+  });
+
+  it('clears cached pointerPosition after a delivered mouseDown failure and keeps closingApp set across queued closes', async () => {
+    // 1. Delivered mouseDown failure clears pointerPosition so a move after recovery rotates the holder.
+    const failedDown = await launched(
+      { listWindows: [win()], mouseDown: [failure('ACTION_FAILED', 'delivered_unverified', 'pointer moved away')] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    await failedDown.surface.mouseMove(40, 40, undefined, operation());
+    const initialHolder = (last<{ pointerHolder: number }>(failedDown.fake, 'mouseMove')!).pointerHolder;
+    await expect(failedDown.surface.mouseDown('left', operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await failedDown.surface.mouseUp('left', operation());
+    await failedDown.surface.mouseMove(80, 40, 5, operation());
+    const nextHolder = (last<{ pointerHolder: number }>(failedDown.fake, 'mouseMove')!).pointerHolder;
+    expect(nextHolder).not.toBe(initialHolder);
+
+    // 2. A failing first closeApp clears its closingApp count inside the lifecycle turn before a queued second closeApp runs.
+    let releaseSecond!: () => void;
+    const secondCloseGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    let markSecondStarted!: () => void;
+    const secondLookupStarted = new Promise<void>((resolve) => {
+      markSecondStarted = resolve;
+    });
+    const closing = await launched({ listWindows: [win()] }, { observe: false, options: { physicalInput: true } });
+    let lookupCalls = 0;
+    vi.spyOn(closing.fake, 'processesCarrying').mockImplementation(async () => {
+      lookupCalls += 1;
+      if (lookupCalls === 1) return null;
+      markSecondStarted();
+      await secondCloseGate;
+      return [];
+    });
+    const close1 = closing.surface.closeApp(operation().signal, 5_000);
+    const close2 = closing.surface.closeApp(operation().signal, 5_000);
+    await expect(close1).rejects.toThrow(/looking for its launch token failed/);
+    await secondLookupStarted;
+    await expect(closing.surface.mouseMove(40, 40, undefined, operation())).rejects.toMatchObject({
+      code: 'INVALID_STATE',
+      message: expect.stringMatching(/closing or restarting/),
+    });
+    releaseSecond();
+    await close2;
   });
 });

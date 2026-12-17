@@ -263,11 +263,15 @@ export class AppProcess {
    * queue, so an attach still running when the call came cannot turn the
    * quit into a quiet detach.
    */
-  quitLaunched(signal: AbortSignal, timeoutMs: number, refusal: () => Error, beforeQuit?: () => Promise<void>): Promise<void> {
+  quitLaunched(signal: AbortSignal, timeoutMs: number, refusal: () => Error, beforeQuit?: () => Promise<(() => void) | void>): Promise<void> {
     return this.lifecycle.run(async () => {
       if (this.attached) throw refusal();
-      await beforeQuit?.();
-      await this.quitNow(signal, timeoutMs);
+      const finish = await beforeQuit?.();
+      try {
+        await this.quitNow(signal, timeoutMs);
+      } finally {
+        finish?.();
+      }
     }, signal);
   }
 

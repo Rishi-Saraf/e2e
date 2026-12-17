@@ -205,8 +205,8 @@ export class DesktopSurface {
   private clipboardHolder: number | undefined;
   /** Serializes physical pointer actions and pointer cleanup so overlapping calls never race on held buttons or holder rotation. */
   private readonly pointerQueue = new OperationQueue();
-  /** True while `app.close()` or `app.open({ restart: true })` is releasing buttons and quitting the process, blocking new pointer presses from slipping in mid-transition. */
-  private closingApp = false;
+  /** Non-zero while `app.close()` or `app.open({ restart: true })` is releasing buttons and quitting the process, blocking new pointer presses from slipping in mid-transition. */
+  private closingApp = 0;
   /** Names this engine to the driver's physical pointer tracker: held buttons stay tied to it and `releasePointer` releases them on cleanup. */
   private pointerHolder: number | undefined;
   /** Whether the current `pointerHolder` has sent a native mouse move or press whose tracker entry needs cleanup. */
@@ -560,7 +560,7 @@ export class DesktopSurface {
     const target = this.launchTarget;
     if (target === undefined) throw unsupported("launching the app needs the target's app.bundleId or app.appPath");
     // Block new pointer presses across pointer cleanup and the old-process quit inside `attach`/`launch` so no press slips in mid-restart.
-    this.closingApp = true;
+    this.closingApp += 1;
     let launched: Launched | undefined;
     try {
       await this.releasePointer(operation.signal, operation.timeoutMs);
@@ -582,7 +582,7 @@ export class DesktopSurface {
       launched = await this.appProcess.launch(target, { arguments: launchArgumentList(this.app, this.platform), macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
       this.forget();
     } finally {
-      this.closingApp = false;
+      this.closingApp -= 1;
     }
     // A checkout's addon built before the driver reported them answers without the list.
     await this.waitReadable(operation, target.label, { attached: false, runningBefore: launched.running_before ?? [] });
@@ -732,21 +732,23 @@ export class DesktopSurface {
 
   /** `app.close()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
-    let closing = false;
-    try {
-      await this.appProcess.quitLaunched(
-        signal,
-        timeoutMs,
-        () => unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
-        async () => {
-          closing = true;
-          this.closingApp = true;
+    await this.appProcess.quitLaunched(
+      signal,
+      timeoutMs,
+      () => unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
+      async () => {
+        this.closingApp += 1;
+        try {
           await this.releasePointer(signal, timeoutMs);
-        },
-      );
-    } finally {
-      if (closing) this.closingApp = false;
-    }
+        } catch (cause) {
+          this.closingApp -= 1;
+          throw cause;
+        }
+        return () => {
+          this.closingApp -= 1;
+        };
+      },
+    );
   }
 
   /** Every binding of the screen before: after a launch or a quit, none names a control that still exists. */
@@ -1549,7 +1551,7 @@ export class DesktopSurface {
     this.requirePhysicalMouse('move');
     const operation = withDeadline(context);
     await this.runPointer(async () => {
-      if (this.closingApp) throw invalidState('the app is closing or restarting; wait for app.open() or app.close() to finish');
+      if (this.closingApp > 0) throw invalidState('the app is closing or restarting; wait for app.open() or app.close() to finish');
       this.requireApp();
       await this.drainPendingHeld(operation.signal, operation.timeoutMs);
       const dragging = this.heldButtons.size > 0 || this.uncertainButtons.size > 0;
@@ -1584,7 +1586,7 @@ export class DesktopSurface {
       this.pointerUsed = true;
       this.pointerPosition = { windowId, x, y, screenX, screenY, sheet };
       if (dragging) {
-        const currentFirstScreen = windowId === this.openWindows.firstId;
+        const currentFirstScreen = operation.screenId === FIRST_SCREEN;
         for (const [held, owner] of this.heldButtons) {
           this.heldButtons.set(held, { ...owner, currentWindowId: windowId, currentFirstScreen });
         }
@@ -1600,7 +1602,7 @@ export class DesktopSurface {
     this.requirePhysicalMouse('down');
     const operation = withDeadline(context);
     await this.runPointer(async () => {
-      if (this.closingApp) throw invalidState('the app is closing or restarting; wait for app.open() or app.close() to finish');
+      if (this.closingApp > 0) throw invalidState('the app is closing or restarting; wait for app.open() or app.close() to finish');
       this.requireApp();
       await this.drainPendingHeld(operation.signal, operation.timeoutMs);
       if (this.heldButtons.has(button)) {
@@ -1627,7 +1629,7 @@ export class DesktopSurface {
         this.pointerPosition = undefined;
         throw notActionable('the window moved since screen.mouse.move(); call screen.mouse.move(x, y) again before screen.mouse.down()');
       }
-      const firstScreen = windowId === this.openWindows.firstId;
+      const firstScreen = operation.screenId === FIRST_SCREEN;
       const owner = { pressedWindowId: windowId, pressedFirstScreen: firstScreen, currentWindowId: windowId, currentFirstScreen: firstScreen };
       const holder = this.requirePointerHolder();
       let sent = false;
@@ -1647,6 +1649,7 @@ export class DesktopSurface {
       } catch (cause) {
         if (sent && !(cause instanceof DriverFailure && cause.notDelivered)) {
           this.pointerUsed = true;
+          this.pointerPosition = undefined;
           this.uncertainButtons.set(button, owner);
         }
         throw translate(cause, 'mouse.down', true);
