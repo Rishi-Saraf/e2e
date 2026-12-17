@@ -176,6 +176,7 @@ describe('browser route and waitForResponse decisions', () => {
     await browser.route('**/echo', async route => {
       const upstream = await route.fetch();
       expect(upstream.status).toBe(200);
+      expect([upstream.ok, upstream.statusText]).toEqual([true, 'OK']);
       expect(upstream.url).toBe(`${origin}/echo`);
       expect(upstream.headers['content-type']).toContain('application/json');
       const echo = await upstream.json<Echo>();
@@ -215,6 +216,7 @@ describe('browser route and waitForResponse decisions', () => {
     await browser.route('**/redirect', async route => {
       const upstream = await route.fetch();
       expect(upstream.status).toBe(302);
+      expect([upstream.ok, upstream.statusText]).toEqual([false, 'Found']);
       expect(upstream.headers['location']).toBe('/echo');
       await route.fulfill({ body: 'inspected redirect' });
     });

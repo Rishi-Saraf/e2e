@@ -657,6 +657,10 @@ await editor.locator('#upload').setInputFiles('fixtures/photo.png');
 await expect(editor.frameLocator('#preview').getByRole('heading', 'Uploaded')).toBeVisible();
 ```
 
+MCP records frame selectors with the `css:light=` prefix. It keeps the query
+in the light DOM, so a frame with the same name inside a shadow root won't
+also match.
+
 A frame from another site, such as a hosted card field, needs `frameLocator`
 for its steps:
 
@@ -1220,6 +1224,8 @@ expect(ready.request.method).toBe('GET');
 export interface WebResponse {
   readonly url: string;
   readonly status: number;
+  readonly ok?: boolean;
+  readonly statusText?: string;
   readonly headers: Readonly<Record<string, string>>;
   body(): Promise<Buffer>;
   json<T = unknown>(): Promise<T>;
@@ -1233,6 +1239,8 @@ export interface PageResponse extends WebResponse {
 
 | `WebResponse` field | Description |
 | --- | --- |
+| `ok` | `true` for a 2xx status, from 200 to 299. Older engines may omit this property. |
+| `statusText` | The text the server sent with the status. Empty over HTTP/2. Older engines may omit this property. |
 | `headers` | Lower-cased names. `waitForResponse` leaves cookie headers out. |
 
 #### `waitForRequest`
@@ -1312,7 +1320,7 @@ await context.setCookies([{ url: 'http://localhost:3000', name: 'tz', value: 'UT
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | Not an array, or a cookie the `Cookie` type does not allow (a wrong field type, neither or both of `url` and `domain`/`path`, a `domain` that is not a bare host, an `expires` that is not in seconds, an unknown key). Nothing is set. |
+| `INVALID_ARGUMENT` | Not an array, a cookie the `Cookie` type does not allow (a wrong field type, neither or both of `url` and `domain`/`path`, a `domain` that is not a bare host, an `expires` that is not in seconds, an unknown key), or on Chromium `sameSite: 'None'` without an effective `secure: true` (explicit `secure: true`, or an `https:` `url` with `secure` omitted). Nothing is set. |
 | `POLICY_DENIED` | An unparseable target or a forbidden scheme. Nothing is set. |
 
 ```ts
@@ -1697,6 +1705,29 @@ A lease is JSON data. `release` gets back the object `acquire` returned, so
 a provider can keep its own fields on it. Only `id`, `cdpEndpoint`, and
 `reconnectEndpoint` travel to the worker, so key anything a worker uses,
 such as a recording, on `lease.id`.
+
+`release` also runs for a lease nothing ends up using:
+
+- A lease with an `id` but no usable `cdpEndpoint` or `reconnectEndpoint`
+  is refused with `ENGINE_FAILURE` and released.
+- A lease that arrives after its request was cancelled is released with 30
+  seconds of its own, on a signal separate from the cancelled request's. If
+  that release fails, the `CANCELLED` error and a progress line name the
+  lease.
+- When one worker slot's `acquire` fails or the run is cancelled, the leases
+  the other slots hold are released at once. A slot still waiting on
+  `acquire` has its `request.signal` aborted and gets 30 seconds: a lease it
+  returns in that time is released before the run fails, and the error
+  counts the requests left unanswered.
+
+An error thrown from `acquire` is reported with one of these codes, whether
+the lease was for a worker slot, a replacement, or an attempt:
+
+| `acquire` throws | Code |
+| --- | --- |
+| Anything, once its request was cancelled | `CANCELLED` |
+| A `ConfigurationError`, such as `INVALID_CONFIG` for a missing API key | The error's own code |
+| Any other error, an `EngineError` included | `ENGINE_FAILURE` |
 
 For an authenticated CDP connection, implement `cdpHeaders(lease, request)`
 and read credentials from `request.env` in the worker. Headers never travel

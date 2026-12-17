@@ -30,7 +30,13 @@ test('a member upgrades to Pro', async ({ agent, screen }) => {
 });
 ```
 
-Bring your own subscription, API key, or local model.
+You can use Claude Code, Codex, GitHub Copilot or another subscription
+without a separate API key. Local models and API keys work too.
+
+When a coding agent sets up or migrates tests, it should keep your chosen
+or configured provider. If you haven't picked one, it should ask which
+login to use and wait for your answer before writing config or tests.
+Ask explicitly for locators only to skip agent setup.
 
 ## A release gate in CI
 

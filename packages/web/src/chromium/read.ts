@@ -74,12 +74,20 @@ const MAX_LOCATED_REFS = 4_096;
 /** How many times a read starts over when the page replaced a document under it. */
 const NAVIGATION_RETRIES = 3;
 
+/** A frame id survives navigation. Its loader and execution context identify the observed document. */
+interface FrameDocument {
+  readonly frameId: string;
+  readonly loaderId: string;
+  readonly mainWorldId: number;
+}
+
 /** Where a node lives: the frame whose document holds it, and its id in that document's registry. */
 export interface RefHome {
   readonly frameId: string;
   readonly registryId: string;
   /** The selectors of the iframes around it, outermost first; empty in the main document. */
   readonly framePath: readonly string[];
+  readonly documents?: readonly FrameDocument[];
   /** When a locate matched this element alone, the expression that named it, so `perform` rejects a ref that turned ambiguous. */
   readonly unique?: { readonly expression: LocatorExpression; readonly settings: ReadSettings };
 }
@@ -118,6 +126,13 @@ export class CdpRefRegistry {
   /** The element the root id stands for: the main document's, as the newest read found it. */
   setRoot(home: RefHome): void {
     this.root = home;
+  }
+
+  /** Only the latest observation can authorize a probe into a nested document. */
+  observedFrames(id: string, path: readonly string[]): readonly FrameDocument[] | undefined {
+    const home = this.observed.get(id);
+    if (home?.documents?.length !== path.length || path.some((selector, i) => selector !== home.framePath[i] || selector.includes(' >>> '))) return undefined;
+    return home.documents;
   }
 
   /** Keeps one located node, pruning the oldest past the bound. */
@@ -604,6 +619,8 @@ export interface Walk {
   readonly valued?: boolean;
   /** Per-depth selectors and filters, for a pure `frame` chain. */
   readonly steps?: readonly WalkStep[];
+  /** During an MCP probe, only enter the exact documents the observation read. */
+  readonly observedFrames?: readonly FrameDocument[];
   /** In-page narrowing steps for a pure single-selector chain on the main frame. */
   readonly narrow?: readonly SelectorNarrowStep[];
   /** Absolute time (epoch ms) by which the whole walk must be done. */
@@ -695,7 +712,7 @@ function observedLocation(href: string, shown: string, site: string | undefined)
  * read leaves the tree incomplete (`truncated`), never wrong; a closed tab or
  * any other failure fails the walk at any depth.
  */
-export async function walkFrames(walk: Walk, frameId: string, framePath: readonly string[], budget: number, mainDocument?: string): Promise<Walked> {
+export async function walkFrames(walk: Walk, frameId: string, framePath: readonly string[], budget: number, mainDocument?: string, documents?: readonly FrameDocument[]): Promise<Walked> {
   const step = walk.steps?.[framePath.length];
   const selectors = step === undefined ? walk.selectors : step.selectors;
   const filter = step === undefined ? walk.filter : step.filter;
@@ -740,7 +757,7 @@ export async function walkFrames(walk: Walk, frameId: string, framePath: readonl
     if (!readIsApps || !isOnSiteFrame(frameNow.url, settings.site)) throw new OffSiteDocument();
   }
   const homes = new Map<string, RefHome>();
-  for (const id of ids) homes.set(id, { frameId, registryId: id, framePath });
+  for (const id of ids) homes.set(id, { frameId, registryId: id, framePath, ...(documents === undefined ? {} : { documents }) });
   if (framePath.length === 0) {
     const realRoot = ids[0]!;
     registry.setRoot({ frameId, registryId: realRoot, framePath });
@@ -780,7 +797,13 @@ export async function walkFrames(walk: Walk, frameId: string, framePath: readonl
     // A frame whose document has not committed shows nothing yet.
     if (childFrame === undefined || childFrame.mainWorldId === undefined) continue;
     // Third-party frames (ads, trackers, embeds) are not the agent's to read: they stay boundary nodes by design.
-    if (walk.mode === 'tree' && !isOnSiteFrame(childFrame.url, settings.site)) continue;
+    if ((walk.mode === 'tree' || walk.observedFrames !== undefined) && !isOnSiteFrame(childFrame.url, settings.site)) continue;
+    if (walk.observedFrames !== undefined) {
+      const expected = walk.observedFrames[framePath.length];
+      const selector = frameSelectors?.[0];
+      if (selector === undefined || selected.get(selector)?.size !== 1 || expected?.frameId !== child ||
+          expected.loaderId !== childFrame.loaderId || expected.mainWorldId !== childFrame.mainWorldId) continue;
+    }
     const depthLimit = walk.mode === 'tree' ? MAX_FRAME_DEPTH : 64;
     if (framePath.length >= depthLimit || budget - nodeCount <= 0 || Date.now() >= walk.deadline) {
       truncated = true;
@@ -789,7 +812,10 @@ export async function walkFrames(walk: Walk, frameId: string, framePath: readonl
     }
     let inner: Walked;
     try {
-      inner = await walkFrames(walk, child, [...framePath, raw.frameSelector], budget - nodeCount, main);
+      const chain = walk.mode === 'tree'
+        ? [...(documents ?? []), { frameId: child, loaderId: childFrame.loaderId, mainWorldId: childFrame.mainWorldId }]
+        : undefined;
+      inner = await walkFrames(walk, child, [...framePath, raw.frameSelector], budget - nodeCount, main, chain);
     } catch (cause) {
       if (cause instanceof OffSiteDocument) continue;
       if (page.isClosed() || isDisconnectedError(cause) || walk.signal.aborted) throw cause;

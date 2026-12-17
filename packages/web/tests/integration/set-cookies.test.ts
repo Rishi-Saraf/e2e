@@ -79,6 +79,20 @@ describe('context.setCookies', () => {
     expect((await browser.cookies()).map(({ name, domain }) => ({ name, domain }))).toEqual([{ name: 'session', domain: '127.0.0.1' }]);
   });
 
+  it('preserves an explicit secure flag on URL-form cookies', async () => {
+    await browser.setCookies([
+      { name: 'secure-http', value: '1', url: `${origin}/`, secure: true },
+      { name: 'insecure-https', value: '1', url: 'https://example.test/', secure: false },
+      { name: 'inferred-https', value: '1', url: 'https://example.test/' },
+      { name: 'samesite-none-https', value: '1', url: 'https://example.test/', sameSite: 'None' },
+    ]);
+    const byName = new Map((await browser.cookies()).map((cookie) => [cookie.name, cookie.secure]));
+    expect(byName.get('secure-http')).toBe(true);
+    expect(byName.get('insecure-https')).toBe(false);
+    expect(byName.get('inferred-https')).toBe(true);
+    expect(byName.get('samesite-none-https')).toBe(true);
+  });
+
   it.each([
     ['an uppercase host', 'EXAMPLE.test', 'example.test'],
     ['a punycode host', 'xn--bcher-kva.example', 'xn--bcher-kva.example'],
@@ -140,6 +154,9 @@ describe('context.setCookies', () => {
     ['an expires past the year 9999', [{ ...base, expires: 253_402_300_800 }], 'cookies[0] expires must be a Unix timestamp in seconds (not milliseconds), got 253402300800'],
     ['a string httpOnly', [{ ...base, httpOnly: 'true' }], 'cookies[0] httpOnly must be a boolean, got "true"'],
     ['a lowercase sameSite', [{ ...base, sameSite: 'strict' }], 'cookies[0] sameSite must be "Strict", "Lax", or "None", got "strict"'],
+    ['sameSite None with secure false', [{ name: 'session', value: 'root', url: 'https://example.test/', sameSite: 'None', secure: false }], 'cookies[0] sameSite "None" requires secure: true'],
+    ['sameSite None on http url without secure', [{ name: 'session', value: 'root', url: 'http://example.test/', sameSite: 'None' }], 'cookies[0] sameSite "None" requires secure: true'],
+    ['sameSite None on domain cookie without secure', [{ ...base, sameSite: 'None' }], 'cookies[0] sameSite "None" requires secure: true'],
     ['an unknown key', [{ ...base, maxAge: 60 }], 'cookies[0] has unknown key "maxAge"; expected one of name, value, url, domain, path, expires, httpOnly, secure, sameSite'],
     ['a misspelled key', [{ ...base, samesite: 'Lax' }], 'cookies[0] has unknown key "samesite"; did you mean "sameSite"?'],
     ['a hole', Object.assign([base], { 2: base }), 'context.setCookies cookies[1] must be an object, got undefined'],
