@@ -2261,7 +2261,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           // The drags start where `scrollRegion` would let them: on the
           // screen and above the soft keyboard. A side the screen or the
           // keyboard cuts off has content hidden past it.
-          const viewport = this.knownViewport ?? projected.viewport;
+          const viewport = this.knownViewport ?? projected.screen;
           const region = aboveKeyboard(viewport === undefined ? container : clipTo(container, viewport), raw, viewport);
           if (region === undefined || region.width < 1 || region.height < 1) return undefined;
           const visible = {

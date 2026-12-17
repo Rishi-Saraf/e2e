@@ -1133,9 +1133,10 @@ describe('Android coordinates', () => {
     await openHandle(h);
     inDp(h, [PAD]);
     const snapshot = await h.handle.observe!({}, operation());
+    h.fake.respond('interactions.pan', densityUnknown);
     h.fake.respond('interactions.swipe', densityUnknown);
 
-    await expect(h.handle.perform!(named(snapshot.root, 'Pad').ref, { kind: 'swipe', direction: 'left' }, testCall())).rejects.toMatchObject({
+    await expect(h.handle.perform!(named(snapshot.root, 'Pad').ref, { kind: 'swipe', direction: 'left', distance: 0.5, durationMs: 400 }, testCall())).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
       message: namesPixelsOption,
     });
