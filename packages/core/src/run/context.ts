@@ -1,8 +1,8 @@
 /** One isolated client and the screens its app opens. */
 
 import { isRegExp } from 'node:util/types';
-import { FIRST_SCREEN } from '../engine/contract.ts';
 import { windowIdentity } from '../engine/window-identity.ts';
+import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { EngineScreen } from '../engine/surface.ts';
 import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { guardKeyboard } from '../internal/keys.ts';
