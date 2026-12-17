@@ -262,7 +262,11 @@ export class WindowStore {
       if (sequence > this.latest) {
         this.latest = sequence;
         this.primary = primaryId !== undefined && !closed.has(primaryId) ? primaryId : undefined;
-        if (this.primary === undefined || !listed.some((screen) => screen.id === this.primary)) this.forget(FIRST_SCREEN, 'missing');
+        if (this.primary === undefined || !listed.some((screen) => screen.id === this.primary)) {
+          // The pinned alias outlives the window. In-flight actions still need its locator revisions.
+          const pinned = this.memories.get(FIRST_SCREEN);
+          if (pinned !== undefined) pinned.root = undefined;
+        }
       }
       if (sequence > this.closedThrough) {
         this.observedThrough = this.issued;

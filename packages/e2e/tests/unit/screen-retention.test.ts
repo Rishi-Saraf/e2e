@@ -21,32 +21,47 @@ async function collect(): Promise<void> {
   }
 }
 
-it.each(['switch', 'cleanup', 'list', 'first'])('rejects a superseded locator across a temporary window omission during %s', async (route) => {
+it.each(['switch', 'cleanup', 'list', 'first', 'reset', 'close'])('rejects a superseded locator across a temporary window omission during %s', async (route) => {
   const document = { id: 'document', title: 'Document' };
   const mailbox = { id: 'mailbox', title: 'Mailbox' };
   const other = { id: 'other', title: 'Other' };
   const operation = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' as const };
-  const call = { ...operation, screenId: route === 'first' ? FIRST_SCREEN : document.id };
+  const reopen = route === 'reset' || route === 'close';
+  const call = { ...operation, screenId: route === 'first' || reopen ? FIRST_SCREEN : document.id };
   const performed: string[] = [];
+  let observations = 0;
   let missing = false;
-  const list = async () => missing ? { screens: [other] } : { screens: [document, mailbox, other], primaryId: document.id };
+  let replaced = false;
+  const list = async () => {
+    if (replaced) return { screens: [{ id: 'replacement', title: 'New' }], primaryId: 'replacement' };
+    return missing ? { screens: [other] } : { screens: [document, mailbox, other], primaryId: document.id };
+  };
   const engine = defineEngine({
     name: 'reader',
     platform: 'reader',
     version: '1.0.0',
     start: startWith({
-      observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
+      observe: async () => {
+        observations++;
+        return { root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } };
+      },
       locate: async (_expression, { screenId }) => Array.from({ length: screenId === mailbox.id ? 2_100 : 1 }, (_, i) => ({
         ref: { id: String(i), revision: '' }, role: 'row',
       })),
       actions: { kinds: ['tap'] },
       perform: async (ref) => { performed.push(ref.revision); },
-      openApp: async () => { throw new EngineError('ENGINE_FAILURE', 'restart failed', { retryable: false }); },
+      reset: async () => undefined,
+      closeApp: async () => undefined,
+      openApp: async () => {
+        if (!reopen) throw new EngineError('ENGINE_FAILURE', 'restart failed', { retryable: false });
+        replaced = true;
+      },
       screens: { list, listForCleanup: list, focus: async () => undefined, close: async () => undefined },
     }),
   });
   const { session } = await attemptFixtures(engine);
   await session.windows.list(operation);
+  if (reopen) await session.rootRef(call);
   const rows = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'row', exact: true } } } as const;
   const locate = async () => (await session.locateNodes(rows, call))[0]!.ref;
   const original = await locate();
@@ -54,7 +69,12 @@ it.each(['switch', 'cleanup', 'list', 'first'])('rejects a superseded locator ac
   // A large lookup in another window must not evict this window's revisions.
   await session.locateNodes(rows, { ...operation, screenId: mailbox.id });
   missing = true;
-  if (route === 'switch') {
+  if (reopen) {
+    await session.app.switchTab(0, operation);
+    if (route === 'reset') await session.app.reset(operation);
+    else await session.app.close(operation);
+    await session.app.open(operation, {});
+  } else if (route === 'switch') {
     await session.app.switchTab(0, operation);
   } else if (route === 'cleanup') {
     await expect(session.app.open(operation, { restart: true })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
@@ -69,6 +89,10 @@ it.each(['switch', 'cleanup', 'list', 'first'])('rejects a superseded locator ac
   await expect(session.perform({ ...original }, { kind: 'tap' }, call)).rejects.toMatchObject({ code: 'NODE_STALE' });
   await session.perform(updated, { kind: 'tap' }, call);
   expect(performed).toEqual([updated.revision, updated.revision]);
+  if (reopen) {
+    await session.rootRef(call);
+    expect(observations).toBe(2);
+  }
 });
 
 it('releases discarded screens without changing the identity of a screen the caller keeps', async () => {

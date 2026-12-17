@@ -1491,8 +1491,8 @@ export interface EngineNavigateOptions {
   `INVALID_STATE` and `retryable: false`. Core reports `APP_NOT_OPEN`.
 - Omitting `openApp` or `closeApp` makes the corresponding call fail with
   `UNSUPPORTED_CAPABILITY`.
-- Throw `UNSUPPORTED_CAPABILITY` from `openApp` or `navigate` only if the
-  call left the app and its windows unchanged.
+- When your engine implements `screens`, throw `UNSUPPORTED_CAPABILITY` from
+  `openApp` or `navigate` only if the call left the app and its windows unchanged.
 
 ### Screens
 
