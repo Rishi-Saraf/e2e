@@ -91,6 +91,15 @@ describe('DOM semantics in-page reader and mask guards under direct Chromium', (
       const { nodes: rotNodes } = await locate(own, selectorNode('#rot'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
       const rotInner = await own.evaluateMainWorld<{ x: number; y: number }>(own.mainFrame, `(() => { const r = document.querySelector('#rot-in').getBoundingClientRect(); return { x: r.x, y: r.y }; })()`);
       expect(rotNodes[0]?.origin).toEqual({ x: rotInner.x, y: rotInner.y });
+
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<div style="margin:120px;transform:rotate(90deg);transform-origin:top left"><div id="rot90" style="width:60px;height:40px;border-left:10px solid;border-right:10px solid;border-top:20px solid;border-bottom:20px solid;transform:scale(2,0.5);transform-origin:top left"><span id="rot90-in" style="display:block;width:60px;height:40px"></span></div></div>'`,
+      );
+      const { nodes: rot90Nodes } = await locate(own, selectorNode('#rot90'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      const rot90Inner = await own.evaluateMainWorld<{ x: number; y: number }>(own.mainFrame, `(() => { const r = document.querySelector('#rot90-in').getBoundingClientRect(); return { x: r.x, y: r.y }; })()`);
+      expect(rot90Nodes[0]?.origin?.x).toBeCloseTo(rot90Inner.x, 2);
+      expect(rot90Nodes[0]?.origin?.y).toBeCloseTo(rot90Inner.y, 2);
     } finally {
       await own.close();
     }
@@ -101,7 +110,7 @@ describe('DOM semantics in-page reader and mask guards under direct Chromium', (
     try {
       await own.evaluateMainWorld(
         own.mainFrame,
-        `document.body.innerHTML = '<label for="em" style="display:none">Email</label><input id="em" data-testid="em" placeholder="you@example.com"><label>Pick <button data-testid="nested">Choose</button></label>'`,
+        `document.body.innerHTML = '<label for="em" style="display:none">Email</label><input id="em" data-testid="em" placeholder="you@example.com"><label for="zh" style="display:block;height:0;overflow:visible">Phone<span aria-hidden="true">*</span></label><input id="zh" data-testid="zh"><label>Pick <button data-testid="nested">Choose</button></label>'`,
       );
       const reg = new CdpRefRegistry();
       const settings: ReadSettings = { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true };
@@ -111,6 +120,8 @@ describe('DOM semantics in-page reader and mask guards under direct Chromium', (
       });
       const email = await locate(own, byExactLabel('Email'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
       expect(email.nodes.map((node) => node.testId)).toEqual(['em']);
+      const phone = await locate(own, byExactLabel('Phone'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
+      expect(phone.nodes.map((node) => node.testId)).toEqual(['zh']);
       const nested = await locate(own, byExactLabel('Pick Choose'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });
       expect(nested.nodes.map((node) => node.testId)).toEqual(['nested']);
       const partial = await locate(own, byExactLabel('Pick'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal });

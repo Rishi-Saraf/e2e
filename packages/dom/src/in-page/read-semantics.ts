@@ -1142,7 +1142,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (ariaLabel !== null && ariaLabel.trim() !== '') labels.push(ariaLabel.trim());
     for (const name of referencedNamesOf(el, nameWalk([], false)) ?? []) labels.push(name);
     for (const label of associatedLabels(el)) {
-      const text = nameTextOf(label, false, label, false, isReferenceHidden(label));
+      const text = nameTextOf(label, false, label, false, isHiddenForAria(label));
       if (text !== '') labels.push(text);
     }
     const shown = labels.map(withoutGlyphs).filter((label) => label !== '');
@@ -1304,7 +1304,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         .trim();
     if (labels.length > 0) {
       const joined = labels
-        .map((label) => (accnameOnly ? accnameOf(label) : nameTextOf(label, true, el, false, isReferenceHidden(label))))
+        .map((label) => (accnameOnly ? accnameOf(label) : nameTextOf(label, true, el, false, isHiddenForAria(label))))
         .filter((text) => text !== '')
         .join(' ')
         .trim();
@@ -1675,24 +1675,33 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   /** Replaced / atomic-inline elements that CSS transforms still apply to when `display: inline`. */
   const TRANSFORMABLE_INLINE_TAGS = new Set(['img', 'svg', 'video', 'canvas', 'iframe', 'input', 'select', 'textarea', 'button', 'object', 'embed', 'audio']);
 
-  /** Cumulative signed CSS transform/scale factor for `el` through its flat-tree ancestors, memoized per read. */
-  const transformScaleOf = memoized((el: Element): readonly [number, number] => {
+  /** Cumulative 2x2 linear transform matrix `[a, b, c, d]` for `el` through its flat-tree ancestors, memoized per read. */
+  const transformMatrixOf = memoized((el: Element): readonly [number, number, number, number] => {
     const parent = flatParentOf(el);
-    let [sx, sy] = parent === null ? [1, 1] : transformScaleOf(parent);
+    let [a, b, c, d] = parent === null ? [1, 0, 0, 1] : transformMatrixOf(parent);
     const atStyle = styleOf(el);
-    if (atStyle === undefined) return [sx, sy];
-    if (atStyle.display === 'contents' || (atStyle.display === 'inline' && !TRANSFORMABLE_INLINE_TAGS.has(localOf(el)))) return [sx, sy];
+    if (atStyle === undefined) return [a, b, c, d];
+    if (atStyle.display === 'contents' || (atStyle.display === 'inline' && !TRANSFORMABLE_INLINE_TAGS.has(localOf(el)))) return [a, b, c, d];
+    const mul = (la: number, lb: number, lc: number, ld: number): void => {
+      const na = a * la + c * lb;
+      const nb = b * la + d * lb;
+      const nc = a * lc + c * ld;
+      const nd = b * lc + d * ld;
+      a = na;
+      b = nb;
+      c = nc;
+      d = nd;
+    };
     const cssRotate = atStyle.getPropertyValue('rotate').trim();
     if (cssRotate !== '' && cssRotate !== 'none') {
       const rot = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(deg|rad|grad|turn)$/.exec(cssRotate);
       if (rot !== null) {
         const value = Number(rot[1]);
         const unit = rot[2];
-        const turns = unit === 'turn' ? value : unit === 'deg' ? value / 360 : unit === 'grad' ? value / 400 : value / (2 * Math.PI);
-        if (Math.abs((((turns % 1) + 1) % 1) - 0.5) < 1e-4) {
-          sx = -sx;
-          sy = -sy;
-        }
+        const rad = unit === 'rad' ? value : unit === 'deg' ? (value * Math.PI) / 180 : unit === 'grad' ? (value * Math.PI) / 200 : value * 2 * Math.PI;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        mul(cos, sin, -sin, cos);
       }
     }
     const cssScale = atStyle.getPropertyValue('scale').trim();
@@ -1700,30 +1709,29 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const parts = cssScale.split(/\s+/).map(Number);
       const px = parts[0];
       const py = parts[1] ?? px;
-      if (px !== undefined && Number.isFinite(px) && px !== 0) sx *= px;
-      if (py !== undefined && Number.isFinite(py) && py !== 0) sy *= py;
+      if (px !== undefined && py !== undefined && Number.isFinite(px) && Number.isFinite(py) && px !== 0 && py !== 0) {
+        mul(px, 0, 0, py);
+      }
     }
     const transform = atStyle.transform;
     if (transform !== '' && transform !== 'none') {
       const m2 = /^matrix\(([^)]+)\)$/.exec(transform);
       if (m2 !== null) {
-        const [a, b, c, d] = m2[1]!.split(',').map(Number);
-        if (a !== undefined && b !== undefined && c !== undefined && d !== undefined && (b === 0 || c === 0)) {
-          if (Number.isFinite(a) && a !== 0) sx *= a;
-          if (Number.isFinite(d) && d !== 0) sy *= d;
+        const [ma, mb, mc, md] = m2[1]!.split(',').map(Number);
+        if (ma !== undefined && mb !== undefined && mc !== undefined && md !== undefined && Number.isFinite(ma) && Number.isFinite(mb) && Number.isFinite(mc) && Number.isFinite(md)) {
+          mul(ma, mb, mc, md);
         }
       } else {
         const m3 = /^matrix3d\(([^)]+)\)$/.exec(transform);
         if (m3 !== null) {
-          const [a, b, , , c, d] = m3[1]!.split(',').map(Number);
-          if (a !== undefined && b !== undefined && c !== undefined && d !== undefined && (b === 0 || c === 0)) {
-            if (Number.isFinite(a) && a !== 0) sx *= a;
-            if (Number.isFinite(d) && d !== 0) sy *= d;
+          const [ma, mb, , , mc, md] = m3[1]!.split(',').map(Number);
+          if (ma !== undefined && mb !== undefined && mc !== undefined && md !== undefined && Number.isFinite(ma) && Number.isFinite(mb) && Number.isFinite(mc) && Number.isFinite(md)) {
+            mul(ma, mb, mc, md);
           }
         }
       }
     }
-    return [sx, sy];
+    return [a, b, c, d];
   });
 
   /** Whether `el` is `container` or under it in the flat tree. */
@@ -2286,9 +2294,15 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     let borderLeft = rawBorderLeft * zoom;
     let borderTop = rawBorderTop * zoom;
     if (rect !== null && (rawBorderLeft > 0 || rawBorderTop > 0 || rawBorderRight > 0 || rawBorderBottom > 0)) {
-      const [tx, ty] = transformScaleOf(el);
-      borderLeft = (tx < 0 ? rawBorderRight : rawBorderLeft) * Math.abs(tx) * zoom;
-      borderTop = (ty < 0 ? rawBorderBottom : rawBorderTop) * Math.abs(ty) * zoom;
+      const [ma, mb, mc, md] = transformMatrixOf(el);
+      const eps = 1e-4;
+      if ((Math.abs(mb) < eps || Math.abs(mc) < eps) && Math.abs(ma) > eps && Math.abs(md) > eps) {
+        borderLeft = (ma < 0 ? rawBorderRight : rawBorderLeft) * Math.abs(ma) * zoom;
+        borderTop = (md < 0 ? rawBorderBottom : rawBorderTop) * Math.abs(md) * zoom;
+      } else if (Math.abs(ma) < eps && Math.abs(md) < eps && Math.abs(mb) > eps && Math.abs(mc) > eps) {
+        borderLeft = (mc < 0 ? rawBorderBottom : rawBorderTop) * Math.abs(mc) * zoom;
+        borderTop = (mb < 0 ? rawBorderRight : rawBorderLeft) * Math.abs(mb) * zoom;
+      }
     }
     const role = isDocumentRoot ? 'document' : roleOf(el, tag);
     const level = levelOf(el, tag, role);
