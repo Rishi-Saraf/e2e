@@ -907,6 +907,58 @@ describe('direct Chromium services', () => {
     })`, tab.session)).toEqual({ isDate: true, isNaN: true, length: 3, has0: true, v0: true, has1: false, has2: true, v2: 1 });
   });
 
+  it('preserves shared ArrayBuffer references and view offsets across IndexedDB snapshots', async () => {
+    await navigate(session);
+    await evaluate(`new Promise((resolve, reject) => {
+      const open = indexedDB.open('shared-views');
+      open.onupgradeneeded = () => {
+        const ab = new Uint8Array([10, 20, 30, 40]).buffer;
+        const full = new Uint8Array(ab);
+        const slice = new Uint8Array(ab, 1, 2);
+        const dv = new DataView(ab, 1, 2);
+        open.result.createObjectStore('views').add({ ab, full, slice, dv, same: slice }, 'key');
+      };
+      open.onsuccess = () => { open.result.close(); resolve(true); };
+      open.onerror = () => reject(open.error);
+    })`);
+    const saved = await exportStorageState(connection, contextId, [session]);
+    const restored = await context();
+    await importStorageState(connection, restored, parseStorageState(await serializeStorageState(saved).text()));
+    const tab = await page(restored);
+    await navigate(tab.session);
+    expect(await evaluate(`new Promise((resolve, reject) => {
+      const open = indexedDB.open('shared-views');
+      open.onsuccess = () => {
+        const read = open.result.transaction('views').objectStore('views').get('key');
+        read.onsuccess = () => {
+          const { ab, full, slice, dv, same } = read.result;
+          slice[0] = 99;
+          resolve({
+            sameAb: full.buffer === ab && slice.buffer === ab && dv.buffer === ab,
+            sameView: slice === same,
+            sliceOffset: slice.byteOffset,
+            sliceLen: slice.byteLength,
+            dvOffset: dv.byteOffset,
+            dvLen: dv.byteLength,
+            propagated: full[1] === 99 && dv.getUint8(0) === 99,
+            tail: [...slice],
+          });
+        };
+        read.onerror = () => reject(read.error);
+      };
+      open.onerror = () => reject(open.error);
+    })`, tab.session)).toEqual({
+      sameAb: true,
+      sameView: true,
+      sliceOffset: 1,
+      sliceLen: 2,
+      dvOffset: 1,
+      dvLen: 2,
+      propagated: true,
+      tail: [99, 30],
+    });
+  });
+
   it('excludes a third-party frame when it is the only live frame for its origin', async () => {
     await navigate(session);
     const frame = await otherFrame(session);
