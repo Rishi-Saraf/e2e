@@ -204,7 +204,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const rawGetAnimations = typeof Element.prototype.getAnimations === 'function' ? Element.prototype.getAnimations : undefined;
   const rawShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
   const rawAssignedSlot = Object.getOwnPropertyDescriptor(Element.prototype, 'assignedSlot')?.get;
-  const rawLocalName = Object.getOwnPropertyDescriptor(Element.prototype, 'localName')?.get;
+  const rawFirstElementChild = Object.getOwnPropertyDescriptor(Element.prototype, 'firstElementChild')?.get;
   const rawExecCommand = typeof Document.prototype.execCommand === 'function' ? Document.prototype.execCommand : undefined;
   const nodeProto: unknown = Object.getPrototypeOf(Element.prototype);
   const rawParentElement = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'parentElement')?.get : undefined;
@@ -213,16 +213,20 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const rawGetRootNode = nodeProto !== null && typeof nodeProto === 'object'
     ? (Object.getOwnPropertyDescriptor(nodeProto, 'getRootNode')?.value as ((this: Node) => Node) | undefined)
     : undefined;
+  const rawContains = nodeProto !== null && typeof nodeProto === 'object'
+    ? (Object.getOwnPropertyDescriptor(nodeProto, 'contains')?.value as ((this: Node, other: Node | null) => boolean) | undefined)
+    : undefined;
   const elMatches = (el: Element, selector: string): boolean => rawMatches.call(el, selector);
   const elHasAttr = (el: Element, attr: string): boolean => rawHasAttribute.call(el, attr);
   const elGetAttr = (el: Element, attr: string): string | null => rawGetAttribute.call(el, attr);
   const elRect = (el: Element): DOMRect => rawGetBoundingClientRect.call(el);
   const elCheckVisible = (el: Element): boolean => (rawCheckVisibility !== undefined ? rawCheckVisibility.call(el, { visibilityProperty: true }) : el.checkVisibility({ visibilityProperty: true }));
-  const localOf = (el: Element): string => (rawLocalName !== undefined ? rawLocalName.call(el) : el.localName);
+  const firstElChild = (el: Element): Element | null => (rawFirstElementChild !== undefined ? rawFirstElementChild.call(el) : el.firstElementChild);
   const parentElOf = (el: Element): HTMLElement | null => (rawParentElement !== undefined ? rawParentElement.call(el) : el.parentElement);
   const ownerDocOf = (target: Node): Document => ((rawOwnerDocument !== undefined ? rawOwnerDocument.call(target) : target.ownerDocument) as Document);
   const textContentOf = (target: Node): string => (rawTextContent !== undefined ? (rawTextContent.call(target) as string | null) : target.textContent) ?? '';
   const rootNodeOf = (el: Element): Node => (typeof rawGetRootNode === 'function' ? rawGetRootNode.call(el) : el.getRootNode());
+  const nodeContains = (container: Node, other: Node | null): boolean => (typeof rawContains === 'function' ? rawContains.call(container, other) : container.contains(other));
   const assignedSlotOf = (el: Element): HTMLSlotElement | null => (rawAssignedSlot !== undefined ? rawAssignedSlot.call(el) : el.assignedSlot);
   const execDocCommand = (doc: Document, command: string, value?: string): boolean => {
     if (rawExecCommand !== undefined) {
@@ -703,46 +707,47 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (own !== null && ownPointReachable(element, own)) return null;
     return labelFallback(element)?.label ?? null;
   };
-  /** How much of `box` anchored at `anchor` is inside the window, past what its scrolling ancestors clip. */
-  const intersectionOf = (
-    anchor: Element,
-    box: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number },
+  /** How much of `box` anchored at `target` is inside the window, past what its scrolling ancestors clip. */
+  const intersection = (
+    target: Element,
+    box: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number } = elRect(target),
   ): { readonly intersects: boolean; readonly ratio: number } => {
     if (box.width <= 0 || box.height <= 0) return { intersects: false, ratio: 0 };
-    let { left, top, right, bottom } = box;
-    const clip = (by: { left: number; top: number; right: number; bottom: number }, x: boolean, y: boolean): void => {
-      if (x) [left, right] = [Math.max(left, by.left), Math.min(right, by.right)];
-      if (y) [top, bottom] = [Math.max(top, by.top), Math.min(bottom, by.bottom)];
+    let left = Math.max(0, box.left);
+    let top = Math.max(0, box.top);
+    let right = Math.min(viewWidth(), box.right);
+    let bottom = Math.min(viewHeight(), box.bottom);
+    /** Intersect the visible area with the axes clipped by this ancestor's scaled client box. */
+    const clip = (parent: Element, style: CSSStyleDeclaration): void => {
+      if (parent === document.documentElement || parent === document.body || style.overflow === 'visible') return;
+      const inner = elRect(parent);
+      const { offsetWidth, offsetHeight } = parent instanceof HTMLElement ? parent : { offsetWidth: 0, offsetHeight: 0 };
+      if (style.overflowX !== 'visible') {
+        const scale = offsetWidth > 0 ? inner.width / offsetWidth : 1;
+        const start = inner.left + parent.clientLeft * scale;
+        left = Math.max(left, start);
+        right = Math.min(right, start + parent.clientWidth * scale);
+      }
+      if (style.overflowY !== 'visible') {
+        const scale = offsetHeight > 0 ? inner.height / offsetHeight : 1;
+        const start = inner.top + parent.clientTop * scale;
+        top = Math.max(top, start);
+        bottom = Math.min(bottom, start + parent.clientHeight * scale);
+      }
     };
     // A fixed box is clipped by the window alone; an absolute one by the scrollers that position it.
-    let position = getComputedStyle(anchor).position;
-    for (let parent = flatParent(anchor); parent !== null && position !== 'fixed'; parent = flatParent(parent)) {
+    let position = getComputedStyle(target).position;
+    for (let parent = flatParent(target); parent !== null && position !== 'fixed'; parent = flatParent(parent)) {
       const style = getComputedStyle(parent);
-      if (style.display === 'contents') continue;
-      if (position !== 'absolute' || style.position !== 'static') {
-        const inner = elRect(parent);
-        const scaleX = parent instanceof HTMLElement && parent.offsetWidth > 0 ? inner.width / parent.offsetWidth : 1;
-        const scaleY = parent instanceof HTMLElement && parent.offsetHeight > 0 ? inner.height / parent.offsetHeight : 1;
-        const leftPad = parent.clientLeft * scaleX;
-        const topPad = parent.clientTop * scaleY;
-        const edge = {
-          left: inner.left + leftPad,
-          top: inner.top + topPad,
-          right: inner.left + leftPad + parent.clientWidth * scaleX,
-          bottom: inner.top + topPad + parent.clientHeight * scaleY,
-        };
-        if (parent !== document.documentElement && parent !== document.body) clip(edge, style.overflowX !== 'visible', style.overflowY !== 'visible');
-        position = style.position;
-      }
+      if (style.display === 'contents' || (position === 'absolute' && style.position === 'static')) continue;
+      // Even a non-clipping wrapper can establish the next positioning context.
+      position = style.position;
+      clip(parent, style);
     }
-    clip({ left: 0, top: 0, right: viewWidth(), bottom: viewHeight() }, true, true);
     const inside = Math.max(0, right - left) * Math.max(0, bottom - top);
     const ratio = Math.min(1, inside / (box.width * box.height));
     return { intersects: inside > 0, ratio };
   };
-  /** How much of `target`'s box is inside the window, past what its scrolling ancestors clip. */
-  const intersection = (target: Element): { readonly intersects: boolean; readonly ratio: number } =>
-    intersectionOf(target, elRect(target));
   /** A display:contents element is visible through the text or children it paints. */
   const visible = (element: Element): boolean => {
     const style = getComputedStyle(element);
@@ -1014,7 +1019,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const doc = ownerDocOf(target);
       const empty = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
         ? target.value === ''
-        : target.firstElementChild === null && textContentOf(target) === '';
+        : firstElChild(target) === null && textContentOf(target) === '';
       // An empty value deletes the selection; deleting nothing from an empty field changes nothing, which is the fill asked for.
       if (text === '') return empty || execDocCommand(doc, 'delete');
       return execDocCommand(doc, 'insertText', text);
@@ -1096,7 +1101,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const anchor = rendered !== null && rendered.kind === 'element' ? rendered.element : element;
       return {
         box: content,
-        view: intersectionOf(anchor, {
+        view: intersection(anchor, {
           left: content.x,
           top: content.y,
           right: content.x + content.width,
@@ -1212,8 +1217,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const rect = elRect(target);
       const inside = rect.top >= 0 && rect.left >= 0 && rect.bottom <= viewHeight() && rect.right <= viewWidth();
       // A box the window holds whole can still sit past the visible part of a scrolling ancestor.
-      const clipped = rect.width > 0 && rect.height > 0 && intersection(target).ratio < 1;
-      if (!inside || clipped) scroll(target, 'center', rect);
+      if (!inside || (rect.width > 0 && rect.height > 0 && intersection(target, rect).ratio < 1)) scroll(target, 'center', rect);
       return true;
     },
     selectAll() {
@@ -1347,19 +1351,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const host = editingHost(target);
       if (!holdsFocus(host)) return { kind: 'lostFocus' };
       const isField = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
-      const NON_EMPTY_CONTENT_TAGS = new Set(['img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'object', 'embed', 'input', 'textarea', 'select', 'button', 'hr', 'table', 'math']);
-      const isEmptyContentEditable = (el: Element): boolean => {
-        if (textContentOf(el) !== '') return false;
-        // Blink keeps placeholder block/<br> wrappers (e.g. `<p><br></p>`) inside an emptied contenteditable host.
-        const elements = el.getElementsByTagName('*');
-        for (let i = 0; i < elements.length; i += 1) {
-          if (NON_EMPTY_CONTENT_TAGS.has(localOf(elements[i]!))) return false;
-        }
-        return true;
-      };
       const empty = isField
         ? target.value === ''
-        : target.firstElementChild === null && textContentOf(target) === '';
+        : firstElChild(target) === null && textContentOf(target) === '';
       if (value === '') {
         if (empty) return { kind: 'inserted' };
         // Dispatch a cancellable deleteContentBackward beforeinput, then run Blink's native keyless delete command so
@@ -1383,9 +1377,21 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           : new Event('beforeinput', { cancelable: true, bubbles: true, composed: true });
         if (host.dispatchEvent(beforeInput)) {
           if (!target.isConnected || !holdsFocus(host)) return { kind: 'lostFocus' };
-          const deleted = execDocCommand(doc, 'delete');
-          const cleared = isField ? target.value === '' : isEmptyContentEditable(target);
-          if (!deleted || !cleared) return { kind: 'lostFocus' };
+          const stillEditable = ops.checkEditable();
+          if (!stillEditable.ok) return { kind: 'set', result: stillEditable };
+          if (isField) {
+            if (target.selectionStart !== null && target.selectionEnd !== null && (target.selectionStart !== 0 || target.selectionEnd !== target.value.length)) {
+              return { kind: 'set', result: { ok: false, reason: 'the selection changed before clearing the field', final: true } };
+            }
+          } else {
+            const sel = doc.getSelection();
+            if (sel === null || sel.rangeCount === 0 || sel.isCollapsed || !nodeContains(target, sel.anchorNode) || !nodeContains(target, sel.focusNode)) {
+              return { kind: 'set', result: { ok: false, reason: 'the selection changed before clearing the field', final: true } };
+            }
+          }
+          if (!execDocCommand(doc, 'delete')) {
+            return { kind: 'set', result: { ok: false, reason: 'the browser refused to clear the field', final: true } };
+          }
         }
         return { kind: 'inserted' };
       }

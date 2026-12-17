@@ -6,10 +6,10 @@
  * clipped by every frame around it the way the observed tree's boxes are.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
 import { web } from '../../src/index.ts';
-import { testPage, type TestPage, appAt, call, openHandle, startWorker, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
+import { testPage, type TestPage, appAt, call, chromiumOf, openHandle, startWorker, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 
 /** Escapes HTML for a double-quoted attribute value, so a document can carry a nested `srcdoc`. */
 function attribute(html: string): string {
@@ -22,6 +22,11 @@ function withinFrames(selectors: readonly string[], source: LocatorExpression): 
     (inner, selector) => ({ kind: 'custom', type: 'frame', value: selector, source: inner }),
     source,
   );
+}
+
+/** Probe a query for the observed node, including every competing match. */
+function forObservedTarget(node: SemanticNode, source: LocatorExpression, path = node.framePath!): LocatorExpression {
+  return { kind: 'custom', type: 'observedTarget', value: [node.ref.id, ...path], source };
 }
 
 const TWIN_FRAME = '<iframe class="twin" title="twin" srcdoc="<p>twin</p>"></iframe>';
@@ -146,6 +151,182 @@ describe('nested frame locators', () => {
       message: '2 frames match ".twin"',
       retryable: false,
     });
+  });
+
+  it('rejects a positional path taken by an inserted sibling and an ambiguous path', async () => {
+    await page.setContent('<iframe srcdoc="<button>Save</button>"></iframe>');
+    const save = nodeNamed((await handle.observe({}, operation)).root, 'Save')!;
+    const probe = forObservedTarget(save, buttonNamed('Save'));
+    expect(await handle.locate(probe, operation)).toHaveLength(1);
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      const frame = document.querySelector('iframe')!;
+      const sibling = frame.cloneNode(true);
+      sibling.addEventListener('load', () => resolve(), { once: true });
+      frame.before(sibling);
+    }));
+    expect(await handle.locate(probe, operation)).toEqual([]);
+    expect(await handle.locate(forObservedTarget(save, buttonNamed('Save'), ['iframe']), operation)).toEqual([]);
+  });
+
+  it('rejects matches from a sibling that takes the observed frame position for one probe', async () => {
+    await page.setContent('<iframe srcdoc="<button>Save</button><button>Save</button>"></iframe>');
+    const save = nodeNamed((await handle.observe({}, operation)).root, 'Save')!;
+    const probe = forObservedTarget(save, buttonNamed('Save'));
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      const sibling = document.createElement('iframe');
+      sibling.srcdoc = '<button>Save</button>';
+      sibling.addEventListener('load', () => resolve(), { once: true });
+      document.querySelector('iframe')!.before(sibling);
+    }));
+    expect(await handle.locate(probe, operation)).toEqual([]);
+    await page.evaluate(() => document.querySelector('iframe')!.remove());
+    expect(await handle.locate(probe, operation)).toHaveLength(2);
+  });
+
+  it('rejects a unique match when another button takes the observed name', async () => {
+    await page.setContent('<iframe srcdoc="<button>Save</button><button>Reset</button>"></iframe>');
+    const save = nodeNamed((await handle.observe({}, operation)).root, 'Save')!;
+    const probe = forObservedTarget(save, buttonNamed('Save'));
+    expect(await handle.locate(probe, operation)).toHaveLength(1);
+    await page.evaluate(() => {
+      const buttons = document.querySelector('iframe')!.contentDocument!.querySelectorAll('button');
+      buttons[0]!.textContent = 'Reset';
+      buttons[1]!.textContent = 'Save';
+    });
+    expect(await handle.locate(withinFrames(['iframe'], buttonNamed('Save')), operation)).toHaveLength(1);
+    expect(await handle.locate(probe, operation)).toEqual([]);
+  });
+
+  it('keeps scopes independent across repeated checks and a shared ancestor', async () => {
+    await page.setContent(HOST_DOCUMENT);
+    const { root } = await handle.observe({}, operation);
+    const inner = nodeNamed(root, 'Inner button')!;
+    const deep = nodeNamed(root, 'Deep button')!;
+    const probe = forObservedTarget(inner, INNER_BUTTON);
+    expect(await handle.locate(probe, operation)).toMatchObject([{ framePath: inner.framePath }]);
+    expect(await handle.locate(forObservedTarget(deep, DEEP_BUTTON), operation)).toMatchObject([{ framePath: deep.framePath }]);
+    expect(await handle.locate(probe, operation)).toMatchObject([{ framePath: inner.framePath }]);
+  });
+
+  it('resolves unions, positions and descendant filters inside the observed document', async () => {
+    const rows = '<ul><li><button>Save</button><button>Reset</button></li><li aria-label=Single><button>Save</button></li></ul>';
+    await page.setContent(`<button>Reset</button><iframe srcdoc="${rows}"></iframe>`);
+    const { root } = await handle.observe({}, operation);
+    const save = nodeNamed(root, 'Save')!;
+    const row = nodeNamed(root, 'Single')!;
+    const buttons: LocatorExpression = { kind: 'union', left: buttonNamed('Save'), right: buttonNamed('Reset') };
+    const matches = await handle.locate(forObservedTarget(save, buttons), operation);
+    expect(matches.map((node) => node.name)).toEqual(['Save', 'Reset', 'Save']);
+    const first = await handle.locate(forObservedTarget(save, { kind: 'index', source: buttons, index: 'first' }), operation);
+    expect(first.map((node) => node.name)).toEqual(['Save']);
+    const rowsWithSave: LocatorExpression = {
+      kind: 'filter',
+      source: { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'listitem', exact: true } } },
+      has: buttonNamed('Save'),
+      hasNot: buttonNamed('Reset'),
+    };
+    expect((await handle.locate(forObservedTarget(row, rowsWithSave), operation)).map((node) => node.text)).toEqual(['Save']);
+  });
+
+  it('checks a filter after an indexed value match in the observed frame', async () => {
+    await page.setContent('<input value="shared"><iframe srcdoc="<textarea aria-label=Notes>shared</textarea>"></iframe>');
+    const notes = nodeNamed((await handle.observe({}, operation)).root, 'Notes')!;
+    const value = { kind: 'string', value: 'shared', exact: true } as const;
+    const source: LocatorExpression = { kind: 'index', index: 'first', source: { kind: 'query', query: { kind: 'displayValue', value } } };
+    const matches = await handle.locate(forObservedTarget(notes, { kind: 'filter', source, hasText: value }), operation);
+    expect(matches.map((node) => node.name)).toEqual(['Notes']);
+    expect(await handle.locate(forObservedTarget(notes, { kind: 'filter', source, hasNotText: value }), operation)).toEqual([]);
+  });
+
+  it('rejects frame traversal in any branch of an observed query', async () => {
+    await page.setContent(HOST_DOCUMENT);
+    const inner = nodeNamed((await handle.observe({}, operation)).root, 'Inner button')!;
+    const nested = withinFrames(['#deep'], DEEP_BUTTON);
+    const expressions: LocatorExpression[] = [
+      { kind: 'index', source: nested, index: 'first' },
+      { kind: 'union', left: nested, right: INNER_BUTTON },
+      { kind: 'union', left: INNER_BUTTON, right: nested },
+      { kind: 'filter', source: INNER_BUTTON, has: nested },
+      { kind: 'filter', source: INNER_BUTTON, hasNot: nested },
+    ];
+    for (const expression of expressions) {
+      await expect(handle.locate(forObservedTarget(inner, expression), operation)).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
+    }
+  });
+
+  it('drops a Chromium probe if the frame navigates while its read is in flight', async () => {
+    await page.setContent('<iframe srcdoc="<button>Save</button>"></iframe>');
+    const save = nodeNamed((await handle.observe({}, operation)).root, 'Save')!;
+    const cdp = chromiumOf(handle).target(undefined).page;
+    const callFunction = cdp.callFunction.bind(cdp);
+    let navigated = false;
+    const read = vi.spyOn(cdp, 'callFunction').mockImplementation(async (...args) => {
+      const result = await callFunction(...args);
+      if (args[0] !== cdp.mainFrame && !navigated) {
+        navigated = true;
+        await page.evaluate(() => new Promise<void>((resolve) => {
+          const frame = document.querySelector('iframe')!;
+          frame.addEventListener('load', () => resolve(), { once: true });
+          frame.srcdoc = '<button>Replacement</button>';
+        }));
+      }
+      return result;
+    });
+    try {
+      expect(await handle.locate(forObservedTarget(save, buttonNamed('Save')), operation)).toEqual([]);
+      expect(navigated).toBe(true);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it.each([
+    { destination: 'srcdoc', cached: false },
+    { destination: 'srcdoc', cached: true },
+    { destination: 'data', cached: false },
+    { destination: 'data', cached: true },
+  ])('does not read a replacement $destination document (cached handle: $cached)', async ({ destination, cached }) => {
+    await page.setContent('<iframe srcdoc="<button>Save</button>"></iframe>');
+    const save = nodeNamed((await handle.observe({}, operation)).root, 'Save')!;
+    const probe = forObservedTarget(save, buttonNamed('Save'));
+    if (cached) expect(await handle.locate(probe, operation)).toHaveLength(1);
+    await page.evaluate((kind) => new Promise<void>((resolve) => {
+      const frame = document.querySelector('iframe')!;
+      const html = `<button>Save</button><script>
+        onmessage = () => {
+          const button = document.querySelector('button');
+          parent.postMessage(Symbol.for('e2e.locate.reads') in button || Symbol.for('e2e.observation.ref') in button, '*');
+        };
+      </script>`;
+      frame.addEventListener('load', () => resolve(), { once: true });
+      if (kind === 'srcdoc') frame.srcdoc = html;
+      else {
+        frame.src = 'data:text/html,' + encodeURIComponent(html);
+        frame.removeAttribute('srcdoc');
+      }
+    }), destination);
+    const wasRead = () => page.evaluate(() => new Promise<boolean>((resolve) => {
+      window.addEventListener('message', (event) => resolve(event.data), { once: true });
+      document.querySelector('iframe')!.contentWindow!.postMessage('check', '*');
+    }));
+    expect(await handle.locate(probe, operation)).toEqual([]);
+    expect(await wasRead()).toBe(false);
+    expect(await handle.locate(withinFrames(['iframe'], buttonNamed('Save')), operation)).toHaveLength(1);
+    expect(await wasRead()).toBe(true);
+  });
+
+  it.each(['open', 'closed'])('distinguishes same-named frames across a %s shadow root', async (mode) => {
+    await page.setContent(`<iframe name="panel" srcdoc="<button>Light</button>"></iframe>
+      <div></div><script>
+        document.querySelector('div').attachShadow({ mode: '${mode}' }).innerHTML =
+          '<iframe role="group" name="panel" srcdoc="<button>Shadow</button>"></iframe>';
+      </script>`);
+    const { root } = await handle.observe({}, operation);
+    const light = nodeNamed(root, 'Light')!;
+    const shadow = nodeNamed(root, 'Shadow')!;
+    expect(await handle.locate(forObservedTarget(shadow, buttonNamed('Shadow')), operation)).toEqual([]);
+    const matches = await handle.locate(forObservedTarget(light, buttonNamed('Light')), operation);
+    expect(matches.map((node) => node.name)).toEqual(['Light']);
   });
 
   describe('in a frame the outer frame clips', () => {

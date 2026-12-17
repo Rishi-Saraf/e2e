@@ -1229,19 +1229,36 @@ describe('CdpPage regressions on real Chromium', () => {
       await performOnNode(own, reg, await findRef('#protected'), { kind: 'fill', value: '', sensitive: false }, call());
       expect(await own.evaluateMainWorld(own.mainFrame, `[window.seenRanges, document.querySelector('#protected').textContent]`)).toEqual([1, 'Keep me']);
 
-      // Clearing fails as NOT_ACTIONABLE when beforeinput makes the field read-only or collapses the caret, and bypasses <form name="execCommand">.
+      // Clearing succeeds when an input handler restores a prefix/fallback, fails with clear-specific NOT_ACTIONABLE when beforeinput
+      // makes the field read-only or collapses the caret, and bypasses <form> named-property shadowing.
       await own.evaluateMainWorld(
         own.mainFrame,
         `(() => {
-          document.body.innerHTML = '<form name="execCommand"><input id="shadowed-exec" value="abc"></form><input id="lock-ro" value="locked"><input id="collapse" value="stay">';
+          document.body.innerHTML =
+            '<form name="execCommand"><input id="shadowed-exec" value="abc"></form>'
+            + '<input id="prefix" value="$100">'
+            + '<input id="lock-ro" value="locked">'
+            + '<input id="collapse" value="stay">'
+            + '<form id="ce-form" contenteditable="true">hello</form><input form="ce-form" name="getElementsByTagName"><input form="ce-form" name="firstElementChild"><input form="ce-form" name="contains">';
+          document.querySelector('#prefix').addEventListener('input', (e) => { if (e.target.value === '') e.target.value = '$'; });
           document.querySelector('#lock-ro').addEventListener('beforeinput', (e) => { e.target.readOnly = true; });
           document.querySelector('#collapse').addEventListener('beforeinput', (e) => { e.target.setSelectionRange(0, 0); });
         })()`,
       );
       await performOnNode(own, reg, await findRef('#shadowed-exec'), { kind: 'fill', value: '', sensitive: false }, call());
       expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#shadowed-exec').value`)).toBe('');
-      await expect(performOnNode(own, reg, await findRef('#lock-ro'), { kind: 'fill', value: '', sensitive: false }, call(300))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
-      await expect(performOnNode(own, reg, await findRef('#collapse'), { kind: 'fill', value: '', sensitive: false }, call(300))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      await performOnNode(own, reg, await findRef('#prefix'), { kind: 'fill', value: '', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#prefix').value`)).toBe('$');
+      await performOnNode(own, reg, await findRef('#ce-form'), { kind: 'fill', value: '', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#ce-form').textContent`)).toBe('');
+      await expect(performOnNode(own, reg, await findRef('#lock-ro'), { kind: 'fill', value: '', sensitive: false }, call(300))).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('read-only'),
+      });
+      await expect(performOnNode(own, reg, await findRef('#collapse'), { kind: 'fill', value: '', sensitive: false }, call(300))).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('selection changed'),
+      });
     } finally {
       await own.close();
     }

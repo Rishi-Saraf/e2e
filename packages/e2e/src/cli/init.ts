@@ -186,7 +186,9 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
     clack.log.error(
       options.example === true
         ? `e2e init --example without a name asks which example and needs an interactive terminal; run it from a terminal, or name one with --yes: ${EXAMPLES.map(({ id }) => id).join(', ')}`
-        : 'e2e init asks questions and needs an interactive terminal; run it from a terminal, or pass --yes to accept the defaults (the web engine, the Vercel AI Gateway, no installation) or --yes with flags such as --engine for other answers',
+        : typeof options.example === 'string'
+          ? 'e2e init --example needs an interactive terminal; run it from a terminal, or pass --yes to copy the example without prompting (an example brings its own e2e.config.ts)'
+          : 'e2e init needs an interactive terminal. For a new config without a provider choice, ask which login to use (Claude Code, Codex or GitHub Copilot) and wait for an answer. Then pass --yes --gateway <id> (see e2e init --help). Use none only for an explicit locator-only request. --yes alone defaults to web and Vercel AI Gateway without installing dependencies.',
     );
     return done('not-interactive', 2);
   }

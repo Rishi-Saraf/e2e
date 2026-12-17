@@ -88,8 +88,8 @@ export interface SemanticQuery {
   /**
    * States a role query requires. A role query never matches a node hidden
    * from the accessibility tree (identified by `roleHidden` when an engine
-   * supplies it, or `states.hidden` plus `offTree` otherwise); there is no
-   * state that widens it to hidden nodes.
+   * supplies it, or `states.hidden` otherwise, with `offTree` additive in
+   * either case); there is no state that widens it to hidden nodes.
    */
   readonly states?: Readonly<
     Partial<Record<'checked' | 'disabled' | 'selected' | 'expanded' | 'pressed', boolean>>

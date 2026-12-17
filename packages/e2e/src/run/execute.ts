@@ -721,6 +721,8 @@ export class TargetExecutor implements SerialHost {
 
     let failure: E2EError | undefined;
     let failurePhase: AttemptPhase | undefined;
+    /** The line the step that threw `failure` reported, read off what was thrown: classifying a string keeps no trace of it. */
+    let failureSource: SerializedError['source'];
     /** Set when the body (or a beforeEach) skipped the test with `test.skip(...)` or `test.fixme(...)`. */
     let skipped: CaughtRuntimeSkip | undefined;
     /** Why the attempt is expected to fail: the `fail` option, else the first `test.fail(...)` that marked it. */
@@ -747,16 +749,18 @@ export class TargetExecutor implements SerialHost {
     // that also threw or a rejection surfacing late, is kept beside it.
     const recordFailure = (cause: unknown, atPhase: AttemptPhase): void => {
       const classified = classifyError(cause);
+      const stepSource = steps.sourceOf(cause);
       if (!isModelUnreachable(classified)) implicatesUnconfirmed = true;
       if (failure !== undefined) {
         secondaryErrors.push(
-          serializeError(classified, { phase: atPhase, projectRoot: this.config.projectRoot, redact }),
+          serializeError(classified, { phase: atPhase, projectRoot: this.config.projectRoot, redact, stepSource }),
         );
         return;
       }
       lastVerifiedAtFailure = steps.lastVerifiedStepIndex;
       failure = classified;
       failurePhase = atPhase;
+      failureSource = stepSource;
     };
     // One more look at the app the moment the failure lands: what the screen
     // held then is the evidence the message lacks. Taken before teardown, so
@@ -976,7 +980,7 @@ export class TargetExecutor implements SerialHost {
           assertionTimeout: this.config.assertionTimeout,
           toPass: this.config.toPass,
           recordSecondaryError: (error) => {
-            secondaryErrors.push(serializeError(error, { phase, projectRoot: this.config.projectRoot, redact }));
+            secondaryErrors.push(serializeError(error, { phase, projectRoot: this.config.projectRoot, redact, stepSource: steps.sourceOf(error) }));
           },
           budget,
           soft,
@@ -1171,7 +1175,7 @@ export class TargetExecutor implements SerialHost {
         record.status = 'passed';
       } else {
         record.status = classifyAttemptStatus(failure, timedOut, this.interruptSignal.aborted);
-        record.error = serializeError(failure, { phase: failurePhase ?? phase, projectRoot: this.config.projectRoot, redact });
+        record.error = serializeError(failure, { phase: failurePhase ?? phase, projectRoot: this.config.projectRoot, redact, stepSource: failureSource });
         // A failure outranks the skip; the reason stays beside it.
         if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: recordedText(skipped.reason, redact, 8192) };
         // A failure that first landed in teardown has had no look yet.

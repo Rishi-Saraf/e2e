@@ -394,6 +394,10 @@ export function serializeError(
      * one, must not carry it into the report. Defaults to `setErrorRedactor`'s.
      */
     redact?: ((text: string) => string) | undefined;
+    /** The line a failed step already reported for this failure, reported as is so the step and the attempt agree. */
+    stepSource?: SourceLocation | undefined;
+    /** The line of the step call that failed, reported when neither stack names a project line. */
+    callSite?: SourceLocation | undefined;
   } = {},
 ): SerializedError {
   const redact = extras.redact ?? redactorSlot.get(globalThis) ?? ((text: string): string => text);
@@ -410,9 +414,14 @@ export function serializeError(
     const details = boundedDetails(error.details, redact);
     if (details !== undefined) serialized.details = details;
   }
-  const stack = (error.cause instanceof Error ? error.cause.stack : undefined) ?? error.stack;
+  const causeStack = error.cause instanceof Error ? error.cause.stack : undefined;
+  const stack = causeStack ?? error.stack;
   if (stack !== undefined) serialized.stack = recordedText(stack, redact, 65536);
-  const source = sourceLocation(stack, extras.projectRoot);
+  const root = extras.projectRoot;
+  // The line its failed step reported comes first, so the attempt and the step agree. Else the cause's stack, then the
+  // error's own: a cause the runner wrapped, such as the read an assertion's deadline cut off, unwinds through runner
+  // code alone. Node keeps ten frames, so either stack can end before the test line: the step's call stands in.
+  const source = root === undefined ? undefined : extras.stepSource ?? sourceLocation(causeStack, root) ?? sourceLocation(error.stack, root) ?? extras.callSite;
   if (source !== undefined) serialized.source = source;
   return serialized;
 }
