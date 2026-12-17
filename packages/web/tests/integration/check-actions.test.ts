@@ -459,71 +459,16 @@ describe('a checkbox or radio an observation lists over no box', () => {
   });
 });
 
-/** Whether the middle of the element `selector` matches, or of its content for one with `display: contents`, sits within a pixel of the viewport's middle. */
-function centred(page: Page, selector: string): Promise<boolean> {
-  return page.evaluate((query) => {
-    const element = document.querySelector(query);
-    if (element === null) return false;
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const box = element.getClientRects().length > 0 ? element.getBoundingClientRect() : range.getBoundingClientRect();
-    return Math.abs(box.top + box.height / 2 - window.innerHeight / 2) < 1;
-  }, selector);
-}
-
-describe('a scroll into view', () => {
-  test('centres a locator that never stops moving instead of failing', async ({ page }) => {
+describe('a scroll into view of a locator that never stops moving', () => {
+  test('names its timeout in whole milliseconds', async ({ page }) => {
     await page.setContent(
       '<style>@keyframes s{from{margin-left:0}to{margin-left:200px}}</style>'
-        + '<div style="height:3000px"></div><button style="animation: s 0.1s infinite alternate">Move</button><div style="height:3000px"></div>',
+        + '<div style="height:3000px"></div><button style="animation: s 0.1s infinite alternate">Move</button>',
     );
-    expect(await perform({ kind: 'locator', locator: page.locator('button') }, { kind: 'scrollIntoView' })).toBeUndefined();
-    expect(await centred(page, 'button')).toBe(true);
-  });
-
-  test('centres the node at once on a page that scrolls smoothly', async ({ page }) => {
-    await page.setContent('<html style="scroll-behavior: smooth"><body><div style="height: 3000px"></div><button>Far</button><div style="height: 3000px"></div></body></html>');
-    const element = await targetOf(page, 'element', 'button');
-    expect(await perform(element, { kind: 'scrollIntoView' })).toBeUndefined();
-    expect(await centred(page, 'button')).toBe(true);
-  });
-
-  test('leaves a node already in view where it is', async ({ page }) => {
-    await page.setContent('<button>Near</button><div style="height: 3000px"></div>');
-    expect(await perform({ kind: 'locator', locator: page.locator('button') }, { kind: 'scrollIntoView' })).toBeUndefined();
-    expect(await page.evaluate(() => window.scrollY)).toBe(0);
-  });
-
-  test('centres the content of a display: contents element whose boxed ancestor is taller than the viewport', async ({ page }) => {
-    await page.setContent('<div style="height: 3000px"><div style="height: 1500px"></div><span id="target" style="display: contents">Deep text</span></div>');
-    expect(await perform({ kind: 'locator', locator: page.locator('#target') }, { kind: 'scrollIntoView' })).toBeUndefined();
-    expect(await centred(page, '#target')).toBe(true);
-  });
-
-  test('fails NOT_ACTIONABLE at its deadline for a display: contents element inside a display: none ancestor', async ({ page }) => {
-    await page.setContent('<div style="display: none"><span id="target" style="display: contents">Hidden text</span></div>');
-    const error = await perform({ kind: 'locator', locator: page.locator('#target') }, { kind: 'scrollIntoView' }, REFUSAL_TIMEOUT_MS);
-    expect(error).toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('it lays out no box') });
-  });
-
-  test('fails NOT_ACTIONABLE at its deadline for a node that lays out no box', async ({ page }) => {
-    await page.setContent('<button style="display: none">Hidden</button>');
-    const error = await perform({ kind: 'locator', locator: page.locator('button') }, { kind: 'scrollIntoView' }, REFUSAL_TIMEOUT_MS);
-    expect(error).toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('it lays out no box') });
-  });
-
-  test('is a retryable NODE_STALE for a node that left the document', async ({ page }) => {
-    await page.setContent('<div style="height: 3000px"></div><button>Far</button>');
-    const element = await targetOf(page, 'element', 'button');
-    await page.evaluate(() => document.querySelector('button')?.remove());
-    expect(await perform(element, { kind: 'scrollIntoView' })).toMatchObject({ code: 'NODE_STALE', retryable: true });
-  });
-
-  test('is a retryable NODE_STALE for a locator whose node left the document', async ({ page }) => {
-    await page.setContent('<div style="height: 3000px"></div><button>Far</button>');
-    const locator = await targetOf(page, 'locator', 'button');
-    await page.evaluate(() => document.querySelector('button')?.remove());
-    expect(await perform(locator, { kind: 'scrollIntoView' }, 5000)).toMatchObject({ code: 'NODE_STALE', retryable: true });
+    const error = await perform({ kind: 'locator', locator: page.locator('button') }, { kind: 'scrollIntoView' }, 1500);
+    expect(error?.message).toMatch(
+      /^scrollIntoView did not become actionable in time: locator\.scrollIntoViewIfNeeded: Timeout \d+ms exceeded\. element is not stable/,
+    );
   });
 });
 

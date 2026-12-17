@@ -3,7 +3,7 @@
 import { statSync, type Stats } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 import type { ElementHandle, Frame, FrameLocator, Locator as PwLocator, Mouse, Page } from 'playwright-core';
-import { Deadline, EngineError, pollCondition, withinCleanupBudget, type EngineCall, type ScrollDirection, type ViewportPoint, type ViewportSize } from '@e2e-dev/core/engine';
+import { EngineError, withinCleanupBudget, type EngineCall, type ScrollDirection, type ViewportPoint, type ViewportSize } from '@e2e-dev/core/engine';
 import { ConfigurationError, InfrastructureError, TestError } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
 import type { ClockHost } from './clock.ts';
@@ -102,12 +102,6 @@ export type ActionTarget =
   | { readonly kind: 'locator'; readonly locator: PwLocator }
   | { readonly kind: 'element'; readonly element: ElementHandle<Element> };
 
-/** Which step of `scrollIntoViewSettled` a page call runs, and how many frames the `settle` step waits at most. */
-type ScrollStepOptions = { readonly step: 'settle' | 'scroll'; readonly frames: number };
-
-/** What a step of `scrollIntoViewSettled` found: the element left the document, lays out no box, or is ready for the next step. */
-type ScrollStepOutcome = 'detached' | 'no box' | 'ready';
-
 interface Rect {
   x: number;
   y: number;
@@ -128,6 +122,7 @@ type Actionable = Pick<
   | 'fill'
   | 'press'
   | 'hover'
+  | 'scrollIntoViewIfNeeded'
   | 'selectOption'
   | 'setInputFiles'
 >;
@@ -165,157 +160,6 @@ async function scrollIntoViewNearest(target: ActionTarget): Promise<void> {
   else await target.element.evaluate(scroll);
 }
 
-/**
- * The most frames a scroll into view waits for an element's box to stop
- * moving. A box at the end of a transition, or shifted once by content that
- * loaded above it, settles within a frame or two and scrolls to where it
- * stops. One with an endless animation, such as a spinner or a marquee, never
- * stops, and scrolls once these pass instead of failing at the timeout. Three
- * frames at 60 Hz is 50 ms, short against any action timeout.
- */
-export const SCROLL_SETTLE_FRAMES = 3;
-
-/**
- * Scrolls one target into view once it lays out a box, polling until
- * `timeout` for one. It waits up to `SCROLL_SETTLE_FRAMES` frames for the box
- * to stop moving, then centres it unless the whole box is in view already.
- * Playwright's `scrollIntoViewIfNeeded` centres the same way, but waits for
- * the box to stop moving until the timeout, which a box with an endless
- * animation never does. The wait and the scroll are separate page calls, so
- * nothing scrolls once `signal` aborts.
- */
-export async function scrollIntoViewSettled(target: ActionTarget, timeout: number, signal: AbortSignal): Promise<void> {
-  const run = (options: ScrollStepOptions): Promise<ScrollStepOutcome> => target.kind === 'locator'
-    ? target.locator.evaluateAll(scrollStep, options)
-    : target.element.evaluate(scrollStep, options);
-  await pollCondition({
-    deadline: new Deadline(timeout),
-    signal,
-    negated: false,
-    evaluate: async () => {
-      signal.throwIfAborted();
-      let outcome = await run({ step: 'settle', frames: SCROLL_SETTLE_FRAMES });
-      if (outcome === 'ready') {
-        signal.throwIfAborted();
-        outcome = await run({ step: 'scroll', frames: 0 });
-      }
-      if (outcome === 'detached') throw new EngineError('NODE_STALE', 'element is detached', { retryable: true });
-      return outcome === 'ready';
-    },
-    onTimeout: () =>
-      new EngineError('NOT_ACTIONABLE', 'the element cannot be scrolled into view: it lays out no box (display: none, or not in the page)', { retryable: false }),
-  });
-}
-
-/**
- * Page-side, one step of `scrollIntoViewSettled` on its element: a locator
- * passes its matches, which must be one element still in the document. An
- * element with `display: contents` shows where its content lays out a box.
- *
- * The `settle` step waits up to `frames` frames for the box to stop moving. A
- * hidden document renders no frames, so it doesn't wait. It runs in the
- * page's main world, so it takes the native timers Playwright's clock keeps.
- *
- * The `scroll` step centres the box, instantly whatever the page's
- * `scroll-behavior`, in each scroll container that doesn't hold all of it:
- * from the innermost out, and on through the pages above a same-origin
- * frame, as the browser's own scroll into view does. A box larger than a
- * container lines up with its start instead. `scrollIntoView` cannot take an
- * element's content, so the containers scroll by hand.
- */
-async function scrollStep(subject: Element | Element[], { step, frames }: ScrollStepOptions): Promise<ScrollStepOutcome> {
-  const elements = Array.isArray(subject) ? subject : [subject];
-  const element = elements[0];
-  if (elements.length !== 1 || element === undefined || !element.isConnected) return 'detached';
-
-  // Content inside a display: none ancestor lays out no box either.
-  const boxOf = (): DOMRect | null => {
-    if (element.getClientRects().length > 0) return element.getBoundingClientRect();
-    if (getComputedStyle(element).display !== 'contents') return null;
-    const range = element.ownerDocument.createRange();
-    range.selectNodeContents(element);
-    return range.getClientRects().length > 0 ? range.getBoundingClientRect() : null;
-  };
-  const box = boxOf();
-  if (box === null) return 'no box';
-
-  if (step === 'settle') {
-    const clock: ClockHost['__pwClock'] = Reflect.get(window, '__pwClock');
-    const native = clock?.builtins ?? window;
-    // A window the app keeps hidden can hold back frames: one that doesn't come within 100 ms ends the wait.
-    const nextFrame = () => new Promise<void>((resolve) => {
-      const timer = native.setTimeout(() => {
-        native.cancelAnimationFrame(request);
-        resolve();
-      }, 100);
-      const request = native.requestAnimationFrame(() => {
-        native.clearTimeout(timer);
-        resolve();
-      });
-    });
-    const place = (rect: DOMRect | null) => (rect === null ? '' : `${rect.x} ${rect.y} ${rect.width} ${rect.height}`);
-    let before = place(box);
-    for (let frame = 0; frame < frames && document.visibilityState !== 'hidden'; frame += 1) {
-      await nextFrame();
-      const after = place(boxOf());
-      if (after === before) break;
-      before = after;
-    }
-    return 'ready';
-  }
-
-  const outerFrames: Element[] = [];
-  // The box in the viewport of the document the walk is in.
-  const position = (): { left: number; top: number; right: number; bottom: number } | null => {
-    const own = boxOf();
-    if (own === null) return null;
-    let { left, top } = own;
-    for (const frame of outerFrames) {
-      const rect = frame.getBoundingClientRect();
-      left += rect.left + frame.clientLeft;
-      top += rect.top + frame.clientTop;
-    }
-    return { left, top, right: left + own.width, bottom: top + own.height };
-  };
-  const parentOf = (at: Element): Element | null => {
-    const root = at.getRootNode();
-    return at.assignedSlot ?? at.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
-  };
-  // How far a container scrolls along one axis to centre the box in it, or none when it holds the whole box.
-  const along = (start: number, end: number, viewStart: number, viewEnd: number): number => {
-    if (start >= viewStart && end <= viewEnd) return 0;
-    if (end - start > viewEnd - viewStart) return start - viewStart;
-    return (start + end - viewStart - viewEnd) / 2;
-  };
-
-  let from: Element = element;
-  for (;;) {
-    const doc = from.ownerDocument;
-    // `body` scrolls the viewport, not itself, while the root element shows its overflow.
-    const bodyIsViewport = getComputedStyle(doc.documentElement).overflow === 'visible';
-    for (let at = parentOf(from); at !== null; at = parentOf(at)) {
-      const page = at === doc.scrollingElement;
-      if (!page && ((at === doc.body && bodyIsViewport) || !/auto|scroll|hidden|overlay/.test(getComputedStyle(at).overflow))) {
-        continue;
-      }
-      const shown = position();
-      if (shown === null) return 'no box';
-      const outer = page ? { left: 0, top: 0 } : at.getBoundingClientRect();
-      const left = outer.left + (page ? 0 : at.clientLeft);
-      const top = outer.top + (page ? 0 : at.clientTop);
-      at.scrollBy({
-        left: along(shown.left, shown.right, left, left + at.clientWidth),
-        top: along(shown.top, shown.bottom, top, top + at.clientHeight),
-        behavior: 'instant',
-      });
-    }
-    const frame = doc.defaultView?.frameElement;
-    if (frame === null || frame === undefined) break;
-    outerFrames.push(frame);
-    from = frame;
-  }
-  return 'ready';
-}
 /**
  * Drags one target onto another with the pointer.
  *

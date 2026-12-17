@@ -1099,17 +1099,17 @@ Touch engines run each drag for `durationMs`, while wheel-based engines ignore
 agent's `scroll` default to `0.5` and `400` ms, while `scrollUntilVisible()`
 and `scroll_to` default to `SCROLL_STEP`.
 
-When a `swipe` or `scrollIntoView` runs out of time before sending input, throw
-`OPERATION_TIMEOUT` with an `OPERATION_TIMEOUT` cause. If input may have gone
-out, throw `ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` cause. On a
-`swipe`, `scrollUntilVisible()` treats both as its deadline expiring. On
+When a `swipe` or `scrollIntoView` runs out of time, set the `cause` of the
+error you throw to an `OPERATION_TIMEOUT` error. Throw `OPERATION_TIMEOUT` if
+no input went out, or `ACTION_MAY_HAVE_COMMITTED` if input may have gone out.
+On a `swipe`, `scrollUntilVisible()` treats both as its deadline expiring. On
 `scrollIntoView`, `scrollUntilVisible()` still succeeds on either timeout error
 because the target is already visible, while `scroll_to` fails on them.
 
 `scrollUntilVisible()` and the agent's `scroll_to` call `scrollIntoView` once
 they find the target, even if it was already visible. Leave a node that is
-wholly in view where it is. For example, the web engine centers a node only
-when part of it is out of view, and the mobile engine drags a node toward the
+wholly in view where it is. For example, the web engine scrolls only when part
+of the node is out of view, and the mobile engine drags a node toward the
 middle of its scroll container only when the container's edge cuts it off.
 
 Only repeat viewport swipes inside `screen.scrollUntilVisible()` set

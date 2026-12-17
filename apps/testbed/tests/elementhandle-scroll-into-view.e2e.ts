@@ -7,9 +7,6 @@
  *
  * Not ported:
  * - should throw for detached element: a handle to a removed element; a locator re-resolves.
- * - should wait for element to stop moving: e2e scrolls an element that is
- *   still moving after a few frames, so one with an endless animation doesn't
- *   wait out the timeout.
  */
 
 import { test, type WebScreen } from '@e2e-dev/web';
@@ -85,7 +82,25 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
     await testWaiting(screen, "div => div.parentElement.style.display = 'block'");
   });
 
-  test('scrolls an element that never stops moving into view', async ({ screen }) => {
+  test('should wait for element to stop moving', async ({ screen, context }) => {
+    test.skip(context.metadata.browser === 'chromium', 'Chromium scrolls a moving element in after a short wait');
+    await screen.navigate(content(`
+      <style>
+        @keyframes move {
+          from { margin-left: 0; }
+          to { margin-left: 200px; }
+        }
+        div.animated {
+          animation: 2s linear 0s infinite alternate move;
+        }
+      </style>
+      <div class=animated>moving</div>
+    `));
+    await testWaiting(screen, "div => div.classList.remove('animated')");
+  });
+
+  test('scrolls an element that never stops moving into view on Chromium', async ({ screen, context }) => {
+    test.skip(context.metadata.browser !== 'chromium', 'covers Chromium only');
     await screen.navigate(content(`
       <style>
         @keyframes move {
@@ -99,7 +114,7 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
       <div style="height: 3000px"></div>
       <div id=target class=animated>moving</div>
     `));
-    await screen.locator('#target').scrollIntoView({ timeout: 3000 });
+    await screen.locator('#target').scrollIntoView();
     await expect(screen.locator('#target')).toBeInViewport();
   });
 

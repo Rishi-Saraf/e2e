@@ -749,10 +749,9 @@ await feed.scrollUntilVisible(feed.getByText('Design review'));
   the soft keyboard counts as hidden, so scrolling continues
   ([Mobile visibility](/reference/mobile#visibility)).
 - Once found, it runs [`scrollIntoView`](#scrollintoview) if the engine
-  supports it, even on the first check. On the web, the page centers the
-  element unless all of it is already in view. On a device, it may drag the
-  element toward the middle of its container
-  ([Mobile scrolling](/reference/mobile#scrolling)).
+  supports it, even on the first check. On the web, it scrolls the element
+  into view if needed. On a device, it may drag the element toward the middle
+  of its container ([Mobile scrolling](/reference/mobile#scrolling)).
 
 | Throws | When |
 | --- | --- |
@@ -1341,10 +1340,11 @@ scrollIntoView(options?: ActionOptions): Promise<void>;
 await screen.getByRole('contentinfo').scrollIntoView();
 ```
 
-On the web, the page centers the element unless all of it is already in
-view, and waits only briefly for an element that keeps moving. On a device, it
-drags an element clipped at the top or bottom edge of its scroll container
-toward the middle ([Mobile scrolling](/reference/mobile#scrolling)).
+On the web, this scrolls the element into view if needed. In Chromium, an
+element that keeps moving scrolls into view after a short wait, while Firefox
+and WebKit wait for it to stop. On a device, it drags an element clipped at
+the top or bottom edge of its scroll container toward the middle
+([Mobile scrolling](/reference/mobile#scrolling)).
 
 #### `swipe`
 

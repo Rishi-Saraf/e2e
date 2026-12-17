@@ -1601,14 +1601,20 @@ so does the focused field.
 
 ## Scrolling
 
+- A scroll container is any visible node with a non-zero area that is a
+  scroll view, table, collection view, Android list (`RecyclerView`,
+  `ListView`, `GridView`), or view Android marks as scrollable.
 - Screen swipes target the smallest scroll container under the screen's center,
   or the whole screen if none is there. A vertical screen swipe can still
   target a horizontal carousel under the center, except Android's
   `HorizontalScrollView`. Call `locator.swipe()` on the vertical list instead.
 - `scrollIntoView` drags an element vertically toward the middle of its nearest
-  scroll container when the top or bottom edge clips it. Elements already
-  inside the container or outside a scroll container don't move, and a list at
-  the top won't trigger pull-to-refresh.
+  scroll container when the top or bottom edge clips it. Because agent-device
+  clips a row's box to the screen, a row flush with an edge also counts as
+  clipped if the container reports hidden content past that edge. Elements
+  already inside the container or outside a scroll container don't move, and a
+  list at the top won't trigger pull-to-refresh. An element taller than its
+  container moves only until it fills it.
 - `scrollIntoView` drags vertically only, so horizontally clipped elements stay
   put. On iOS, an element inside a horizontal carousel targets the carousel
   instead of the vertical list around it, so it doesn't move.

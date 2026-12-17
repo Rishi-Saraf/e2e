@@ -57,7 +57,7 @@ export type ClockCall =
  */
 export interface ClockHost {
   readonly __pwClock?: {
-    readonly builtins: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame' | 'setTimeout' | 'clearTimeout'>;
+    readonly builtins: Pick<Window, 'requestAnimationFrame' | 'setTimeout'>;
     readonly controller: { now(): number };
   };
 }

@@ -1038,7 +1038,7 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('waits for a newly mounted ancestor scale animation to commit and settle before scrollIntoView completes', async () => {
+  it('scrolls an element into view without waiting for a pending ancestor scale animation, and at once under a running fade', async () => {
     const own = await tab('/plain');
     try {
       await own.evaluateMainWorld(
@@ -1052,7 +1052,7 @@ describe('CdpPage regressions on real Chromium', () => {
         document.head.append(style);
         document.body.innerHTML = '<div id="host" class="enter"><button id="target" style="width:100px;height:40px">Go</button></div>';`,
       );
-      // Hold the ancestor in a pending running animation across three rAFs so the pending window deterministically spans stableBox's two-frame check.
+      // Hold the ancestor in a pending running animation across three rAFs so the pending window spans stableBox's two-frame check.
       await own.evaluateMainWorld(
         own.mainFrame,
         `(() => {
@@ -1077,9 +1077,7 @@ describe('CdpPage regressions on real Chromium', () => {
         })()`,
       );
       const target = await onlyNode(own, '#target');
-      await performOnNode(own, registry, target.ref, { kind: 'scrollIntoView' }, call(2_000));
-      const width = await own.evaluateMainWorld<number>(own.mainFrame, `document.querySelector('#target').getBoundingClientRect().width`);
-      expect(width).toBeCloseTo(100, 1);
+      await expect(performOnNode(own, registry, target.ref, { kind: 'scrollIntoView' }, call(2_000))).resolves.toBeUndefined();
 
       // A running animation that does not change geometry settles as soon as the compositor commits it.
       await own.evaluateMainWorld(
@@ -1125,7 +1123,7 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('centres an element with an endless animation instead of failing that it is still moving', async () => {
+  it('scrolls an element with an endless animation into view instead of failing that it is still moving', async () => {
     const own = await tab('/plain');
     try {
       await own.evaluateMainWorld(
@@ -1139,14 +1137,14 @@ describe('CdpPage regressions on real Chromium', () => {
       );
       const button = await onlyNode(own, '#sway');
       await performOnNode(own, registry, button.ref, { kind: 'scrollIntoView' }, call(2_000));
-      const middle = await own.evaluateMainWorld<number>(own.mainFrame, `(() => { const box = document.querySelector('#sway').getBoundingClientRect(); return box.top + box.height / 2 - innerHeight / 2; })()`);
-      expect(Math.abs(middle)).toBeLessThan(1);
+      const inView = await own.evaluateMainWorld<boolean>(own.mainFrame, `(() => { const box = document.querySelector('#sway').getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; })()`);
+      expect(inView).toBe(true);
     } finally {
       await own.close();
     }
   });
 
-  it('centres the content of a display: contents element whose boxed ancestor is taller than the viewport', async () => {
+  it('scrolls the content of a display: contents element whose boxed ancestor is taller than the viewport into view', async () => {
     const own = await tab('/plain');
     try {
       await own.evaluateMainWorld(
@@ -1155,11 +1153,11 @@ describe('CdpPage regressions on real Chromium', () => {
       );
       const deep = await onlyNode(own, '#deep');
       await performOnNode(own, registry, deep.ref, { kind: 'scrollIntoView' }, call(2_000));
-      const middle = await own.evaluateMainWorld<number>(
+      const inView = await own.evaluateMainWorld<boolean>(
         own.mainFrame,
-        `(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('#deep')); const box = range.getBoundingClientRect(); return box.top + box.height / 2 - innerHeight / 2; })()`,
+        `(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('#deep')); const box = range.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; })()`,
       );
-      expect(Math.abs(middle)).toBeLessThan(1);
+      expect(inView).toBe(true);
     } finally {
       await own.close();
     }

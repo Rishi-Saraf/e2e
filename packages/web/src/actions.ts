@@ -16,7 +16,6 @@ import {
   performPointerDrag,
   performPointSwipe,
   POST_DISPATCH_PATTERN,
-  scrollIntoViewSettled,
   statPath,
   translatePwError,
   targetPage,
@@ -349,7 +348,7 @@ export async function dispatchLocatorAction(
       await locator.hover({ timeout });
       return;
     case 'scrollIntoView':
-      await scrollIntoViewSettled(target, timeout, operation.signal);
+      await locator.scrollIntoViewIfNeeded({ timeout });
       return;
     case 'selectOption': {
       const value = action.value;
@@ -485,9 +484,9 @@ const BLOCKER_PATTERN =
 
 /**
  * A fractional timeout in the headline Playwright writes for an API call,
- * `<call>: Timeout <ms>ms exceeded`. A call on a locator can resolve the
- * element first and hand the element call the time left on a float clock,
- * which its timeout error prints as is:
+ * `<call>: Timeout <ms>ms exceeded`. `scrollIntoViewIfNeeded` on a locator
+ * resolves the element first and hands the element call the time left on a
+ * float clock, which its timeout error prints as is:
  * `Timeout 1622.4099999999999ms`. Only the headline matches: the call log
  * below it quotes page text and locators.
  */

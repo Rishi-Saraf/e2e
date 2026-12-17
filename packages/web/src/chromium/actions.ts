@@ -10,7 +10,7 @@ import { statSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { CLOSED_SHADOW_ROOTS_KEY } from '../closed-shadow.ts';
-import { SCROLL_SETTLE_FRAMES, scrollExtent } from '../support.ts';
+import { scrollExtent } from '../support.ts';
 import { mimeTypeForPath } from './mime.ts';
 import {
   CallBudget,
@@ -279,50 +279,38 @@ async function focus(step: Step): Promise<void> {
 /**
  * Scrolls the element into view once it lays out a box, as Playwright does:
  * one of no size counts, and it is scrolled once, so a lazy loader that fills
- * the element as it comes into view does not scroll it again. A box still
- * moving after `SCROLL_SETTLE_FRAMES` frames scrolls anyway, so an endless
- * animation doesn't hold the scroll to the deadline. Input is marked sent
- * only for a scroll that can move something.
+ * the element as it comes into view does not scroll it again.
  */
 async function scrollIntoView(step: Step): Promise<void> {
-  // The page's own scroll, for an element the browser's scroll cannot place.
-  // Input it didn't send, when it left the element still and nothing went
-  // out earlier in the call, is taken back.
-  const scrollInPage = async (sentBefore: boolean): Promise<boolean> => {
-    const result = await sendOp(step.budget, step, 'scrollIntoViewIfNeeded');
-    if (result !== 'moved' && !sentBefore) step.budget.withdraw();
-    return result !== 'none';
-  };
+  const noBox = 'it lays out no box (display: none, or not in the page)';
   await pollCondition({
     deadline: step.deadline,
     signal: step.call.signal,
     negated: false,
     evaluate: async () => {
-      // A read waits one frame, or two after a change, and the last one
-      // waits only as many as are left.
-      let read = await op(step, 'stableBox');
-      let frames = read.frames;
-      while (read.box !== null && read.moving && frames < SCROLL_SETTLE_FRAMES) {
-        step.budget.check();
-        read = await op(step, 'stableBox', SCROLL_SETTLE_FRAMES - frames);
-        frames += read.frames;
-      }
-      // The read above can answer after the call ended: nothing more scrolls then.
-      step.budget.check();
-      const sentBefore = step.budget.sent;
+      // A box still moving after this read's frames scrolls anyway: one with
+      // an endless animation never stops, and would hold the scroll to the deadline.
+      const { box } = await op(step, 'stableBox');
       // A box of no size (an empty element) still has a place to scroll to.
-      if (read.box === null) return scrollInPage(sentBefore);
-      if (await op(step, 'wholeInView')) return true;
+      if (box === null) {
+        // The read above can answer after the call ended: nothing more scrolls then.
+        step.budget.check();
+        return op(step, 'scrollIntoViewIfNeeded');
+      }
       // The browser's own scroll, as Playwright's: an element with display: contents scrolls by what lays out its content.
       const frame = step.page.frame(step.frameId);
       if (frame === undefined) throw new EngineError('NODE_STALE', 'the frame the element is in went away', { retryable: true });
+      const sentBefore = step.budget.sent;
       return withHandle(step, (objectId) => step.budget.send(() => frame.session.send('DOM.scrollIntoViewIfNeeded', { objectId }))).then(() => true, (cause: unknown) => {
         if (!(cause instanceof Error) || !/layout object/i.test(cause.message)) throw cause;
+        // The browser refused before scrolling anything, so a deadline that
+        // ends the call next doesn't report input that may have gone out.
+        if (!sentBefore) step.budget.withdraw();
         step.budget.check();
-        return scrollInPage(sentBefore);
+        return op(step, 'scrollIntoViewIfNeeded');
       });
     },
-    onTimeout: () => notActionable('the element cannot be scrolled into view: it lays out no box (display: none, or not in the page)'),
+    onTimeout: () => notActionable(`the element cannot be scrolled into view: ${noBox}`),
   });
 }
 
