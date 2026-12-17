@@ -258,14 +258,14 @@ pub(super) fn combo_missing_message(wanted: &str, available: &[String], editable
 
 /// The open menu of a pop-up button, either as an `AXMenu` child of `entry.element` or as a newly opened detached
 /// popup menu owned by `entry`'s window.
-fn opened_popup_menu(entry: &Entry, before: usize) -> Option<Element> {
+fn opened_popup_menu(entry: &Entry, before: usize, deadline: Instant) -> Option<Element> {
     if let Some(menu) = current_menu(&entry.element).ok().flatten() {
         return Some(menu);
     }
     if let Home::Window(window_id) = entry.home
         && windows::open_menus(entry.pid) > before
     {
-        return crate::snapshot::open_popup_menu(entry.pid, window_id);
+        return crate::snapshot::open_popup_menu(entry.pid, window_id, deadline);
     }
     None
 }
@@ -274,7 +274,7 @@ fn opened_popup_menu(entry: &Entry, before: usize) -> Option<Element> {
 fn wait_popup_menu(entry: &Entry, before: usize, deadline: Instant) -> Option<Element> {
     let mut menu = None;
     until(deadline, || {
-        menu = opened_popup_menu(entry, before);
+        menu = opened_popup_menu(entry, before, deadline);
         menu.is_some()
     });
     menu
@@ -300,7 +300,7 @@ fn open_popup(entry: &Entry, deadline: Instant) -> Outcome<Element> {
         return Ok(menu);
     }
     if has_fallback && go("open the list").is_ok() {
-        if let Some(menu) = opened_popup_menu(entry, before) {
+        if let Some(menu) = opened_popup_menu(entry, before, deadline) {
             return Ok(menu);
         }
         if perform(element, "AXShowMenu", "open the list").is_ok()
@@ -358,28 +358,75 @@ fn combo_toggle_button(combo: &Element) -> Option<Element> {
     children.into_iter().find(|child| child.text("AXRole").as_deref() == Some("AXButton"))
 }
 
+/// Whether an `AXComboBox` dropdown is confirmed closed: `AXExpanded` is not `true` (and did not stall) and no
+/// dropdown list child is present (and reading children did not stall).
+fn combo_closed(combo: &Element) -> bool {
+    !matches!(combo.attribute("AXExpanded"), Ok(Value::Bool(true)) | Err(ax::AX_CANNOT_COMPLETE)) && matches!(combo_list(combo), Ok(None))
+}
+
 /// Closes an open `AXComboBox` dropdown and reports whether it closed.
 fn close_combo(combo: &Element) -> bool {
-    let closed = || combo.boolean("AXExpanded") != Some(true) && combo_list(combo).ok().flatten().is_none();
-    if closed() || cancelled() {
+    close_combo_with(
+        cancelled,
+        || combo_closed(combo),
+        || combo.settable("AXExpanded").unwrap_or(false),
+        || {
+            let _ = combo.set_bool("AXExpanded", false);
+        },
+        || combo_toggle_button(combo),
+        |button| {
+            let _ = button.perform("AXPress");
+        },
+        |check| until(Instant::now() + MENU_CLOSE_WAIT, check),
+    )
+}
+
+/// `close_combo`'s steps, rechecking `stopped` after each AX read before mutating the control so cancelled actions
+/// never send late cleanup input while still closing past deadline expiry when not cancelled.
+pub(super) fn close_combo_with<B>(
+    stopped: impl Fn() -> bool,
+    closed: impl Fn() -> bool,
+    expanded_settable: impl FnOnce() -> bool,
+    collapse_expanded: impl FnOnce(),
+    find_toggle: impl FnOnce() -> Option<B>,
+    press_toggle: impl FnOnce(B),
+    mut wait_until: impl FnMut(&dyn Fn() -> bool) -> bool,
+) -> bool {
+    if closed() || stopped() {
         return closed();
     }
-    if combo.settable("AXExpanded").unwrap_or(false) {
-        let _ = combo.set_bool("AXExpanded", false);
-        if until(Instant::now() + MENU_CLOSE_WAIT, closed) {
+    if expanded_settable() {
+        if stopped() || closed() {
+            return closed();
+        }
+        collapse_expanded();
+        if wait_until(&closed) {
             return true;
         }
     }
-    if closed() || cancelled() {
+    if closed() || stopped() {
         return closed();
     }
-    if let Some(button) = combo_toggle_button(combo) {
-        let _ = button.perform("AXPress");
-        if until(Instant::now() + MENU_CLOSE_WAIT, closed) {
+    if let Some(button) = find_toggle() {
+        if stopped() || closed() {
+            return closed();
+        }
+        press_toggle(button);
+        if wait_until(&closed) {
             return true;
         }
     }
     closed()
+}
+
+/// Confirms that a combo box dropdown closed after choosing `label`, returning an unconfirmed failure when closure
+/// cannot be confirmed so the caller knows the choice may have landed while the dropdown may still be open.
+pub(super) fn confirm_combo_closed(label: &str, closed: bool) -> Outcome<()> {
+    if closed {
+        Ok(())
+    } else {
+        Err(unclosed(Failure::unconfirmed(codes::ACTION_FAILED, format!("chose \"{label}\", but the combo box's dropdown did not close")), false))
+    }
 }
 
 /// Selects a preset option from an `AXComboBox` (editable or non-editable) by opening its dropdown list, matching
@@ -447,8 +494,9 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
             Delivery::Unknown => failure,
         })?;
         if until(deadline, || value_text(element).as_deref() == Some(label)) {
-            until(deadline, || windows::open_menus(entry.pid) == 0);
-            return Ok(());
+            let closed = until(deadline, || windows::open_menus(entry.pid) == 0 && combo_closed(element))
+                || ((windows::open_menus(entry.pid) == 0 || close_menu(entry.pid, &list)) && close_combo(element));
+            return confirm_combo_closed(label, closed);
         }
         return Err(unclosed(
             Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")),
@@ -539,8 +587,8 @@ fn select_combo_box(entry: &Entry, label: &str, deadline: Instant) -> Outcome<()
         let _ = close_combo(element);
     }
     if until(deadline, || value_text(element).as_deref() == Some(label)) {
-        until(deadline, || element.boolean("AXExpanded") != Some(true));
-        return Ok(());
+        let closed = until(deadline, || combo_closed(element)) || close_combo(element);
+        return confirm_combo_closed(label, closed);
     }
     Err(unclosed(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")), close_combo(element)))
 }
@@ -561,7 +609,7 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         if already_open.is_none()
             && let Home::Window(window_id) = entry.home
         {
-            already_open = crate::snapshot::open_popup_menu_for_control(entry.pid, window_id, element);
+            already_open = crate::snapshot::open_popup_menu_for_control(entry.pid, window_id, element, deadline);
         }
         if already_open.is_none() && value_text(element).as_deref() == Some(label) {
             return Ok(());

@@ -393,7 +393,6 @@ pub async fn press(options: PressOptions) -> Value {
         let window = window_id(&options.window_id)?;
         #[cfg(target_os = "macos")]
         let copied = {
-            windows::record_window_action(options.pid, window, None);
             let edits = match options.background_edits {
                 Some(true) => actions::BackgroundEdits::On { paste: options.paste.as_deref() },
                 _ => actions::BackgroundEdits::Off,

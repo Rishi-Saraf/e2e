@@ -454,6 +454,21 @@ pub(super) fn should_fallback_to_show_menu(ax_role: &str, primary: &str, names: 
     is_menu_button(ax_role) && primary != "AXShowMenu" && !already_open && names.iter().any(|candidate| candidate == "AXShowMenu")
 }
 
+/// Resolves the `AXShowMenu` fallback after `AXPress` acknowledged a menu-button click without opening a menu.
+/// If `AXShowMenu` fails and no menu opened, returns an unconfirmed failure since `AXPress` already ran.
+fn fallback_show_menu_outcome(result: Outcome<()>, menu_shown: impl FnOnce() -> bool) -> Outcome<()> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(failure) => {
+            if menu_shown() {
+                Ok(())
+            } else {
+                Err(failure.delivered())
+            }
+        }
+    }
+}
+
 /// `click` on an element that shows.
 fn click_shown(entry: &Entry, deadline: Instant) -> Outcome<()> {
     let element = &entry.element;
@@ -481,8 +496,8 @@ fn click_shown(entry: &Entry, deadline: Instant) -> Outcome<()> {
                 if !menu_clicks::shown_within(entry.pid, Some(element), before, menu_clicks::MENU_FALLBACK_WAIT, deadline)
                     && go("click").is_ok()
                     && !menu_clicks::is_shown(entry.pid, Some(element), before)
-                    && perform(element, "AXShowMenu", "click").is_ok()
                 {
+                    fallback_show_menu_outcome(perform(element, "AXShowMenu", "click"), || menu_clicks::is_shown(entry.pid, Some(element), before))?;
                     menu_clicks::shown(entry.pid, Some(element), before, deadline);
                 }
             } else {
@@ -702,6 +717,7 @@ pub fn press(
         // the last check on the app and the key.
         before_send()?;
         go("press")?;
+        windows::record_window_action(pid, window, None);
         input::press(&combo, route).map_err(Failure::delivered)?;
         Ok(None)
     })
@@ -1599,5 +1615,69 @@ mod tests {
         )
         .expect("read");
         assert_eq!(crate::snapshot::content_name(&texts).as_deref(), Some("24"));
+    }
+
+    #[test]
+    fn reports_unconfirmed_failure_when_show_menu_fallback_fails_without_opening_menu() {
+        use super::fallback_show_menu_outcome;
+        use crate::failure::{Delivery, Failure, codes};
+
+        assert!(fallback_show_menu_outcome(Ok(()), || false).is_ok());
+        assert!(fallback_show_menu_outcome(Err(Failure::refused(codes::ACTION_FAILED, "show menu failed")), || true).is_ok());
+        let failure = fallback_show_menu_outcome(Err(Failure::refused(codes::ACTION_FAILED, "show menu failed")), || false).unwrap_err();
+        assert_eq!(failure.code, codes::ACTION_FAILED);
+        assert_eq!(failure.delivery, Delivery::Unknown);
+    }
+
+    #[test]
+    fn rechecks_cancellation_after_combo_close_reads_and_reports_unclosed_selection() {
+        use super::{close_combo_with, confirm_combo_closed};
+        use crate::failure::{Delivery, codes};
+        use std::cell::Cell;
+
+        // Cancellation arriving during AXExpanded settable check prevents set_bool and toggle press.
+        let cancelled = Cell::new(false);
+        let collapsed = Cell::new(false);
+        let toggled = Cell::new(false);
+        let closed = close_combo_with(
+            || cancelled.get(),
+            || false,
+            || {
+                cancelled.set(true);
+                true
+            },
+            || collapsed.set(true),
+            || Some(()),
+            |()| toggled.set(true),
+            |_| false,
+        );
+        assert!(!closed);
+        assert!(!collapsed.get());
+        assert!(!toggled.get());
+
+        // Cancellation arriving during toggle button lookup prevents AXPress.
+        let cancelled = Cell::new(false);
+        let toggled = Cell::new(false);
+        let closed = close_combo_with(
+            || cancelled.get(),
+            || false,
+            || false,
+            || {},
+            || {
+                cancelled.set(true);
+                Some(())
+            },
+            |()| toggled.set(true),
+            |_| false,
+        );
+        assert!(!closed);
+        assert!(!toggled.get());
+
+        // Unclosed dropdown after selection reports Delivery::Unknown with menu: "open".
+        assert!(confirm_combo_closed("12", true).is_ok());
+        let failure = confirm_combo_closed("12", false).unwrap_err();
+        assert_eq!(failure.code, codes::ACTION_FAILED);
+        assert_eq!(failure.delivery, Delivery::Unknown);
+        assert_eq!(failure.details.and_then(|details| details.get("menu").cloned()), Some(serde_json::json!("open")));
     }
 }
