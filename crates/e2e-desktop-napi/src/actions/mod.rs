@@ -448,13 +448,17 @@ fn click_shown(entry: &Entry, deadline: Instant) -> Outcome<()> {
         // Only a press that opens a menu waits for it, so only it counts the open menus, a read of every window there is.
         let before = (ax_role == "AXPopUpButton" || ax_role == "AXMenuButton").then(|| windows::open_menus(entry.pid));
         // A press on an item of a status menu changes what is open: it closes the menu, or shows the item's submenu.
-        let picked_from = (in_status_items && ax_role == "AXMenuItem").then(|| windows::open_menus(entry.pid)).filter(|open| *open > 0);
+        // Hosted status items (MenuBarAgent) draw their menu window under the host's PID, not the target app's.
+        let picked_from = (in_status_items && ax_role == "AXMenuItem").then(|| element.pid().unwrap_or(entry.pid)).and_then(|pid| {
+            let open = windows::open_menus(pid);
+            (open > 0).then_some((pid, open))
+        });
         perform(element, action, "click")?;
         if let Some(before) = before {
             menu_clicks::shown(entry.pid, before, deadline);
         }
-        if let Some(open) = picked_from {
-            menu_clicks::settled(entry.pid, open, deadline);
+        if let Some((pid, open)) = picked_from {
+            menu_clicks::settled(pid, open, deadline);
         }
         return Ok(());
     }

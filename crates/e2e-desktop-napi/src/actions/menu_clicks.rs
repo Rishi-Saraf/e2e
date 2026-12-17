@@ -38,7 +38,8 @@ pub(super) fn click_status_item(item: &Element, pid: i32, deadline: Instant) -> 
     }
     // The reads above wait on the app: an action that ran out of time or was cancelled meanwhile sends nothing.
     go("click")?;
-    if select::close_menu(pid, &menu) {
+    let menu_pid = menu.pid().unwrap_or(pid);
+    if select::close_menu(menu_pid, &menu) {
         return Ok(());
     }
     Err(Failure::unconfirmed(codes::ACTION_FAILED, "the status item's menu stayed open"))

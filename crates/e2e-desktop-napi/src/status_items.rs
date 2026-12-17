@@ -68,8 +68,14 @@ enum HostMatch {
 /// Reads the app's status items; `None` for an app that shows none. A read the app did not answer in time fails, and
 /// can be made again: it is no proof the app shows none.
 pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
+    if Instant::now() >= request.deadline {
+        return timed_out_snapshot(&request);
+    }
     let discovered = match discover(request.pid, request.deadline) {
         Err(failure) if failure.code == codes::TIMEOUT => return timed_out_snapshot(&request),
+        Err(failure) if failure.code == codes::APP_UNRESPONSIVE && Instant::now() >= request.deadline => {
+            return timed_out_snapshot(&request);
+        }
         other => other?,
     };
     let Some(StatusBar { items, host_pid, unwrap_hosts, lost }) = discovered else {
@@ -170,6 +176,9 @@ fn read_item(item: &Element, menus_open: bool, walk: &mut Walk, nodes: &mut Vec<
             return true;
         }
     };
+    if walk.out_of_time() {
+        return false;
+    }
     // Nothing clips a status item: it sits in the menu bar, outside every window.
     let Some(mut node) = walk.node(item, ITEM_LEVEL, false, None) else {
         // An item that stalled is still there, unread; one that is gone leaves no hole.
