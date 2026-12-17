@@ -283,12 +283,16 @@ describe('prepare', () => {
     expect(oneReservedLines[0]).toBe('2 booted ios device(s); driving 1: iPhone 17 Pro (U-17P)');
     await disposeHarnesses();
 
-    // If every free booted device is reserved, keep the refusal instead of cold-booting a shut-down device.
+    // If every free booted device is reserved, keep the refusal instead of cold-booting a shut-down device, without logging a misleading "driving" notice.
     const allReserved = harness({ device: undefined });
     allReserved.fake.respond('devices.list', () => [booted('U-17E', 'iPhone 17e'), booted('U-17P', 'iPhone 17 Pro')]);
-    await expect(allReserved.prepare({ demand: 1, reservedResources: ['U-17E', 'U-17P'] })).rejects.toMatchObject({
+    const allReservedLines: string[] = [];
+    await expect(
+      allReserved.prepare({ demand: 1, reservedResources: ['U-17E', 'U-17P'], onEvent: (event) => allReservedLines.push(event.message) }),
+    ).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
     });
+    expect(allReservedLines.some((line) => line.includes('driving'))).toBe(false);
     expect(allReserved.fake.methods()).not.toContain('devices.boot');
     await disposeHarnesses();
 

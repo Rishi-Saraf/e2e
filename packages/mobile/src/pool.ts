@@ -230,10 +230,12 @@ class BootedDevices implements LocalSource {
       );
     }
     // Keep `free` when every free booted device is reserved so `place()` refuses rather than cold-booting another device.
-    const available = eligible.length > 0 ? eligible : free;
-    const chosen = available.slice(0, info.slots);
+    if (eligible.length === 0) {
+      return free.slice(0, info.slots).map((device) => ({ deviceId: device.id }));
+    }
+    const chosen = eligible.slice(0, info.slots);
     const skipped = held.length === 0 ? '' : `, skipping ${held.length} held by another agent-device session (${heldBy})`;
-    const others = available.slice(chosen.length);
+    const others = eligible.slice(chosen.length);
     const extra = others.length === 0
       ? ''
       : ` (other free booted device(s): ${others.map(formatListedDevice).join(', ')}; set \`device\` or pass \`--device\` to choose one)`;
