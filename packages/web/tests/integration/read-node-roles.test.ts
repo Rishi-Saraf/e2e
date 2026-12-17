@@ -770,4 +770,25 @@ describe('HTML-AAM implicit roles in Chromium role queries', () => {
     const rawFound = await handle.locate({ kind: 'custom', type: 'selector', value: 'role=form[name="Search"]' }, op);
     expect(rawFound.map((node) => node.testId)).toEqual(['search-form']);
   });
+
+  it('checks mixed state by effective role on role-overridden inputs and indeterminate radios', async () => {
+    const tab = await testPage(handle);
+    await tab.setContent(`
+      <input id="btn-mixed" type="checkbox" role="button" aria-pressed="mixed" data-testid="btn-mixed">
+      <input id="btn-pressed" type="checkbox" role="button" aria-pressed="true" data-testid="btn-pressed">
+      <input id="ind-radio" type="radio" checked data-testid="ind-radio">
+    `);
+    await tab.evaluate(() => {
+      (document.getElementById('btn-pressed') as HTMLInputElement).indeterminate = true;
+      (document.getElementById('ind-radio') as HTMLInputElement).indeterminate = true;
+    });
+    const pressedTrue = await handle.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, states: { pressed: true } } }, op);
+    const pressedFalse = await handle.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, states: { pressed: false } } }, op);
+    const radioTrue = await handle.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'radio', exact: true }, states: { checked: true } } }, op);
+    const radioFalse = await handle.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'radio', exact: true }, states: { checked: false } } }, op);
+    expect(pressedTrue.map((node) => node.testId)).toEqual(['btn-pressed']);
+    expect(pressedFalse.map((node) => node.testId)).toEqual([]);
+    expect(radioTrue.map((node) => node.testId)).toEqual([]);
+    expect(radioFalse.map((node) => node.testId)).toEqual([]);
+  });
 });

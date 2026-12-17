@@ -199,9 +199,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * radio keeps its own state), or `aria-pressed="mixed"` on a button.
    */
   const isMixed = (el: Element, role: string | null): boolean => {
-    if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) return el.type === 'checkbox' && el.indeterminate;
     if (role === 'button') return (el.getAttribute('aria-pressed') ?? '').toLowerCase() === 'mixed';
-    return role !== null && ARIA_CHECKED_ROLES.indexOf(role) !== -1 && (el.getAttribute('aria-checked') ?? '').toLowerCase() === 'mixed';
+    if (role === null || ARIA_CHECKED_ROLES.indexOf(role) === -1) return false;
+    if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) return el.indeterminate;
+    return (el.getAttribute('aria-checked') ?? '').toLowerCase() === 'mixed';
   };
 
   /** ARIA uses the first recognized token, then native semantics if none is recognized. */
