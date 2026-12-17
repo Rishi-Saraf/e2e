@@ -44,7 +44,9 @@ function evaluationFailure(cause: unknown, label: string): Error {
 
 /** A tab that closes while a WebMCP call is in flight is `ACTION_FAILED`, matching the documented WebMCP contract. */
 function webMcpFailure(cause: unknown, label: string): Error {
-  if (isDisconnectedError(cause)) return new TestError('ACTION_FAILED', `${label}: the tab closed`, { cause });
+  if (isDisconnectedError(cause) || (cause instanceof EngineError && cause.code === 'INVALID_STATE' && /the tab closed/i.test(cause.message))) {
+    return new TestError('ACTION_FAILED', `${label}: the tab closed`, { cause });
+  }
   return translateCdpError(cause, label);
 }
 
