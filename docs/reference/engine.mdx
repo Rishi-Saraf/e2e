@@ -1566,8 +1566,9 @@ export interface EngineScreens {
 - When the context lists screens, the harness retries `list` on retryable
   errors within the remaining timeout. When the agent switches or closes
   a tab by index, the list is read once.
-- The harness uses `listForCleanup` to check which screens remain open
-  after a restart, overlapping calls or a failed operation. It receives the
+- The harness can call `listForCleanup` to check which screens remain open
+  after a restart, overlapping calls, a failed operation, or `app.open()`
+  with known windows. It receives the
   remaining timeout and no `screenId`. This background read can overlap the
   next call, and e2e can cancel it at any time. If an engine omits it or the
   call fails, cleanup waits for a later listing.

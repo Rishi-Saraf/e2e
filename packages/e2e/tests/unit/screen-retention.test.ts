@@ -409,6 +409,69 @@ it('keeps the extension of a popup first seen on a retry after another listing c
   expect(await popupSerial()).toBe(serial);
 });
 
+it.each(['earlier listing', 'later listing', 'cleanup', 'cleanup after closure'])('rechecks a window rediscovered across an omission by %s', async (route) => {
+  let builds = 0;
+  const fake = createFakeEngine({ screens: {}, navigation: true, extend: () => () => ({ screen: () => ({ serial: ++builds }) }) });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  const started = [gate(), gate()] as const;
+  const resume = [gate(), gate()] as const;
+  let calls = 0;
+  let delay = false;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        const index = delay ? calls++ : -1;
+        const listing = await hooks.list(call);
+        started[index]?.open();
+        await resume[index]?.promise;
+        return listing;
+      },
+    };
+  };
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  windows.add('Document');
+  const closed = route === 'cleanup after closure';
+  const missing = route === 'later listing' ? 1 : 0;
+  const present = missing === 0 ? 1 : 0;
+  /** Hold the screen across the omission, then keep only the extension value and a weak reference. */
+  const rediscover = async () => {
+    const held = (await context.screens())[1] as WindowScreen & { serial: number };
+    delay = true;
+    const read = (index: number) => {
+      windows.relist((open) => (index === missing ? open.slice(0, 1) : open));
+      if (index === missing && route.startsWith('cleanup')) {
+        return session.app.open({ signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' }, { restart: true });
+      }
+      return context.screens().then((screens) => screens[1]);
+    };
+    const first = read(0);
+    await started[0].promise;
+    const second = read(1);
+    await started[1].promise;
+    delay = false;
+    windows.relist((open) => (closed ? open.slice(0, 1) : open));
+    resume[missing].open();
+    await (missing === 0 ? first : second);
+    // The overlapping cleanup runs in the background after app.open returns.
+    await setImmediate();
+    resume[present].open();
+    expect(await (present === 0 ? first : second)).toBe(held);
+    return { ref: new WeakRef(held), serial: held.serial };
+  };
+  const { ref, serial } = await rediscover();
+  await collect();
+  if (closed) {
+    expect(ref.deref()).toBeUndefined();
+  } else {
+    expect(ref.deref()?.serial).toBe(serial);
+    expect((await context.screens())[1]).toBe(ref.deref());
+  }
+});
+
 it('keeps a window the caller holds across an unreadable desktop listing', async () => {
   const fake = createFakeEngine({ screens: {} });
   const { fixtures } = await attemptFixtures(fake.engine);

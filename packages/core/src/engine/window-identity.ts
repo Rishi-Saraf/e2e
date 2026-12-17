@@ -128,11 +128,15 @@ export class WindowStore {
     const located = this.memories.get(id)?.located;
     if (reason === 'closed') {
       this.omitted.delete(id);
-    } else if (located?.size && this.omitted.get(id)?.deref() !== located) {
-      this.omitted.set(id, new WeakRef(located));
-      this.released.register(located, id);
+      for (const closed of this.pending) closed.add(id);
+    } else {
+      // An overlapping read can rediscover a live window or return an old snapshot. Confirm it after delivery.
+      this.observedThrough = this.issued;
+      if (located?.size && this.omitted.get(id)?.deref() !== located) {
+        this.omitted.set(id, new WeakRef(located));
+        this.released.register(located, id);
+      }
     }
-    for (const closed of this.pending) closed.add(id);
     this.unconfirmed.delete(id);
     this.memories.delete(id);
     if (this.primary === id) this.primary = undefined;
