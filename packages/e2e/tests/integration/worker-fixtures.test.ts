@@ -334,7 +334,7 @@ test('local ${file}', () => {});
     }
   }, 30_000);
 
-  it('collects the tests of a redirected fragment import in each importing file', () => {
+  it('collects a redirected fragment import even when a later probe changes the parent URL', () => {
     const project = createProject({
       'e2e.config.ts': `import './instrument.mjs';\n${workerFakeConfigSource(1)}`,
       'instrument.mjs': `
@@ -343,6 +343,7 @@ registerHooks({ resolve(specifier, context, next) {
   const result = next(specifier, context);
   if (result.url.endsWith('#fallback')) return next('../ordinary.ts', context);
   if (!result.url.endsWith('#alternate')) return result;
+  next('node:path', { ...context, parentURL: new URL('../node_modules/probe/index.js', context.parentURL).href });
   return { ...result, url: result.url.replace('/shared.ts', '/alternate.ts') };
 } });
 `,
@@ -372,7 +373,7 @@ test('local ${file}', () => {});
 import { registerHooks } from 'node:module';
 const resolved = new Set();
 registerHooks({ resolve(specifier, context, next) {
-  const result = next(specifier, context);
+  const result = next(specifier, specifier.endsWith('#db') ? { ...context, importAttributes: { ...context.importAttributes } } : context);
   if (!result.url.endsWith('#db')) return result;
   const ampersand = ${perFile} ? new URL(context.parentURL).pathname.endsWith('/b.e2e.ts') : result.url.includes('?');
   const url = result.url + (ampersand ? '&' : '?') + 'variant=1';

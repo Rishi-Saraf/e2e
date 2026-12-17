@@ -526,13 +526,15 @@ const finishFragment: ResolveHookSync = (specifier, context, next) => {
   const current: FragmentResolution = {};
   freshness.resolvingFragment = current;
   try {
+    // Node merges later next() calls into context. Keep the original importer and request attributes.
+    const { parentURL, importAttributes } = context;
     const result = next(specifier, context);
     if (!current.inFreshLoad || writtenIn(result.url)) return result;
     // A hook can probe several candidates or redirect the import. Only its final choice determines freshness.
-    const key = writtenIn(context.parentURL)?.key ?? atWork.getStore();
-    const fresh = current.inFreshLoad(context.parentURL, result, key);
+    const key = writtenIn(parentURL)?.key ?? atWork.getStore();
+    const fresh = current.inFreshLoad(parentURL, result, key);
     if (fresh !== result) {
-      fragmentLoads.set(result.importAttributes ?? context.importAttributes, { keyed: fresh.url, resolved: result.url });
+      fragmentLoads.set(result.importAttributes ?? importAttributes, { keyed: fresh.url, resolved: result.url });
     }
     return fresh;
   } finally {

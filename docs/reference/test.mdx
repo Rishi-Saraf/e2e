@@ -1269,9 +1269,12 @@ export const test = base.extend<{}, { database: Database }>({
   start a second worker fixture while the first is still active. That change
   also restarts dependent fixtures. For a fragment-only import like
   `./db.ts#primary`, hooks registered in the config can append the same query
-  parameter before the runner adds its reload query. Different resolved
-  fragments still keep separate fixtures. Use `URL.searchParams` to put query
-  parameters before the fragment.
+  parameter before the runner adds its reload query. For these imports, your
+  `load` hook receives the URL returned by your `resolve` hook. If you cache
+  generated source, ensure the cache key includes every input that can affect
+  the output, or invalidate the cached entry when any input changes.
+  Different resolved fragments still keep separate fixtures. Use
+  `URL.searchParams` to put query parameters before the fragment.
 - On Bun, declare worker fixtures in an imported helper. A worker fixture
   declared in a test file gets a new instance each time Bun reloads the file,
   and the old instance stays set up until the worker ends.
