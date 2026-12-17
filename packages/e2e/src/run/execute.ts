@@ -17,7 +17,7 @@ import { inLoadOf } from '../collect/collect-file.ts';
 import type { ModuleRegistration, RegisteredTest } from '../collect/registry.ts';
 import { consumedSessions, pairRecordings, type TestTargetPair } from '../collect/select.ts';
 import type { ArtifactStore } from '../types/artifacts.ts';
-import { createAttemptArtifacts } from './artifacts.ts';
+import { createAttemptArtifacts, writeAppLogFile } from './artifacts.ts';
 import { attemptSegments, resultSegment } from './result-paths.ts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { AttemptTimeout } from './attempt-timeout.ts';
@@ -41,7 +41,7 @@ import type {
   SerialGroupRecord,
   SerialMemberRecord,
 } from './records.ts';
-import { isFailedStatus, type SerialAttemptRecord } from './records.ts';
+import { isFailedStatus, keepsTrace, type SerialAttemptRecord } from './records.ts';
 import { traceScreen } from '@e2e-dev/core/lib/run/step-screens';
 import { runWithRetries } from './retry.ts';
 import { ContextRecordings } from './context-recordings.ts';
@@ -169,7 +169,8 @@ type AttemptPhase = 'launch' | 'beforeEach' | 'body' | 'afterEach';
 export type AttemptContext =
   | { readonly kind: 'ordinary' }
   | { readonly kind: 'setup'; readonly staging: SessionStaging }
-  | { readonly kind: 'serial'; readonly shared: SharedSerialSession };
+  /** `memberId` is the member's id in the report, which its artifact ids are minted from. */
+  | { readonly kind: 'serial'; readonly shared: SharedSerialSession; readonly memberId: string };
 
 /**
  * The status of a failed attempt. An interrupt outranks everything except a
@@ -541,18 +542,6 @@ export class TargetExecutor implements SerialHost {
           kind: 'setup',
           staging,
         });
-        const missing = attempt.status === 'passed' ? staging.missing() : [];
-        if (missing.length > 0) {
-          attempt.status = 'failed';
-          attempt.error = serializeError(
-            new E2EError(
-              'test',
-              'SESSION_CONTRACT',
-              `setup must save each declared session exactly once; missing: [${missing.join(', ')}]`,
-            ),
-            { phase: 'body' },
-          );
-        }
         attempts.push(attempt);
         // Sent before teardown and the session saves, as in runOrdinaryPair:
         // a crash in either then lands on this attempt instead of erasing it.
@@ -624,6 +613,7 @@ export class TargetExecutor implements SerialHost {
     // step label; the ledger is live, so a value resolved mid-attempt is
     // covered too. Before a session opens, the static values still are.
     const redact = (text: string): string => redactForSession(openSession ?? undefined, this.config.allSecrets, text);
+    const redactCut = (text: string): string => (openSession === null ? processSecrets : sessionLedger(openSession, this.config.allSecrets)).redactCut(text);
     // Set once the test clock exists, before the first step that could wait.
     let holds: AttemptHolds | undefined;
     let heldTools: HeldTestTools | undefined;
@@ -652,6 +642,7 @@ export class TargetExecutor implements SerialHost {
       maxEventsPerStep: this.config.limits.maxEventsPerStep,
       projectRoot: this.config.projectRoot,
       redact,
+      redactCut,
       ...(onProgress === undefined
         ? {}
         : { onProgress: reportProgress(attemptId, attemptIndex, (progress) => onProgress(pair, progress), shared?.attemptId) }),
@@ -693,7 +684,9 @@ export class TargetExecutor implements SerialHost {
           resultSegment({ id: resultId(pair.test.id, this.target.name, pair.agent, pair.repeat), file: pair.test.file, titlePath: pair.test.titlePath }),
           attemptIndex,
         ),
-      attemptId,
+      // A serial member's artifacts land on the group attempt, so their ids name the member they are the part of.
+      // The report reads `<member id>:artifact:<n>` back to find which member wrote an app log file (`ownersOf`).
+      attemptId: context.kind === 'serial' ? context.memberId : attemptId,
       currentStepId: () => steps.currentStepId,
       ...(this.config.artifactStore === undefined ? {} : { store: this.config.artifactStore }),
       ledger: () => (openSession === null ? undefined : sessionLedger(openSession, this.config.allSecrets)),
@@ -702,8 +695,10 @@ export class TargetExecutor implements SerialHost {
       identity: { runId: this.runId, testId: pair.test.id, attemptId: shared?.attemptId ?? attemptId },
     });
 
+    // Serial members share one artifact directory, so the files each names after a context start with its own id.
+    const filePrefix = shared === undefined ? '' : `${attemptId}-`;
     /** The contexts the test makes beside its own with `launch()`. */
-    using guests = new AttemptGuestSessions(steps, artifacts, { keep: video?.keep, videoPrefix: shared === undefined ? '' : `${attemptId}-`, cleanupTimeout: this.config.cleanupTimeout });
+    using guests = new AttemptGuestSessions(steps, artifacts, { keep: video?.keep, trace, filePrefix, cleanupTimeout: this.config.cleanupTimeout });
     this.activeGuests = guests;
 
     const record: AttemptRecord = {
@@ -1186,6 +1181,14 @@ export class TargetExecutor implements SerialHost {
         serialize: (error) => serializeError(error, { phase: 'body', projectRoot: this.config.projectRoot, redact }),
         redact,
       });
+      const missing = context.kind === 'setup' && record.status === 'passed' ? context.staging.missing() : [];
+      if (missing.length > 0) {
+        record.status = 'failed';
+        record.error = serializeError(
+          new E2EError('test', 'SESSION_CONTRACT', `setup must save each declared session exactly once; missing: [${missing.join(', ')}]`),
+          { phase: 'body' },
+        );
+      }
       const cleanupFailure = (cause: unknown) => {
         record.cleanup = 'failed';
         secondaryErrors.push(serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: this.config.projectRoot, redact }));
@@ -1211,6 +1214,14 @@ export class TargetExecutor implements SerialHost {
       openSession?.downloads.route(undefined);
       openSession?.screens.route(undefined);
       steps.appLogs.close();
+      // Read with the ledger as the attempt ends, before the contexts stop sharing their secrets with it.
+      if (keepsTrace(record)) {
+        try {
+          await writeAppLogFile(artifacts.sink, `${filePrefix}default`, steps.appLogs.lines());
+        } catch (cause) {
+          cleanupFailure(cause);
+        }
+      }
     }
 
     // Size and digest land asynchronously; the record is read right after.

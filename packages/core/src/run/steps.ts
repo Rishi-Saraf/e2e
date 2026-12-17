@@ -332,6 +332,8 @@ export interface StepRecorderOptions {
   readonly projectRoot?: string;
   /** Replaces secret values in a step's label, and in its error's message and details, before the record keeps them. */
   readonly redact?: (text: string) => string;
+  /** `redact` for text cut at a length limit (`SecretLedger.redactCut`), such as an app log field; `redact` without it. */
+  readonly redactCut?: (text: string) => string;
   /** Cuts every running step when it aborts: the step fails with the signal's error and its body is abandoned. */
   readonly signal?: AbortSignal;
   /**
@@ -610,6 +612,7 @@ export class StepRecorder {
   /** The root step sources are read against. */
   readonly projectRoot: string | undefined;
   private readonly redact: ((text: string) => string) | undefined;
+  private readonly redactCut: ((text: string) => string) | undefined;
   private readonly signal: AbortSignal | undefined;
   private readonly redactThrown: boolean;
   private retainSteps: number | undefined;
@@ -636,10 +639,14 @@ export class StepRecorder {
     this.onProgress = options.onProgress;
     this.projectRoot = options.projectRoot;
     this.redact = options.redact;
+    this.redactCut = options.redactCut ?? options.redact;
     this.signal = options.signal;
     this.redactThrown = options.redactThrown === true;
     this.hold = options.hold;
-    this.appLogs = options.appLogs ?? new AppLogStore((text) => this.redactText(text));
+    this.appLogs = options.appLogs ?? new AppLogStore(
+      (text) => this.redactText(text),
+      (text) => this.redactCut?.(text) ?? text,
+    );
   }
 
   /** Names what times the running phase out, until the returned function is called. One at a time: a phase has one timeout. */
@@ -658,13 +665,14 @@ export class StepRecorder {
    * steps before its own stays the context's. Its prose is redacted by
    * `redact`, then by this recorder: either may know a value the other does not.
    */
-  forContext(actor: string, options: Pick<StepRecorderOptions, 'redact' | 'signal'>): StepRecorder {
-    const { redact } = options;
+  forContext(actor: string, options: Pick<StepRecorderOptions, 'redact' | 'redactCut' | 'signal'>): StepRecorder {
+    const { redact, redactCut = redact } = options;
     return new StepRecorder(
       this.idPrefix,
       {
         maxEventsPerStep: this.maxEventsPerStep,
         redact: (text) => this.redactText(redact?.(text) ?? text),
+        redactCut: (text) => this.redactCut?.(redactCut?.(text) ?? text) ?? text,
         ...(this.onProgress === undefined ? {} : { onProgress: this.onProgress }),
         ...(this.projectRoot === undefined ? {} : { projectRoot: this.projectRoot }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),

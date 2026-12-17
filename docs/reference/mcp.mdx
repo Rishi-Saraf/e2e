@@ -606,10 +606,11 @@ writes your package manager's command: `npx e2e mcp`, `pnpm exec e2e mcp`,
   in a terminal with `EBADDEVENGINES`, the project's `devEngines` pins
   another package manager. Register that manager's command, such as
   `pnpm exec e2e mcp`.
-- **Services.** The first session on a config file that sees a
-  [service](/services) starts it, and the last of those sessions to close
-  stops it. An app command that read a service keeps it running until the
-  command stops.
+- **Services.** A [service](/services) starts when the first session on a config
+  file that uses it opens, and stops once every session and app command using it
+  have stopped. A session uses the services its target sees and any services
+  they [need](/reference/config#services). A service keeps running while another
+  running service needs it, so every service stops before the services it needs.
 
 The server is also listed in the
 [MCP Registry](https://registry.modelcontextprotocol.io) as
@@ -846,8 +847,9 @@ On screen, closest to what the locator asked for:
   passes. A failure evicts the entries no check confirmed. The cache settles
   when the body ends, so an `afterEach` check confirms nothing.
   [`cache.strict`](/reference/config#cache) holds as in a run.
-- **Not part of it.** No test result, report, or trace page. Retries, and the
-  test's `trace` and `video` modes, don't apply. The failure screenshot and
+- **Not part of it.** No test result, report, trace page, or
+  [app log file](/reference/config#app-log-files). Retries, and the test's
+  `trace` and `video` modes, don't apply. The failure screenshot and
   `screen-at-failure.txt` land in the session's artifacts directory.
 - **Screenshots.** Each session counts as a run of its own for
   `toHaveScreenshot`: a baseline one session writes is compared against in

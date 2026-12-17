@@ -4,6 +4,7 @@ import type {
   ScreenshotOptions, SecretsConfig, AppConfig,
 } from '@e2e-dev/core/lib/types';
 import type { ArtifactsConfig } from './artifacts.ts';
+import type { ServiceNeeds } from './services.ts';
 
 /**
  * The function form of `CommandConfig.env`.
@@ -131,11 +132,13 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   /** The app under test: what it is, where it is served, and the command that starts it. */
   app?: TargetApp<Services>;
   /**
-   * Names of configured services the target requires. A service with
-   * `autoStart: false` starts only when a target that runs tests lists it
-   * here, and only the targets that list it see its value.
+   * Configured services the target requires, keyed by the names they have
+   * in `services`, like `needs: { payments }`. A service with
+   * `autoStart: false` starts when a target that runs tests needs it, or a
+   * service that starts needs it. Only the targets that list it here see
+   * its value.
    */
-  needs?: readonly string[];
+  needs?: ServiceNeeds;
   /**
    * Which attempts on this target keep a trace, in place of the config's
    * `trace`; `--trace` and a test's own `trace` win over it.
