@@ -97,7 +97,9 @@ pub(crate) fn run_drag(
     proceed(DragPhase::Move)?;
     emit_move(from)?;
     proceed(DragPhase::Down).map_err(Failure::delivered)?;
-    let _pressed = crate::runs::PressedGuard::enter();
+    let Some(_pressed) = crate::runs::PressedGuard::try_enter() else {
+        return Err(Failure::delivered(Failure::refused(codes::TIMEOUT, "drag was cancelled")));
+    };
     emit_down(from).map_err(Failure::delivered)?;
     let mut last = from;
     for (index, point) in drag_points(from, to, steps).into_iter().enumerate() {
@@ -415,6 +417,45 @@ mod tests {
             prev = point;
         }
         assert_eq!(total, (4, 15));
+    }
+
+    #[test]
+    fn skips_mouse_down_when_cancelled_between_down_check_and_pressed_guard() {
+        let id = 1_000_105;
+        let _run = crate::runs::TypingRun::start(Some(id));
+        let log = RefCell::new(Vec::new());
+        let err = run_drag(
+            (5.0, 6.0),
+            (15.0, 16.0),
+            Some(2),
+            &|phase| {
+                if phase == DragPhase::Down {
+                    // Simulate a cancel arriving right after proceed(Down) checked cancellation.
+                    crate::runs::cancel_input(id);
+                }
+                Ok(())
+            },
+            |(x, y)| {
+                log.borrow_mut().push(Event::Move(x, y));
+                Ok(())
+            },
+            |(x, y)| {
+                log.borrow_mut().push(Event::Down(x, y));
+                Ok(())
+            },
+            |to, from| {
+                log.borrow_mut().push(Event::Drag { to, from });
+                Ok(())
+            },
+            |(x, y)| {
+                log.borrow_mut().push(Event::Up(x, y));
+                Ok(())
+            },
+        )
+        .expect_err("cancelled before entering pressed guard");
+        assert_eq!((err.code, err.delivery), (codes::TIMEOUT, Delivery::Unknown));
+        assert!(!crate::runs::input_pressed(id));
+        assert_eq!(*log.borrow(), vec![Event::Move(5.0, 6.0)]);
     }
 
     #[test]

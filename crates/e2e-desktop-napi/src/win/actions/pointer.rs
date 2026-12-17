@@ -109,22 +109,49 @@ pub(super) fn drag_on(entry: &Entry, target_entry: &Entry, guard: &Guard) -> Out
     drag_points_guarded(from, to, None, guard, &checks)
 }
 
+/// Verifies endpoint windows before and after potentially blocking UI Automation checks so a window covering either
+/// endpoint already or appearing during the UIA reads is rejected before moving or pressing.
+fn verify_drag_endpoints(mut check_windows: impl FnMut() -> Outcome<()>, mut check_uia: impl FnMut() -> Outcome<bool>) -> Outcome<()> {
+    check_windows()?;
+    if check_uia()? {
+        // UI Automation can wait on the app, so recheck both endpoint windows right after it.
+        check_windows()?;
+    }
+    Ok(())
+}
+
 /// Runs a physical drag while re-verifying source and destination windows and elements before moving and before pressing.
 fn drag_points_guarded(from: (f64, f64), to: (f64, f64), steps: Option<u32>, guard: &Guard, checks: &DragChecks<'_>) -> Outcome<()> {
     let verify = |when: &str| -> Outcome<()> {
-        if let Some((target, hwnd)) = checks.source_target {
-            covered(from.0, from.1, Pointer::Tap, target, hwnd, "drag")?;
-        }
-        if let Some(element) = checks.source_element {
-            aimed(aim_at(element, from.0, from.1, "drag"), true, when)?;
-        }
-        if let Some((target, hwnd)) = checks.dest_target {
-            over(to.0, to.1, target, hwnd)?;
-        }
-        if let Some(element) = checks.dest_element {
-            aimed(aim_at(element, to.0, to.1, "drag"), false, when)?;
-        }
-        Ok(())
+        verify_drag_endpoints(
+            || {
+                if let Some((target, hwnd)) = checks.source_target {
+                    over(from.0, from.1, target, hwnd)?;
+                }
+                if let Some((target, hwnd)) = checks.dest_target {
+                    over(to.0, to.1, target, hwnd)?;
+                }
+                Ok(())
+            },
+            || {
+                let mut queried = false;
+                if let Some((target, _)) = checks.source_target
+                    && target.content
+                {
+                    content_free(control_at(from.0, from.1, "drag"))?;
+                    queried = true;
+                }
+                if let Some(element) = checks.source_element {
+                    aimed(aim_at(element, from.0, from.1, "drag"), true, when)?;
+                    queried = true;
+                }
+                if let Some(element) = checks.dest_element {
+                    aimed(aim_at(element, to.0, to.1, "drag"), false, when)?;
+                    queried = true;
+                }
+                Ok(queried)
+            },
+        )
     };
     input::drag(from, to, steps, &|phase| match phase {
         crate::drag::DragPhase::Move => {
@@ -336,7 +363,7 @@ const PRESSED_TYPES: [UIA_CONTROLTYPE_ID; 13] = [
 
 #[cfg(test)]
 mod tests {
-    use super::{Aim, aim_along, aimed, content_free, takes_press, unread};
+    use super::{Aim, aim_along, aimed, content_free, takes_press, unread, verify_drag_endpoints};
     use crate::failure::{Delivery, Failure, Outcome, codes};
     use windows::Win32::Foundation::E_FAIL;
     use windows::Win32::UI::Accessibility::{
@@ -411,5 +438,35 @@ mod tests {
         assert!(inner.message.contains("control inside this element"));
         let other = aimed(Ok(Aim::Other), false, "after the move").expect_err("covering element refused");
         assert_eq!((other.code, other.delivery), (codes::ACTION_FAILED, Delivery::NotDelivered));
+    }
+
+    #[test]
+    fn rechecks_endpoint_windows_after_blocking_uia_checks() {
+        let window_checks = std::cell::Cell::new(0);
+        let covered_after_uia = std::cell::Cell::new(false);
+        let err = verify_drag_endpoints(
+            || {
+                window_checks.set(window_checks.get() + 1);
+                if covered_after_uia.get() { Err(Failure::refused(codes::ACTION_FAILED, "another window is over the point")) } else { Ok(()) }
+            },
+            || {
+                covered_after_uia.set(true);
+                Ok(true)
+            },
+        )
+        .expect_err("covering window appearing during UIA is rejected");
+        assert_eq!(window_checks.get(), 2);
+        assert_eq!((err.code, err.delivery), (codes::ACTION_FAILED, Delivery::NotDelivered));
+
+        let plain_checks = std::cell::Cell::new(0);
+        verify_drag_endpoints(
+            || {
+                plain_checks.set(plain_checks.get() + 1);
+                Ok(())
+            },
+            || Ok(false),
+        )
+        .expect("pure point drag checks windows once when no UIA runs");
+        assert_eq!(plain_checks.get(), 1);
     }
 }

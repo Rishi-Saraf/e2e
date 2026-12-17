@@ -81,7 +81,7 @@ export function bounded(node: SemanticNode): SemanticNode {
 }
 
 /** Whether two rects are the same; two missing rects are not. */
-function sameRect(a: Rect | undefined, b: Rect | undefined): boolean {
+export function sameRect(a: Rect | undefined, b: Rect | undefined): boolean {
   return a !== undefined && b !== undefined && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 

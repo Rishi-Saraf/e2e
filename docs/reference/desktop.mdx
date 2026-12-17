@@ -502,8 +502,9 @@ real pointer. Keys and typing then use the real keyboard.
   pointer, before the move or after it.
 - A tap, drag, or hover at a point is refused when another window is on top
   there, or when a point lies outside the window.
-- A cancelled or timed-out drag always releases the left mouse button where the
-  pointer stopped before returning so the pointer is never left pressed.
+- A cancelled or timed-out drag attempts to release the left mouse button where
+  the pointer stopped before returning; if posting the release fails, it fails
+  with `ACTION_FAILED` naming the release failure.
 - Once a double-click's first click goes, the second follows at once,
   whatever the first opened.
 - Two desktop targets run at the same time. With `physicalInput: true` they

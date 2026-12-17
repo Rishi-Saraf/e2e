@@ -54,15 +54,20 @@ pub fn input_pressed(id: u32) -> bool {
 pub struct PressedGuard(Option<u32>);
 
 impl PressedGuard {
-    pub fn enter() -> Self {
+    /// Atomically checks that the thread's current input run has not been cancelled and marks it as holding a mouse
+    /// button pressed until dropped. Returns `None` if the run was already cancelled.
+    pub fn try_enter() -> Option<Self> {
         let id = CURRENT_INPUT_ID.with(Cell::get);
         if let Some(id) = id {
             let mut guard = TYPING.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(state) = guard.as_mut().and_then(|runs| runs.get_mut(&id)) {
+                if state.cancelled {
+                    return None;
+                }
                 state.pressed = true;
             }
         }
-        PressedGuard(id)
+        Some(PressedGuard(id))
     }
 }
 
@@ -158,9 +163,12 @@ mod tests {
             let _run = TypingRun::start(Some(id));
             assert!(!super::input_pressed(id));
             {
-                let _pressed = super::PressedGuard::enter();
+                let _pressed = super::PressedGuard::try_enter().expect("uncancelled run enters pressed guard");
                 assert!(super::input_pressed(id));
             }
+            assert!(!super::input_pressed(id));
+            cancel_input(id);
+            assert!(super::PressedGuard::try_enter().is_none(), "cancelled run cannot enter pressed guard");
             assert!(!super::input_pressed(id));
         }
         assert!(!super::input_pressed(id));
