@@ -2018,7 +2018,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const needed = drags.length * durationMs;
     const remaining = input.remainingMs();
     if (needed >= remaining) {
-      const short = new EngineError('OPERATION_TIMEOUT', `the swipe's drags take ${needed} ms, but only ${Math.floor(remaining)} ms of its timeout remain`, { retryable: false });
+      const short = new EngineError('OPERATION_TIMEOUT', `the swipe's drags take ${needed} ms, but only ${Math.max(0, Math.floor(remaining))} ms of its timeout remain`, { retryable: false });
       throw new EngineError('OPERATION_TIMEOUT', `${short.message}. Nothing was sent.`, { retryable: false, cause: short });
     }
     for (const [index, drag] of drags.entries()) {

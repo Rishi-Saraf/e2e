@@ -11,7 +11,7 @@ export interface WantedOption {
 }
 
 /** Where a scroll into view puts the element along both axes. */
-export type ScrollAlign = 'start' | 'center' | 'end';
+export type ScrollAlign = 'start' | 'center' | 'end' | 'nearest';
 
 /** Result of `probeActionable`: the viewport point and the element's own box (null when drawn only by a label), or why it cannot be acted on yet. */
 type ActionableProbe =
@@ -107,7 +107,7 @@ export interface NodeOps {
    * With `label`, a checkbox or radio a label draws (see `stableBox`) scrolls
    * that label into view instead.
    */
-  scrollIntoViewIfNeeded(label?: boolean): boolean;
+  scrollIntoViewIfNeeded(label?: boolean, align?: ScrollAlign): boolean;
   /** Selects the whole content of the element, which holds focus: a field's value, or an editing host's text. False, with nothing selected, when the element takes no text (focus fell back to the page) or is a frame, whose content is another document's. */
   selectAll(): boolean;
   /**
@@ -1007,14 +1007,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const aimY = after.point?.y ?? Math.round(after.top + after.height / 2);
       return { box: { x: aimX - 0.5, y: aimY - 0.5, width: 1, height: 1 }, moving };
     },
-    scrollIntoViewIfNeeded(label = false) {
+    scrollIntoViewIfNeeded(label = false, align: ScrollAlign = 'center') {
       const element = live();
       const target = laidOut((label ? drawingLabel(element) : null) ?? element);
       if (target.getClientRects().length === 0) return false;
       const rect = target.getBoundingClientRect();
       const inside = rect.top >= 0 && rect.left >= 0 && rect.bottom <= viewHeight() && rect.right <= viewWidth();
       // A box the window holds whole can still sit past the visible part of a scrolling ancestor.
-      if (!inside || (rect.width > 0 && rect.height > 0 && intersection(target, rect).ratio < 1)) scroll(target, 'center', rect);
+      if (!inside || (rect.width > 0 && rect.height > 0 && intersection(target, rect).ratio < 1)) scroll(target, align, rect);
       return true;
     },
     selectAll() {

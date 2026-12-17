@@ -569,6 +569,7 @@ export async function performPointSwipe(
   distance: number,
   signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   await page.mouse.move(point.x, point.y);
   signal?.throwIfAborted();
   const extent = await page.evaluate(scrollExtent, { direction, at: point, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY });

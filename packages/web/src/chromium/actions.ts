@@ -284,8 +284,9 @@ async function focus(step: Step): Promise<void> {
 async function scrollIntoView(step: Step, action: ActionOf<'scrollIntoView'>): Promise<void> {
   // A scroll search sets `found` for a node it just read as visible. Such
   // a node can carry an endless animation, so it scrolls in once without
-  // the wait below for its box to stop moving.
-  if (action.found !== undefined && await op(step, 'scrollIntoViewIfNeeded')) return;
+  // the wait below for its box to stop moving, and by the least distance,
+  // as the browser's `block: 'nearest'` does.
+  if (action.found !== undefined && await op(step, 'scrollIntoViewIfNeeded', false, 'nearest')) return;
   const noBox = 'it lays out no box (display: none, or not in the page)';
   let reason = noBox;
   await pollCondition({
