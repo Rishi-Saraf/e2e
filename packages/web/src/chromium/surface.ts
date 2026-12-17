@@ -1735,7 +1735,12 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       for (;;) {
         check();
         if (deadline.expired()) throw new EngineError('OPERATION_TIMEOUT', 'screenshot timed out while the page navigated', { retryable: false });
+        if (page.hasPendingFrameWorld()) {
+          await page.waitForFrameWorlds(deadline.remaining(), current.signal);
+          check();
+        }
         const generation = page.generation;
+        const mainWorldId = page.frame(page.mainFrame)?.mainWorldId;
         try {
           // Chrome can leave Page.captureScreenshot pending if a navigation interrupts the first paint.
           const loader = page.frame(page.mainFrame)?.loaderId;
@@ -1748,8 +1753,12 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
           check();
           if (generation === page.generation) return image;
         } catch (cause) {
-          if (generation === page.generation && !isNavigationRaceError(cause) && !(cause instanceof EngineError && cause.code === 'NODE_STALE')) throw cause;
+          const navigating = page.generation !== generation
+            || page.frame(page.mainFrame)?.mainWorldId !== mainWorldId
+            || page.hasPendingFrameWorld();
+          if (!navigating && !isNavigationRaceError(cause) && !(cause instanceof EngineError && cause.code === 'NODE_STALE')) throw cause;
         }
+        await page.waitForFrameWorlds(deadline.remaining(), current.signal);
         await page.waitForLoadState('domcontentloaded', deadline.remaining(), current.signal);
       }
     }));

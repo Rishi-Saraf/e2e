@@ -1223,6 +1223,23 @@ export class CdpPage {
     }
   }
 
+  /** Whether any live frame that did not fail setup has committed a non-blank URL without a main execution context yet. */
+  hasPendingFrameWorld(): boolean {
+    for (const frame of this.frameStates.values()) {
+      if (!this.setupFailed(frame.frameId) && frame.mainWorldId === undefined && frame.url !== '' && frame.url !== 'about:blank') return true;
+    }
+    return false;
+  }
+
+  /** Waits until every non-failed non-blank frame has a live main execution context (or detaches). */
+  waitForFrameWorlds(timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    if (!this.hasPendingFrameWorld()) return Promise.resolve();
+    return this.waitFor(() => {
+      if (this.crashedFlag) throw new EngineError('ENGINE_FAILURE', 'frame worlds: the page crashed', { retryable: false });
+      return this.hasPendingFrameWorld() ? undefined : true;
+    }, timeoutMs, 'frame worlds', signal).then(() => undefined);
+  }
+
   /** Waits for the main frame's current document (or one newer than `beforeLoaderId`) to reach `waitUntil`. */
   waitForLoadState(waitUntil: WaitUntil, timeoutMs: number, signal?: AbortSignal, beforeLoaderId?: string): Promise<void> {
     return this.settle(beforeLoaderId, waitUntil, timeoutMs, signal, 'load state');
@@ -1906,8 +1923,10 @@ export class CdpPage {
         const frame = this.frameOfContext(session, executionContextId);
         if (frame === undefined) return;
         if (frame.mainWorldId === executionContextId) {
+          this.frameChangeCount += 1;
           frame.mainWorldId = undefined;
           frame.functions.clear();
+          this.changed();
         }
         if (frame.isolatedWorldId === executionContextId) {
           frame.isolatedWorldId = undefined;
@@ -1915,7 +1934,16 @@ export class CdpPage {
         }
       }),
       session.on('Runtime.executionContextsCleared', () => {
-        for (const frame of this.frameStates.values()) if (frame.session === session) this.dropContexts(frame);
+        let droppedMain = false;
+        for (const frame of this.frameStates.values()) {
+          if (frame.session !== session) continue;
+          if (frame.mainWorldId !== undefined) droppedMain = true;
+          this.dropContexts(frame);
+        }
+        if (droppedMain) {
+          this.frameChangeCount += 1;
+          this.changed();
+        }
       }),
       session.on('Network.requestWillBeSent', (event) => {
         // A redirect reuses the request id: the request is still the same one in flight.
