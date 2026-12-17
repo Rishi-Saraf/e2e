@@ -569,9 +569,9 @@ export async function performPointSwipe(
   distance: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  const extent = await page.evaluate(scrollExtent, { direction, at: point, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY });
-  signal?.throwIfAborted();
   await page.mouse.move(point.x, point.y);
+  signal?.throwIfAborted();
+  const extent = await page.evaluate(scrollExtent, { direction, at: point, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY });
   signal?.throwIfAborted();
   const [deltaX, deltaY] = wheelDelta(direction, Math.max(1, Math.round(extent * distance)));
   await wheelRendered(page, deltaX, deltaY);
@@ -706,7 +706,7 @@ function wheelAim(element: Element): WheelAim {
  * shadow root to its host, as `scrollTo` finds its container. The viewport's
  * size is returned when no element scrolls, and for a pane inside an iframe.
  */
-function scrollExtent({ direction, at, closedRootsKey }: { direction: ScrollDirection; at: ViewportPoint; closedRootsKey: string }): number {
+export function scrollExtent({ direction, at, closedRootsKey }: { direction: ScrollDirection; at: ViewportPoint; closedRootsKey: string }): number {
   const vertical = direction === 'up' || direction === 'down';
   const axis = vertical ? 'overflowY' : 'overflowX';
   const closedRoots = (globalThis as Record<symbol, unknown>)[Symbol.for(closedRootsKey)] as WeakMap<Element, ShadowRoot> | undefined;

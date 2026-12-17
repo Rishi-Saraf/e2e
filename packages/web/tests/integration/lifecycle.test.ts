@@ -739,7 +739,7 @@ describe('web engine lifecycle', () => {
     it('swipes the viewport by its own size when the pane under the centre is at its end, unless the pane stops the scroll from chaining, in either text direction', async () => {
       await inHandle(async (handle) => {
         await handle.navigate({ url: `${app.url}/` }, operation());
-        const page = surfaceOf(handle)!.page();
+        const page = await testPage(handle);
         const swipe = { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 } as const;
         const atEnd = async (overscroll: string) => {
           await page.setContent(`
