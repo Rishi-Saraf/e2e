@@ -179,6 +179,39 @@ describe('dispose within its time', () => {
     expect(existsSync(directory)).toBe(false);
   });
 
+  it('waits for an app that quit on its own to be gone before it removes the files its helpers held', async () => {
+    removal.locked = true;
+    let exit = (): void => undefined;
+    const exited = new Promise<{ code: number; signal: null }>((resolve) => {
+      exit = () => resolve({ code: 0, signal: null });
+    });
+    let leave = (): void => undefined;
+    const gone = new Promise<void>((resolve) => {
+      leave = resolve;
+    });
+    const surface = testSurface();
+    const process = Reflect.get(surface, 'app') as AppProcess;
+    const app = {
+      main: Promise.resolve(undefined),
+      pages: new Map(),
+      process: { exited, gone, killNow: vi.fn(), browser: { root: { on: () => undefined, send: () => never } } },
+    };
+    Object.assign(process, { app });
+    const watch = Reflect.get(process, 'watch') as (app: unknown, events: unknown) => unknown;
+    watch.call(process, app, { log: () => undefined, navigated: () => undefined, versions: () => undefined });
+    // Windows: the main process exited, and its helpers hold the files a while longer.
+    exit();
+    await vi.waitFor(() => expect(process.running).toBe(false));
+    setTimeout(() => {
+      removal.locked = false;
+      leave();
+    }, LOCKED_RETRIES_MS / 2);
+    const directory = surface.dataDirectory();
+    await surface.dispose({ signal: new AbortController().signal, timeoutMs: DISCARD_CLOSE_MS });
+    expect(removal.failed).toBe(0);
+    expect(existsSync(directory)).toBe(false);
+  });
+
   it('waits for the handle\'s files to be removed while time is left', async () => {
     const surface = testSurface();
     const directory = surface.dataDirectory();
@@ -215,5 +248,24 @@ describe('quit within its time', () => {
     expect(app.killNow).toHaveBeenCalled();
     expect(tookMs).toBeLessThan(800);
     expect(Reflect.get(process, 'exiting')).toBeDefined();
+  });
+
+  it('leaves the app it waits for to be gone to a kill meanwhile', async () => {
+    const surface = testSurface();
+    const process = Reflect.get(surface, 'app') as AppProcess;
+    let leave = (): void => undefined;
+    Reflect.set(process, 'exiting', new Promise<void>((resolve) => {
+      leave = resolve;
+    }));
+    const quit = process.quit({ timeoutMs: 5_000 }, 1_000);
+    let killed = false;
+    const kill = process.kill().then(() => {
+      killed = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(killed).toBe(false);
+    leave();
+    await Promise.all([quit, kill]);
+    expect(killed).toBe(true);
   });
 });

@@ -163,7 +163,7 @@ export interface AppDownload {
 export class AppProcess {
   private app: RunningApp | undefined;
   private exit: string | undefined;
-  /** The exit of a killed app not yet seen, which the next quit waits for. */
+  /** The exit of an app killed, or quit on its own, that is not gone yet: the next quit and `kill` wait for it. */
   private exiting: Promise<unknown> | undefined;
   /** The app a quit is ending now, which `kill` ends at once. */
   private stopping: RunningApp | undefined;
@@ -224,9 +224,8 @@ export class AppProcess {
   async quit(budget: { readonly timeoutMs: number }, graceMs: number, signal?: AbortSignal): Promise<void> {
     const deadline = new Deadline(budget.timeoutMs);
     // An app killed earlier first lets go of its files in the user-data directory, which are removed after this quit.
-    const exiting = this.exiting;
-    this.exiting = undefined;
-    if (exiting !== undefined && (await answerWithin(exiting, Math.min(KILL_WAIT_MS, deadline.remaining()), signal)) === undefined) this.exiting = exiting;
+    // It stays on `exiting` until gone, so a `kill` from a dispose that gave up on this quit waits for it too.
+    if (this.exiting !== undefined) await answerWithin(this.exiting, Math.min(KILL_WAIT_MS, deadline.remaining()), signal);
     const app = this.app;
     this.app = undefined;
     this.exit = undefined;
@@ -242,10 +241,17 @@ export class AppProcess {
     } finally {
       this.stopping = undefined;
     }
-    if (!gone) {
-      const earlier = this.exiting;
-      this.exiting = earlier === undefined ? app.process.gone : Promise.all([earlier, app.process.gone]);
-    }
+    if (!gone) this.awaitExit(app);
+  }
+
+  /** Leaves `app` on `exiting` until it is gone, for the next quit or `kill` to wait for. */
+  private awaitExit(app: RunningApp): void {
+    const earlier = this.exiting;
+    const exiting = earlier === undefined ? app.process.gone : Promise.all([earlier, app.process.gone]);
+    this.exiting = exiting;
+    void exiting.then(() => {
+      if (this.exiting === exiting) this.exiting = undefined;
+    });
   }
 
   /**
@@ -490,6 +496,8 @@ export class AppProcess {
       // The app quit on its own (its last window closed, or it called app.quit()): there is nothing left to close.
       if (!current()) return;
       this.app = undefined;
+      // Windows: its helper processes can still hold the user-data directory, which a dispose removes after them.
+      this.awaitExit(app);
       this.windows.clear();
       this.exit = describeExit(exit);
     });
