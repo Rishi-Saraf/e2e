@@ -20,6 +20,7 @@ import {
   pollCondition,
   sleep,
   TestError,
+  type CallFailureTranslation,
   type Deadline,
   type EngineActions,
   type EngineCall,
@@ -99,6 +100,35 @@ function gesture(budget: CallBudget): { readonly signal: AbortSignal; readonly c
   return { signal: budget.call.signal, check: () => budget.check() };
 }
 
+/**
+ * A budget for input to one tab. The tab can close while the call awaits a
+ * read: the pipe hands over a reply and the tab's detach in one chunk, so the
+ * call resumes on a closed tab and its first input is refused before it goes
+ * out. Marked sent, that refusal would read as an input that closed its own
+ * tab, which a caller counts as done. The first input on a closed tab fails
+ * as a closed tab instead. A later one still counts as sent, since an
+ * earlier input can have closed the tab.
+ */
+class TabBudget extends CallBudget {
+  constructor(
+    private readonly page: CdpPage,
+    call: EngineCall,
+    label: string,
+    translate: CallFailureTranslation,
+  ) {
+    super(call, label, translate);
+  }
+
+  override send<T>(input: () => Promise<T>): Promise<T> {
+    if (!this.sent && this.page.isClosed()) {
+      this.check();
+      throw new EngineError('INVALID_STATE', `${this.label}: the tab closed before the input went out`, { retryable: false });
+    }
+
+    return super.send(input);
+  }
+}
+
 /** Confirms a single-match located ref still uniquely names the same element before acting on it. */
 async function verifyUnique(page: CdpPage, registry: CdpRefRegistry, home: RefHome, deadline: Deadline, signal: AbortSignal): Promise<void> {
   const { unique } = home;
@@ -125,7 +155,7 @@ async function verifyUnique(page: CdpPage, registry: CdpRefRegistry, home: RefHo
  * paths. With `options.touchscreen` taps and gestures are a finger's.
  */
 export function performOnNode(page: CdpPage, registry: CdpRefRegistry, ref: NodeRef, action: LocatorAction, call: EngineCall, options?: { readonly remote?: boolean; readonly touchscreen?: boolean }): Promise<void> {
-  const budget = new CallBudget(call, action.kind, (cause, _label, committed) => classifyCdpActionError(cause, action, committed));
+  const budget = new TabBudget(page, call, action.kind, (cause, _label, committed) => classifyCdpActionError(cause, action, committed));
   const touchscreen = options?.touchscreen === true;
   return budget.run(async () => {
     if (action.kind === 'swipe' && ref.id === ROOT_NODE_ID) return touchscreen ? touchSwipePage(page, budget, action) : swipeViewport(page, budget, action);
@@ -233,7 +263,7 @@ function act(step: Step, action: LocatorAction): Promise<void> {
  */
 export function performAtPoint(page: CdpPage, point: ViewportPoint, action: PointerAction, call: EngineCall, touchscreen = false): Promise<void> {
   const label = `${action.kind} at point`;
-  const budget = new CallBudget(call, label, classifyCdpInputError);
+  const budget = new TabBudget(page, call, label, classifyCdpInputError);
   return budget.run(async () => {
     const at = whole(point);
     switch (action.kind) {
@@ -269,7 +299,7 @@ export function performAtPoint(page: CdpPage, point: ViewportPoint, action: Poin
  * the page and deletes it first.
  */
 export function dispatchTypeText(page: CdpPage, { text, replace }: EngineTypeOptions, call: EngineCall): Promise<void> {
-  const budget = new CallBudget(call, 'keyboard.type', classifyCdpInputError);
+  const budget = new TabBudget(page, call, 'keyboard.type', classifyCdpInputError);
   return budget.run(async () => {
     const objectGroup = newObjectGroup();
     const focused = await requireEditableFocus(page, objectGroup);
@@ -288,7 +318,7 @@ export function dispatchTypeText(page: CdpPage, { text, replace }: EngineTypeOpt
 
 /** Sends one key, its modifiers held, to whatever holds focus. */
 export function pressKey(page: CdpPage, { key, modifiers = [] }: EnginePressOptions, call: EngineCall): Promise<void> {
-  const budget = new CallBudget(call, 'keyboard.press', classifyCdpInputError);
+  const budget = new TabBudget(page, call, 'keyboard.press', classifyCdpInputError);
   return budget.run(() => budget.send(() => page.keyboard.press(chord(key, modifiers), gesture(budget))));
 }
 

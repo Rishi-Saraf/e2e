@@ -588,6 +588,31 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('fails a swipe at a point as a closed tab when the tab closes as the swipe reads the viewport', async () => {
+    const own = await tab('/plain');
+    const { sessionId } = own.session;
+    const { targetId } = own;
+    const sent: string[] = [];
+    try {
+      const send = own.session.send.bind(own.session) as (method: string, params?: unknown) => Promise<unknown>;
+      own.session.send = ((method: string, params?: unknown) => {
+        sent.push(method);
+        const reply = send(method, params);
+        if (!method.startsWith('Runtime.')) return reply;
+        // The browser's word that the tab closed arrives with the reply, before the swipe resumes.
+        return reply.then((answer) => {
+          browser.connection.detachSession(sessionId);
+          browser.connection.root.emit('Target.detachedFromTarget', { sessionId, targetId });
+          return answer;
+        });
+      }) as typeof own.session.send;
+      await expect(performAtPoint(own, { x: 20, y: 20 }, { kind: 'swipe', direction: 'down' }, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+      expect(sent.filter((method) => method.startsWith('Input.'))).toEqual([]);
+    } finally {
+      await browser.connection.root.send('Target.closeTarget', { targetId });
+    }
+  });
+
   it('sends no move for a drag once its call ended while drag interception was set up', async () => {
     const own = await tab('/plain');
     try {
