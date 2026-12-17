@@ -15,7 +15,7 @@ import type { LocatorAction, LocatorActionKind, SemanticNode, ViewportPoint, Vie
 import { asEngineError, ConfigurationError, TestError } from '../internal/errors.ts';
 import { requireKey } from '../internal/keys.ts';
 import { SWIPE } from '../internal/swipe.ts';
-import { sleep } from '../internal/time.ts';
+import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, sleep } from '../internal/time.ts';
 import { clampToViewport, requireFinitePoint, requireViewportSize, viewportShare } from '../internal/geometry.ts';
 import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue, ScrollDirection, Secret } from '../types.ts';
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
@@ -763,16 +763,21 @@ export class ActionDispatcher {
           if (!this.verbs.has('scrollTo')) {
             if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
           } else {
+            const operation = this.accounting.actionOperation();
             try {
-              await this.session.perform(found.ref, { kind: 'scrollIntoView' }, this.accounting.actionOperation());
+              await this.session.perform(found.ref, { kind: 'scrollIntoView' }, { ...operation, timeoutMs: Math.min(operation.timeoutMs, SCROLL_INTO_VIEW_LIMIT_MS) });
             } catch (cause) {
               // A row a windowed list remounted between the look and the
-              // scroll is read again from a fresh look.
+              // scroll is read again from a fresh look. A scroll that runs
+              // out of time, or that the engine refuses because the row keeps
+              // moving, leaves the row where the viewport check finds it.
               const engineError = asEngineError(cause);
-              if (engineError?.code !== 'NODE_STALE' || !engineError.retryable || stale >= MAX_STALE_RELOCATIONS) throw cause;
-              stale += 1;
-              observation = await this.feed.look('raw');
-              continue;
+              if (engineError?.code === 'NODE_STALE' && engineError.retryable && stale < MAX_STALE_RELOCATIONS) {
+                stale += 1;
+                observation = await this.feed.look('raw');
+                continue;
+              }
+              if (!scrollIntoViewGaveUp(cause)) throw cause;
             }
             if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
             // A browser brings in a row it rendered past the edge, but a

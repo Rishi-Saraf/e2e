@@ -71,10 +71,12 @@ interface ScrollScript {
    * `cancelled` as a cancelled test does, `cut` with an
    * `ACTION_MAY_HAVE_COMMITTED` and an `OPERATION_TIMEOUT` cause once the
    * deadline left it runs out, as a device does for a drag that never
-   * answered, and `committed` with no cause at once, for a reason other
-   * than the time left.
+   * answered, `committed` with no cause at once, for a reason other
+   * than the time left, `moving` with a NOT_ACTIONABLE for a target that
+   * keeps moving, and `hang` with an OPERATION_TIMEOUT once the time it
+   * was given runs out, as an engine waiting for that target does.
    */
-  readonly intoViewFails?: 'timeout' | 'budget' | 'stale' | 'gone' | 'cancelled' | 'cut' | 'committed';
+  readonly intoViewFails?: 'timeout' | 'budget' | 'stale' | 'gone' | 'cancelled' | 'cut' | 'committed' | 'moving' | 'hang';
   /** How long a swipe takes to resolve; default `SWIPE_MS`. */
   readonly swipeMs?: number;
   /** The action timeout of the locator engine; default 1000 ms. */
@@ -115,6 +117,11 @@ async function scrollScreen(script: ScrollScript) {
                 throw tooShort('ACTION_MAY_HAVE_COMMITTED', 'the drag never answered; its input may have been dispatched');
               }
               if (script.intoViewFails === 'committed') throw new EngineError('ACTION_MAY_HAVE_COMMITTED', 'the window closed while the input was sent', { retryable: false });
+              if (script.intoViewFails === 'moving') throw new EngineError('NOT_ACTIONABLE', 'the element cannot be scrolled into view: it is still moving', { retryable: false });
+              if (script.intoViewFails === 'hang') {
+                await sleep(operation.timeoutMs);
+                throw new EngineError('OPERATION_TIMEOUT', 'the element was still moving when the time ran out', { retryable: false });
+              }
               if (script.intoViewFails === 'gone') {
                 gone = true;
                 throw new EngineError('NODE_STALE', 'the node left the screen', { retryable: true });
@@ -240,6 +247,19 @@ describe('screen.scrollUntilVisible', () => {
     const { screen, swipes } = await scrollScreen({ screens: [[], [TARGET]], bringsIntoView: true, intoViewFails: 'cut' });
     await screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 300 });
     expect(swipes).toEqual([{ ref: 'root', direction: 'down', ...STEP }]);
+  });
+
+  it('passes once the target is visible, when the engine refuses to bring it into view because it keeps moving', async () => {
+    const { screen, swipes } = await scrollScreen({ screens: [[], [TARGET]], bringsIntoView: true, intoViewFails: 'moving' });
+    await screen.scrollUntilVisible(screen.getByText('Accept'));
+    expect(swipes).toEqual([{ ref: 'root', direction: 'down', ...STEP }]);
+  });
+
+  it('passes well before its timeout once the target is visible, when bringing it into view waits on a target that never stops moving', async () => {
+    const { screen } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'hang' });
+    const started = Date.now();
+    await screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 30_000 });
+    expect(Date.now() - started).toBeLessThan(30_000);
   });
 
   it('keeps bringing the target into view that may have committed for another reason as the failure it is', async () => {

@@ -161,6 +161,18 @@ describe('the look after scrolling to text', () => {
     expect(intoView).toBe(2);
   });
 
+  it('finds a row in view that keeps moving, when the engine refuses to scroll it into view', async () => {
+    const fake = createFakeEngine({
+      platform: 'web',
+      actions: ['swipe', 'scrollIntoView'],
+      perform: (_ref, action) => {
+        if (action.kind === 'scrollIntoView') throw engineFailure('NOT_ACTIONABLE', 'the element cannot be scrolled into view: it is still moving', false);
+      },
+      scene: () => [{ id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } }],
+    });
+    expect(await scrollToFinalRow(fake.engine)).toBeUndefined();
+  });
+
   it('pages once more when the scroll into view leaves a row past the edge, as a device does for a row outside any scroll container', async () => {
     let swipes = 0;
     const row: ScriptedNode = { id: 'row', role: 'button', name: 'Final row', appearsAfterSwipes: 1, rect: { x: 0, y: 900, width: 100, height: 40 } };

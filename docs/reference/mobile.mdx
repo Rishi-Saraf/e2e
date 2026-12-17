@@ -1620,8 +1620,8 @@ so does the focused field.
   instead of the vertical list around it, so it doesn't move.
 - An element behind the soft keyboard counts as clipped and scrolls above it,
   unless the device reports no keyboard bounds.
-- `scrollIntoView` doesn't check for overlapping sticky headers or footers
-  after moving an element away from the edge.
+- An element already inside its container doesn't move, even when a sticky
+  header or footer covers it.
 
 ## Video recording cleanup
 

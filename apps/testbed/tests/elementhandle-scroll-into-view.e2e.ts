@@ -82,8 +82,7 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
     await testWaiting(screen, "div => div.parentElement.style.display = 'block'");
   });
 
-  test('should wait for element to stop moving', async ({ screen, context }) => {
-    test.skip(context.metadata.browser === 'chromium', 'Chromium scrolls a moving element in after a short wait');
+  test('should wait for element to stop moving', async ({ screen }) => {
     await screen.navigate(content(`
       <style>
         @keyframes move {
@@ -97,25 +96,6 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
       <div class=animated>moving</div>
     `));
     await testWaiting(screen, "div => div.classList.remove('animated')");
-  });
-
-  test('scrolls an element that never stops moving into view on Chromium', async ({ screen, context }) => {
-    test.skip(context.metadata.browser !== 'chromium', 'covers Chromium only');
-    await screen.navigate(content(`
-      <style>
-        @keyframes move {
-          from { margin-left: 0; }
-          to { margin-left: 200px; }
-        }
-        div.animated {
-          animation: 2s linear 0s infinite alternate move;
-        }
-      </style>
-      <div style="height: 3000px"></div>
-      <div id=target class=animated>moving</div>
-    `));
-    await screen.locator('#target').scrollIntoView();
-    await expect(screen.locator('#target')).toBeInViewport();
   });
 
   test('should timeout waiting for visible', async ({ screen }) => {

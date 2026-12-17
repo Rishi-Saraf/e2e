@@ -1099,12 +1099,14 @@ Touch engines run each drag for `durationMs`, while wheel-based engines ignore
 agent's `scroll` default to `0.5` and `400` ms, while `scrollUntilVisible()`
 and `scroll_to` default to `SCROLL_STEP`.
 
-When a `swipe` or `scrollIntoView` runs out of time, set the `cause` of the
-error you throw to an `OPERATION_TIMEOUT` error. Throw `OPERATION_TIMEOUT` if
-no input went out, or `ACTION_MAY_HAVE_COMMITTED` if input may have gone out.
-On a `swipe`, `scrollUntilVisible()` treats both as its deadline expiring. On
-`scrollIntoView`, `scrollUntilVisible()` still succeeds on either timeout error
-because the target is already visible, while `scroll_to` fails on them.
+When a `swipe` or `scrollIntoView` runs out of time before any input went
+out, throw `OPERATION_TIMEOUT`. If input may have gone out, throw
+`ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` `cause`. If you refuse
+early because the time left can't fit the gesture, set an `OPERATION_TIMEOUT`
+`cause` on the error you throw. On a `swipe`, `scrollUntilVisible()` treats
+these as its timeout expiring. On `scrollIntoView`, `scrollUntilVisible()` and
+`scroll_to` keep the target they found as visible on these errors and on
+`NOT_ACTIONABLE`.
 
 `scrollUntilVisible()` and the agent's `scroll_to` call `scrollIntoView` once
 they find the target, even if it was already visible. Leave a node that is

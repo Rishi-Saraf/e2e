@@ -49,7 +49,7 @@ import {
   testIdQuery,
   textQuery,
 } from './expression.ts';
-import { type Deadline, isInputBudgetTimeout, isOperationTimeout, POLL_INTERVAL_MS, pollReads } from '../internal/time.ts';
+import { Deadline, isInputBudgetTimeout, isOperationTimeout, POLL_INTERVAL_MS, pollReads, SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp } from '../internal/time.ts';
 import { SampleHistory } from '../expect/samples.ts';
 import type { ArtifactSink } from '../run/client.ts';
 
@@ -389,9 +389,11 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
         // just read, so a device doesn't capture the screen again. With the
         // deadline spent, the node read as visible is the answer, since a
         // scroll then could only fail on a node that moved since the read.
+        // The scroll has a shorter limit of its own, so a node that never
+        // stops moving doesn't hold the search for the whole deadline.
         if (engine.supports('scrollIntoView') && !deadline.expired()) {
           try {
-            await engine.session.perform(node.ref, { kind: 'scrollIntoView' }, engine.operationWithin(deadline));
+            await engine.session.perform(node.ref, { kind: 'scrollIntoView' }, engine.operationWithin(Deadline.min(deadline, new Deadline(SCROLL_INTO_VIEW_LIMIT_MS))));
           } catch (cause) {
             // A node that left the screen before the scroll reached it must
             // be read as visible again.
@@ -400,11 +402,12 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
               if (deadline.expired()) throw notVisible(cause);
               continue;
             }
-            // The node is visible, so a scroll that can't finish before the
-            // deadline doesn't fail the search. A scroll the deadline cut off
-            // after its input went out may have committed, which an engine
-            // reports with an `OPERATION_TIMEOUT` cause.
-            if (!isOperationTimeout(cause) && !isInputBudgetTimeout(cause)) throw translateLocatorError(cause, internals.expression);
+            // The node is visible, so a scroll that can't finish in its time,
+            // or that the engine refuses because the node keeps moving,
+            // doesn't fail the search. A scroll cut off after its input went
+            // out may have committed, which an engine reports with an
+            // `OPERATION_TIMEOUT` cause.
+            if (!scrollIntoViewGaveUp(cause)) throw translateLocatorError(cause, internals.expression);
           }
         }
         return;
