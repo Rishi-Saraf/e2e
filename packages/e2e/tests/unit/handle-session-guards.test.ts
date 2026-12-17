@@ -98,7 +98,7 @@ describe('HandleSession operations', () => {
         return async function (this: unknown) { calledOnHandle = this === handle; };
       },
     });
-    await session.app.open(OP, { restart });
+    await expect(session.app.open(OP, { restart })).resolves.toBeUndefined();
     expect(calledOnHandle).toBe(true);
     await expect(session.app.open(OP, { restart })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(reads).toBe(2);
