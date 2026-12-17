@@ -962,6 +962,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (initial === null) return { box: null, moving: false };
       // A transition can show its starting position twice while waiting for its first rendered frame.
       const animated = (): boolean => {
+        // An element with display: contents is aimed at through its content, which its own animations move. A frame
+        // whose callback runs before the page draws again reads the same box twice, as a touch at once then hits.
+        if (getComputedStyle(element).display === 'contents' && element.getAnimations?.({ subtree: true }).some((animation) => animation.pending || animation.playState === 'running')) return true;
         for (let at: Element | null = element; at !== null; at = flatParent(at)) {
           if (at.getAnimations?.().some((animation) => animation.pending || animation.playState === 'running')) return true;
         }
