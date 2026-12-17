@@ -472,6 +472,40 @@ it.each(['earlier listing', 'later listing', 'cleanup', 'cleanup after closure']
   }
 });
 
+it.each(['status', 'title', 'filter', 'wait', 'close'])('tracks a rediscovered window when a listing returns no wrapper to the caller during %s', async (route) => {
+  let builds = 0;
+  const fake = createFakeEngine({ screens: {}, extend: () => () => ({ screen: () => ({ serial: ++builds }) }) });
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext;
+  const windows = fake.screens!;
+  windows.add('Document');
+  /** Drop the caller's reference only after a listing has confirmed that the window is open again. */
+  const rediscover = async () => {
+    const held = (await context.screens())[1] as WindowScreen & { serial: number };
+    const serial = held.serial;
+    windows.relist((open) => open.slice(0, 1));
+    expect(await context.screens()).toHaveLength(1);
+    await collect();
+    expect(held.serial).toBe(serial);
+    windows.relist((open) => open);
+    if (route === 'title') expect(await held.title()).toBe('Document');
+    else if (route === 'filter') expect(await context.screens({ title: 'Main' })).toHaveLength(1);
+    else if (route === 'wait') expect(await (await context.waitForScreen({ title: 'Main' })).title()).toBe('Main');
+    else expect(await held.isClosed()).toBe(false);
+    if (route === 'close') await held.close();
+    return { ref: new WeakRef(held), serial };
+  };
+  const { ref, serial } = await rediscover();
+  await collect();
+  if (route === 'close') {
+    expect(ref.deref()).toBeUndefined();
+    expect(await context.screens()).toHaveLength(1);
+  } else {
+    expect(ref.deref()?.serial).toBe(serial);
+    expect((await context.screens())[1]).toBe(ref.deref());
+  }
+});
+
 it('keeps a window the caller holds across an unreadable desktop listing', async () => {
   const fake = createFakeEngine({ screens: {} });
   const { fixtures } = await attemptFixtures(fake.engine);

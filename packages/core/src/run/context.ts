@@ -267,26 +267,18 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
   const { engine, steps } = base;
   const { windows } = engine.session;
 
-  // The session releases the identity on close, including tabs closed by the agent.
+  // An open window keeps its screen. A caller holding the screen keeps the
+  // same identity through a temporary omission. Neither map owns its keys.
   const held = new WeakMap<object, WindowScreen>();
-  // Desktop can omit an unreadable window temporarily. Its id is never reused, so a caller
-  // still holding the wrapper must get the same one when the window becomes readable again.
-  const byId = new Map<string, WeakRef<WindowScreen>>();
-  const released = new FinalizationRegistry<string>((id) => {
-    if (byId.get(id)?.deref() === undefined) byId.delete(id);
-  });
+  const identities = new WeakMap<WindowScreen, object>();
   const screenOf = (listed: EngineScreen): WindowScreen => {
     const identity = windowIdentity(listed);
     const known = held.get(identity);
     if (known !== undefined) return known;
-    let screen = byId.get(listed.id)?.deref();
-    if (screen === undefined) {
-      const screenContext: ScreenContext = { ...base, engine: engine.onScreen(listed.id) };
-      screen = buildScreen<WindowScreen>(screenContext, parts.screenExtension, parts.lifecycle, windowMembers(screenContext, listed.id));
-      byId.set(listed.id, new WeakRef(screen));
-      released.register(screen, listed.id);
-    }
+    const screenContext: ScreenContext = { ...base, engine: engine.onScreen(listed.id) };
+    const screen = buildScreen<WindowScreen>(screenContext, parts.screenExtension, parts.lifecycle, windowMembers(screenContext, listed.id));
     held.set(identity, screen);
+    identities.set(screen, identity);
     return screen;
   };
 

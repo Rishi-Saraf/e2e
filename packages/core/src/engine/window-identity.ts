@@ -22,7 +22,7 @@ const ACTIVE_SCREEN = Symbol('active screen');
 type ScreenKey = string | typeof ACTIVE_SCREEN;
 
 interface ScreenMemory {
-  readonly identity: object;
+  identity: object;
   /** Earlier listings cannot rule out a window that opened after they began. */
   readonly firstListing: number;
   /** The newest observation supplies the address of a viewport swipe. */
@@ -39,6 +39,12 @@ export class WindowStore {
   private readonly listForCleanup: ReadScreens;
   private readonly checkScreen: (screen: EngineScreen) => EngineScreen;
   private readonly memories = new Map<ScreenKey, ScreenMemory>();
+  // A desktop listing may omit a window temporarily. As long as a caller holds
+  // its screen, any listing can recover its identity, even a status check.
+  private readonly byId = new Map<string, WeakRef<object>>();
+  private readonly collected = new FinalizationRegistry<string>((id) => {
+    if (this.byId.get(id)?.deref() === undefined) this.byId.delete(id);
+  });
   // Until a locator finishes, its ref keeps just the revision strings alive.
   // Another window's lookups cannot evict them, even during a temporary omission.
   private readonly outstanding = new WeakMap<NodeRef, Map<string, string>>();
@@ -91,7 +97,20 @@ export class WindowStore {
     return located?.get(nodeId);
   }
 
-  /** Only the first observation creates an identity. */
+  /** Window ids are never reused. The index itself keeps no window alive. */
+  private identity(id: string, memory?: ScreenMemory): object {
+    let identity = this.byId.get(id)?.deref();
+    if (identity === undefined) {
+      identity = memory?.identity ?? {};
+      this.byId.set(id, new WeakRef(identity));
+      this.collected.register(identity, id);
+    }
+    // Only a listing or open can restore a screen. A late locator reply cannot.
+    if (memory !== undefined) memory.identity = identity;
+    return identity;
+  }
+
+  /** Remember the viewport and revision history independently of screen discovery. */
   private remember(id: ScreenKey): ScreenMemory {
     let held = this.memories.get(id);
     if (held === undefined) {
@@ -224,8 +243,8 @@ export class WindowStore {
     if (live) this.unconfirmed.delete(id);
     else if (this.opening > 0 && !closed.has(id)) {
       if (!this.memories.has(id)) this.unconfirmed.add(id);
-    } else return sessionWindow(screen, this.memories.get(id)?.identity ?? {});
-    return sessionWindow(screen, this.remember(id).identity);
+    } else return sessionWindow(screen, this.identity(id));
+    return sessionWindow(screen, this.identity(id, this.remember(id)));
   }
 
   /** Opening can overlap a restart or a listing that has already seen the new window close. */
