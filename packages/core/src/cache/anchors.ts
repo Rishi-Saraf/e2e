@@ -253,20 +253,15 @@ function unwrapToken(raw: string): { readonly lead: string; readonly body: strin
   let lead = '';
   let body = raw;
   let trail = '';
-  while (body.length > 1) {
+  while (body.length > 1 && '.,;:'.includes(body[body.length - 1]!)) {
     const last = body[body.length - 1]!;
-    if ('.,;:'.includes(last)) {
-      trail = `${last}${trail}`;
-      body = body.slice(0, -1);
-      continue;
-    }
-    if (body.length > 2 && MATCHING_DELIMITERS[body[0]!] === last) {
-      lead += body[0]!;
-      trail = `${last}${trail}`;
-      body = body.slice(1, -1);
-      continue;
-    }
-    break;
+    trail = `${last}${trail}`;
+    body = body.slice(0, -1);
+  }
+  while (body.length > 2 && MATCHING_DELIMITERS[body[0]!] === body[body.length - 1]) {
+    lead += body[0]!;
+    trail = `${body[body.length - 1]!}${trail}`;
+    body = body.slice(1, -1);
   }
   return { lead, body, trail };
 }
@@ -294,7 +289,8 @@ function tokenTransitions(token: string): number {
 function isSymbolSecret(token: string): boolean {
   if (token.length < 12 || !/^[!-~]+$/.test(token)) return false;
   if (!/[A-Za-z]/.test(token) || !/\d/.test(token)) return false;
-  if (STRUCTURED_TOKEN.some((pattern) => pattern.test(token))) return false;
+  const normalized = token.replace(/[.,;:]+$/, '');
+  if (STRUCTURED_TOKEN.some((pattern) => pattern.test(token) || pattern.test(normalized))) return false;
   if (SECRET_SYMBOL.test(token)) return tokenTransitions(token) >= 4;
   return /[^A-Za-z0-9._-]/.test(token) && /[a-z]/.test(token) && /[A-Z]/.test(token) && tokenTransitions(token) >= 8;
 }

@@ -234,6 +234,7 @@ describe('describeDelta', () => {
       'k9!m2@p7#q4$r8%t',
       'dG9rZW4xMjM0NTY3ODkw+aB/c=',
       'rT5(kL9)mP2[wQ7]',
+      '"aB3!kQ9#xZ2."',
       'Temporary password: "aB3!kQ9#xZ2$mN7%".',
     ]) {
       const end = nodes([
@@ -554,6 +555,7 @@ describe('deltaMismatch', () => {
     const issued = (id: string, secret: string) => node(id, { role: 'alert', text: `Temporary password: ${secret}` });
     expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7%' }], [issued('a', 'zY9@pL4$wR8!cT2&')])).toBe(true);
     expect(holds([{ role: 'alert', text: 'Temporary password: "aB3!kQ9#xZ2$mN7%".' }], [issued('a', '"zY9@pL4$wR8!cT2&".')])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'Temporary password: "aB3!kQ9#xZ2."' }], [issued('a', '"zY9@pL4$wR8;"')])).toBe(true);
     expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7%' }], [node('x', { role: 'alert', text: 'Password reset failed' })])).toBe(false);
   });
 
