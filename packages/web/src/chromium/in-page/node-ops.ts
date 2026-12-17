@@ -296,7 +296,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         }
         if (!(child instanceof Element)) continue;
         if (firstArea(Array.from(child.getClientRects())) !== null) return { kind: 'element', element: child };
-        if (getComputedStyle(child).display === 'contents') {
+        const style = getComputedStyle(child);
+        if (style.display !== 'none' && style.overflowX !== 'hidden' && style.overflowY !== 'hidden' && style.overflowX !== 'clip' && style.overflowY !== 'clip') {
           const nested = visit(child);
           if (nested !== null) return nested;
         }

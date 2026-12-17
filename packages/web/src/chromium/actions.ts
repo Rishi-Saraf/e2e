@@ -637,10 +637,17 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
     async () => {
       // If the drop target is clipped by a scroll container or offscreen, resolving it will scroll
       // the source away before any pointer move runs, preventing Chromium from starting an HTML5 drag.
-      // Move past Chromium's drag threshold while the source is still under the pointer.
-      const view = other.frameId === step.frameId ? await op(other, 'viewportIntersection').catch(() => undefined) : undefined;
-      if (view === undefined || view.ratio < 1) {
-        const destBox = other.frameId === step.frameId ? await op(other, 'box').catch(() => null) : null;
+      // Move past Chromium's drag threshold along the target's dominant axis while the source is still under the pointer.
+      const view = await op(other, 'viewportIntersection').catch(() => undefined);
+      const destBox = await op(other, 'box').catch(() => null);
+      const localCenter = destBox === null ? undefined : { x: destBox.x + destBox.width / 2, y: destBox.y + destBox.height / 2 };
+      const offset = localCenter === undefined
+        ? undefined
+        : other.frameId === page.mainFrame
+          ? { x: 0, y: 0, hit: true }
+          : await page.frameOffset(other.frameId, localCenter).catch(() => undefined);
+      const visibleWithoutScroll = view !== undefined && view.ratio >= 1 && (other.frameId === step.frameId || offset?.hit === true);
+      if (!visibleWithoutScroll) {
         const viewport = await page.viewportSize();
         const stepToward = (origin: number, delta: number, limit: number): number => {
           const dir = delta === 0 ? (origin >= 10 ? -1 : 1) : Math.sign(delta);
@@ -648,9 +655,9 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
           return candidate >= 0 && candidate < limit ? candidate : origin - dir * 10;
         };
         let start: ViewportPoint;
-        if (destBox !== null) {
-          const dx = destBox.x + destBox.width / 2 - source.local.x;
-          const dy = destBox.y + destBox.height / 2 - source.local.y;
+        if (localCenter !== undefined && offset !== undefined) {
+          const dx = localCenter.x + offset.x - source.point.x;
+          const dy = localCenter.y + offset.y - source.point.y;
           start = Math.abs(dx) >= Math.abs(dy)
             ? whole({ x: stepToward(source.point.x, dx, viewport.width), y: source.point.y })
             : whole({ x: source.point.x, y: stepToward(source.point.y, dy, viewport.height) });

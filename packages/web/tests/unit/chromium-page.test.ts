@@ -1165,6 +1165,31 @@ describe('CdpPage regressions on real Chromium', () => {
       );
       await performOnNode(own, reg, await findRef('#p-src'), { kind: 'dragTo', target: await findRef('#p-dst') }, call());
       expect(await own.evaluateMainWorld(own.mainFrame, `window.axis`)).toBe('x');
+
+      // Cross-frame vertical pointer drag must preserve the vertical axis rather than nudging horizontally.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `new Promise((resolve) => {
+          document.body.innerHTML = '<div id="cf-src" style="width:100px;height:60px">Src</div><div style="height:200px"></div><iframe id="cf-frame" style="width:200px;height:120px;border:0" srcdoc="<div id=cf-dst style=&quot;width:100px;height:60px&quot;>Dst</div>"></iframe>';
+          window.cfAxis = null;
+          let down = null;
+          document.querySelector('#cf-src').addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+          window.addEventListener('pointermove', (e) => {
+            if (!down || window.cfAxis) return;
+            const dx = Math.abs(e.clientX - down.x), dy = Math.abs(e.clientY - down.y);
+            if (dx >= 5 || dy >= 5) window.cfAxis = dx >= dy ? 'x' : 'y';
+          });
+          const frame = document.querySelector('#cf-frame');
+          if (frame.contentDocument?.querySelector('#cf-dst')) resolve(true);
+          else frame.addEventListener('load', () => resolve(true), { once: true });
+        })`,
+        [],
+        true,
+      );
+      const cfSrc = (await locate(own, selectorNode('#cf-src'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      const cfDst = (await locate(own, frameNode('#cf-frame', selectorNode('#cf-dst')), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await performOnNode(own, reg, cfSrc, { kind: 'dragTo', target: cfDst }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `window.cfAxis`)).toBe('y');
     } finally {
       await own.close();
     }
@@ -1245,6 +1270,13 @@ describe('CdpPage regressions on real Chromium', () => {
       );
       await performOnNode(own, reg, await findRef('#sticky-btn'), { kind: 'tap' }, call(2_000));
       expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#sticky-btn').dataset.hit`)).toBe('sticky');
+
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<main style="height:100px;overflow:auto"><button id="zero-overflow" style="display:contents" onclick="this.dataset.hit=\\'zero\\'"><span style="display:block;width:0;height:0;white-space:nowrap">Click</span><span style="display:block;margin-top:900px;height:32px">Far</span></button></main>'`,
+      );
+      await performOnNode(own, reg, await findRef('#zero-overflow'), { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#zero-overflow').dataset.hit`)).toBe('zero');
     } finally {
       await own.close();
     }
