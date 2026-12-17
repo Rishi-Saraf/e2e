@@ -180,7 +180,7 @@ function act(step: Step, action: LocatorAction): Promise<void> {
       return scrollIntoView(step);
     case 'fill':
     case 'clear':
-      return followLabel(step).then((target) => fill(target, action.kind === 'fill' ? action.value : ''));
+      return followLabel(step).then((target) => fill(target, action.kind === 'fill' ? action.value : '', action.kind === 'fill' && action.sensitive));
     case 'check':
     case 'uncheck':
       return setChecked(step, action.kind === 'check');
@@ -315,6 +315,33 @@ async function scrollIntoView(step: Step): Promise<void> {
   });
 }
 
+/** Installs a capture `beforeinput` blocker on a non-target frame while a sensitive fill dispatches CDP input. */
+const BLOCK_FOREIGN_BEFOREINPUT = `(() => {
+  const key = Symbol.for('e2e.sensitiveFillGuard');
+  const prev = Reflect.get(window, key);
+  if (prev && typeof prev.cleanup === 'function') prev.cleanup();
+  let blocked = false;
+  const onBeforeInput = (event) => {
+    blocked = true;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener('beforeinput', onBeforeInput, { capture: true });
+  Reflect.set(window, key, {
+    cleanup: () => {
+      window.removeEventListener('beforeinput', onBeforeInput, { capture: true });
+      Reflect.deleteProperty(window, key);
+      return blocked;
+    },
+  });
+})()`;
+
+/** Removes the window-level sensitive fill `beforeinput` guard independently of the original element's connected state. */
+const CLEANUP_SENSITIVE_FILL_GUARD = `(() => {
+  const guard = Reflect.get(window, Symbol.for('e2e.sensitiveFillGuard'));
+  return guard && typeof guard.cleanup === 'function' ? Boolean(guard.cleanup()) : false;
+})()`;
+
 /**
  * Date, time, color, and range inputs take their value directly; a text
  * field is focused and selected in the page, then filled through CDP
@@ -322,18 +349,38 @@ async function scrollIntoView(step: Step): Promise<void> {
  * cancellable `beforeinput` event without sending keystrokes to page key
  * listeners.
  */
-async function fill(step: Step, value: string): Promise<void> {
+async function fill(step: Step, value: string, sensitive = false): Promise<void> {
   const { budget, page } = step;
   await waitReady(step, 'checkEditable');
-  const outcome = await sendOp(budget, step, 'fillValue', value);
+  const outcome = await sendOp(budget, step, 'fillValue', value, sensitive);
   if (outcome.kind === 'set') {
     if (!outcome.result.ok) throw notActionable(outcome.result.reason);
     return;
   }
   if (outcome.kind === 'lostFocus') throw lostFocus();
   if (outcome.kind === 'inserted') return;
-  if (value === '') await budget.send(() => page.keyboard.press('Delete', gesture(budget)));
-  else await budget.send(() => page.keyboard.insertText(value));
+  const guardedFrames: string[] = sensitive ? [step.frameId] : [];
+  let blocked = false;
+  try {
+    if (sensitive) {
+      const foreign = page.frames()
+        .filter((frame) => frame.frameId !== step.frameId && frame.mainWorldId !== undefined)
+        .map((frame) => frame.frameId);
+      await Promise.all(foreign.map(async (frameId) => {
+        const ok = await page.evaluateMainWorld<void>(frameId, BLOCK_FOREIGN_BEFOREINPUT).then(() => true, () => false);
+        if (ok) guardedFrames.push(frameId);
+      }));
+    }
+    if (value === '') await budget.send(() => page.keyboard.press('Delete', gesture(budget)));
+    else await budget.send(() => page.keyboard.insertText(value));
+  } finally {
+    if (guardedFrames.length > 0) {
+      const results = await Promise.all(guardedFrames.map((frameId) =>
+        page.evaluateMainWorld<boolean>(frameId, CLEANUP_SENSITIVE_FILL_GUARD).catch(() => false)));
+      blocked = results.some(Boolean);
+    }
+  }
+  if (blocked) throw lostFocus();
 }
 
 /**

@@ -618,6 +618,66 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('refuses sensitive fills when focus moves synchronously, via microtask, or when password type changes', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<input id="pw-sync" type="password" aria-label="Sync"><input id="pw-micro" type="password" aria-label="Micro"><input id="pw-type" type="password" aria-label="Mutate"><input id="plain" type="text">';
+        const plain = document.getElementById('plain');
+        document.getElementById('pw-sync').addEventListener('focus', () => plain.focus());
+        document.getElementById('pw-micro').addEventListener('focus', () => queueMicrotask(() => plain.focus()));
+        document.getElementById('pw-type').addEventListener('focus', (event) => { event.target.type = 'text'; });
+      })()`);
+      for (const id of ['#pw-sync', '#pw-micro', '#pw-type']) {
+        const [field] = await nodesOn(own, { kind: 'custom', type: 'selector', value: id });
+        await expect(
+          performOnNode(own, registry, field!.ref, { kind: 'fill', value: 'top-secret', sensitive: true }, call()),
+        ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      }
+      expect(
+        await own.evaluateMainWorld<string[]>(
+          own.mainFrame,
+          `['#plain', '#pw-sync', '#pw-micro', '#pw-type'].map((s) => document.querySelector(s).value)`,
+        ),
+      ).toEqual(['', '', '', '']);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('cleans up the sensitive fill guard when the password input removes itself on input and blocks cross-frame focus redirects', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<input id="pw-remove" type="password"><input id="next" type="text"><iframe id="child" srcdoc="<input id=pw-frame type=password>"></iframe>';
+        document.getElementById('pw-remove').addEventListener('input', (event) => { event.target.remove(); });
+      })()`);
+      await expect.poll(() => own.frames().filter((frame) => frame.mainWorldId !== undefined).length).toBe(2);
+      const [pwRemove] = await nodesOn(own, { kind: 'custom', type: 'selector', value: '#pw-remove' });
+      await performOnNode(own, registry, pwRemove!.ref, { kind: 'fill', value: 'secret-1', sensitive: true }, call());
+      const [next] = await nodesOn(own, { kind: 'custom', type: 'selector', value: '#next' });
+      await performOnNode(own, registry, next!.ref, { kind: 'fill', value: 'hello', sensitive: false }, call());
+      await own.keyboard.type('world', {});
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.getElementById('next').value`)).toBe('helloworld');
+
+      // Cross-frame focus hijack: iframe password input shifts focus to parent frame plain input on focus.
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.getElementById('next').value = '';
+        const child = document.getElementById('child').contentDocument;
+        child.getElementById('pw-frame').addEventListener('focus', () => {
+          document.getElementById('next').focus();
+        });
+      })()`);
+      const [pwFrame] = await nodesOn(own, frameNode('#child', { kind: 'custom', type: 'selector', value: '#pw-frame' }));
+      await expect(
+        performOnNode(own, registry, pwFrame!.ref, { kind: 'fill', value: 'secret-2', sensitive: true }, call()),
+      ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.getElementById('next').value`)).toBe('');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('taps inside frames an ancestor scales, in process and out of it', async () => {
     const own = await tab('/scaled-frames');
     try {

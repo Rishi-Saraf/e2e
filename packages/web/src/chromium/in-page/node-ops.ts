@@ -44,7 +44,7 @@ export interface NodeOps {
   isVisible(): boolean;
   isHidden(): boolean;
   isEditable(): boolean;
-  clear(): FillOutcome;
+  clear(): Promise<FillOutcome>;
   activeUnder(): Element | null;
   followLabel(): Element | null;
   checkControlEnabled(): Readiness;
@@ -127,7 +127,7 @@ export interface NodeOps {
   /** A wheel needs a hit point but does not press the element. */
   swipeBox(align?: ScrollAlign): ActionableProbe;
   /** Runs `setValue`, else `selectContents` + `insertText`, in one call. */
-  fillValue(value: string): FillOutcome;
+  fillValue(value: string, sensitive?: boolean): Promise<FillOutcome>;
   /** Reads checked state and native-radio refusal for `check`/`uncheck` in one call. */
   checkState(want: boolean): CheckState;
   /** Checks whether a node is a file chooser trigger, a busy file input, an invalid file input, or ready for `count` files. */
@@ -1086,17 +1086,83 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         ? { ok: false, reason: 'it has no box on screen to swipe', final: true }
         : { ok: false, reason: 'it has no box on screen to swipe' };
     },
-    fillValue(value) {
+    async fillValue(value, sensitive = false) {
       const ready = ops.checkEditable();
       if (!ready.ok) return { kind: 'set', result: ready };
       const set = ops.setValue(value);
       if (set !== null) return { kind: 'set', result: set };
+      const initial = live();
+      const wasSecure = initial instanceof HTMLInputElement && typeOf(initial) === 'password';
       if (!ops.selectContents()) return { kind: 'lostFocus' };
       const target = live(false);
       const empty = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
         ? target.value === ''
         : target.firstElementChild === null && (target.textContent ?? '') === '';
       if (value === '' && empty) return { kind: 'inserted' };
+      if (!sensitive) return { kind: 'insert' };
+      // Drain microtasks queued by focus/select handlers so an async focus redirect
+      // or type mutation is caught before Input.insertText runs.
+      await Promise.resolve();
+      await Promise.resolve();
+      const current = live(false);
+      const host = editingHost(current);
+      if (current !== initial || !holdsFocus(host)) return { kind: 'lostFocus' };
+      if (wasSecure && !(current instanceof HTMLInputElement && typeOf(current) === 'password')) return { kind: 'lostFocus' };
+      // Guard the CDP Input.insertText boundary against macrotask/timer focus shifts or type changes.
+      const guardKey = Symbol.for('e2e.sensitiveFillGuard');
+      const win = current.ownerDocument.defaultView;
+      if (win !== null) {
+        const previous = Reflect.get(win, guardKey) as { cleanup(): boolean } | undefined;
+        previous?.cleanup();
+        let blocked = false;
+        const isInitialTarget = (eventTarget: EventTarget | null): boolean =>
+          eventTarget !== null
+          && (eventTarget === initial || (host instanceof HTMLElement && host.isContentEditable && typeof (eventTarget as Node).nodeType === 'number' && host.contains(eventTarget as Node)));
+        const stillSecure = (): boolean =>
+          !wasSecure || (initial instanceof HTMLInputElement && typeOf(initial) === 'password');
+        const closedHosts: { root: ShadowRoot; host: Element }[] = [];
+        for (let at: Element = initial; ;) {
+          const root = at.getRootNode();
+          if (root.nodeType !== 11 || (root as ShadowRoot).host == null) break;
+          const sr = root as ShadowRoot;
+          if (sr.mode === 'closed') closedHosts.push({ root: sr, host: sr.host });
+          at = sr.host;
+        }
+        const outermostClosedHost = closedHosts.at(-1)?.host;
+        const block = (event: Event): void => {
+          blocked = true;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        };
+        const onWindowBeforeInput = (event: Event): void => {
+          if (!initial.isConnected || !stillSecure()) {
+            block(event);
+            return;
+          }
+          const actual = event.composedPath()[0] ?? event.target;
+          if (outermostClosedHost !== undefined) {
+            if (actual !== outermostClosedHost) block(event);
+            return;
+          }
+          if (!isInitialTarget(actual)) block(event);
+        };
+        const onClosedBeforeInput = (event: Event): void => {
+          if (!initial.isConnected || !stillSecure() || !isInitialTarget(event.composedPath()[0] ?? event.target)) {
+            block(event);
+          }
+        };
+        const innerClosedRoot = closedHosts[0]?.root;
+        win.addEventListener('beforeinput', onWindowBeforeInput, { capture: true });
+        innerClosedRoot?.addEventListener('beforeinput', onClosedBeforeInput, { capture: true });
+        Reflect.set(win, guardKey, {
+          cleanup: () => {
+            win.removeEventListener('beforeinput', onWindowBeforeInput, { capture: true });
+            innerClosedRoot?.removeEventListener('beforeinput', onClosedBeforeInput, { capture: true });
+            Reflect.deleteProperty(win, guardKey);
+            return blocked;
+          },
+        });
+      }
       return { kind: 'insert' };
     },
     checkState(want) {
