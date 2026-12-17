@@ -1259,6 +1259,28 @@ describe('CdpPage regressions on real Chromium', () => {
         code: 'NOT_ACTIONABLE',
         message: expect.stringContaining('selection changed'),
       });
+
+      // Narrowing a contenteditable selection inside beforeinput without canceling must also be rejected before deleting.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<div id="narrow" contenteditable="true">abc def</div>';
+          document.querySelector('#narrow').addEventListener('beforeinput', () => {
+            const text = document.querySelector('#narrow').firstChild;
+            const r = document.createRange();
+            r.setStart(text, 0);
+            r.setEnd(text, 3);
+            const sel = document.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(r);
+          });
+        })()`,
+      );
+      await expect(performOnNode(own, reg, await findRef('#narrow'), { kind: 'fill', value: '', sensitive: false }, call(300))).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('selection changed'),
+      });
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#narrow').textContent`)).toBe('abc def');
     } finally {
       await own.close();
     }
@@ -1357,6 +1379,23 @@ describe('CdpPage regressions on real Chromium', () => {
       );
       await performOnNode(own, reg, await findRef('#dc-src'), { kind: 'dragTo', target: await findRef('#dc-dst') }, call());
       expect(await own.evaluateMainWorld(own.mainFrame, `window.dcAxis`)).toBe('y');
+
+      // Same-frame iframe HTML5 drag where the destination sits below the top-level viewport must start dragging before scrolling.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `new Promise((resolve) => {
+          document.body.innerHTML = '<iframe id="sf-frame" style="width:300px;height:1400px;border:0" srcdoc="<div id=s draggable=true style=&quot;width:120px;height:50px&quot;>Src</div><div style=&quot;height:1000px&quot;></div><div id=d style=&quot;width:180px;height:80px&quot;>Wait</div><script>s.ondragstart=(e)=>e.dataTransfer.setData(&quot;text/plain&quot;,&quot;dropped-iframe&quot;);d.ondragover=(e)=>e.preventDefault();d.ondrop=(e)=>{e.preventDefault();d.textContent=e.dataTransfer.getData(&quot;text/plain&quot;);};</script>"></iframe>';
+          const frame = document.querySelector('#sf-frame');
+          if (frame.contentDocument?.querySelector('#d')) resolve(true);
+          else frame.addEventListener('load', () => resolve(true), { once: true });
+        })`,
+        [],
+        true,
+      );
+      const sfSrc = (await locate(own, frameNode('#sf-frame', selectorNode('#s')), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      const sfDst = (await locate(own, frameNode('#sf-frame', selectorNode('#d')), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await performOnNode(own, reg, sfSrc, { kind: 'dragTo', target: sfDst }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#sf-frame').contentDocument.querySelector('#d').textContent`)).toBe('dropped-iframe');
     } finally {
       await own.close();
     }
@@ -1403,6 +1442,17 @@ describe('CdpPage regressions on real Chromium', () => {
         document.querySelector('#virt').scrollTop === document.querySelector('#virt').scrollHeight - document.querySelector('#virt').clientHeight,
         document.querySelector('#snap').scrollLeft >= 600,
       ]`)).toEqual([0, 700, true, true]);
+
+      // scrollTo on a display:contents shadow host with no light-DOM children must treat its visible shadow child as visible.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<div id="sh-pane" style="height:150px;overflow-y:auto"><x-pane id="sh-host" style="display:contents"></x-pane><div style="height:700px"></div></div>';
+          document.querySelector('#sh-host').attachShadow({ mode: 'open' }).innerHTML = '<div style="height:40px">Shadow item</div>';
+        })()`,
+      );
+      await performOnNode(own, reg, await findRef('#sh-host'), { kind: 'scrollTo', edge: 'bottom' }, call(2_000));
+      expect(await own.evaluateMainWorld<number>(own.mainFrame, `document.querySelector('#sh-pane').scrollTop`)).toBeGreaterThan(500);
     } finally {
       await own.close();
     }
@@ -1555,7 +1605,7 @@ describe('CdpPage regressions on real Chromium', () => {
       try {
         const formObj = await own.resolveRegistryId(formEntry.frameId, formEntry.registryId, group);
         expect(await own.callNodeOp(formEntry.frameId, formObj, 'checkVisible', [])).toEqual({ ok: true });
-        expect(await own.callNodeOp(formEntry.frameId, formObj, 'stableBox', [])).not.toBeNull();
+        expect((await own.callNodeOp(formEntry.frameId, formObj, 'stableBox', [])).box).not.toBeNull();
         expect(await own.callNodeOp(formEntry.frameId, formObj, 'scrollIntoViewIfNeeded', [])).toBe(true);
         const containerObj = await own.callNodeOpForObject(formEntry.frameId, formObj, 'findScrollContainer', group, ['bottom', false]);
         expect(containerObj).not.toBeNull();

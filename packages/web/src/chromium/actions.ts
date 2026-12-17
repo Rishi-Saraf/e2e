@@ -320,8 +320,9 @@ async function scrollIntoView(step: Step): Promise<void> {
  * field is focused and selected in the page, then filled through CDP
  * `Input.insertText` (which dispatches a trusted, cancellable `beforeinput`
  * event without sending keystrokes to page key listeners). Clearing with `""`
- * runs in-page inside `fillValue` via a cancellable `deleteContentBackward`
- * `beforeinput` on the editing host followed by `document.execCommand('delete')`.
+ * drains focus in `fillValue`, then runs `clearSelected` under a fresh budget
+ * check via a cancellable `deleteContentBackward` `beforeinput` on the editing
+ * host followed by `document.execCommand('delete')`.
  */
 async function fill(step: Step, value: string): Promise<void> {
   const { budget, page } = step;
@@ -333,6 +334,15 @@ async function fill(step: Step, value: string): Promise<void> {
   }
   if (outcome.kind === 'lostFocus') throw lostFocus();
   if (outcome.kind === 'inserted') return;
+  if (outcome.kind === 'clear') {
+    const cleared = await sendOp(budget, step, 'clearSelected');
+    if (cleared.kind === 'set') {
+      if (!cleared.result.ok) throw notActionable(cleared.result.reason);
+      return;
+    }
+    if (cleared.kind === 'lostFocus') throw lostFocus();
+    return;
+  }
   await budget.send(() => page.keyboard.insertText(value));
 }
 
@@ -648,7 +658,7 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
         : other.frameId === page.mainFrame
           ? { x: 0, y: 0, hit: true }
           : await page.frameOffset(other.frameId, localCenter).catch(() => undefined);
-      const visibleWithoutScroll = view !== undefined && view.ratio >= 1 && (other.frameId === step.frameId || offset?.hit === true);
+      const visibleWithoutScroll = view !== undefined && view.ratio >= 1 && (other.frameId === page.mainFrame || offset?.hit === true);
       if (!visibleWithoutScroll) {
         const viewport = await page.viewportSize();
         const stepToward = (origin: number, delta: number, limit: number): number => {

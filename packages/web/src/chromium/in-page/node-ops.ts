@@ -27,6 +27,7 @@ type FillOutcome =
   | { readonly kind: 'set'; readonly result: Readiness }
   | { readonly kind: 'inserted' }
   | { readonly kind: 'insert' }
+  | { readonly kind: 'clear' }
   | { readonly kind: 'lostFocus' };
 
 /** Outcome of checking a control before toggling its checked state. */
@@ -137,8 +138,10 @@ export interface NodeOps {
   probeActionable(enabled: boolean, align?: ScrollAlign): Promise<ActionableProbe>;
   /** A wheel needs a hit point but does not press the element. */
   swipeBox(align?: ScrollAlign): ActionableProbe;
-  /** Runs `setValue`, else `selectContents` + microtask focus confirmation (and keyless delete for `""`), in one call. */
+  /** Runs `setValue`, else `selectContents` + microtask focus confirmation, in one call. */
   fillValue(value: string): Promise<FillOutcome>;
+  /** Dispatches cancellable `deleteContentBackward` `beforeinput`, revalidates editability/selection, and runs keyless delete. */
+  clearSelected(): FillOutcome;
   /** Reads checked state and native-radio refusal for `check`/`uncheck` in one call. */
   checkState(want: boolean): CheckState;
   /** Checks whether a node is a file chooser trigger, a busy file input, an invalid file input, or ready for `count` files. */
@@ -748,19 +751,26 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const ratio = Math.min(1, inside / (box.width * box.height));
     return { intersects: inside > 0, ratio };
   };
-  /** A display:contents element is visible through the text or children it paints. */
+  /** A display:contents element is visible through the text or children it paints, including shadow and slotted content. */
   const visible = (element: Element): boolean => {
     const style = getComputedStyle(element);
     if (style.display === 'contents') {
-      for (const child of element.childNodes) {
-        if (child instanceof Element && visible(child)) return true;
-        if (child.nodeType !== 3 || style.visibility !== 'visible') continue;
-        const range = element.ownerDocument.createRange();
-        range.selectNode(child);
-        const box = range.getBoundingClientRect();
-        if (box.width > 0 && box.height > 0) return true;
-      }
-      return false;
+      const doc = ownerDocOf(element);
+      const hasVisibleIn = (container: Element | ShadowRoot, inheritedVisibility: string): boolean => {
+        const assigned = container instanceof HTMLSlotElement ? container.assignedNodes() : [];
+        const nodes: readonly Node[] = assigned.length > 0 ? assigned : Array.from(container.childNodes);
+        for (const child of nodes) {
+          if (child instanceof Element && visible(child)) return true;
+          if (child.nodeType !== 3 || inheritedVisibility !== 'visible') continue;
+          const range = doc.createRange();
+          range.selectNode(child);
+          const box = range.getBoundingClientRect();
+          if (box.width > 0 && box.height > 0) return true;
+        }
+        return false;
+      };
+      const shadow = shadowOf(element);
+      return shadow !== null ? hasVisibleIn(shadow, style.visibility) : hasVisibleIn(element, style.visibility);
     }
     if (!elCheckVisible(element)) return false;
     const box = elRect(element);
@@ -1257,6 +1267,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const containerDoc = ownerDocOf(container);
       const view = containerDoc.defaultView ?? window;
       const extentOf = (): number => (horizontal ? container.scrollWidth : container.scrollHeight);
+      const clientSizeOf = (): number => (horizontal ? container.clientWidth : container.clientHeight);
       const offsetOf = (): number => (horizontal ? container.scrollLeft : container.scrollTop);
       const start = offsetOf();
       // Content that overflows leftward or upward (right-to-left text, a reversed flex column) scrolls over [-max, 0], not
@@ -1266,12 +1277,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const past = toward * 2 * (far + 1);
       container.scrollTo(horizontal ? { left: past, behavior: 'instant' } : { top: past, behavior: 'instant' });
       const extent = extentOf();
+      const clientSize = clientSizeOf();
       const landed = offsetOf();
       const read = (): { readonly state: 'settled' | 'moved' | 'detached'; readonly from: number; readonly extent: number } => {
         if (!container.isConnected) return { state: 'detached', from: far, extent: 0 };
         const afterExtent = extentOf();
+        const afterClientSize = clientSizeOf();
         const afterOffset = offsetOf();
-        const settled = Math.abs(landed - start) <= 1 && afterExtent === extent && Math.abs(afterOffset - landed) <= 1;
+        const settled = Math.abs(landed - start) <= 1 && afterExtent === extent && afterClientSize === clientSize && Math.abs(afterOffset - landed) <= 1;
         return { state: settled ? 'settled' : 'moved', from: far, extent: afterExtent };
       };
       if (containerDoc.visibilityState === 'hidden') return Promise.resolve(read());
@@ -1354,48 +1367,82 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const empty = isField
         ? target.value === ''
         : firstElChild(target) === null && textContentOf(target) === '';
-      if (value === '') {
-        if (empty) return { kind: 'inserted' };
-        // Dispatch a cancellable deleteContentBackward beforeinput, then run Blink's native keyless delete command so
-        // keydown shortcut handlers are never triggered, numeric insertText masks allow clearing, and contenteditable
-        // hosts keep Blink's placeholder <br> and caret placement natively.
-        const doc = ownerDocOf(target);
-        const targetRanges: StaticRange[] = [];
-        if (!isField && typeof StaticRange === 'function') {
-          const sel = doc.getSelection();
-          if (sel !== null && sel.rangeCount > 0) {
+      if (value === '') return empty ? { kind: 'inserted' } : { kind: 'clear' };
+      return { kind: 'insert' };
+    },
+    clearSelected() {
+      const target = live(false);
+      const host = editingHost(target);
+      if (!holdsFocus(host)) return { kind: 'lostFocus' };
+      const stillEditable = ops.checkEditable();
+      if (!stillEditable.ok) return { kind: 'set', result: stillEditable };
+      const isField = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+      const empty = isField
+        ? target.value === ''
+        : firstElChild(target) === null && textContentOf(target) === '';
+      if (empty) return { kind: 'inserted' };
+      const rangeCoversTarget = (doc: Document, el: Element, r: Range): boolean => {
+        const before = doc.createRange();
+        before.setStart(el, 0);
+        before.setEnd(r.startContainer, r.startOffset);
+        if (before.toString() !== '') return false;
+        const after = doc.createRange();
+        after.setStart(r.endContainer, r.endOffset);
+        after.setEnd(el, el.childNodes.length);
+        return after.toString() === '';
+      };
+      // Dispatch a cancellable deleteContentBackward beforeinput, then run Blink's native keyless delete command so
+      // keydown shortcut handlers are never triggered, numeric insertText masks allow clearing, and contenteditable
+      // hosts keep Blink's placeholder <br> and caret placement natively.
+      const doc = ownerDocOf(target);
+      const targetRanges: StaticRange[] = [];
+      let beforeRange: { readonly startContainer: Node; readonly startOffset: number; readonly endContainer: Node; readonly endOffset: number } | null = null;
+      if (!isField) {
+        const sel = doc.getSelection();
+        if (sel !== null && sel.rangeCount > 0) {
+          const first = sel.getRangeAt(0);
+          beforeRange = { startContainer: first.startContainer, startOffset: first.startOffset, endContainer: first.endContainer, endOffset: first.endOffset };
+          if (typeof StaticRange === 'function') {
             for (let i = 0; i < sel.rangeCount; i += 1) {
               const r = sel.getRangeAt(i);
               targetRanges.push(new StaticRange({ startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset }));
             }
-          } else {
-            targetRanges.push(new StaticRange({ startContainer: target, startOffset: 0, endContainer: target, endOffset: target.childNodes.length }));
           }
+        } else if (typeof StaticRange === 'function') {
+          targetRanges.push(new StaticRange({ startContainer: target, startOffset: 0, endContainer: target, endOffset: target.childNodes.length }));
         }
-        const beforeInput = typeof InputEvent === 'function'
-          ? new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true, composed: true, targetRanges })
-          : new Event('beforeinput', { cancelable: true, bubbles: true, composed: true });
-        if (host.dispatchEvent(beforeInput)) {
-          if (!target.isConnected || !holdsFocus(host)) return { kind: 'lostFocus' };
-          const stillEditable = ops.checkEditable();
-          if (!stillEditable.ok) return { kind: 'set', result: stillEditable };
-          if (isField) {
-            if (target.selectionStart !== null && target.selectionEnd !== null && (target.selectionStart !== 0 || target.selectionEnd !== target.value.length)) {
-              return { kind: 'set', result: { ok: false, reason: 'the selection changed before clearing the field', final: true } };
-            }
-          } else {
-            const sel = doc.getSelection();
-            if (sel === null || sel.rangeCount === 0 || sel.isCollapsed || !nodeContains(target, sel.anchorNode) || !nodeContains(target, sel.focusNode)) {
-              return { kind: 'set', result: { ok: false, reason: 'the selection changed before clearing the field', final: true } };
-            }
-          }
-          if (!execDocCommand(doc, 'delete')) {
-            return { kind: 'set', result: { ok: false, reason: 'the browser refused to clear the field', final: true } };
-          }
-        }
-        return { kind: 'inserted' };
       }
-      return { kind: 'insert' };
+      const beforeInput = typeof InputEvent === 'function'
+        ? new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true, composed: true, targetRanges })
+        : new Event('beforeinput', { cancelable: true, bubbles: true, composed: true });
+      if (host.dispatchEvent(beforeInput)) {
+        if (!target.isConnected || !holdsFocus(host)) return { kind: 'lostFocus' };
+        const postEditable = ops.checkEditable();
+        if (!postEditable.ok) return { kind: 'set', result: postEditable };
+        if (isField) {
+          if (target.selectionStart !== null && target.selectionEnd !== null && (target.selectionStart !== 0 || target.selectionEnd !== target.value.length)) {
+            return { kind: 'set', result: { ok: false, reason: 'the selection changed before clearing the field', final: true } };
+          }
+        } else {
+          const sel = doc.getSelection();
+          if (sel === null || sel.rangeCount === 0 || sel.isCollapsed || !nodeContains(target, sel.anchorNode) || !nodeContains(target, sel.focusNode)) {
+            return { kind: 'set', result: { ok: false, reason: 'the selection changed before clearing the field', final: true } };
+          }
+          const liveRange = sel.getRangeAt(0);
+          const sameEndpoints = beforeRange !== null
+            && liveRange.startContainer === beforeRange.startContainer
+            && liveRange.startOffset === beforeRange.startOffset
+            && liveRange.endContainer === beforeRange.endContainer
+            && liveRange.endOffset === beforeRange.endOffset;
+          if (!rangeCoversTarget(doc, target, liveRange) || (textContentOf(target) === '' && beforeRange !== null && !sameEndpoints)) {
+            return { kind: 'set', result: { ok: false, reason: 'the selection changed before clearing the field', final: true } };
+          }
+        }
+        if (!execDocCommand(doc, 'delete')) {
+          return { kind: 'set', result: { ok: false, reason: 'the browser refused to clear the field', final: true } };
+        }
+      }
+      return { kind: 'inserted' };
     },
     checkState(want) {
       const now = ops.readChecked();
