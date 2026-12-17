@@ -1259,7 +1259,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return fits && !isHidden(parent);
   });
 
-  const prohibitsName = (role: string): boolean => role === 'none' || NAME_PROHIBITED_ROLES.indexOf(role) !== -1;
+  const prohibitsName = (role: string): boolean =>
+    role === 'none'
+    || role === 'definition'
+    || role === 'mark'
+    || role === 'term'
+    || role === 'time'
+    || NAME_PROHIBITED_ROLES.indexOf(role) !== -1;
 
   /** The element's accessible name when it reads as `role`. With `accnameOnly`, only W3C accname name-from-content roles derive a name from text content. */
   const nameAs = (el: Element, role: string | null, accnameOnly = false): string | null => {
@@ -1324,7 +1330,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       if (placeholder !== null && placeholder.trim() !== '') return placeholder.trim();
       const ariaPlaceholder = el.getAttribute('aria-placeholder');
       if (!accnameOnly && ariaPlaceholder !== null && ariaPlaceholder.trim() !== '') return ariaPlaceholder.trim();
-      if (isEditingHost(el)) return editorPlaceholderOf(el);
+      if (!accnameOnly && isEditingHost(el)) return editorPlaceholderOf(el);
     }
     return null;
   };
@@ -2394,7 +2400,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         || (((target as Element & { ariaLabelledByElements?: readonly Element[] | null }).ariaLabelledByElements?.length ?? 0) > 0);
       if (
         prohibitsName(node.role)
-        || (isPlaceholderNamed(el, node.role) && hasAttribute.call(el, 'aria-placeholder'))
+        || (isPlaceholderNamed(el, node.role) && (hasAttribute.call(el, 'aria-placeholder') || (isEditingHost(el) && editorPlaceholderOf(el) !== null)))
         || (NAME_FROM_CONTENT_ROLES.has(node.role) && !ACCNAME_CONTENT_ROLES.has(node.role))
         || associatedLabels(el).some(needsAccname)
         || (caption !== undefined && needsAccname(caption))
