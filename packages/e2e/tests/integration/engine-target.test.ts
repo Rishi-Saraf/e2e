@@ -251,6 +251,37 @@ const tapper: StepExecutor = {
 };
 
 describe('engine targets', () => {
+  it.each([false, true])('flushes twice, reads post-flush facts, and refreshes after user teardown (afterEach: %s)', async (teardown) => {
+    const calls: string[] = [];
+    let flushed = false;
+    const engine = defineEngine({
+      name: 'facts',
+      version: '1.0.0',
+      platform: 'web',
+      start: async () => ({
+        launch: async () => ({
+          async info() { calls.push('info'); return { device: flushed ? 'after-flush' : 'before-flush' }; },
+          async flush() { calls.push('flush'); flushed = true; },
+          async dispose() {},
+        }),
+        async dispose() {},
+      }),
+    });
+    const project = createProject({ 'tests/facts.e2e.ts': `
+      import { test } from 'e2e';
+      ${teardown ? 'test.afterEach(async () => {});' : ''}
+      test('settle', async () => {});
+    ` });
+    try {
+      const outcome = await run({ cwd: project.dir, rawConfig: { targets: [{ engine }] }, quiet: true });
+      expect(outcome.exitCode).toBe(0);
+      expect(calls).toEqual(['info', 'flush', 'info', 'flush', ...(teardown ? ['info'] : [])]);
+      expect(outcome.report.run.results[0]?.attempts[0]?.environment?.['device']).toBe('after-flush');
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('runs an agent step over the adapter, with lifecycle and honest provenance', async () => {
     const toy = toyEngine();
     const project = createProject({ 'tests/toy.e2e.ts': SUITE });

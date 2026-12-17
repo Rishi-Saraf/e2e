@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } f
 import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { EngineError, InfrastructureError } from '@e2e-dev/core/engine';
+import { EngineError, InfrastructureError, raceAbort } from '@e2e-dev/core/engine';
 
 /** The pinned `eugeneware/ffmpeg-static` release, and the SHA-256 of each platform's `.gz` asset. */
 const BUILD = 'b6.1.1';
@@ -45,6 +45,13 @@ function encodesVp9(executable: string): boolean {
   return result.status === 0 && result.stdout.includes('libvpx-vp9');
 }
 
+/**
+ * How long one download may take. It is the shared transfer's own deadline,
+ * since no caller's signal reaches it: a stalled one must fail and clear
+ * `downloading`, or every later recording in the worker would join it.
+ */
+const DOWNLOAD_TIMEOUT_MS = 300_000;
+
 /** One download per process, shared by attempts that start recording together. */
 let downloading: Promise<string> | undefined;
 
@@ -65,22 +72,24 @@ export async function ensureFfmpeg(env: Env, signal: AbortSignal): Promise<strin
   if (sha256 === undefined) {
     throw new EngineError('UNSUPPORTED_CAPABILITY', `recording video needs an ffmpeg with libvpx-vp9, and none is pinned for ${platform}: set E2E_FFMPEG_PATH`, { retryable: false });
   }
-  downloading ??= download(platform, sha256, cached, signal).finally(() => {
+  downloading ??= download(platform, sha256, cached).finally(() => {
     downloading = undefined;
   });
-  return await downloading;
+  return await raceAbort(downloading, signal, 'downloading ffmpeg');
 }
 
-async function download(platform: string, sha256: string, target: string, signal: AbortSignal): Promise<string> {
+async function download(platform: string, sha256: string, target: string): Promise<string> {
   const url = `https://github.com/eugeneware/ffmpeg-static/releases/download/${BUILD}/ffmpeg-${platform}.gz`;
   const failed = (why: string, cause?: unknown): InfrastructureError =>
     new InfrastructureError('ELECTRON_INSTALL_FAILED', `downloading ffmpeg for video recording from ${url} failed: ${why}; set E2E_FFMPEG_PATH to an ffmpeg with libvpx-vp9`, { cause });
+  const deadline = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
   let archive: Buffer;
   try {
-    const response = await fetch(url, { signal, redirect: 'follow' });
+    const response = await fetch(url, { redirect: 'follow', signal: deadline });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     archive = Buffer.from(await response.arrayBuffer());
   } catch (cause) {
+    if (deadline.aborted) throw failed(`it took longer than ${String(DOWNLOAD_TIMEOUT_MS / 1000)} seconds`, cause);
     throw failed(cause instanceof Error ? cause.message : String(cause), cause);
   }
   const actual = createHash('sha256').update(archive).digest('hex');

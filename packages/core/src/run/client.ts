@@ -1,7 +1,7 @@
 /** Connect one engine session to the app, screens and agent that drive it. */
 
+import { createRequire } from 'node:module';
 import { BUILT_IN_AGENT, BUILT_IN_CAPABILITIES } from '../agent/agent-brand.ts';
-import { createAgentFixture } from '../agent/index.ts';
 import { prepareObservation, type NodeRedaction } from '../agent/observation.ts';
 import type { AgentContext, AgentSelection } from '../agent/invocation.ts';
 import type { ExecutorAttempt, StepExecutor } from '../agent/executor.ts';
@@ -12,7 +12,6 @@ import type { TargetSession } from '../engine/surface.ts';
 import type { DebugTrace } from '../internal/debug.ts';
 import { didYouMean } from '../internal/suggest.ts';
 import { ConfigurationError, TestError } from '../internal/errors.ts';
-import type { ScreenshotContext } from './screenshots.ts';
 import { resolveSecretValue, sessionLedger } from './secrecy.ts';
 import { appLifecycle, createApp, type AppLifecycle } from './app.ts';
 import { engineStepFactory } from './engine-steps.ts';
@@ -100,7 +99,6 @@ export interface ClientEnvironment {
   readonly debug?: DebugTrace;
   /** Model adapters, checked once on the first `agent` acquisition. */
   readonly models: ModelAdapters;
-  readonly screenshots?: ScreenshotContext | undefined;
   /** Service values supplied by the caller. Empty when omitted. */
   readonly services?: Readonly<Record<string, unknown>> | undefined;
 }
@@ -128,8 +126,6 @@ interface ScreenWiring {
   /** The session's secret ledger, which `screen.tree()` passes its text through. */
   readonly redaction: NodeRedaction;
   readonly appBase: ResolvedTarget['app']['base'];
-  /** Where `toHaveScreenshot` keeps screenshots; only a test has them. */
-  readonly screenshots?: ScreenshotContext | undefined;
 }
 
 /**
@@ -164,7 +160,6 @@ export function createScreenContext(wiring: ScreenWiring): ScreenContext {
         maxBytes: config.limits.maxObservationBytes,
         appOrigin: wiring.appBase?.origin,
       }).text,
-    ...(wiring.screenshots === undefined ? {} : { screenshots: wiring.screenshots }),
   };
 }
 
@@ -197,7 +192,6 @@ function clientSurface(environment: EngineMemberEnvironment) {
     artifacts: environment.artifacts,
     redaction: ledger,
     appBase: environment.target.app.base,
-    screenshots: environment.screenshots,
   });
   const { engine } = screenContext;
   /** What the engine adds over the session (`Engine.extend`), built on first read, with its steps in this attempt. */
@@ -220,6 +214,20 @@ function clientSurface(environment: EngineMemberEnvironment) {
     screenExtension,
   }));
   return { ledger, secrets, engine, extension, screen, app, context };
+}
+
+let agentFixtureFactory: (typeof import('../agent/index.ts'))['createAgentFixture'] | undefined;
+
+/** Preloads the agent fixture through an ESM import when Node disables synchronous `require(esm)`. */
+export async function preloadAgentIfNeeded(): Promise<void> {
+  if (agentFixtureFactory === undefined && process.features.require_module === false) {
+    ({ createAgentFixture: agentFixtureFactory } = await import('../agent/index.ts'));
+  }
+}
+
+function loadAgentFixture(): (typeof import('../agent/index.ts'))['createAgentFixture'] {
+  agentFixtureFactory ??= (createRequire(import.meta.url)('@e2e-dev/core/lib/agent/index') as typeof import('../agent/index.ts')).createAgentFixture;
+  return agentFixtureFactory;
 }
 
 /** Bind lazily so inspecting the app never selects a model or opens a screen. */
@@ -296,7 +304,10 @@ export function createClient(environment: ClientEnvironment): Client {
     withEngineTools: (project, label) => withEngineTools(project, extension()?.agentTools, environment.target.engine.name, label),
   };
 
-  const agent = lazily(() => createAgentFixture(agentRuntime));
+  const agent = lazily(() => {
+    // A step must open before the method returns, even if the caller forgets to await it.
+    return loadAgentFixture()(agentRuntime);
+  });
   return {
     agentRuntime,
     get agent() { return agent(); },
@@ -355,7 +366,7 @@ function withEngineTools(
 }
 
 /** What an engine's context members are built from: the session, and the step recorder and budget their calls run under. */
-type EngineMemberEnvironment = Pick<ClientEnvironment, 'config' | 'target' | 'session' | 'steps' | 'budget' | 'runId' | 'attemptId' | 'artifacts' | 'screenshots'>;
+type EngineMemberEnvironment = Pick<ClientEnvironment, 'config' | 'target' | 'session' | 'steps' | 'budget' | 'runId' | 'attemptId' | 'artifacts'>;
 
 /** A context over one session, outside any attempt's fixtures. */
 export interface EngineMembers {

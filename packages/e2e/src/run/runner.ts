@@ -52,7 +52,7 @@ import { pauseEvents, type BeforeStep } from './step-hold.ts';
 import { hostReporters } from './reporter-host.ts';
 import { buildWorkPlans, nonRunResult, orderWorkPlans, plannedSlots, withWorkerCap, type TargetWorkPlan, type TimeLimit, type WorkOrder } from './units.ts';
 import { SessionStore } from './sessions.ts';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
+import { outputLayout } from './output.ts';
 import type { RunnerOutput } from './process-output.ts';
 import { refuseBun } from './public-ownership.ts';
 import { processSecrets, redactProviderKeys, registerProviderKeys, registerStaticSecrets, staticOutputLedger } from '@e2e-dev/core/lib/run/secrecy';
@@ -62,7 +62,7 @@ import { failedSkipIds, recordSinceLastRun, type SinceLastRun } from './since-la
 import { carryForward, fileDurationKey, lastFailedIds, readLastRun, readWithReruns, reportArtifactPaths, retainCollectedHistory, type RerunCollection } from './last-run.ts';
 import { loadTimings, writeTimings } from './timings.ts';
 import { childProcessSpawner } from './worker/handle.ts';
-import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from './services.ts';
+import { copyServiceValues, neededServices, NO_SERVICES, pickServices, startServices, type RunServices } from './services.ts';
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { RecordingMode } from '../types/project.ts';
 import type { BuiltinReporter, E2EConfig, Reporter } from '../run-types.ts';
@@ -73,11 +73,14 @@ import { detectCi, redactCi, type CiInfo } from '../internal/ci.ts';
 import { machineInfo, runnerInfo } from '../report/run-context.ts';
 import type { AppProcesses } from './managed-process.ts';
 import { recordingNotices } from './recording-notices.ts';
-import { provisionResources } from './resources.ts';
+import { provisionResources, type TargetAllocation } from './resources.ts';
 import { startDeclaredProcesses } from './app-processes.ts';
 import { HostReservations } from '@e2e-dev/core/lib/run/reservations';
 import { EngineResources, type ProvisionScope } from '@e2e-dev/core/lib/run/provision';
 import { changeBase, filterSelection, rankingNotice } from './test-filters.ts';
+
+/** The services one target sees, with a copy of their values for its `env` function and the agent tool check. */
+type ServiceView = Pick<RunServices, 'wire' | 'call'> & { readonly values: Readonly<Record<string, unknown>> };
 
 /** Options for holding a run at steps and pauses. */
 type RunHold = {
@@ -508,7 +511,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   let services: RunServices = NO_SERVICES;
   let sessionStore: SessionStore | undefined;
   const engines = new EngineResources();
-  const reservations = new HostReservations((engine) => engines.reservedResources(engine));
+  const allocations = new Map<string, TargetAllocation>();
   const notice = (target: string, message: string): void => emit({ type: 'notice', target, message });
 
   // Hoisted: workers re-resolve the same project config and need these
@@ -551,8 +554,12 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   const reserveStdoutFor = (reporters: readonly Reporter[]): void => {
     if (reporters.some((reporter) => builtinId(reporter) === 'json')) processOutput?.reserveStdout();
   };
+  let gitPending: Promise<GitInfo | undefined> | undefined;
   const loadConfig = async (): Promise<ResolvedRunConfig> => {
     const config = await loadRunConfig(options, cwd, env, runCli, graph);
+    // Start after config evaluation finishes (in case the config modifies tracked files),
+    // overlapping with port allocation, CI detection, and reporter setup.
+    gitPending = detectGit(config.projectRoot, env);
     // Before what the config printed while it loaded is released.
     reserveStdoutFor(config.reporters);
     registerStaticSecrets(config.allSecrets);
@@ -755,14 +762,13 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   /**
    * Folds the run's file durations into the timings history. Advisory like
    * the history itself: a write that fails is a line on stderr, never a run
-   * error. Runs before the report is written, because an absent timings file
-   * falls back to the previous report as the history to merge into.
+   * error.
    */
-  const writeTimingsHistory = async (config: ResolvedRunConfig, document: Report1Document): Promise<void> => {
+  const writeTimingsHistory = async (config: ResolvedRunConfig, document: Report1Document, history: ReadonlyMap<string, number>): Promise<void> => {
     try {
       await writeTimings(document, {
         timingsPath: timingsPath(config),
-        reportPath: outputLayout(config.output).report,
+        history,
         projectRoot: config.projectRoot,
         targets: new Set(config.targets.map((target) => target.name)),
       });
@@ -840,6 +846,17 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     }
   };
 
+  /** Read the previous report, if needed, before either write can replace it. */
+  const writeReports = async (config: ResolvedRunConfig, document: Report1Document): Promise<string | undefined> => {
+    const report = outputLayout(config.output).report;
+    const timings = timingsPath(config);
+    const history = await loadTimings(timings, report);
+    if (timings !== report) await writeTimingsHistory(config, document, history);
+    const reportPath = await writeCanonicalReport(config, document);
+    if (reportPath !== undefined) await writeWithReruns(config, document);
+    return reportPath;
+  };
+
   /**
    * Whether the run got as far as its tests. Only such a run writes into the
    * output directory: one that stopped before leaves the previous run's
@@ -855,10 +872,9 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     // Only a failed write, itself a run error, forces a rebuild that records it.
     const document = buildRunReport(currentExitCode());
     const recorded = runErrors.length;
-    if (written !== undefined) await writeTimingsHistory(written, document);
-    const reportPath = written === undefined ? undefined : await writeCanonicalReport(written, document);
-    if (written !== undefined && reportPath !== undefined) await writeWithReruns(written, document);
-    const traces = written === undefined ? new Map<string, string>() : await writeTraces(written, document);
+    const [reportPath, traces] = written === undefined
+      ? [undefined, new Map<string, string>()] as const
+      : await Promise.all([writeReports(written, document), writeTraces(written, document)]);
     const exitCode = currentExitCode();
     const report = runErrors.length === recorded ? document : buildRunReport(exitCode);
     // Whether or not a test started: a run the filters left empty has still
@@ -932,7 +948,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     return finish();
   }
   const config = loaded.config;
-  git = redactGit(await detectGit(config.projectRoot, env), redactStaticSecrets(config.allSecrets));
+  git = redactGit(await (gitPending ?? detectGit(config.projectRoot, env)), redactStaticSecrets(config.allSecrets));
 
   setSecretRegistry(config);
   // Several run agents have no one model to name; each step names its own.
@@ -1115,7 +1131,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             plans,
             runWorkers,
             engines,
-            reservations,
+            allocations,
             { runId, projectRoot: config.projectRoot, signal: interrupted, headed: options.headed ?? false, notice },
             emit,
           ),
@@ -1173,13 +1189,17 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     };
 
     // Start configured services before app commands, each as a setup step,
-    // because a command's `env` function can read their values.
+    // because a command's `env` function can read their values. Only a
+    // target with tests to run starts the services it needs.
     const serviceStep = (name: string) => ({ kind: 'service' as const, label: `service "${name}"` });
+    const activeNames = new Set(plans.filter((plan) => plan.setupUnits.length + plan.fileUnits.length > 0).map((plan) => plan.target.name));
+    const activeTargets = targets.filter((target) => activeNames.has(target.name));
+    const started = new Set(neededServices(config.services, activeTargets).map(([name]) => name));
 
     if (hasWork) {
       services = await debug.time('services.start', () =>
         startServices(
-          config.services,
+          config.services.filter(([name]) => started.has(name)),
           interrupted,
           forceController.signal,
           {
@@ -1195,11 +1215,42 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       return;
     }
 
+    // Each target sees the services that start on their own and the ones it
+    // needs, never a service only another target needs. Targets that see the
+    // same services share one copy of their values. A target with no test to
+    // run still starts its app command, and its `env` function doesn't see
+    // the `autoStart: false` services it needs, since none started for it.
+    const views = new Map<string, ServiceView>();
+    const serviceView = (target: ResolvedTarget): ServiceView => {
+      const names = neededServices(config.services, [target]).map(([name]) => name).filter((name) => started.has(name));
+      const key = JSON.stringify(names);
+      const known = views.get(key);
+
+      if (known !== undefined) {
+        return known;
+      }
+
+      const picked = pickServices(services, names);
+      const wire = { ...picked.wire, hiddenNames: config.services.map(([name]) => name).filter((name) => !names.includes(name)) };
+      const view = { ...picked, wire, values: copyServiceValues(wire, picked.call) };
+
+      views.set(key, view);
+
+      return view;
+    };
+    const targetViews = new Map(activeTargets.map((target) => [target.name, serviceView(target)]));
+    const servicesFor = (targetName: string): Pick<RunServices, 'wire' | 'call'> => targetViews.get(targetName) ?? NO_SERVICES;
+
     if (hasWork) {
-      const serviceValues = copyServiceValues(services.wire, services.call);
       // The in-memory tests' agents replace the config's of the same name, as `explore` replaces the one it explores as.
-      checkAgentTools(options.tests?.agents === undefined ? config.agents : new Map([...config.agents, ...options.tests.agents]), serviceValues);
-      processes = await startDeclaredProcesses(targets, config.projectRoot, processHooks, interrupted, debug, { services: serviceValues });
+      const agents = options.tests?.agents === undefined ? config.agents : new Map([...config.agents, ...options.tests.agents]);
+
+      // A worker builds an agent's tools from its target's services, so each set of services a target sees is checked.
+      for (const view of views.values()) {
+        checkAgentTools(agents, view.values);
+      }
+
+      processes = await startDeclaredProcesses(targets, config.projectRoot, processHooks, interrupted, debug, { services: (target) => serviceView(target).values });
     }
 
     // A run cancelled while the app was starting runs no test: the interrupt
@@ -1247,44 +1298,34 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       aiTraceRecorder = new AiTraceRecorder(processSecrets.redact);
       await registerAiTraceRecorder(aiTraceRecorder, loadAiSdk);
     }
-    const holdSteps = options.hold?.steps === true;
+    // A replacement inherits the slot's resource. Other targets and dedicated clients cannot take it.
+    const reservations = new HostReservations((engine, target) => {
+      const allocation = allocations.get(target);
+      return { reservedResources: engines.reservedResources(engine), count: allocation?.workers ?? 0, limit: allocation?.limit };
+    });
+    const workerOptions = {
+      runId, artifactsRoot, rerunDir, headed: options.headed ?? false, holdSteps: options.hold?.steps === true,
+      reserveHost: reservations.reserve,
+      resourceFor: (target: string, slot: number) => allocations.get(target)?.resources?.[slot],
+    };
     const spawn =
       workerConfigPath === undefined
         ? (await import('./in-process.ts')).inProcessSpawner({
-            config,
-            selection,
-            inMemory: options.tests,
-            runId,
-            artifactsRoot,
-            rerunDir,
-            sessionStore: store,
-            headed: options.headed ?? false,
-            debug,
-            holdSteps,
-            services,
-            reserveHost: reservations.reserve,
-            workerFor: resourceForSlot(plans),
+            ...workerOptions, config, selection, inMemory: options.tests, sessionStore: store, debug, servicesFor,
           })
         : childProcessSpawner({
+            ...workerOptions,
             configPath: workerConfigPath,
             projectRoot: config.projectRoot,
             configDigest: config.configDigest,
             cli,
             ports: config.ports,
-            runId,
-            artifactsRoot,
-            rerunDir,
-            headed: options.headed ?? false,
             sessionsRoot: layout.sessions,
             sessionKeyBase64: store.exportKeyForWorker(),
             debug: debug.enabled,
             aiTrace: aiTrace !== undefined,
-            holdSteps,
-            services: services.wire,
-            callService: services.call,
+            servicesFor,
             env,
-            reserveHost: reservations.reserve,
-            workerFor: resourceForSlot(plans),
           });
 
     const hold = options.hold;
@@ -1425,7 +1466,7 @@ async function provisionEngines(
   plans: readonly TargetWorkPlan[],
   runWorkers: number,
   engines: EngineResources,
-  reservations: HostReservations,
+  allocations: Map<string, TargetAllocation>,
   scope: ProvisionScope,
   emit: (fact: RunEventFact) => void,
 ): Promise<TargetWorkPlan[]> {
@@ -1441,26 +1482,16 @@ async function provisionEngines(
     emit({ type: 'setup', step, state: 'started' });
     const startedMs = Date.now();
     const slots = plannedSlots(plan, runWorkers);
-    const { resources, workers, limit } = await provisionResources(engines, target, slots, scope);
-    // A worker slot stays reserved between workers so a guest cannot displace its replacement.
-    if (workers > 0) reservations.workers.set(target.name, { count: workers, limit });
+    const allocation = await provisionResources(engines, target, slots, scope);
+    if (allocation.workers > 0) allocations.set(target.name, allocation);
+    const { workers } = allocation;
     const capped = workers < slots ? withWorkerCap(plan, workers) : plan;
-    prepared.push(resources === undefined ? capped : { ...capped, workers: resources.length, resources });
+    prepared.push(allocation.resources === undefined ? capped : { ...capped, workers });
     if (!scope.signal.aborted) {
       emit({ type: 'setup', step, state: 'finished', durationMs: Date.now() - startedMs });
     }
   }
   return prepared;
-}
-
-/**
- * The entry of what a target's engine prepared that the worker in a slot
- * starts with: worker `n` gets entry `n`, and a replacement the entry of the
- * worker it replaces. Other targets' entries never reach it.
- */
-function resourceForSlot(plans: readonly TargetWorkPlan[]) {
-  const targets = new Map(plans.map((plan) => [plan.target.name, plan]));
-  return (targetName: string, workerSlot: number) => targets.get(targetName)!.resources?.[workerSlot];
 }
 
 /** The selection filters the options ask for, and the report `--last-failed` read them from. */

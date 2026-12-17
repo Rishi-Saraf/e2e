@@ -728,27 +728,6 @@ killed. It receives the same fixtures as
 [`beforeAll`](#beforeall) and has `cleanupTimeout` to finish. A throw is
 `HOOK_FAILED`, as for `beforeAll`.
 
-#### Blocked event loop
-
-A test that blocks its worker's event loop (`while (true) {}` in a fixture,
-`beforeEach`, the body, or `afterEach`) cannot be timed out by that worker.
-
-- When the worker has not responded `cleanupTimeout` (at least 5 s) after the
-  test timeout, the runner kills it.
-- That attempt is reported `timed-out` with `TEST_TIMEOUT` and no artifacts,
-  after the attempts before it, and is not retried.
-- The rest of its file runs on a new worker. In a serial group, the members
-  after it are skipped.
-- A `beforeAll` or `afterAll` that blocks still hangs the run.
-
-<Note>
-A worker with a debugger attached when the test starts (an editor's
-auto-attach, or `NODE_OPTIONS=--inspect=0`) is never killed this way, so a
-breakpoint can stay paused. A programmatic run with an inline config or
-in-memory tests runs in the runner's own process and has no worker to kill: a
-blocked event loop hangs it.
-</Note>
-
 ### Options
 
 | Option | Type | Default |
@@ -865,14 +844,16 @@ describe('developer tools', { targets: ['devtools'] }, () => {});
 ```
 
 - With `platforms` too, the test runs on the targets that match both.
-- On a test, `targets` [narrows the fixture types](#engine-fixtures-across-targets)
-  to the selected targets.
+- On a test, `targets` [narrows the fixture types](#engine-fixtures-across-targets),
+  [`services`](#services) included, to the selected targets. This works on
+  `test.each`, `test.for`, `test.skipIf`, `test.runIf`, and `test.setup` as
+  well. A target without a `name` matches by its engine's platform.
 - A `test.setup` that a selected test depends on must run on that test's
   targets.
 
 | Throws | When |
 | --- | --- |
-| `COLLECTION_ERROR` | The list is empty, repeats a name, or names a target that the config doesn't declare. |
+| `COLLECTION_ERROR` | The list is empty, repeats a name, or names a target not declared in the config. |
 
 #### `session`
 
@@ -1140,6 +1121,16 @@ test('signing up sends one welcome email', async ({ screen, services }) => {
 All workers share one instance of each service, so a test can observe state
 created by other tests.
 
+A service with [`autoStart: false`](/reference/config#services) is only
+available on targets that list it in [`needs`](/reference/config#needs), and
+reads as `undefined` on all other targets.
+
+```ts
+test('charges a card', { targets: ['shop'] }, async ({ services }) => {
+  await services.payments.charge(100);
+});
+```
+
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | An argument is a function, a custom class instance, or another value that can't be copied. |
@@ -1401,10 +1392,14 @@ export interface TestRegistrar<Fixtures = TestFixtures & WorkerFixtures> {
     options: Options & (string extends keyof Options ? TestOptions : Record<Exclude<keyof Options, keyof TestOptions>, never>),
     fn: TestFn<SelectedFixtures<Fixtures, Options>>,
   ): TestCase;
+  // Options typed by a type parameter a helper forwards keep every target.
+  (title: string, options: TestOptions, fn: TestFn<Fixtures>): TestCase;
 }
 
 export interface EachRegistrar<Args extends readonly unknown[]> {
   (title: string, fn: EachFn<Args>): readonly TestCase[];
+  // Simplified: `fn` gets the fixtures of the targets the options keep.
+  <const Options extends TestOptions>(title: string, options: Options, fn: EachFn<Args>): readonly TestCase[];
   (title: string, options: TestOptions, fn: EachFn<Args>): readonly TestCase[];
 }
 
@@ -1436,6 +1431,8 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
   setTimeout(timeout: number): void;
   step<T>(title: string, body: () => T | Promise<T>): Promise<T>;
   only(title: string, fn: TestFn<Fixtures & Worker>): TestCase;
+  // Simplified: `fn` gets the fixtures of the targets the options keep.
+  setup<const Options extends SetupOptions>(title: string, options: Options, fn: SetupFn<Fixtures & Worker>): TestCase;
   setup(title: string, options: SetupOptions, fn: SetupFn<Fixtures & Worker>): TestCase;
   extend<Extra extends Refinements<Extra> = {}, ExtraWorker = {}, Config extends InferredConfig<Config> = {}>(): TestAPI<
     ConfigBase<OmitEach<Fixtures, Extract<keyof Extra, 'launch'>>, Config> & Extra & ConfigFixtures<Config, 'test'>,

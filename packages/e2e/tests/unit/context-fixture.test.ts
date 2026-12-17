@@ -5,7 +5,7 @@ import type { TestWindowContext as WindowContext } from '../../src/types/context
 import type { Locator, WindowScreen } from '@e2e-dev/core/lib/types';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { locatorInternals } from '@e2e-dev/core/lib/locator/screen';
-import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
+import type { ScreenshotContext } from '../../src/run/screenshots.ts';
 import { expect as check } from '../../src/expect/index.ts';
 import { parseScreenshotCall } from '../../src/expect/screenshot-call.ts';
 import { ATTEMPT_TARGET, attemptFixtures } from '../helpers/attempt-fixtures.ts';

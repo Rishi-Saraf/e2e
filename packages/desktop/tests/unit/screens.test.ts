@@ -232,7 +232,7 @@ describe('DesktopSurface: the screen a call names', () => {
     surfaces.push(surface);
     await surface.start({ projectRoot: process.cwd(), app: { declared: { bundleId: 'dev.e2e.spike.form' } }, env: {}, headed: false, signal, onEvent: () => undefined });
     await surface.openApp(operation(), true);
-    expect((await surface.screens(operation())).screens).toEqual([{ id: '2', title: 'Main', location: 'SpikeForm › Main' }]);
+    expect((await surface.screens(operation())).screens).toEqual([{ id: '2', title: 'Main' }]);
     await surface.observe(operation(FIRST_SCREEN), undefined);
     expect(read(fake)).toBe('2');
   });
@@ -291,12 +291,13 @@ describe('DesktopSurface: keys to a named window', () => {
 describe('DesktopSurface: screens', () => {
   it('lists the readable windows with the first one first and the rest in the order they opened', async () => {
     const { surface, app } = await launched([{ ...PANEL, id: '99' }, MAIN, { id: '50', title: 'Siri', system: true }, { id: '60', title: 'Ghost', accessible: false }]);
-    const main = { id: '101', title: 'Main', location: 'SpikeForm › Main' };
-    const panel = { id: '99', title: 'Panel', location: 'SpikeForm › Panel' };
+    const main = { id: '101', title: 'Main' };
+    const panel = { id: '99', title: 'Panel' };
+    expect((await surface.observe(operation(FIRST_SCREEN), undefined)).location).toBe('SpikeForm › Spike Form');
     expect((await surface.screens(operation())).screens).toEqual([main, panel]);
     // A window that opens later comes last whatever its place in the listing, and the others keep theirs.
     app.open = [{ id: '103' }, { ...PANEL, id: '99' }, MAIN];
-    expect((await surface.screens(operation())).screens).toEqual([main, panel, { id: '103', title: '', location: 'SpikeForm' }]);
+    expect((await surface.screens(operation())).screens).toEqual([main, panel, { id: '103', title: '' }]);
   });
 
   it('places the window an observation read among the listed ones from the listing that found it, and leaves out one window alone', async () => {
@@ -433,6 +434,26 @@ describe('DesktopSurface: screens', () => {
 });
 
 describe('desktop screens', () => {
+  it('recovers the first window by id after a listing omits it, even with a replacement of the same title', async () => {
+    const { app, scenario } = scriptedApp([MAIN, PANEL]);
+    const driver = fakeDriver(scenario);
+    const engine = defineDesktop(resolveOptions({ settle: false }), 'macos', () => driver);
+    await using context = await launch(engine, { app: { bundleId: 'dev.e2e.spike.form' } });
+    await context.app.open();
+    expect(await context.screen.title()).toBe('Main');
+
+    app.open = [PANEL];
+    expect(await context.screens()).toHaveLength(1);
+    const replacement = { ...MAIN, id: '103' };
+    app.open = [PANEL, replacement];
+    await expect(context.screen.title()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+
+    app.open = [PANEL, replacement, { ...MAIN, title: 'Renamed', is_focused: false }];
+    const screens = await context.screens();
+    expect(await context.screen.title()).toBe('Renamed');
+    expect(await Promise.all(screens.map((screen) => screen.title()))).toEqual(['Renamed', 'Panel', 'Main']);
+  });
+
   it('returns the same screen by trigger, list and title without switching the active window', async () => {
     const { app, scenario } = scriptedApp([MAIN]);
     const driver = fakeDriver(scenario);
@@ -450,6 +471,20 @@ describe('desktop screens', () => {
     expect(await panel.isClosed()).toBe(true);
     await expect(panel.title()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(panel.activate()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+  });
+
+  it('finds a window by title but never matches its display location as a URL', async () => {
+    const driver = fakeDriver(scriptedApp([MAIN]).scenario);
+    const engine = defineDesktop(resolveOptions({ settle: false }), 'macos', () => driver);
+    await using context = await launch(engine, { app: { bundleId: 'dev.e2e.spike.form' } });
+    await context.app.open();
+    const main = await context.waitForScreen({ title: 'Main' });
+    expect(await context.screens({ title: /^Main$/ })).toEqual([main]);
+    expect(await context.screens({ url: /.*/ })).toEqual([]);
+    await expect(context.waitForScreen({ title: 'Main', url: 'SpikeForm › Main' }, { timeout: 100 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('open: "Main"'),
+    });
   });
 
   it('refuses secrets before sending keyboard input to the driver', async () => {

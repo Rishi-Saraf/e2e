@@ -74,10 +74,9 @@ describe('ChildProcessRunner', () => {
         debug: false,
         aiTrace: false,
         holdSteps: false,
-        services: NO_SERVICES.wire,
-        callService: NO_SERVICES.call,
+        servicesFor: () => NO_SERVICES,
         env: { ...process.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` },
-        workerFor: () => undefined,
+        resourceFor: () => undefined,
         reserveHost: new HostReservations().reserve,
       });
       let exit: string | undefined;
@@ -146,7 +145,7 @@ async function bootedWorker(engine: Engine, host: Omit<TargetWorkerHost, 'emit'>
   const config = resolveConfig({ targets: [{ name: 'fake', engine }], cache: 'off' }, { projectRoot: PACKAGE_ROOT, env: {} });
   const target = config.targets[0]!;
   const pair = {
-    test: BOOT_TEST, target, agent: 'default', repeat: 0, disposition: 'run', skip: undefined,
+    test: BOOT_TEST, agent: 'default', repeat: 0,
     options: {
       timeout: 30_000, retries: 0, platforms: undefined, targets: undefined, session: undefined, sessions: [],
       agents: ['default'], agentContext: undefined, skipReason: undefined, expectedFailure: undefined,
@@ -164,13 +163,13 @@ async function bootedWorker(engine: Engine, host: Omit<TargetWorkerHost, 'emit'>
     config, target, sessionStore: SessionStore.create('run', tmpdir()),
     runId: 'run', artifactsRoot: ARTIFACTS_ROOT, rerunDir: undefined, headed: false, workerSlot: 0,
     isolated: true, holdSteps: false, services: {}, reserveHost: new HostReservations().reserve,
-    resolvePairs: async () => ({ pairs: [pair], missing: [], registration: { tests: [BOOT_TEST], hooks: [] } }),
+    loadTests: async () => ({ tests: new Map([[BOOT_TEST.id, BOOT_TEST]]), registration: { tests: [BOOT_TEST], hooks: [] } }),
   }));
   worker.start();
   await ready.promise;
   worker.handle({
     type: 'run-unit', unitId: 'boot', kind: 'file', file: BOOT_TEST.file,
-    absolutePath: path.join(PACKAGE_ROOT, BOOT_TEST.file), pairs: [],
+    absolutePath: path.join(PACKAGE_ROOT, BOOT_TEST.file), pairs: [pair],
   });
   await unitDone.promise;
   return worker;

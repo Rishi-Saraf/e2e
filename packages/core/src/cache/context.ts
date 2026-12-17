@@ -21,6 +21,15 @@ import { FileCacheStore, MAX_CACHE_WIRE_BYTES, type CacheStore } from './store.t
 import type { ActionTrace, TraceKeyContext, TraceProvenance } from './trace.ts';
 import type { JsonValue } from '../types.ts';
 
+export interface TraceStep {
+  /** Report index assigned when the step starts. */
+  readonly index: number;
+  /** Next report index when the step passes, or Infinity until then. */
+  firstCheck: number;
+  /** Order among completed agent steps, or Infinity until the step passes. */
+  completionOrder: number;
+}
+
 /**
  * One cache entry held back until the attempt confirms or implicates it: a
  * recording to write, or an entry the step replayed whole to keep as it
@@ -32,8 +41,8 @@ import type { JsonValue } from '../types.ts';
  */
 export type StagedTrace = {
   readonly keyHash: string;
-  /** Index of the step in the attempt's step timeline. */
-  readonly stepIndex: number;
+  /** Shared with the recorder until the step passes. */
+  readonly step: Readonly<TraceStep>;
 } & (
   | { readonly kind: 'write'; readonly trace: ActionTrace }
   | { readonly kind: 'keep'; readonly recordedFor: TraceProvenance }
@@ -148,7 +157,7 @@ async function completeProvenance(store: CacheStore, keyHash: string, recordedFo
 
 /** How an attempt ended, as the settlement of its staged entries reads it. */
 export interface AttemptSettlement {
-  /** Entries staged before this step index were verified, and are confirmed. */
+  /** The latest boundary a passing check reached. Only steps completed before it qualify. */
   readonly lastVerifiedStepIndex: number;
   /**
    * Whether the attempt implicates the entries it did not confirm. False when
@@ -160,7 +169,7 @@ export interface AttemptSettlement {
   /**
    * Failures the attempt went on after, which only a program without a test
    * around it does: each settles the entries it found unconfirmed as that
-   * failure does, whatever passed later. Entries staged after it are judged
+   * failure does, whatever passed later. Steps completed after it are judged
    * by the checks that follow them.
    */
   readonly survived?: readonly SurvivedFailure[];
@@ -168,12 +177,26 @@ export interface AttemptSettlement {
 
 /** One failed step an attempt went on after, and the staged entries it found unconfirmed. */
 export interface SurvivedFailure {
-  /** The first step index no verification had confirmed when the step failed. */
-  readonly from: number;
-  /** The failed step's index, the last the failure covers. */
-  readonly through: number;
+  /** The latest verification boundary when the step failed. */
+  readonly lastVerifiedStepIndex: number;
+  /** Number of agent steps that had passed when the failure landed. */
+  readonly completedAgents: number;
+  /** The failed step's own recording is also subject to its failure. */
+  readonly failedStepIndex: number;
   /** Whether the failure implicates those entries; see `AttemptSettlement.implicatesUnconfirmed`. */
   readonly implicates: boolean;
+}
+
+/** An outage withholds writes, but any failure implicating this recording still evicts it. */
+function recordingFailure(step: Readonly<TraceStep>, failures: readonly SurvivedFailure[]): SurvivedFailure | undefined {
+  let outage: SurvivedFailure | undefined;
+  for (const failure of failures) {
+    const unchecked = step.completionOrder <= failure.completedAgents && step.firstCheck > failure.lastVerifiedStepIndex;
+    if (step.index !== failure.failedStepIndex && !unchecked) continue;
+    if (failure.implicates) return failure;
+    outage = failure;
+  }
+  return outage;
 }
 
 /**
@@ -182,12 +205,13 @@ export interface SurvivedFailure {
  * cache mode: what a step decided itself when it concluded, and what the
  * settlement made of the rest. A staged trace is confirmed only
  * when a verification step — a deterministic assertion or an agent judgment
- * (`run/steps.ts`, `StepRunOptions.verifies`) — passed after it: an act's own
- * verdict is the recording executor's opinion of its work, and a later act
- * passing says only that the executor coped with whatever state it found. A
- * passing attempt confirms nothing by itself, so a flow no assertion ever
- * checked is never replayed blind, and a failing attempt confirms exactly
- * what had been verified before the failure landed. An unconfirmed trace is
+ * (`run/steps.ts`, `StepRunOptions.verifies`) — starts after the action finishes
+ * and passes. An act's own verdict is the recording executor's opinion of
+ * its work. A later act passing says only that the executor coped with
+ * whatever state it found. A passing attempt confirms nothing by itself,
+ * so a flow no assertion ever checked is never replayed blind. A failing
+ * attempt confirms exactly what had been verified before the failure
+ * landed. An unconfirmed trace is
  * not merely withheld: its entry is evicted, so a cached flow implicated in
  * a failure — or one that was never checked — re-records on the next pass
  * instead of replaying a poisoned state forever, unless the settlement says
@@ -205,7 +229,7 @@ export async function settleStagedTraces(
   const outcomes = new Map<number, CacheWrite>();
   const staged = context.staged.splice(0);
   for (const entry of staged) {
-    const at = entry.stepIndex;
+    const { index: at, firstCheck } = entry.step;
     const tell = (write: CacheWrite): void => {
       outcomes.set(at, write);
     };
@@ -214,8 +238,8 @@ export async function settleStagedTraces(
       continue;
     }
     if (settlement === undefined || context.mode !== 'read-write') continue;
-    const failure = settlement.survived?.find((survived) => at >= survived.from && at <= survived.through);
-    const confirmed = failure === undefined && at < settlement.lastVerifiedStepIndex;
+    const failure = settlement.survived && recordingFailure(entry.step, settlement.survived);
+    const confirmed = failure === undefined && firstCheck <= settlement.lastVerifiedStepIndex;
     try {
       if (!confirmed) {
         // A kept entry existed for certain, so deleting it is an eviction; a

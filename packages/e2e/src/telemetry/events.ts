@@ -20,7 +20,7 @@ import type { McpSessionSummary } from '../mcp/usage.ts';
 import { builtinId } from '../report/builtin-id.ts';
 import type { Report1Document, ReportError, ReportExplore, ReportStep, ReportUsage } from '../report/build.ts';
 import { memberRan } from '../run/records.ts';
-import { STEP_KINDS } from '@e2e-dev/core/lib/run/steps';
+import { STEP_KINDS } from '@e2e-dev/core/lib/run/step-event';
 import type { JsonValue } from '@e2e-dev/core/lib/types';
 import { failureKind } from './failure-kind.ts';
 import { errorCodeToken, plainToken } from './token.ts';

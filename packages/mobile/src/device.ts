@@ -4,6 +4,7 @@ import type { AgentDeviceClient as DeviceSessionClient } from 'agent-device';
 import { TestError, type EngineCall, type EngineStepFactory, type RevocableHandle } from '@e2e-dev/core/engine';
 import { pressRemote, requireRemoteKey, type RemoteKey } from './remote.ts';
 import { pressButton, requireHardwareButton, type HardwareButton } from './buttons.ts';
+import { readLocked } from './lock-state.ts';
 import type { DevicePermission, MobilePlatform, PermissionState } from './options.ts';
 import type { DeviceSelection } from './bindings.ts';
 import { unsupported } from './support.ts';
@@ -210,6 +211,22 @@ export interface MobileContextMembers {
    * backend that has no lock command).
    */
   unlock(): Promise<void>;
+  /**
+   * Whether the screen is currently locked, read directly from the device
+   * without changing anything on it: Android's keyguard state on a phone or
+   * tablet, SpringBoard's lock state on an iPhone or iPad simulator (the same
+   * state `lock()` and `unlock()` wait for). Reads `false` when no lock screen
+   * is up, including an Android device whose screen lock is set to None or an
+   * iOS simulator whose display turned off without locking. Does not count as
+   * an action for the `transition` budget.
+   * `UNSUPPORTED_CAPABILITY` on a device agent-device cannot lock (a physical
+   * iPhone or iPad, a TV, a device a provider drives through a backend with no
+   * lock-screen status support, or a daemon older than agent-device 0.21.47).
+   * `ENGINE_FAILURE` when the device cannot report its lock state or reports
+   * an unexpected value. Runs on the app session: after `app.close()`, fails
+   * with `APP_NOT_OPEN` until `app.open()` opens an app.
+   */
+  isLocked(): Promise<boolean>;
   /** Accepts or dismisses the visible system alert. */
   alert(action: 'accept' | 'dismiss'): Promise<void>;
   /** Reads the clipboard. */
@@ -373,6 +390,9 @@ export function contextMembers(held: RevocableHandle<AgentDeviceSurface>, step: 
     unlock: resource('unlock', async (call) => {
       await held.value.screenCommand('context.unlock', (client) => client.command.lockScreen({ ...held.value.selection(), action: 'unlock' }), call.signal);
     }),
+    isLocked: resource('isLocked', (call) =>
+      held.value.command('context.isLocked', (client) => readLocked(client, held.value.selection()), call.signal),
+    ),
     alert: resource('alert', async (call, action: 'accept' | 'dismiss') => {
       await held.value.screenCommand('context.alert', (client) => client.command.alert({ ...held.value.selection(), action }), call.signal);
     }, (action) => action),

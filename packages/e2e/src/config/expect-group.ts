@@ -1,11 +1,10 @@
 /** The `expect` config key: the defaults of the matchers. */
 
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
-import type { ImageTolerance } from '@e2e-dev/core/lib/internal/image';
 import { isPlainObject, rejectUnknownKeys } from '@e2e-dev/core/lib/internal/options';
 import type { PassOptions } from '@e2e-dev/core/lib/types';
 import type { ProjectConfig } from '../types/project.ts';
-import { resolveScreenshotTolerance } from '@e2e-dev/core/lib/config/screenshot-tolerance';
+import { resolveScreenshotTolerance, type ScreenshotDefaults } from '@e2e-dev/core/lib/config/screenshot-tolerance';
 import { checkIntervals, DEFAULT_PASS_OPTIONS, describeValue, timerMs } from '@e2e-dev/core/lib/config/validate';
 
 /** The `expect` config with every default filled in. */
@@ -13,8 +12,8 @@ export interface ResolvedExpectConfig {
   /** The config's matcher deadline, unset when it names none. */
   readonly timeout: number | undefined;
   readonly toPass: Readonly<Required<PassOptions>>;
-  /** The tolerance a `toHaveScreenshot` call starts from. */
-  readonly toHaveScreenshot: ImageTolerance;
+  /** The tolerance and scale a `toHaveScreenshot` call starts from. */
+  readonly toHaveScreenshot: ScreenshotDefaults;
 }
 
 /**

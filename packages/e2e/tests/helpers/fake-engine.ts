@@ -377,6 +377,17 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
         hang: step({ name: 'gadget.hang', timeout: (options?: { timeout?: number }) => options?.timeout }, async (_call, _options?: { timeout?: number }) => {
           await new Promise(() => undefined);
         }),
+        // Takes the test's time, as a paced `keyboard.type` or a URL wait does.
+        pace: step({ name: 'gadget.pace', timeout: 'test' }, async (call, ms: number) => {
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(resolve, ms);
+            call.signal.addEventListener('abort', () => {
+              clearTimeout(timer);
+              reject(call.signal.reason);
+            }, { once: true });
+          });
+          return 'paced';
+        }),
         checkPoked: step({ name: 'gadget.checkPoked', kind: 'assertion' }, async (_call, times: number) => {
           const poked = extensionCalls.filter((call) => call.startsWith('poke:')).length;
           if (poked !== times) throw new Error(`poked ${poked} times, expected ${times}`);

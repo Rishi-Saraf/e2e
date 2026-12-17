@@ -2,7 +2,8 @@ import { describe, expect as vexpect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { currentAttempt, publishAttempt } from '../../src/expect/attempt.ts';
 import { expect as e2eExpect } from '../../src/expect/index.ts';
-import { currentPollScope, insidePollRead, pollLineage, pollRead, pollReadSignal, PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
+import { readSignal } from '@e2e-dev/core/lib/run/operation-scope';
+import { currentPollScope, pollLineage, pollRead, PollScope, runInPollScope } from '../../src/expect/poll-scope.ts';
 import { isAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { pollScopesBrand } from '@e2e-dev/core/lib/internal/brands';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
@@ -439,8 +440,7 @@ describe('expect.poll in a poll scope', () => {
     try {
       await pollRead(async () => {
         await Promise.resolve();
-        vexpect(insidePollRead()).toBe(true);
-        vexpect(pollReadSignal()).toBe(signal);
+        vexpect(readSignal()).toBe(signal);
       }, signal);
     } finally {
       if (previous === undefined) slot.delete(globalThis);
@@ -665,7 +665,7 @@ describe('expect(fn).toPass()', () => {
     const live = attempt({ assertionTimeout: 5000, deadlineMs: 80 });
     try {
       const started = Date.now();
-      setTimeout(() => live.budget.shiftDeadline(1000), 40);
+      setTimeout(() => { live.budget.clock = new Deadline(1000, live.budget.clock.endsAt); }, 40);
       await failsWith(
         () => e2eExpect(() => e2eExpect(false).toBe(true)).toPass({ timeout: 200, intervals: [500] }),
         /^expect\(\.\.\.\)\.toPass\(\) timed out after 200 ms\n/,

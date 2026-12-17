@@ -397,7 +397,7 @@ export interface TargetSession {
    * rethrows the first failure the engine reported as an `error` event that
    * no step or settle threw yet.
    */
-  settle(operation: EngineCall): Promise<void>;
+  settle(operation: EngineCall, options?: { readonly refreshFacts: boolean }): Promise<void>;
   /** Disposes the handle within the operation's budget. Idempotent. */
   close(operation: EngineCall): Promise<void>;
   /**

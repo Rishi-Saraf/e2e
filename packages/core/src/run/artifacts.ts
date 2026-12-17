@@ -1,38 +1,46 @@
-/** Attempt-scoped artifact directory and report registration. */
+/** Files a session produces, including those outside a test run. */
 
-import { createHash } from 'node:crypto';
-import { createReadStream, mkdirSync, readFileSync } from 'node:fs';
+import { createReadStream, mkdirSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
-import { pipeline } from 'node:stream/promises';
 import { EngineError } from '../engine/contract.ts';
 import type { SessionArtifacts } from '../engine/surface.ts';
 import { ConfigurationError } from '../internal/errors.ts';
 import { writeFileAtomic } from '../internal/atomic-write.ts';
 import { joinInside } from '../internal/paths.ts';
 import type { SecretLedger } from '../internal/redact.ts';
-import { withAbort } from '../internal/time.ts';
-import type { ArtifactStore, ArtifactStoreCallOptions, StoredArtifact } from '../types.ts';
-import type { ArtifactRegistration, ArtifactSink } from './client.ts';
-import type { ArtifactRecord } from './records.ts';
+import type { ArtifactSink } from './client.ts';
 import { redactsDownloads } from './secrecy.ts';
 
-/**
- * How much of each kind the runner masked. A
- * screenshot masks secure fields at the source; a log passes through the
- * secret redactor. A recording masks nothing: a secure field renders its own
- * dots, but anything else the screen showed is in the frames. A download
- * is whatever the app served. It is `incomplete` unless the sink scanned
- * it for app secrets (see `redactDownload`), so a store exporting only
- * vouched-for artifacts holds it back.
- */
-const REDACTION_BY_KIND: Readonly<Record<ArtifactRecord['kind'], ArtifactRecord['redaction']>> = {
-  screenshot: 'complete',
-  video: 'incomplete',
-  download: 'incomplete',
-  log: 'complete',
-};
+/** Standalone automation keeps files and step references without building a test report. */
+export function localArtifacts(dir: string, id: string, ledger: () => SecretLedger | undefined) {
+  mkdirSync(dir, { recursive: true });
+  const downloads = new AbortController();
+  const scans: Promise<unknown>[] = [];
+  let next = 0;
+  const reference = () => `${id}:artifact:${next++}`;
+  const sink: ArtifactSink = {
+    dir,
+    downloadSignal: downloads.signal,
+    register(kind, relative, registration) {
+      const file = artifactFile(dir, relative);
+      if (kind === 'download' && !registration?.missing && registration?.redaction === undefined) {
+        const scan = scanDownload(file, ledger());
+        if (scan) scans.push(scan);
+      }
+      return reference();
+    },
+    link: reference,
+  };
+  return {
+    sink,
+    async settle() {
+      downloads.abort();
+      while (scans.length > 0) await Promise.all(scans.splice(0));
+    },
+  };
+}
 
 /** A session's screenshot capture for `what`; UNSUPPORTED_CAPABILITY when the open handle declares no `artifacts`. */
 export function requireScreenshot(artifacts: SessionArtifacts, what: string): NonNullable<SessionArtifacts['screenshot']> {
@@ -58,204 +66,6 @@ export function artifactFile(dir: string, relativePath: string): string {
 /** Media types whose bytes are text the secret redactor can rewrite. */
 function isTextLike(mediaType: string): boolean {
   return mediaType.startsWith('text/') || mediaType === 'application/json';
-}
-
-export interface AttemptArtifacts {
-  /** Absolute attempt artifact directory, created eagerly. */
-  readonly dir: string;
-  /** Report-order artifact records; the sink appends to this array. */
-  readonly records: ArtifactRecord[];
-  readonly sink: ArtifactSink;
-  /**
-   * Resolves once every registered file has been measured and hashed.
-   * Registration itself is synchronous and cheap; the size and digest of a
-   * file (a video can be tens of megabytes) are filled in off the event
-   * loop, so awaiting this before the record is read is what makes them
-   * complete.
-   */
-  settle(): Promise<void>;
-  /**
-   * The same record, as another context of the attempt files into it: one a
-   * test made with `launch()`. Its files go under `segments` of this
-   * directory, a place of its own, and each is registered, measured, and
-   * stored once, here, under `actor` and the context's own running step.
-   */
-  forContext(context: ContextArtifacts): AttemptArtifacts;
-}
-
-/** What tells one context's artifacts from the attempt's own. */
-export interface ContextArtifacts {
-  readonly actor: string;
-  /** Directory segments under the attempt's artifact directory. */
-  readonly segments: readonly string[];
-  readonly currentStepId: () => string | undefined;
-  /** The ledger of the context's session; see `createAttemptArtifacts`. */
-  readonly ledger: () => SecretLedger | undefined;
-}
-
-/**
- * Creates the artifact directory for one attempt and a sink that registers
- * produced files under report-relative paths, measuring and hashing them
- * asynchronously. With a `store`, each complete artifact is also handed to it
- * right then — as produced, not at run end — and the store's reference lands
- * on the record as `ref`; a provider-hosted link goes to `putLink` the same
- * way, when the store has one.
- */
-export function createAttemptArtifacts(options: {
-  artifactsRoot: string;
-  /** Report path segments, e.g. [resultSegment(result), attempt-N]. */
-  segments: readonly string[];
-  attemptId: string;
-  /** When provided, artifacts are attributed to the currently running step. */
-  currentStepId?: () => string | undefined;
-  /** Host store every artifact is handed to once complete; undefined keeps files local only. */
-  store?: ArtifactStore;
-  /**
-   * The ledger of the session the attempt runs on, read when a download is
-   * registered; undefined (no session open yet) leaves every download as
-   * served. If the ledger knows any values, eligible text downloads are
-   * scanned before being hashed or stored.
-   */
-  ledger?: () => SecretLedger | undefined;
-  /**
-   * Report identity handed to the store with each artifact. `attemptId` is
-   * the attempt the REPORT files the artifact under; a serial member's
-   * artifacts land on the group attempt's record, so its store identity is the
-   * group's id while its own ids (`<attemptId>:artifact:N`) still mint from
-   * the member. Defaults to `attemptId`.
-   */
-  identity?: { readonly runId: string; readonly testId: string; readonly attemptId?: string };
-  /** How long each store call may take; only tests shorten it. */
-  storeTimeoutMs?: number;
-}): AttemptArtifacts {
-  const storeTimeoutMs = options.storeTimeoutMs ?? STORE_CALL_TIMEOUT_MS;
-  const records: ArtifactRecord[] = [];
-  const pending: Promise<void>[] = [];
-  const downloads = new AbortController();
-
-  const settle = async (): Promise<void> => {
-    // A session that exceeded its cleanup budget can still have a Blob read in flight.
-    downloads.abort();
-    // Registrations may land while earlier ones are still hashing.
-    while (pending.length > 0) await Promise.all(pending.splice(0));
-  };
-
-  /** The record as one context files into it: the attempt's own without `context`. */
-  const filing = (context: ContextArtifacts | undefined): AttemptArtifacts => {
-    const segments = [...options.segments, ...(context?.segments ?? [])];
-    const dir = path.join(options.artifactsRoot, ...segments);
-    mkdirSync(dir, { recursive: true });
-    const currentStepId = context === undefined ? options.currentStepId : context.currentStepId;
-    const sink: ArtifactSink = {
-      dir,
-      downloadSignal: downloads.signal,
-      register: (kind, relativePath, registration?: ArtifactRegistration) => {
-        const absolute = artifactFile(dir, relativePath);
-        // Normalized, with `/`: the report and the store take no other spelling.
-        const canonical = path.relative(dir, absolute).split(path.sep).join('/');
-        const id = `${options.attemptId}:artifact:${records.length}`;
-        const actor = registration?.actor ?? context?.actor;
-        const stepId = registration?.stepId ?? (registration?.actor === undefined ? currentStepId?.() : undefined);
-        const startedAt = registration?.startedAt;
-        const record: ArtifactRecord = {
-          id,
-          kind,
-          mediaType: mediaTypeFor(relativePath),
-          ...(startedAt === undefined ? {} : { startedAt }),
-          ...(actor === undefined ? {} : { actor }),
-          redaction: 'incomplete',
-          producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
-        };
-        records.push(record);
-        if (registration?.missing === true) return id;
-        const reportPath = path.posix.join(...segments, canonical);
-        const ledger = kind === 'download' ? (context === undefined ? options.ledger : context.ledger)?.() : undefined;
-        pending.push(
-          (async () => {
-            let redaction = registration?.redaction ?? REDACTION_BY_KIND[kind];
-            if (registration?.redaction === undefined && ledger !== undefined && isTextLike(record.mediaType) && redactsDownloads(ledger)) {
-              redaction = await redactDownload(absolute, ledger);
-            }
-            // The file is streamed for its size and digest, and a store reads
-            // it from its path, so no artifact is held in memory whole. A file
-            // that never appeared stays without path, size, or digest, and
-            // keeps its incomplete redaction.
-            const measured = await measure(absolute);
-            if (measured === undefined) return;
-            record.path = reportPath;
-            record.size = measured.size;
-            record.sha256 = measured.sha256;
-            record.redaction = redaction;
-            const { store } = options;
-            if (store === undefined) return;
-            let bytes: Uint8Array | undefined;
-            const artifact: StoredArtifact = {
-              kind,
-              mediaType: record.mediaType,
-              file: absolute,
-              get bytes() {
-                return (bytes ??= readFileSync(absolute));
-              },
-              size: record.size,
-              sha256: record.sha256,
-              path: reportPath,
-              redaction: record.redaction,
-              runId: options.identity?.runId ?? '',
-              testId: options.identity?.testId ?? '',
-              attemptId: options.identity?.attemptId ?? options.attemptId,
-              ...(stepId === undefined ? {} : { stepId }),
-              ...(startedAt === undefined ? {} : { startedAt }),
-            };
-            const ref = await storeRef(storeTimeoutMs, (call) => store.put(artifact, call));
-            if (ref !== undefined) record.ref = ref;
-          })(),
-        );
-        return id;
-      },
-      link: (url, link) => {
-        const id = `${options.attemptId}:artifact:${records.length}`;
-        const actor = link.actor ?? context?.actor;
-        const stepId = link.stepId ?? (link.actor === undefined ? currentStepId?.() : undefined);
-        const record: ArtifactRecord = {
-          id,
-          kind: 'video',
-          mediaType: link.mediaType,
-          url,
-          startedAt: link.startedAt,
-          ...(actor === undefined ? {} : { actor }),
-          redaction: REDACTION_BY_KIND.video,
-          producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
-        };
-        records.push(record);
-        const { store } = options;
-        const putLink = store?.putLink;
-        if (putLink !== undefined) {
-          pending.push(
-            (async () => {
-              // Best-effort like `put`: the record keeps its URL either way.
-              const ref = await storeRef(storeTimeoutMs, (call) => putLink.call(store, {
-                kind: 'video',
-                url,
-                mediaType: link.mediaType,
-                redaction: 'incomplete',
-                runId: options.identity?.runId ?? '',
-                testId: options.identity?.testId ?? '',
-                attemptId: options.identity?.attemptId ?? options.attemptId,
-                startedAt: link.startedAt,
-                ...(stepId === undefined ? {} : { stepId }),
-              }, call));
-              if (ref !== undefined) record.ref = ref;
-            })(),
-          );
-        }
-        return id;
-      },
-    };
-
-    return { dir, records, sink, settle, forContext: filing };
-  };
-
-  return filing(undefined);
 }
 
 /**
@@ -319,11 +129,16 @@ export async function redactDownloadBlob(relativePath: string, data: Blob, ledge
 /** Cap the extra scan enabled by provider keys alone. */
 const MAX_PROVIDER_KEY_DOWNLOAD_BYTES = 16 * 1024 * 1024;
 
+/** A secret can arrive while an unscanned download is being written. */
+export function scanDownload(file: string, ledger: SecretLedger | undefined) {
+  if (ledger && isTextLike(mediaTypeFor(file)) && redactsDownloads(ledger)) return redactDownload(file, ledger);
+}
+
 /**
  * Scans UTF-8 downloads for secrets, keeping any leading byte order mark.
  * Only a successful app-secret scan can label a download complete.
  */
-async function redactDownload(absolute: string, ledger: SecretLedger): Promise<ArtifactRecord['redaction']> {
+async function redactDownload(absolute: string, ledger: SecretLedger): Promise<'complete' | 'incomplete'> {
   try {
     let bytes: Buffer;
     if (ledger.hasAppSecrets) {
@@ -344,49 +159,13 @@ async function redactDownload(absolute: string, ledger: SecretLedger): Promise<A
   }
 }
 
-/** How long the attempt waits for one store call before it records no `ref` and moves on. */
-const STORE_CALL_TIMEOUT_MS = 5 * 60_000;
-
-/**
- * The reference one store call returns, or undefined when it failed, ran
- * past `timeoutMs`, or returned no reference. The store's failure is its
- * own: the record keeps its local path, and evidence that did not upload
- * never fails the run. A call past its time is abandoned with its signal
- * aborted.
- */
-async function storeRef(timeoutMs: number, call: (options: ArtifactStoreCallOptions) => Promise<{ readonly ref: string }>): Promise<string | undefined> {
-  // A held timer, unlike `AbortSignal.timeout`: a store that hangs with nothing else open must not let the process exit before the deadline.
-  const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), timeoutMs);
-  try {
-    const { ref } = await withAbort(() => call({ signal: deadline.signal }), deadline.signal, () => new Error('artifact store call timed out'));
-    return typeof ref === 'string' && ref !== '' ? ref : undefined;
-  } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Size and SHA-256 of one file, streamed; undefined when it cannot be read. */
-async function measure(absolute: string): Promise<{ size: number; sha256: string } | undefined> {
-  try {
-    const { size } = await stat(absolute);
-    const hash = createHash('sha256');
-    await pipeline(createReadStream(absolute), hash);
-    return { size, sha256: hash.digest('hex') };
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * The media type of a registered artifact, from its extension alone. The
  * comparison ignores case: the page names its own downloads, and a text
  * export a page called `DUMP.TXT` is the text download the ledger must scan.
  * A name that is only an extension, such as `.txt`, still counts as text.
  */
-function mediaTypeFor(relativePath: string): string {
+export function mediaTypeFor(relativePath: string): string {
   const name = relativePath.toLowerCase();
   for (const [extension, mediaType] of Object.entries(MEDIA_TYPES)) {
     if (name.endsWith(extension)) return mediaType;

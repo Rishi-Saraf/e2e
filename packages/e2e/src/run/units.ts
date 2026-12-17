@@ -45,12 +45,6 @@ export interface TargetWorkPlan {
   readonly immediate: readonly TestTargetPair[];
   /** Worker cap from what the engine's `provision` handed over: one worker per entry of `resources`. */
   readonly workers?: number;
-  /**
-   * What the engine's `provision` handed this target's workers, one entry per
-   * worker slot (`EngineProvisionResult.resources`); a worker starts its engine
-   * with its slot's entry.
-   */
-  readonly resources?: readonly unknown[];
 }
 
 /**
@@ -270,7 +264,7 @@ export function orderWorkPlans(plans: readonly TargetWorkPlan[], { relevanceOf, 
 /**
  * The worker slots the run will start for a plan, `0` to `slots - 1`: the
  * run's worker cap or the units to dispatch, whichever is smaller. The
- * engine's `provision` learns it as `maxWorkers` and may hand over fewer. A
+ * engine's `provision` learns it as `demand` and may hand over fewer. A
  * strict bound: a worker retired after a failing unit holds its slot until
  * it exits, so its replacement may take a higher one, but never more slots
  * than there are units to fail on.

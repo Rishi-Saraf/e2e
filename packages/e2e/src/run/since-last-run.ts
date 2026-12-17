@@ -17,7 +17,7 @@ import { compareCodePoints } from '@e2e-dev/core/lib/internal/globs';
 import { resultId, sha256Hex } from '@e2e-dev/core/lib/internal/ids';
 import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
 import { isStrictlyInside, onDiskPath } from '@e2e-dev/core/lib/internal/paths';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
+import { outputLayout } from './output.ts';
 import { failureBeforeSkip, isOffTarget, skippedItself, type ResultRecord, type SerialGroupRecord } from './records.ts';
 import { consumedSessions, type TestTargetPair } from '../collect/select.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';

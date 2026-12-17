@@ -1176,6 +1176,10 @@ class Scheduler {
         this.wakeUp();
         break;
       }
+      case 'cleanup-error': {
+        this.options.events.onRunError(message.runError);
+        break;
+      }
       case 'shutdown-done': {
         for (const runError of message.runErrors) this.options.events.onRunError(runError);
         if (message.debug !== undefined) this.options.events.onDebug?.(message.debug);

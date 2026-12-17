@@ -3,7 +3,7 @@ import path from 'node:path';
 import { resolveAvailableSecrets, resolveOutputDir } from '../config/project.ts';
 import { errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { isStrictlyInside, realpathOfExisting } from '@e2e-dev/core/lib/internal/paths';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
+import { outputLayout } from '../run/output.ts';
 import { processSecrets, redactError, registerProviderKeys, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { discoverConfig, loadConfigModule } from '../config/load.ts';
 import { detectCi, redactCi } from '../internal/ci.ts';

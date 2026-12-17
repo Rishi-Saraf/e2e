@@ -892,8 +892,7 @@ export interface EngineDisposeOptions {
 - Each runs within `cleanupTimeout`; the `provision` results of every target
   share one. `signal` aborts when the budget is spent or on a second Ctrl+C.
   A close that ignores its signal is abandoned at the deadline with
-  `CLEANUP_TIMEOUT`. A `provision` result's close first gets a brief grace
-  after its signal aborts to reject with its own failure.
+  `CLEANUP_TIMEOUT`.
 - `timeoutMs` is the budget left when the close starts, so a close can
   split it, such as keeping time for a lease release after a slow step.
   Core always gives it.
@@ -971,6 +970,7 @@ export interface EngineObserveOptions {
   readonly pixelFallback?: boolean;
   readonly comparable?: boolean;
   readonly fullPage?: boolean;
+  readonly scale?: 'css' | 'device';
 }
 ```
 
@@ -988,6 +988,7 @@ export interface EngineObserveOptions {
 | `options.pixelFallback` | Permits the [pixel fallback](#pixel-fallback). |
 | `options.comparable` | The pixels are compared against a stored screenshot: hold system chrome, such as a status bar's clock and battery, in a fixed state where the platform can. |
 | `options.fullPage` | With `pixels`, the whole scrollable page rather than the viewport. Mask every secure field on the page and count them all in `maskedRegionCount`: the harness checks the count against the tree's secure nodes, so a tree read only to the viewport proves nothing below it. Throw `UNSUPPORTED_CAPABILITY` when the surface cannot capture beyond the viewport. |
+| `options.scale` | With `pixels`, the preferred pixel density to capture at: `'css'` (default) for one image pixel per logical pixel, or `'device'` for native device pixels. Engines that always capture at native density may ignore this preference and report the actual ratio through `pixels.scale` or `pixels.logicalWidth`; `toHaveScreenshot` still downscales to CSS pixels when `'css'` is requested. |
 
 Full-page pixels set `ObservationPixels.scroll` to how far the page is
 scrolled, in logical units, and `logicalWidth` to the page's width, or `scale`
@@ -1732,6 +1733,8 @@ export interface ResolveExpressionOptions {
   ) => readonly SemanticNode[];
   readonly textQuery?: 'nameOrText' | 'text';
   readonly offTree?: (node: SemanticNode) => boolean;
+  readonly roleHidden?: (node: SemanticNode) => boolean;
+  readonly mixed?: (node: SemanticNode) => boolean;
   readonly labels?: (node: SemanticNode) => readonly string[] | undefined;
 }
 ```
@@ -1753,8 +1756,18 @@ async locate(expression) {
   browser does, for a tree that carries every element's text. A scoped text
   query then also answers with the scope element when the text is its own.
 - With `offTree`, a `role` query leaves out each node the option answers
-  `true` for: one out of the accessibility tree that still renders, as under
-  `aria-hidden` on the web. Other query kinds and `visible` still keep it.
+  `true` for in addition to nodes with `states.hidden === true`. Other query
+  kinds keep such a node.
+- With `roleHidden`, a `role` query reads hidden from the option instead of
+  from `states.hidden` (`offTree` stays additive when both are given): on the
+  web that is a node out of the accessibility tree, under `aria-hidden` or
+  hidden by style, while a node with no box stays in. Other query kinds keep
+  such a node, and `visible` reads `states.hidden`.
+- With `mixed`, a `role` query that asks for `checked` or `pressed` skips
+  each node the option answers `true` for, whichever value it asks for. On
+  the web that's an indeterminate checkbox, or `aria-checked` or
+  `aria-pressed` set to `mixed`, which Playwright's role selector also treats
+  as neither checked nor unchecked.
 - With `labels`, a `label` query matches the strings the callback returns for
   a node instead of its `name`. On the web, the labels are the text of each
   resolved `aria-labelledby` target, or `aria-label` when no target resolves,
@@ -1771,10 +1784,7 @@ async locate(expression) {
   matches, in one call, or the whole range without one. `resolve` resolves
   another expression, such as the node's `source`, within each scope match
   on its own, merged in document order (or over the whole range without a
-  scope). When no scope matches or all scope matches are leaves, `resolve`
-  still evaluates the inner expression once against an empty range so an
-  unsupported selector that evaluation reaches still throws. Without the
-  option, a custom node is `UNSUPPORTED_CAPABILITY`.
+  scope). Without the option, a custom node is `UNSUPPORTED_CAPABILITY`.
 - A `union` expression matches either branch in document order, without duplicate nodes.
 
 #### `urlMatches`
@@ -2336,7 +2346,7 @@ export interface EngineStepOptions<Args extends unknown[]> {
 | `kind` | `'resource'` or `'assertion'` | `'resource'` |
 | `label` | `(...args) => string` | none |
 | `viewport` | A function of the arguments that returns the viewport to record after success, or `undefined` | none |
-| `timeout` | `'action'`, `'assertion'`, `'lifecycle'` (`launch(engine, { timeout })` or the config timeout, capped by the test), `'navigation'` (defaults to lifecycle), `'test'`, milliseconds, `false`, or a function of the arguments returning one, such as `(url, options) => options?.timeout ?? 'navigation'` | `'action'` |
+| `timeout` | `'action'`, `'assertion'`, `'lifecycle'` (`launch(engine, { timeout })` or the config timeout, capped by the test), `'navigation'` (defaults to lifecycle), `'test'` (the time left in the test, or the action timeout in a session with no deadline, such as one from `launch(engine)`), milliseconds, `false`, or a function of the arguments returning one, such as `(url, options) => options?.timeout ?? 'navigation'` | `'action'` |
 | `verifies` | `boolean` | `true` for assertions |
 
 - When the caller invokes the step, core reads `viewport` and copies only

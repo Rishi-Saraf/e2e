@@ -13,6 +13,8 @@ minimumReleaseAge: 0
 # otherwise refuse to run recursive scripts across that cycle.
 ignoreWorkspaceCycles: true
 
+embedReadme: true
+
 allowBuilds:
   esbuild: true
   '@scarf/scarf': false
@@ -35,5 +37,5 @@ overrides:
   'source-map-js@>=1.0.0 <1.2.2': 1.2.2
   'tar@>=7.0.0 <8.0.2': 8.1.3
   'undici@>=7.0.0 <7.30.1': 7.30.2
-  'vite@>=8.0.0 <8.1.6': 8.4.2
+  'vite@>=8.0.0 <8.1.6': 8.4.4
   'ws@>=7.0.0 <7.5.14': 7.5.14

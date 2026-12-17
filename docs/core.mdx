@@ -377,11 +377,16 @@ each flow. Unnamed contexts share the default name. The cache also uses
 the app, effective engine settings, agent name, instruction, params and
 occurrence within the context.
 
-Recordings are saved when the context is disposed of, as long as a check
-like `locator.waitFor()`, `agent.assert()`, or `agent.waitFor()` passed
-after the step. A failed agent step drops unconfirmed recordings, while a
-failure in your own locator code (like a timed-out `waitFor`) drops nothing.
-See [Caching](/cache) for how replay and self-healing work.
+To replay a local recording on a preview host, pass the same
+[`identity` and `environment`](/reference/core#app) to `launch()` or `prepare()`
+on both hosts, for example `app: { url, identity: 'shop', environment: 'test' }`.
+Set `cache: 'read-only'` on the preview so it can't replace or delete the
+shared recording.
+
+Recordings are saved when the context closes if a passing check like
+`locator.waitFor()`, `agent.assert()`, or `agent.waitFor()` followed the
+step. A failed agent step drops unconfirmed recordings. See [Caching](/cache)
+for how replay and self-healing work.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

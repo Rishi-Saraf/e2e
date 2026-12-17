@@ -11,7 +11,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import picocolors from 'picocolors';
-import { isCiMode } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode } from '@e2e-dev/core/lib/config/ci';
 import { writeFileAtomicSync } from '@e2e-dev/core/lib/internal/atomic-write';
 import { envFlag } from '@e2e-dev/core/lib/internal/env';
 import { detectWorkspacePackageManager, execCommand, readPackageManifest } from '../internal/package-manager.ts';

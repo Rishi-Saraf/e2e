@@ -127,4 +127,45 @@ describe('StepRecorder.abandonRunning', () => {
     second.open();
     await Promise.all([a, b]);
   });
+
+  it('preserves recorded model calls and observation bytes on an abandoned agent step', async () => {
+    const { steps, heard } = recorder();
+    const pending = gate();
+    const call = steps.run('agent', 'agent.act', 'sign in', async () => {
+      steps.recordEvent({ kind: 'observation', startedAt: new Date().toISOString(), durationMs: 5, status: 'passed', bytes: 420 });
+      steps.recordEvent({ kind: 'model', startedAt: new Date().toISOString(), durationMs: 10, status: 'passed', name: 'executor' });
+      await pending.promise;
+    });
+    expect(steps.abandonRunning()?.code).toBe('STEP_NOT_AWAITED');
+    expect(steps.all()[0]?.metrics).toEqual({
+      modelCalls: 1,
+      actionSteps: 0,
+      observationBytes: 420,
+      contextBytes: 0,
+      ledgerBytes: 0,
+    });
+    expect(heard.filter((event) => event.phase === 'end').map((event) => event.modelCalls)).toEqual([1]);
+    pending.open();
+    await call;
+  });
+
+  it('keeps observationBytes at zero on an abandoned vision-only agent step', async () => {
+    const { steps } = recorder();
+    const pending = gate();
+    const call = steps.run('agent', 'agent.assert', 'banner is visible', async () => {
+      steps.recordEvent({ kind: 'observation', startedAt: new Date().toISOString(), durationMs: 5, status: 'passed', bytes: 420 });
+      steps.attachAgentDetails({ visionOnly: true });
+      await pending.promise;
+    });
+    expect(steps.abandonRunning()?.code).toBe('STEP_NOT_AWAITED');
+    expect(steps.all()[0]?.metrics).toEqual({
+      modelCalls: 0,
+      actionSteps: 0,
+      observationBytes: 0,
+      contextBytes: 0,
+      ledgerBytes: 0,
+    });
+    pending.open();
+    await call;
+  });
 });

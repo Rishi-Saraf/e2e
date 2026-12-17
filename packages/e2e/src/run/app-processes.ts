@@ -15,17 +15,21 @@ export interface ProcessHooks extends Omit<ManagedProcessHooks, 'unexpectedExit'
   readonly commandExited?: (targetNames: readonly string[], cause: InfrastructureError) => void;
 }
 
-/** The values `env` functions read, and the pool that starts or shares each app command. */
+/** The values each target's `env` function reads, and the pool that starts or shares each app command. */
 type DeclaredProcessOptions = {
-  readonly services?: Readonly<Record<string, unknown>> | undefined;
+  readonly services?: ((target: ResolvedTarget) => Readonly<Record<string, unknown>>) | undefined;
   readonly pool?: ProcessPool | undefined;
 };
+
+/** The `services` of a call that passes none. */
+const NO_SERVICES: Readonly<Record<string, unknown>> = Object.freeze({});
 
 /**
  * Starts every distinct app command the targets declare, in target order,
  * deduplicated across targets (two browsers on one dev server share one
- * process). Any `env` functions run first with `services`, and their
- * returned variables replace the functions in each command. `pool`
+ * process). Any `env` functions run first, each with the target's
+ * `services`, and their returned variables replace the functions in each
+ * command. `pool`
  * decides whether each is started for this call or shared with others that
  * declare it. Nothing more is acquired once `signal` aborted; what was
  * acquired is returned for release either way.
@@ -36,7 +40,7 @@ export async function startDeclaredProcesses(
   hooks: ProcessHooks,
   signal: AbortSignal,
   debug: DebugTrace,
-  { services = {}, pool = UNSHARED }: DeclaredProcessOptions = {},
+  { services = () => NO_SERVICES, pool = UNSHARED }: DeclaredProcessOptions = {},
 ): Promise<AppProcesses> {
   const held: AppProcesses[] = [];
   const processes: AppProcesses = {
@@ -116,7 +120,7 @@ export async function startDeclaredProcesses(
 /** Sentinel returned when the runner stops waiting for an `env` function. */
 const STOPPED = Symbol('stopped');
 
-/** One call of an `env` function, shared by every target that names it. */
+/** One call of an `env` function, shared by every target that names it and sees the same services. */
 type EnvCall = {
   readonly result: Promise<unknown>;
   readonly startedAt: number;
@@ -150,10 +154,11 @@ function startEnvCall(call: () => unknown, label: string): EnvCall {
 }
 
 /**
- * Calls each target's `app.command.env` function with `services`.
- * Each distinct function runs once, so targets that share a function share
- * its result. Returned objects are validated like static `env` objects,
- * with `{port}` expanded to each target URL's port.
+ * Calls each target's `app.command.env` function with the target's
+ * `services`. Each distinct function runs once for each `services` object,
+ * so targets that share a function and see the same services share its
+ * result. Returned objects are validated like static `env` objects, with
+ * `{port}` expanded to each target URL's port.
  *
  * The promise resolves to a map of target names to variables, or
  * `undefined` if `signal` aborts. If a function doesn't return within its
@@ -161,13 +166,13 @@ function startEnvCall(call: () => unknown, label: string): EnvCall {
  */
 async function commandEnvs(
   targets: readonly ResolvedTarget[],
-  services: Readonly<Record<string, unknown>>,
+  services: (target: ResolvedTarget) => Readonly<Record<string, unknown>>,
   signal: AbortSignal,
 ): Promise<ReadonlyMap<string, Readonly<Record<string, string>>> | undefined> {
   // Each call keeps when it started and when it settled, so every target
   // sharing it is held to its own `startupTimeout` from the start, whatever
   // order the targets come in.
-  const calls = new Map<unknown, EnvCall>();
+  const calls = new Map<unknown, Map<object, EnvCall>>();
   const envs = new Map<string, Readonly<Record<string, string>>>();
 
   for (const target of targets) {
@@ -183,9 +188,12 @@ async function commandEnvs(
     }
 
     const label = `target "${target.name}" app.command`;
-    const call = calls.get(env) ?? startEnvCall(() => env({ services }), label);
+    const values = services(target);
+    const byServices = calls.get(env) ?? new Map<object, EnvCall>();
+    const call = byServices.get(values) ?? startEnvCall(() => env({ services: values }), label);
 
-    calls.set(env, call);
+    byServices.set(values, call);
+    calls.set(env, byServices);
 
     const timeoutMs = command.startupTimeout ?? DEFAULT_STARTUP_TIMEOUT_MS;
     const waiting = new AbortController();

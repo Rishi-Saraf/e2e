@@ -122,10 +122,18 @@ before you share the artifact or an embedded page. See
 [What can still leak](/security#what-can-still-leak).
 </Warning>
 
-To share one file instead, set `htmlReporter({ media: 'embed' })`. The page
-then holds the screenshots and videos itself, so it grows with every
-recording. A video a hosted browser or device service keeps stays a link. `media: 'none'` leaves them out for a small, text-only page.
+To share one file instead, set `htmlReporter({ media: 'screenshots' })` (embeds
+screenshots only, skipping videos and downloads) or
+`htmlReporter({ media: 'embed' })` (embeds screenshots and videos, so the file
+grows with every recording). A video a hosted browser or device service keeps
+stays a link. `media: 'none'` leaves media out for a small, text-only page.
 [`htmlReporter()`](/reference/reporters#htmlreporter) lists every option.
+
+On GitHub Actions, pass `htmlReport()` to
+[`github({ artifact: htmlReport() })`](/github#pull-request-artifacts) from
+`@e2e-dev/github` to publish the interactive report directly to the pull
+request's **Artifacts** tab (with screenshots embedded by default and no local
+file handoff).
 
 ## Next
 

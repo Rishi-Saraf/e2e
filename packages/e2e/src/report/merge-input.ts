@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
 import { errorMessage } from '@e2e-dev/core/lib/internal/errors';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
+import { outputLayout } from '../run/output.ts';
 import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import type { Report1Document, ReportResult, ReportSerialGroup, ReportShard } from './build.ts';

@@ -69,7 +69,7 @@ Look at: `tests/todos.e2e.ts:15`
 
 ## Steps
 
-1. ✓ `app.open` `/todos` (37ms in beforeEach) — `tests/todos.e2e.ts:4`
+1. ✓ `screen.navigate` `/todos` (37ms in beforeEach) - `tests/todos.e2e.ts:4`
 2. ✓ `agent.act` "Add a todo named Milk." (429ms, 2 model calls) — `tests/todos.e2e.ts:12`
    - cache: no replay: nothing recorded for this step yet; recording saved (`.e2e/cache/1227d5a6….json`)
    - type "Milk" into textbox "New todo" (17ms)
@@ -111,33 +111,33 @@ What the app logged, oldest first, with the step it happened in.
 
 </Accordion>
 
-`--trace` menyimpan halaman untuk setiap tes dalam sebuah eksekusi, termasuk
-yang lolos. Lihat [`trace`](/reference/config#trace) untuk mode-modenya dan
-[Isi halaman trace](/reference/config#what-a-trace-page-holds) untuk setiap
-bagiannya.
+`--trace` menyimpan halaman untuk setiap tes dalam run, termasuk tes yang
+lulus. Lihat [`trace`](/reference/config#trace) untuk mode yang tersedia dan
+[Isi halaman trace](/reference/config#what-a-trace-page-holds) untuk penjelasan
+setiap bagiannya.
 
-## Lihat layar dan log aplikasi
+## Periksa layar dan log aplikasi
 
-Bagian **Screen at failure** berisi screenshot dan pohon semantik yang dilihat
+Bagian **Screen at failure** memuat screenshot dan pohon semantik yang dilihat
 tes. Bandingkan keduanya dengan locator atau ekspektasi yang gagal.
 
-Bagian **App log** berisi output konsol aplikasi, exception yang tidak
-tertangkap, dan request yang gagal, masing-masing dengan langkahnya. Periksa
-bagian ini ketika assertion membaca nilai salah yang sama sepanjang waktu:
-request yang gagal sering menjelaskannya. Assertion yang hasil pembacaannya
-berubah-ubah berarti berlomba dengan aplikasi.
+Bagian **App log** memuat output console aplikasi, exception yang tidak
+ditangani, dan request yang gagal, masing-masing beserta langkahnya. Periksa
+bagian ini jika assertion terus membaca nilai keliru yang sama; request gagal
+sering menjelaskannya. Jika hasil pembacaan assertion berubah-ubah, tes mungkin
+berlomba dengan aplikasi.
 
 <a id="artifacts" /><a id="console-output" />
 
-Screenshot, video apa pun, dan unduhan adalah file di direktori tes.
-[Apa yang ditangkap sebuah eksekusi](/reference/config#what-a-run-captures)
-mencantumkannya. `console.log` di dalam tes dicetak selagi tes berjalan, di
-bawah [heading yang menyebut nama tes](/reference/reporters#console-output).
+Screenshot, video, dan unduhan tersimpan sebagai file di direktori tes.
+[Artefak yang direkam run](/reference/config#what-a-run-captures) mencantumkan
+semuanya. `console.log` di dalam tes dicetak saat tes berjalan, di bawah
+[judul yang mencantumkan nama tes](/reference/reporters#console-output).
 
-## Tonton langsung
+## Lihat prosesnya
 
 Jalankan ulang tes dengan browser yang terlihat. Tambahkan `--video` untuk
-merekam eksekusinya.
+merekam run.
 
 <CodeGroup>
 ```bash npm
@@ -153,18 +153,18 @@ bunx e2e run tests/todos.e2e.ts --headed
 ```
 </CodeGroup>
 
-Setiap rekaman masuk ke direktori percobaannya, dan ringkasan kegagalan
-mencetak jalurnya. Di CI, atur `video: 'on-first-retry'` di konfigurasi. Tes
-yang lolos pada percobaan pertama tidak merekam apa pun, dan tes flaky
-meninggalkan rekaman percobaan ulangnya.
+Setiap rekaman masuk ke direktori attempt, dan ringkasan kegagalan mencetak
+lokasinya. Di CI, atur `video: 'on-first-retry'` pada konfigurasi. Tes yang
+lulus pada percobaan pertama tidak direkam; tes flaky menyimpan rekaman dari
+percobaan ulangnya.
 
-[Perekaman](/reference/config#recording) memuat setiap mode, pengaturan mana
-yang menang, dan apa yang terjadi pada engine yang tidak dapat merekam.
+[Perekaman](/reference/config#recording) menjelaskan semua mode, prioritas
+pengaturan, dan perilaku engine yang tidak mendukung perekaman.
 
-## Telusuri tes langkah demi langkah
+## Jalankan tes langkah demi langkah
 
 `--step` menjalankan langkah pertama, lalu menahan setiap langkah berikutnya
-sampai Anda menekan tombol. Tambahkan `--headed` untuk menonton browser di
+sampai Anda menekan tombol. Tambahkan `--headed` untuk melihat browser di
 antara langkah.
 
 <CodeGroup>
@@ -181,48 +181,47 @@ bunx e2e run tests/checkout.e2e.ts --step --headed
 ```
 </CodeGroup>
 
-Pada prompt, Enter menjalankan langkah yang ditahan, `s` menampilkan layar,
-`l` menampilkan log aplikasi, dan `q` menghentikan eksekusi. Waktu jeda tidak
-dihitung terhadap batas waktu langkah, tes, atau eksekusi.
-[Mode langkah](/reference/cli#step-mode) mencantumkan setiap tombol dan apa
-yang berjalan tanpa jeda.
+Pada prompt, Enter menjalankan langkah yang tertahan, `s` menampilkan layar,
+`l` menampilkan log aplikasi, dan `q` menghentikan run. Waktu jeda tidak
+dihitung ke batas waktu langkah, tes, atau run. [Mode step](/reference/cli#step-mode)
+mencantumkan semua tombol dan bagian yang berjalan tanpa jeda.
 
 <a id="step-through-a-test-without-a-terminal" />
 
-Tanpa terminal, seperti di shell milik coding agent, `--step` menjalankan tes
-di latar belakang dan kembali pada langkah pertama yang ditahan beserta
-layarnya. Jalankan `e2e run --step next` untuk setiap langkah berikutnya,
-`--step rest` untuk menjalankan sisanya, atau `--step stop` untuk mengakhiri
-eksekusi. Lihat [Perintah langkah](/reference/cli#step-commands).
+Tanpa terminal, misalnya pada shell coding agent, `--step` menjalankan tes di
+latar belakang lalu mengembalikan layar saat langkah pertama ditahan. Jalankan
+`e2e run --step next` untuk setiap langkah berikutnya, `--step rest` untuk
+menjalankan sisanya, atau `--step stop` untuk mengakhiri run. Lihat
+[Perintah step](/reference/cli#step-commands).
 
-## Jeda sebuah tes
+## Jeda tes
 
-Dengan [`screen.pause()`](/reference/screen#screen-pause), Anda dapat menjeda
-tes pada sebuah baris, dengan aplikasi terbuka, sampai Anda melanjutkannya.
-Tes dijeda setiap kali baris itu berjalan, seperti pada setiap putaran
-perulangan.
+Dengan [`screen.pause()`](/reference/screen#screen-pause), Anda dapat
+menjeda tes pada satu baris sementara aplikasi tetap terbuka, sampai Anda
+melanjutkannya. Tes berhenti setiap kali baris itu dijalankan, misalnya pada
+setiap iterasi loop.
 
 ```ts title="tests/checkout.e2e.ts"
 import { test } from '@e2e-dev/web';
 
-test('pays with a card', async ({ app, screen }) => {
-  await app.open('/checkout');
+test('pays with a card', async ({ screen }) => {
+  await screen.navigate('/checkout');
   await screen.pause();
 });
 ```
 
-Jalankan tes dengan `--headed` untuk melihat browser selagi dijeda. Tekan
-Enter untuk melanjutkan, atau `s` dan `l` untuk layar dan log aplikasi, seperti
-pada prompt `--step`. Tanpa terminal, lanjutkan dengan `e2e run --step next`
-dari shell lain di direktori yang sama. Di CI, `screen.pause()` langsung
-menggagalkan tes, jadi hapus sebelum commit.
+Jalankan tes dengan `--headed` untuk melihat browser saat dijeda. Tekan Enter
+untuk melanjutkan, atau `s` dan `l` untuk melihat layar dan log aplikasi
+seperti pada prompt `--step`. Tanpa terminal, lanjutkan dari shell lain di
+direktori yang sama dengan `e2e run --step next`. Di CI, `screen.pause()`
+langsung menggagalkan tes, jadi hapus sebelum commit.
 
 <a id="agent-steps" />
 
-## Periksa apa yang dikirim ke model
+## Periksa data yang dikirim ke model
 
 Jalankan ulang langkah `agent.act` atau `agent.assert` secara langsung dan
-rekam apa yang dilakukan agent:
+rekam tindakan agent:
 
 <CodeGroup>
 ```bash npm

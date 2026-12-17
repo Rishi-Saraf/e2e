@@ -273,9 +273,9 @@ class ActDispatch {
     this.cutToolCalls = cutToolCalls;
     // The dispatch always runs inside a recorded step (`dispatchAgentStep`
     // opens one); the index names the step to the executor and to the trace cache.
-    const stepIndex = runtime.steps.currentStepIndex;
-    if (stepIndex === undefined) throw new Error('agent step dispatched outside a recorded step');
-    this.stepIndex = stepIndex;
+    const step = runtime.steps.trackCompletion();
+    if (step === undefined) throw new Error('agent step dispatched outside a recorded step');
+    this.stepIndex = step.index;
     // Only act steps are cacheable: assertions explore live on every run. An
     // executor that declared `cache: 'off'` sees every step itself.
     const cache = spec.kind === 'act' && agent.executor.cache !== 'off' ? runtime.cache : undefined;
@@ -296,7 +296,7 @@ class ActDispatch {
             redact: runtime.redact,
             redactCut: runtime.redactCut,
             maxActions: this.accounting.maxActions,
-            stepIndex,
+            step,
           });
   }
 

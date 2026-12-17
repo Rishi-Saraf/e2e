@@ -18,19 +18,19 @@ import { openInteractiveSession } from '../agent/interactive-session.ts';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
 import { isAgentError } from '@e2e-dev/core/lib/agent/error';
-import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError, serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { openInitialApp } from '@e2e-dev/core/lib/run/app';
-import { checkAgentTools, resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
-import { NEVER_ABORTS, abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
+import { resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
+import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { hasResidualSensitiveUrl, navigationLabel, redactUrlsInText } from '@e2e-dev/core/lib/internal/urls';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { allocateTargetPorts } from '../run/app-ports.ts';
 import { NO_HELD_TEST, type HeldTestAttachment } from '../run/step-attachment-wire.ts';
 import { SharedProcesses } from '../run/process-pool.ts';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
+import { outputLayout } from '../run/output.ts';
 import { processSecrets, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
-import { openStandaloneAttempt, type OneShotAttempt } from './attempt.ts';
-import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from '../run/services.ts';
+import { openStandaloneSession, type StandaloneSession } from './standalone.ts';
+import type { RunServices } from '../run/services.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
 import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import { selectStandaloneTest, testLocation } from '../run/standalone-test.ts';
@@ -65,7 +65,7 @@ interface LiveSession {
   /** Where the session's config came from, as the opening summary says it. */
   readonly origin: string;
   readonly headed: boolean;
-  readonly attempt: AutomationSession;
+  readonly owner: StandaloneSession;
   readonly commands: ReturnType<typeof openInteractiveSession>;
   readonly screen: ScreenPresenter;
   readonly catalog: SessionCatalog;
@@ -75,10 +75,6 @@ interface LiveSession {
   readonly opened: readonly string[];
   /** Whether the session opened a pinned app via app.open() on startup. */
   openedApp: boolean;
-  /** Cancels the attempt wherever it is. */
-  readonly abort: AbortController;
-  /** The session's hold on its config's services, released after the attempt closes. */
-  readonly services: RunServices;
   idleTimer: NodeJS.Timeout | undefined;
   actions: number;
   readonly usage: SessionUsage;
@@ -158,11 +154,13 @@ export class SessionHost {
   /** Sessions share app commands and keep their services until an abandoned app start has stopped. */
   private readonly apps = new SharedProcesses({ waitForAbandonedStart: true });
   /**
-   * Sessions on the same config file share its services, keyed by the file's
-   * absolute path. The first session starts them, and the last one to close
-   * stops them.
+   * Sessions on the same config file share each of its services, keyed by
+   * the file's absolute path and the service's name. The first session that
+   * needs a service starts it, and the last one holding it stops it. An open
+   * cancelled while a service starts waits for that service to stop, so the
+   * services it already holds stop after it, in reverse order.
    */
-  private readonly services = new SharedProcesses<RunServices>();
+  private readonly services = new SharedProcesses<RunServices>({ waitForAbandonedStart: true });
   /** Aborts every open still running once the server shuts down, so none leaves a process behind. */
   private readonly shutdown = new AbortController();
 
@@ -221,12 +219,18 @@ export class SessionHost {
   /** Closes every session, for a server that is shutting down; undefined when none was open. */
   async closeAll(reason: string): Promise<string | undefined> {
     this.shutdown.abort();
-    const summaries = await this.sessions.closeAll(reason, (live) => this.teardown(live, reason, 'server'));
-    // An open the shutdown cancelled leaves its cleanup in the pools, and the
-    // process must not exit before that cleanup stops what it started.
-    await this.apps.drained();
-    await this.services.drained();
-    return summaries.length === 0 ? undefined : summaries.join('\n');
+    try {
+      // One session that fails to close still leaves the others to close.
+      const summaries = await this.sessions.closeAll(reason, (live) => this.teardown(live, reason, 'server').catch((cause: unknown) =>
+        processSecrets.redact(`Session ${live.id} did not close cleanly (${reason}): ${errorMessage(cause)}`),
+      ));
+      return summaries.length === 0 ? undefined : summaries.join('\n');
+    } finally {
+      // An open the shutdown cancelled leaves its cleanup in the pools, and the
+      // process must not exit before that cleanup stops what it started.
+      await this.apps.drained();
+      await this.services.drained();
+    }
   }
 
   /** Detaches from the test or closes the standalone attempt. Returns a summary. */
@@ -240,19 +244,22 @@ export class SessionHost {
 
     if (live.idleTimer !== undefined) clearTimeout(live.idleTimer);
 
-    const { value, cleanupErrors } = await this.closeAttempt(live.attempt, live.services, live.abort, async () => {
+    let saved: string | undefined;
+    let ended: unknown;
+    let cleanupErrors;
+    try {
       await live.commands.close();
       // A recording may still be saving when the session deadline interrupts a call.
-      const saved = await live.recorder?.saveOnClose().catch((cause: unknown) =>
+      saved = await live.recorder?.saveOnClose().catch((cause: unknown) =>
         `The running recording could not be saved: ${errorMessage(cause)}`,
       );
-
-      return { saved, reason: live.commands.signal.reason as unknown };
-    }).finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
-
+      ended = live.commands.signal.reason;
+    } finally {
+      cleanupErrors = await live.owner.close().finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
+    }
     const lines = [`Session ${live.id} closed (${reason}); ${live.actions} tool calls ran.`];
-    if (value.saved !== undefined) lines.push(value.saved);
-    if (value.reason !== undefined) lines.push(`The session ended with: ${errorMessage(value.reason)}`);
+    if (saved !== undefined) lines.push(saved);
+    if (ended !== undefined) lines.push(`The session ended with: ${errorMessage(ended)}`);
     for (const error of cleanupErrors) {
       // The teardown a test left (`afterEach`, `afterAll`) says where it failed.
       const hook = error.phase === 'afterEach' || error.phase === 'afterAll' ? ` (${error.phase})` : '';
@@ -260,39 +267,6 @@ export class SessionHost {
     }
     // Redacted here, not only at the tool boundary: closeAll writes it to stderr.
     return processSecrets.redact(lines.join('\n'));
-  }
-
-  /**
-   * Runs `settle` (finishing commands, saving a recording), then closes the
-   * attempt, releases its hold on `services`, and cancels anything still
-   * running in it, whether or not `settle` failed. An engine, app process, or
-   * service left behind would block the next session. Services are released
-   * after the attempt, so they stop after the app processes that use them.
-   */
-  private async closeAttempt<T>(
-    attempt: AutomationSession | undefined,
-    services: RunServices,
-    abort: AbortController,
-    settle: () => Promise<T>,
-  ): Promise<{ readonly value: T; readonly cleanupErrors: readonly SerializedError[] }> {
-    const settled = await settle().then(
-      (value) => ({ value }),
-      (cause: unknown) => ({ cause }),
-    );
-
-    const cleanupErrors = attempt === undefined ? [] : [...await attempt.close()];
-
-    await services.stop((cause) => {
-      cleanupErrors.push(serializeError(classifyError(cause), { phase: 'cleanup', redact: processSecrets.redact }));
-    });
-
-    abort.abort();
-
-    if ('cause' in settled) {
-      throw settled.cause;
-    }
-
-    return { value: settled.value, cleanupErrors };
   }
 
   /** The session's catalog, or one tool's full contract. */
@@ -349,7 +323,7 @@ export class SessionHost {
       live.usage.failed(error.code);
       throw error;
     }
-    const redact = live.attempt.agentRuntime.redact;
+    const redact = live.owner.automation.agentRuntime.redact;
     return this.run(live, name, () => invokeTool(name, tool, args, extra)).then(
       (result) => {
         if (!isGrammarVerb(name)) {
@@ -457,38 +431,14 @@ export class SessionHost {
     const cancel = (): void => abort.abort();
     if (opening.aborted) cancel();
     else opening.addEventListener('abort', cancel, { once: true });
-    let attemptToClose: OneShotAttempt | undefined;
-    let services: RunServices = NO_SERVICES;
+    let owner: StandaloneSession | undefined;
     let commands: LiveSession['commands'] | undefined;
     // The lines the target's worker logs while the pinned app opens: how it opened, which only the engine knows.
     const opened: string[] = [];
     let openingApp = false;
 
     try {
-      // Start or join the services before the app command runs, since its
-      // `env` function reads them. Editing the config while its services are
-      // running keeps the services that the first session started, even when
-      // the edit removes every service: this session may share an app
-      // process with a session that uses them.
-      if ('file' in source) {
-        // The `force` signal never aborts. The server handles one Ctrl+C or
-        // SIGTERM and stops every session. A second signal ends the process,
-        // so there's no later signal to pass on.
-        services = await this.services.acquire(
-          source.file,
-          (scope) =>
-            startServices(config.services, scope, NEVER_ABORTS, {
-              starting: () => undefined,
-              ready: (name, durationMs) => this.log('info', `service "${name}" started in ${durationMs} ms`),
-              stopFailed: (cause) => this.log('warning', `cleanup after a failed start: ${errorMessage(cause)}`),
-            }, config),
-          abort.signal,
-        );
-      }
-      const serviceValues = copyServiceValues(services.wire, services.call);
-      checkAgentTools(config.agents, serviceValues);
-
-      const attempt = await openStandaloneAttempt({
+      owner = await openStandaloneSession({
         // A session records video only between start_recording and
         // stop_recording: the configured video mode is for runs, and would
         // record everything.
@@ -499,14 +449,14 @@ export class SessionHost {
         signal: abort.signal,
         timeoutMs: ttlMs + CLOSE_GRACE_MS,
         processes: this.apps,
-        services: serviceValues,
+        ...('file' in source && { services: { file: source.file, pool: this.services } }),
         notice: (scope, message, level = 'info') => {
           if (openingApp && scope === target.name) opened.push(message);
           this.log(level, `${scope}: ${message}`);
         },
-        ...(test === undefined ? {} : { test, agent: test.pair.agent }),
+        test,
       });
-      attemptToClose = attempt;
+      const { automation: attempt } = owner;
       // When opening a path on a target without app.url (e.g. a mobile deep link), launch any pinned app first.
       let openedApp = false;
       if (test === undefined && target.app.base === undefined && options.path !== undefined) {
@@ -520,7 +470,7 @@ export class SessionHost {
           openingApp = false;
         }
       }
-      const ran = await attempt.test?.run();
+      const ran = await owner.test?.run();
       commands = openInteractiveSession(attempt.agentRuntime, sessionSecretParams(config), ttlMs);
       const screen = sessionScreen();
       const recorder = this.recorder(id, config, attempt);
@@ -528,10 +478,10 @@ export class SessionHost {
         context: commands.context,
         screen,
         session: attempt.session,
-        tools: attempt.agentRuntime.withEngineTools(resolveAgentTools(config.agent.tools, serviceValues, `agents.${config.agentNames[0]}`), `agents.${config.agentNames[0]}`),
+        tools: attempt.agentRuntime.withEngineTools(resolveAgentTools(config.agent.tools, attempt.client.services, `agents.${config.agentNames[0]}`), `agents.${config.agentNames[0]}`),
         redaction: { redact: attempt.agentRuntime.redact, redactCut: attempt.agentRuntime.redactCut },
         projectRoot: config.projectRoot,
-        attemptDir: attempt.artifactsDir,
+        attemptDir: attempt.artifacts.dir,
         recorder,
         appBase: target.app.base,
         fills: sessionFills(config),
@@ -548,7 +498,8 @@ export class SessionHost {
         warn: (message) => this.log('warning', message),
         onActionFailed: (cause) => usage.failed(classifyError(cause).code),
         onRunCodeFailed: (code) => usage.failed(code),
-        runCode: { attempt: () => attempt },
+        // Another session's test or hook may have its turn while this code runs.
+        runCode: { attempt: () => attempt, outsideAttempt: true },
       });
       const live: LiveSession = {
         kind: 'standalone',
@@ -559,15 +510,13 @@ export class SessionHost {
             ? `config ${source.file}, read with the e2e mcp server's environment, not your shell's.`
             : `no config file: one target on ${source.engine.package}, every other setting at its default. e2e run and open_session {test} need an e2e.config.ts (npx e2e init writes one).`,
         headed,
-        attempt,
+        owner,
         commands,
         screen,
         catalog,
         recorder,
         opened,
         openedApp,
-        abort,
-        services,
         idleTimer: undefined,
         actions: 0,
         usage,
@@ -591,11 +540,8 @@ export class SessionHost {
     } catch (cause) {
       opening.removeEventListener('abort', cancel);
 
-      const closed = await this.closeAttempt(attemptToClose, services, abort, async () => {
-        await commands?.close();
-      }).catch(() => undefined);
-
-      for (const error of closed?.cleanupErrors ?? []) {
+      await commands?.close().catch((error: unknown) => this.log('warning', errorMessage(error)));
+      for (const error of await owner?.close() ?? []) {
         this.log('warning', `cleanup after a failed open: ${error.code}: ${error.message}`);
       }
 
@@ -635,7 +581,7 @@ export class SessionHost {
     return new SessionRecorder({
       startVideo,
       stopVideo,
-      attemptDir: attempt.artifactsDir,
+      attemptDir: attempt.artifacts.dir,
       outDir: outputLayout(config.output).videos(id),
       // Not the attempt's signal: a session that hit its TTL still saves the recording on the way out.
       operation: (timeoutMs) => ({
@@ -726,7 +672,7 @@ export class SessionHost {
       setOpening(true);
       const canNavigate = live.commands.context.target.verbs.has('navigate');
       try {
-        opened = await openInitialApp(live.attempt.client.app);
+        opened = await openInitialApp(live.owner.automation.client.app);
       } catch (cause) {
         if (base === undefined || !canNavigate) throw cause;
         const shownBase = navigationLabel(base, base) || 'the app';
@@ -753,7 +699,7 @@ export class SessionHost {
       ...(outcome === undefined ? [] : [outcome, '']),
       `Session ${live.id} open on target "${live.target.name}" (platform ${live.target.platform}, engine ${engine.name} ${engine.version}), ${live.headed ? 'headed' : 'headless'}; ${live.origin}`,
     ];
-    lines.push(...appLines(live.target, live.attempt.session, outcome !== undefined, Object.keys(live.attempt.client.services), live.opened, live.openedApp));
+    lines.push(...appLines(live.target, live.owner.automation.session, outcome !== undefined, Object.keys(live.owner.automation.client.services), live.opened, live.openedApp));
     lines.push(...sessionSecretLines(config));
     lines.push(
       `Pass session "${live.id}" to tools, call, and close_session.`,
@@ -769,7 +715,7 @@ export class SessionHost {
     );
     const runCode = live.catalog.tools['run_code'];
     if (runCode !== undefined) {
-      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi({ attempt: () => live.attempt }).map((line) => `  ${line}`));
+      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi({ attempt: () => live.owner.automation }).map((line) => `  ${line}`));
     }
     lines.push(
       'Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Every action prints the test line that repeats it. Call close_session when you are done.',

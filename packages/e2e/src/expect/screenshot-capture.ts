@@ -1,8 +1,8 @@
 /**
  * One `toHaveScreenshot` capture: the engine's observation pixels of the
- * viewport or the whole page at one image pixel per CSS pixel, so a
- * screenshot is the same size on every device density, cut to the subject's
- * box or the clip when there is one, the masks painted over.
+ * viewport or the whole page at one image pixel per CSS pixel (`'css'`) or at
+ * native device pixels (`'device'`), cut to the subject's box or the clip when
+ * there is one, the masks painted over.
  */
 
 import type { LocatorExpression } from '@e2e-dev/core/lib/engine/surface';
@@ -13,12 +13,14 @@ import type { ReadWindow } from '@e2e-dev/core/lib/internal/time';
 import { isNodeVisible } from '@e2e-dev/core/lib/locator/engine';
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { ScreenContext } from '@e2e-dev/core/lib/locator/screen';
+import type { ScreenshotScale } from '@e2e-dev/core/lib/types';
 import type { ScreenshotTarget } from './screenshot-call.ts';
 
 /** What one call captures. */
 export interface CaptureRequest {
   readonly api: string;
   readonly target: ScreenshotTarget;
+  readonly scale: ScreenshotScale;
   readonly masks: readonly LocatorExpression[];
   readonly maskColor: readonly [number, number, number];
 }
@@ -78,6 +80,7 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
     pixels: true,
     comparable: true,
     ...(cut.fullPage ? { fullPage: true } : {}),
+    ...(request.scale === 'device' ? { scale: 'device' as const } : {}),
   }));
   if (observation.kind === 'semantic' && observation.pixelsWithheld !== undefined) {
     throw new ConfigurationError('POLICY_DENIED', `${request.api} could not prove every secure field on screen was masked, so the screenshot is not kept`);
@@ -91,23 +94,29 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
       if (isNodeVisible(node) && node.rect !== undefined) masked.push(node.rect);
     }
   }
-  const scale = pixels.scale > 0 ? pixels.scale : 1;
-  if (scale === 1 && cut.keep === undefined && request.masks.length === 0) {
+  const pixelScale = pixels.scale > 0 ? pixels.scale : 1;
+  const native = request.scale === 'device' || pixelScale === 1;
+  if (native && cut.keep === undefined && request.masks.length === 0) {
     return { image: rawPngImage(pixels.data) };
   }
+  const boxScale = request.scale === 'device' ? pixelScale : 1;
   // How far the page is scrolled on a full page: where the viewport, and every node rect, sits in the image.
   const scroll = pixels.scroll ?? { x: 0, y: 0 };
   let image: RgbaImage;
   let corner = { x: 0, y: 0 };
-  if (scale === 1 && cut.keep !== undefined) {
-    const kept = clipBox(pixels, cut.keep.box);
-    if (kept === undefined) return cut.keep.outside(pixels);
-    image = await cropPngToRgba(pixels.data, kept);
-    corner = kept;
+  if (native) {
+    if (cut.keep !== undefined) {
+      const kept = clipBox(pixels, boxScale === 1 ? cut.keep.box : scaleBox(cut.keep.box, boxScale));
+      if (kept === undefined) return cut.keep.outside(logicalSize(pixels, pixelScale));
+      image = await cropPngToRgba(pixels.data, kept);
+      corner = kept;
+    } else {
+      image = await decodePng(pixels.data);
+    }
   } else {
     image = await decodePngResized(
       pixels.data,
-      (raw) => ({ width: Math.max(1, Math.round(raw.width / scale)), height: Math.max(1, Math.round(raw.height / scale)) }),
+      (raw) => logicalSize(raw, pixelScale),
       pixels,
     );
     if (cut.keep !== undefined) {
@@ -118,8 +127,25 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
     }
   }
   if (request.masks.length === 0) return { image: decodedImage(image) };
-  const boxes = masked.map((rect) => ({ ...rect, x: rect.x + scroll.x - corner.x, y: rect.y + scroll.y - corner.y }));
+  const boxes = masked.map((rect) => ({
+    x: (rect.x + scroll.x) * boxScale - corner.x,
+    y: (rect.y + scroll.y) * boxScale - corner.y,
+    width: rect.width * boxScale,
+    height: rect.height * boxScale,
+  }));
   return { image: decodedImage(paintBoxes(image, boxes, request.maskColor)) };
+}
+
+/** Scales a box from logical coordinate units into native image pixels. */
+function scaleBox(box: ImageBox, factor: number): ImageBox {
+  return { x: box.x * factor, y: box.y * factor, width: box.width * factor, height: box.height * factor };
+}
+
+/** Logical size of an image at `scale` image pixels per logical unit. */
+function logicalSize(size: ImageSize, scale: number): ImageSize {
+  return scale === 1
+    ? size
+    : { width: Math.max(1, Math.round(size.width / scale)), height: Math.max(1, Math.round(size.height / scale)) };
 }
 
 /**

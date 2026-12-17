@@ -5,13 +5,15 @@ description: Arahkan engine web ke aplikasi Anda atau minta runner menjalankanny
 "twitter:image": "https://e2e.com/docs/images/og/web.png?v=e860636537"
 ---
 
-`@e2e-dev/web` menjalankan tes di browser pada URL aplikasi Anda. Untuk route,
-cookie, dialog, dan unduhan, lihat [Bekerja dengan browser](/reference/web).
+`@e2e-dev/web` menjalankan tes di browser pada URL aplikasi Anda. Untuk [route](/reference/web#route),
+[cookie](/reference/web#setcookies), [dialog](/reference/web#ondialog), dan
+[unduhan](/reference/web#waitfordownload), lihat
+[referensi engine web](/reference/web).
 
 ## Mulai aplikasi Anda
 
-Tetapkan URL aplikasi di `app` pada target. `app.open('/path')` akan
-menggunakan URL tersebut sebagai dasar:
+Tetapkan URL aplikasi di `app` pada target. `screen.navigate('/path')`
+diselesaikan terhadap URL itu:
 
 ```ts title="Target fragment"
 engine: web(),
@@ -19,7 +21,8 @@ app: { url: process.env.APP_URL ?? 'http://localhost:3000' },
 ```
 
 URL tanpa scheme menggunakan HTTPS, atau HTTP jika host-nya loopback. HTTP biasa
-hanya berfungsi pada host loopback.
+hanya berfungsi pada host loopback. URL `file:` membuka
+[satu file dari disk](/reference/config#a-file-as-the-app), tanpa server.
 
 ### Biarkan runner menjalankannya
 
@@ -51,26 +54,22 @@ export default {
  ✓ target "web" command at http://localhost:3000/ ready 1.20s
 ```
 
-Perintah dijalankan tanpa shell: `executable` dicari melalui `PATH` dan `args`
-diteruskan apa adanya. Proses anak hanya menerima `PATH`, `HOME`, variabel
-folder sementara, `inheritEnv`, dan `env`.
-
 | Opsi | Kegunaan |
 | --- | --- |
-| `reuseExisting: true` | Gunakan server yang sudah berjalan, misalnya server yang dijalankan oleh [sesi MCP](/coding-agents). Di CI, e2e mengabaikan opsi ini. Jika server sudah merespons, hasilnya `APP_ALREADY_RUNNING`. |
-| `log` | Simpan stdout dan stderr aplikasi ke file relatif terhadap proyek. Error startup atau proses yang berhenti tanpa diduga selama `e2e run` akan menampilkan baris yang ditambahkan proses ke file sejak perintah dimulai. Log hingga 40 baris dan 8 KiB ditampilkan seluruhnya. Jika lebih panjang, kutipan memuat hingga 20 baris dari awal dan akhir, dengan `[startup output omitted]` di antaranya. Untuk log di atas 8 KiB, baris tersebut diambil dari 4 KiB pertama dan terakhir. Nilai `command.env` dan `inheritEnv` yang panjangnya minimal empat karakter disamarkan dalam kutipan. File lognya sendiri tidak disamarkan. |
-| `env` | Variabel environment untuk aplikasi. |
-| `inheritEnv` | Variabel host yang diteruskan jika ditetapkan, berdasarkan nama atau awalan: `['DATABASE_URL', 'STRIPE_*']`. Nilai `env` memiliki prioritas lebih tinggi. |
-| `startupTimeout` | Lama waktu menunggu aplikasi merespons. Default-nya 60 detik. |
-| `readyUrl` | Tetapkan sejajar dengan `command`, bukan di dalamnya, untuk memeriksa health endpoint alih-alih `app.url`. |
+| `reuseExisting: true` | Gunakan ulang server pada port tetap, misalnya server yang dijalankan oleh [sesi MCP](/reference/mcp#running-tests-beside-a-session). Di CI, e2e mengabaikan opsi ini dan gagal jika URL kesiapan sudah merespons. Untuk beberapa checkout, [biarkan runner memilih port](#let-the-runner-pick-the-port). |
+| `log` | Simpan stdout dan stderr ke file relatif terhadap proyek. Saat startup timeout atau proses berhenti tanpa diduga, e2e mengutip keluaran terbaru dengan penyamaran terbatas. File yang disimpan tidak disamarkan. |
+| `env` | Berikan variabel ke aplikasi, atau kembalikan dari fungsi yang membaca [service](/services) Anda. |
+| `inheritEnv` | e2e tidak meneruskan seluruh environment host. Salin variabel yang ditetapkan berdasarkan nama atau awalan: `['DATABASE_URL', 'STRIPE_*']`. Nilai `env` memiliki prioritas lebih tinggi. |
+| `startupTimeout` | Perpanjang lama e2e menunggu aplikasi yang lambat merespons. |
+| `app.readyUrl` | Tetapkan sejajar dengan `command` untuk memeriksa health endpoint alih-alih `app.url`. |
 
-Lihat [referensi command](/reference/config#command) untuk semua opsi.
+Lihat [referensi command](/reference/config#command) untuk aturan eksekusi,
+environment dan timeout bawaan, serta apa yang dimuat dan disamarkan dalam
+kutipan log.
 
 <Note>
-Runner hanya menjalankan `app.command`. Jalankan database, mock, dan layanan
-lain sebelum eksekusi, atau jadikan `app.command` sebagai skrip yang menjalankan
-semuanya sekaligus menyajikan aplikasi. API untuk layanan akan tersedia di
-rilis mendatang.
+Untuk menjalankan database, mock API, atau dependensi lain sebelum aplikasi,
+tambahkan sebagai [service](/services).
 </Note>
 
 ### Biarkan runner memilih port
@@ -127,11 +126,11 @@ Menetapkan `headers` menonaktifkan HTTP cache browser dan memblokir service
 worker.
 </Note>
 
-Gunakan `basicAuth` untuk autentikasi HTTP basic. Browser menjawab challenge
-`401` dari origin `app.url` dan setiap origin di `credentialOrigins`. WebKit
-menjawab challenge dari origin mana pun jika salah satunya menggunakan port
-default, seperti URL `https://` tanpa port, atau memiliki host IPv6.
-Deklarasikan password di `secrets` lalu berikan `secrets.get(name)`:
+Untuk autentikasi HTTP basic, tetapkan `app.basicAuth`. Opsi ini menjawab `401`
+dari `app.url` dan origin mana pun di `credentialOrigins` (di WebKit, dari
+origin mana pun jika salah satunya memakai port default atau host IPv6).
+Deklarasikan password di `secrets` lalu berikan `secrets.get(name)` agar e2e
+menjauhkannya dari laporan, log, dan input model:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -141,26 +140,24 @@ import { web } from '@e2e-dev/web';
 export default {
   targets: [
     {
-      engine: web({
+      engine: web(),
+      app: {
+        url: 'https://staging.example.com',
         basicAuth: { username: 'preview', password: secrets.get('previewPassword') },
-      }),
-      app: { url: 'https://staging.example.com' },
+      },
     },
   ],
   secrets: { previewPassword: () => process.env.PREVIEW_PASSWORD ?? '' },
 } satisfies E2EConfig;
 ```
 
-Engine mengambil nilai secret saat setiap attempt dimulai, dan runner tidak
-menyertakannya dalam laporan, log, atau konten yang dibaca agent. Nama yang
-belum dideklarasikan membuat pemuatan konfigurasi gagal dengan `INVALID_CONFIG`.
-Password berupa string biasa juga berfungsi, tetapi e2e hanya menyamarkan
-password yang diambil melalui `secrets.get`.
+Password berupa string biasa juga berfungsi, dan disamarkan dengan cara yang
+sama.
 
 ## Viewport
 
 Tetapkan viewport pada target untuk menjalankan rangkaian tes dengan ukuran
-tersebut, atau panggil `browser.setViewport()` selama tes. Agent mengubah
+tersebut, atau panggil `context.setViewport()` selama tes. Agent mengubah
 ukurannya dengan tool [`resize_viewport`](/reference/agent#action-tools).
 
 ### Satu ukuran per target
@@ -183,8 +180,9 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Setiap tes berjalan pada semua target dan menghasilkan hasil terpisah untuk
-setiap nama target. Setiap retry dimulai dengan ukuran target tersebut.
+Setiap tes berjalan pada setiap target, dengan hasil terpisah untuk setiap nama
+target, kecuali opsi [`targets`](#scoping-a-test-to-one-size)-nya menyebut
+beberapa saja. Setiap retry dimulai pada ukuran target.
 
 - Jalankan satu ukuran dengan `npx e2e run --target phone`. Tampilkan pasangan
   tes dan target dengan `npx e2e list`.
@@ -217,52 +215,44 @@ akan menampilkan halaman 1280 x 720 di salah satu sudut:
 ```
 
 Peluncuran headed lokal membuka jendela kecil. Browser cloud menggunakan
-ukuran jendela yang diminta dari layanannya. `browser.setViewport` tetap
+ukuran jendela yang diminta dari layanannya. `context.setViewport` tetap
 berfungsi.
 
 ### Ubah ukuran di dalam tes
 
-`browser.setViewport` mengubah ukuran halaman selama sisa attempt, termasuk
-setelah `app.restart()` dan `app.clearState()`. Gunakan saat satu tes memeriksa
+`context.setViewport` mengubah ukuran halaman selama sisa attempt, termasuk
+setelah `app.open({ restart: true })` dan `context.storage.clear()`. Gunakan saat satu tes memeriksa
 tata letak sebelum dan sesudah viewport diubah:
 
 ```ts
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('the menu collapses on a narrow screen', async ({ app, screen, browser }) => {
-  await app.open('/');
+test('the menu collapses on a narrow screen', async ({ screen, context }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('navigation')).toBeVisible();
 
-  await browser.setViewport({ width: 390, height: 844 });
+  await context.setViewport({ width: 390, height: 844 });
   await expect(screen.getByRole('button', 'Menu')).toBeVisible();
   await expect(screen.getByRole('navigation')).toBeHidden();
 });
 ```
 
-Panggil sebelum `app.open` untuk memuat halaman pertama langsung pada ukuran itu,
+Panggil sebelum `screen.navigate` untuk memuat halaman pertama langsung pada ukuran itu,
 tanpa merender tampilan desktop terlebih dahulu.
 
 ### Hal yang dilihat agent
 
 Agent menerima ukuran viewport saat ini pada setiap observasi, jadi ubah ukuran
-sebelum `agent.act`. Screenshot mencakup viewport. Elemen di luar layar tetap
-dapat muncul di tree; ketukan akan menggulirnya ke tampilan, dan agent dapat
-menggulir untuk memuat konten lazy.
+sebelum memanggil `agent.act`. Screenshot menangkap viewport yang terlihat,
+sedangkan elemen di luar layar tetap dapat muncul di accessibility tree (ketukan
+otomatis menggulirnya ke tampilan, dan agent dapat menggulir untuk memicu lazy
+loading).
 
-Kalimat yang berisi tautan, penekanan, atau kode diteruskan ke agent secara utuh,
-dan tautannya juga dicantumkan sebagai kontrol. Agent membaca 512 karakter
-pertama dari setiap blok teks. Untuk blok yang lebih panjang, e2e juga
-mencantumkan tautan dan teks yang ditebalkan secara terpisah.
-
-Agent juga dapat melihat checkbox atau radio yang ukurannya diubah menjadi nol
-oleh library komponen di bawah labelnya sendiri, seperti yang dilakukan
-Element Plus, beserta status centangnya. Mengetuk kontrol itu berarti mengeklik
-labelnya. Jika label memuat tautan atau kontrol lain, agent melihat teks label
-dan kontrol tersebut, tetapi tidak melihat checkbox karena klik pada label
-mungkin mengenai tautannya. Locator tetap menganggap kontrol tersebut hidden,
-seperti di Playwright. Karena itu, periksa dengan `toBeChecked()`, bukan
-`toBeVisible()`.
+Checkbox dan radio bergaya yang input native-nya disembunyikan secara visual
+di bawah label tetap terlihat oleh agent (dan mengetuknya mengeklik label),
+kecuali label itu juga membungkus tautan atau kontrol lain. Untuk locator,
+periksa dengan `toBeChecked()`, bukan `toBeVisible()`.
 
 ### Batasi tes ke satu ukuran
 
@@ -271,14 +261,11 @@ berplatform `web`. Sebutkan target di [`targets`](/reference/test#targets),
 baik pada tes maupun `describe`:
 
 ```ts
-test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
-  await app.open('/');
+test('the sidebar stays open', { targets: ['desktop'] }, async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('complementary')).toBeVisible();
 });
 ```
-
-Untuk memisahkan grup tes khusus ukuran tertentu, buat konfigurasi tersendiri
-lalu jalankan dengan `--config`.
 
 ### Batasan
 
@@ -286,7 +273,7 @@ Viewport sempit hanya menguji tata letak responsif. Browser tetap browser
 desktop: faktor skala 1, pointer desktop, dan user agent biasanya. Browser
 tidak meniru sentuhan. Untuk menguji simulator atau emulator, gunakan
 [engine mobile](/mobile). Untuk mode gelap dan pengurangan gerakan, lihat
-[Tiru mode gelap dan pengurangan gerakan](/reference/web).
+[emulasi media](/reference/web#media-emulation).
 
 Video mempertahankan ukuran halaman saat perekaman dimulai. Tetapkan
 `web({ screencast: { size } })` untuk menggunakan satu ukuran tetap. Provider
@@ -314,11 +301,45 @@ dapat menggunakan clipboard, berikan izin pada target:
   `INVALID_CONFIG`; biarkan izin tersebut tidak ditetapkan.
 - Nama izin mengikuti Playwright, dan setiap browser memiliki kumpulan izinnya
   sendiri. Lihat [`permissions`](/reference/config#permissions).
+- `permissions: 'all'` memberikan semua izin yang didukung browser target.
+
+## Bekerja dengan popup atau tab baru
+
+`screen` adalah tab pertama selama tes. Tab yang dibuka aplikasi menjadi
+screen tersendiri: `context.waitForScreen()` menjalankan langkah yang
+membukanya dan mengembalikan screen tersebut.
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ screen, context }) => {
+  await screen.navigate('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
+  await checkout.getByRole('button', 'Confirm').tap();
+
+  // `screen` is still the tab that opened the popup.
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+Popup memiliki semua yang dimiliki `screen`, seperti `navigate()`, `keyboard`,
+dan `evaluate()`, serta `title()`, `url()`, dan `close()`. Popup berjalan di
+latar belakang; tab tidak berpindah. `context.screens()` mencantumkan tab
+terbuka, dan `context.newScreen(url)` membukanya, kosong bila tanpa URL.
+
+Agent bertindak pada tab aktif. Di sini tab aktif masih tab pertama. Panggil `checkout.activate()`
+sebelum `agent.act` yang harus bekerja di popup. Lihat
+[referensi `context`](/reference/context).
 
 ## Berikutnya
 
 <CardGroup cols={2}>
   <Card title="Referensi engine web" icon="masks-theater" href="/reference/web">
-    Semua opsi `web()` dan setiap method `browser`.
+    Semua opsi `web()` dan setiap method `browser`: route, cookie, dialog, dan unduhan.
+  </Card>
+  <Card title="Browser terhosting" icon="globe" href="/reference/web#hosted-browsers">
+    Sewa browser dari sebuah layanan alih-alih menjalankannya secara lokal.
   </Card>
 </CardGroup>

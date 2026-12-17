@@ -15,7 +15,7 @@ import { pollReads, type Deadline, type ReadWindow } from '@e2e-dev/core/lib/int
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import { writeNumberedArtifact } from '@e2e-dev/core/lib/run/artifacts';
-import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
+import type { ScreenshotContext, TestArtifacts } from '../run/screenshots.ts';
 import type { ScreenExpectation, ScreenshotAssertionOptions } from '../types/expect.ts';
 import { parseScreenshotCall, type ScreenshotCall } from './screenshot-call.ts';
 import { screenshotCapturer, type Capture, type CapturedImage } from './screenshot-capture.ts';
@@ -70,7 +70,7 @@ export async function expectScreenshot(
 ): Promise<void> {
   const api = `expect.${negated ? 'not.' : ''}toHaveScreenshot`;
   const heading = withMessage(message, `${api} failed`);
-  const store = context.screenshots;
+  const { screenshots: store }: TestArtifacts = context.artifacts;
   if (store === undefined) {
     throw new TestError('UNSUPPORTED_CAPABILITY', `${api} keeps screenshots beside a test file, so it runs only inside a test`);
   }
@@ -87,7 +87,7 @@ export async function expectScreenshot(
   await context.steps.run('assertion', api, label, async () => {
     const deadline = context.engine.deadline(call.timeout ?? context.engine.assertionTimeout);
     const reads = context.engine.reads(deadline);
-    const captureOnce = screenshotCapturer(context, { api, target: call.target, masks: call.masks, maskColor: call.maskColor }, reads);
+    const captureOnce = screenshotCapturer(context, { api, target: call.target, scale: call.scale, masks: call.masks, maskColor: call.maskColor }, reads);
     const capture = (): Promise<Capture> => captureOnce().catch((error: unknown) => {
       throw labelAmbiguous(error, message);
     });
@@ -295,7 +295,7 @@ async function attach(run: Run, name: string, image: CapturedImage): Promise<str
 
 async function attachPng(run: Run, name: string, png: Uint8Array): Promise<string> {
   run.context.engine.signal.throwIfAborted();
-  const { artifacts } = run.store;
+  const { artifacts } = run.context;
   const relative = await writeNumberedArtifact(artifacts.dir, name.endsWith('.png') ? name : path.join('screenshots', `${name}.png`), png);
   // The write awaits, so a cancelled step can end meanwhile; it registers nothing then.
   run.context.engine.signal.throwIfAborted();

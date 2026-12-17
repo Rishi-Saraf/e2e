@@ -1,0 +1,924 @@
+---
+title: Electron
+description: "@e2e-dev/electron का API रेफ़रेंस: Electron ऐप्स के लिए एक्सपेरिमेंटल इंजन, इसके ऑप्शन, लॉन्च आर्ग्युमेंट और एनवायरनमेंट, और electron फ़िक्स्चर और उसकी विंडो।"
+keywords: [desktop app, Chromium]
+---
+
+`@e2e-dev/electron` Electron ऐप्स के लिए इंजन है। यह ऐप शुरू करता है, हर विंडो के पेज को
+उसी तरह पढ़ता है जैसे वेब इंजन पढ़ता है, और ट्रस्टेड इनपुट से उसे चलाता है। यह `electron`
+फ़िक्स्चर देता है। `agent`, `app`, `screen`, और `expect` हर जगह की तरह ही काम करते हैं;
+इस पेज पर सिर्फ़ वे बातें हैं जो Electron टारगेट के लिए खास हैं।
+
+<Warning>
+  **Electron सपोर्ट एक्सपेरिमेंटल है।** इसके स्टेबल होने तक `electron()` के ऑप्शन,
+  `electron` फ़िक्स्चर, और इंजन का व्यवहार किसी भी रिलीज़ में बदल सकता है, पैच रिलीज़ में
+  भी। `package.json` में `@e2e-dev/electron` को बिना `^` के सटीक वर्ज़न पर पिन करें, और
+  अपग्रेड करने से पहले [रिलीज़ नोट्स](https://github.com/e2e-inc/e2e/releases) पढ़ें।
+</Warning>
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { electron } from '@e2e-dev/electron';
+
+export default {
+  targets: [{ name: 'electron', engine: electron(), app: { appPath: '.' } }],
+} satisfies E2EConfig;
+```
+
+`electron`, `context`, और `screen` को सही टाइप के साथ पाने के लिए इस पैकेज से `test`
+इम्पोर्ट करें:
+
+```ts title="tests/settings.e2e.ts"
+import { expect } from 'e2e';
+import { test } from '@e2e-dev/electron';
+
+test('opens settings in its own window', async ({ app, context, screen }) => {
+  await app.open();
+  const settings = await context.waitForScreen(() =>
+    screen.getByRole('button', 'Open settings').tap(),
+  );
+  await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
+  await settings.close();
+});
+```
+
+## रेफ़रेंस
+
+### ऑप्शन
+
+`electron(options)` तय करता है कि इंजन Electron को कैसे शुरू करता है और उसकी विंडो कैसे
+पढ़ता है। खुद ऐप टारगेट का `app` होता है; [टेस्ट हो रहा ऐप](#the-app-under-test) देखें।
+
+```ts
+electron({ executablePath: 'dist/mac/MyApp.app/Contents/MacOS/MyApp', env: { APP_ENV: 'test' } });
+```
+
+| ऑप्शन | टाइप | डिफ़ॉल्ट |
+| --- | --- | --- |
+| [`executablePath`](#executablepath) | `string` | प्रोजेक्ट का `electron` |
+| [`env`](#env) | `Record<string, string>` | `{}` |
+| [`cwd`](#cwd) | `string` | प्रोजेक्ट रूट |
+| [`testIdAttribute`](#testidattribute) | `string` | `'data-testid'` |
+| [`settle`](#settle) | `number \| false` | `100` |
+
+हर ऑप्शनल वैल्यू `undefined` भी लेती है, इसलिए अनसेट `process.env` वैल्यू के लिए कंडीशनल
+स्प्रेड लगाने की ज़रूरत नहीं होती। `settle` के लिए सेट वैल्यू को पहले पार्स कर लें: वहाँ
+स्ट्रिंग देने पर `INVALID_CONFIG` आता है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_CONFIG` | ऑप्शन कोई ऑब्जेक्ट न हो, या उसमें ऐसा ऑप्शन हो जो `electron()` नहीं लेता। |
+| `INVALID_CONFIG` | `executablePath` नॉन-एम्प्टी स्ट्रिंग न हो। |
+| `INVALID_CONFIG` | `env` वेरिएबल नाम से स्ट्रिंग वैल्यू का ऑब्जेक्ट न हो, उसमें खाली वेरिएबल नाम हो या `=` वाला नाम हो, या किसी भी लेटर केस में `ELECTRON_RUN_AS_NODE` या `NODE_OPTIONS` सेट हो। |
+| `INVALID_CONFIG` | `cwd` नॉन-एम्प्टी स्ट्रिंग न हो, या वर्कर शुरू होने पर ऐसा पाथ बताए जो डायरेक्टरी न हो। |
+| `INVALID_CONFIG` | `testIdAttribute` `data-testid` जैसा वैध ऐट्रिब्यूट नाम न हो। |
+| `INVALID_CONFIG` | `settle` मिलीसेकंड का नॉन-नेगेटिव इंटीजर या `false` न हो। |
+
+#### `executablePath`
+
+```ts
+readonly executablePath?: string | undefined;
+```
+
+```ts
+electron(); // default: the project's electron package
+electron({ executablePath: 'dist/win-unpacked/MyApp.exe' });
+```
+
+- किसी पैकेज्ड ऐप की बाइनरी, या आपकी अपनी Electron बाइनरी। रिलेटिव पाथ प्रोजेक्ट रूट के
+  हिसाब से रिज़ॉल्व होता है।
+- macOS पर `.app` डायरेक्टरी नहीं, बल्कि बंडल के अंदर मौजूद बाइनरी का नाम दें।
+- Windows पर फ़ोल्डर या शॉर्टकट नहीं, बल्कि ऐप की `.exe` का नाम दें। Squirrel इंस्टॉलर
+  (`electron-winstaller`, Electron Forge का डिफ़ॉल्ट) से इंस्टॉल हुआ ऐप अपने
+  `app-<version>` फ़ोल्डर के बगल में उसी नाम का लॉन्चर रखता है: वर्ज़न फ़ोल्डर के अंदर
+  वाली `.exe` का नाम दें।
+- डिफ़ॉल्ट के साथ, अगर `electron` पैकेज की बाइनरी मौजूद न हो, तो इंजन पहले टेस्ट से पहले
+  उसे डाउनलोड कर लेता है। Electron 45 और उसके बाद के वर्ज़न में पहली बार इस्तेमाल होने तक
+  यह बाइनरी मौजूद नहीं होती। जो रन एक ही `electron` पैकेज शेयर करते हैं, वे उसके डाउनलोड
+  पूरा होने का इंतज़ार करते हैं, तब भी जब `ELECTRON_OVERRIDE_DIST_PATH` उस पैकेज की `dist` डायरेक्टरी की तरफ़ पॉइंट करता
+  हो। अगर ओवरराइड किसी अलग इंस्टॉलेशन की तरफ़ पॉइंट करे, तो रन तुरंत शुरू हो जाता है। जिस
+  ओवरराइड डायरेक्टरी में बाइनरी न हो, वह डाउनलोड करने के बजाय `INVALID_CONFIG` से फ़ेल हो
+  जाती है, सिवाय तब के जब वह पैकेज की `dist` हो और वहाँ इंस्टॉल अभी अधूरा हो। पैकेज्ड ऐप्स
+  Electron 22 तक पीछे के वर्ज़न पर काम करते हैं।
+- पूरी रेसिपी [पैकेज्ड ऐप टेस्ट करें](/electron#test-a-packaged-app) में है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_CONFIG` | पाथ किसी ऐसे एक्ज़ीक्यूटेबल का नहीं है जिसे इंजन शुरू कर सके। मैसेज बताता है कि इसमें क्या गड़बड़ है। |
+| `ELECTRON_INSTALL_FAILED` | `electron` पैकेज की बाइनरी गायब है और उसका डाउनलोड फ़ेल हो गया, या पैकेज में उसे डाउनलोड करने के लिए `install.js` नहीं है। |
+
+#### `env`
+
+```ts
+readonly env?: Readonly<Record<string, string>> | undefined;
+```
+
+```ts
+electron({ env: { APP_ENV: 'test' } }); // default: {}
+```
+
+इनके अलावा ऐप किन वेरिएबल के साथ शुरू होता है, इसकी लिस्ट [एनवायरनमेंट](#environment) में
+है।
+
+#### `cwd`
+
+```ts
+readonly cwd?: string | undefined;
+```
+
+```ts
+electron({ cwd: 'apps/desktop' }); // default: the project root
+```
+
+वह डायरेक्टरी जिसमें ऐप का प्रोसेस शुरू होता है: एब्सोल्यूट, या प्रोजेक्ट रूट के सापेक्ष।
+
+#### `testIdAttribute`
+
+```ts
+readonly testIdAttribute?: string | undefined;
+```
+
+```ts
+electron({ testIdAttribute: 'data-qa' }); // default: 'data-testid'
+```
+
+वह ऐट्रिब्यूट जिसे `getByTestId` पढ़ता है।
+
+#### `settle`
+
+```ts
+readonly settle?: number | false | undefined;
+```
+
+```ts
+electron({ settle: 250 }); // default: 100
+```
+
+एजेंट के किसी एक्शन के बाद दोबारा ऑब्ज़र्व करने से पहले इंजन कितने मिलीसेकंड इंतज़ार
+करता है। `false` यह इंतज़ार छोड़ देता है। टेस्ट के अपने स्टेप्स कभी इंतज़ार नहीं करते:
+उनका नतीजा `expect` पोल करके जाँचता है।
+
+#### टेस्ट हो रहा ऐप
+
+ऐप टारगेट का `app` होता है, जिसके बारे में
+[टेस्ट हो रहा ऐप](/reference/config#the-app-under-test) में बताया गया है।
+
+```ts title="e2e.config.ts"
+export default {
+  targets: [
+    {
+      name: 'electron',
+      engine: electron(),
+      app: { appPath: '.', launchArguments: ['--no-update-check'] },
+    },
+  ],
+} satisfies E2EConfig;
+```
+
+- [`app.appPath`](/reference/config#apppath) प्रोजेक्ट रूट के सापेक्ष ऐप की डायरेक्टरी या
+  मेन स्क्रिप्ट होती है। जब `executablePath` किसी पैकेज्ड ऐप का नाम दे तो इसे छोड़ दें,
+  क्योंकि पैकेज्ड ऐप को अपना पाथ खुद पता होता है।
+- [`app.launchArguments`](/reference/config#launcharguments) में वे स्विच होते हैं जो हर
+  लॉन्च को मिलते हैं: आपके ऐप के अपने स्विच, और Electron या Chromium के स्विच, जैसे
+  `--lang=en-US`।
+- `app.open()` ऐप लॉन्च करता है और किसी विंडो के लोड होने का इंतज़ार करता है। कोई भी विंडो
+  गिनी जाती है, इसलिए स्प्लैश स्क्रीन पहले बंद हो सकती है। इसके बाद `screen` उसी लोड हुई
+  विंडो को पढ़ती है, और पूरे टेस्ट के दौरान उसी पर टिकी रहती है।
+- हर टेस्ट अपनी अलग खाली यूज़र-डेटा डायरेक्टरी से शुरू होता है और टेस्ट के अंत में ऐप बंद
+  हो जाता है। `app.restart()` उसी डेटा पर रीलॉन्च करता है, और `app.clearState()` खाली डेटा
+  पर रीलॉन्च करता है।
+- `app.back()` पहली विंडो की पिछली हिस्ट्री एंट्री पर जाता है और विंडो में उसके दिखते ही
+  लौटता है। इस बीच ऐप या उसके किसी फ़्रेम से शुरू हुआ नेविगेशन उस इंतज़ार को पहले ही खत्म
+  कर सकता है। पिछली एंट्री न होने पर यह `NOT_ACTIONABLE` से फ़ेल होता है। अगर विंडो को पीछे
+  भेजने के बाद स्टेप का टाइमआउट खत्म हो जाए, जैसे जब पिछला पेज अभी लोड हो रहा हो, तो
+  यह `ACTION_MAY_HAVE_COMMITTED` से फ़ेल होता है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_CONFIG` | कॉन्फ़िग लोड पर: `app.url`, `app.bundleId`, या `app.permissions` दिया हो; न `app.appPath` हो न `executablePath`; या `app.launchArguments` में ऐसी एंट्री हो जो इंजन की अपनी है ([लॉन्च आर्ग्युमेंट](#launch-arguments) देखें)। |
+| `INVALID_CONFIG` | वर्कर शुरू होने पर: `app.appPath` ऐसा ऐप नहीं बताता जिसे बाइनरी चला सके। मैसेज बताता है कि पाथ में क्या गड़बड़ है। |
+| `APP_NOT_OPEN` | ऐप कोई विंडो खोलने से पहले ही बंद हो गया, या अपनी पहली विंडो खोलते ही बंद हो गया। मैसेज में वे आखिरी लाइनें होती हैं जो ऐप ने stderr पर लिखी थीं; 500 कैरेक्टर से लंबी लाइन की सिर्फ़ लंबाई दिखती है। |
+| `APP_NOT_OPEN` | लॉन्च के लिए तय समय में किसी विंडो ने पेज लोड नहीं किया: ऐप ने कोई विंडो नहीं खोली, उसकी विंडो में कुछ लोड नहीं हुआ, या Electron कभी तैयार नहीं हुआ। मैसेज बताता है कि इनमें से क्या हुआ, और macOS पर कीचेन प्रॉम्प्ट का इंतज़ार कर रहे ऐप के लिए `--use-mock-keychain` का सुझाव देता है। |
+| `ENGINE_FAILURE` | ऑपरेटिंग सिस्टम ने बाइनरी शुरू करने से मना कर दिया। |
+
+#### लॉन्च आर्ग्युमेंट
+
+इंजन हर ऐप को अपने कुछ स्विच के साथ शुरू करता है: टारगेट के `app.launchArguments` और
+टेस्ट के [`launch({ launchArguments })`](#launch) से पहले, और macOS पर एक स्विच उनके
+बाद। जिस ऐप का आर्ग्युमेंट पार्सर सख्त है, उसे इनकी इजाज़त देनी होगी।
+
+| स्विच | क्यों |
+| --- | --- |
+| `--inspect=0` | मेन प्रोसेस का इंस्पेक्टर, अपने चुने पोर्ट पर, [`evaluate`](#evaluate) के लिए। |
+| `--remote-debugging-pipe` | बिना किसी पोर्ट के प्राइवेट पाइप पर विंडो ऑटोमेशन। |
+| `--force-color-profile=srgb` | हर डिस्प्ले पर एक जैसे पिक्सल। अगर आपके आर्ग्युमेंट में `--force-color-profile` सेट हो, तो इसे छोड़ दिया जाता है। |
+| `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding`, `--disable-background-timer-throttling` | ढकी हुई या छिपी हुई विंडो भी ड्रॉ करती रहे और अपने टाइमर चलाती रहे। |
+| `--disable-features=CalculateNativeWinOcclusion` | इसी वजह से। अगर आपके आर्ग्युमेंट में `--disable-features` सेट हो, तो इसे छोड़ दिया जाता है। |
+| `--no-sandbox` | सिर्फ़ Linux पर। |
+| `--user-data-dir=<directory>` | टेस्ट की अपनी [यूज़र-डेटा डायरेक्टरी](#userdatadir)। |
+| `-ApplePersistenceIgnoreState YES` | सिर्फ़ macOS पर, आपके आर्ग्युमेंट के बाद: ताकि जिस ऐप को इंजन ने ज़बरदस्ती बंद किया हो, उससे किसी मोडल अलर्ट में यह न पूछा जाए कि उसकी विंडो फिर से खोलनी हैं या नहीं। macOS इस सेटिंग को सिर्फ़ दो अलग आर्ग्युमेंट के रूप में पढ़ता है, इसलिए ऐप का `process.argv` इन दोनों पर खत्म होता है: `-ApplePersistenceIgnoreState` और फिर `YES`, जो कोई स्विच नहीं है। जो ऐप अपने बचे हुए आर्ग्युमेंट को फ़ाइल या URL की तरह खोलता है, उसे इन दोनों को छोड़ना होगा। |
+
+`app.launchArguments` और `launch({ launchArguments })` में `--user-data-dir`,
+`--inspect`, `--inspect-brk`, `--inspect-brk-node`, `--inspect-port`,
+`--debug-port`, `--inspect-publish-uid`, `--remote-debugging-port`, या
+`--remote-debugging-pipe` सेट नहीं किए जा सकते, चाहे `-` या `--` (या Windows पर `/`) के
+साथ हों और किसी भी लेटर केस में हों: ये इंजन के अपने स्विच हैं।
+
+#### एनवायरनमेंट
+
+ऐप रनर के एनवायरनमेंट को इनहेरिट नहीं करता, ताकि मॉडल की API key और CI टोकन उससे बाहर
+रहें। ऐप रन के एनवायरनमेंट के इन वेरिएबल के साथ शुरू होता है, फिर इंजन के
+[`env`](#env), और फिर टेस्ट के [`launch({ env })`](#launch) के साथ:
+
+| प्रकार | वेरिएबल |
+| --- | --- |
+| शेल और लोकैल | `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `LC_*`, `TZ`, `TMPDIR`, `TMP`, `TEMP`, `__CF_USER_TEXT_ENCODING` |
+| डिस्प्ले | `DISPLAY`, `XAUTHORITY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `DBUS_SESSION_BUS_ADDRESS` |
+| Windows | `SYSTEMROOT`, `SYSTEMDRIVE`, `WINDIR`, `COMSPEC`, `PATHEXT`, `USERPROFILE`, `USERNAME`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)` |
+
+इन दोनों में से कोई भी लेयर `ELECTRON_RUN_AS_NODE` या `NODE_OPTIONS` सेट नहीं कर सकती।
+
+#### कैपेबिलिटीज़
+
+| कॉन्ट्रैक्ट मेंबर | Electron पर |
+| --- | --- |
+| `observe` | एक विंडो का पेज, उन्हीं रोल्स और नामों के साथ जिन्हें `web()` पढ़ता है: `screen` के लिए पहली विंडो, और एजेंट के लिए एक्टिव विंडो। जो विंडो ऐप की डायरेक्टरी के बाहर का `file:` पेज दिखाती है, उसमें कुछ ऑब्ज़र्व नहीं होता; [सुरक्षा](#security) देखें। |
+| `perform` | `tap`, `doubleTap`, `multiTap`, `secondaryTap`, `longPress`, `fill`, `clear`, `press`, `check`, `uncheck`, `focus`, `blur`, `hover`, `scrollIntoView`, `selectOption`, पाथ या इन-मेमोरी फ़ाइलों के साथ `setInputFiles`, `dragTo`, और `swipe`, टैप `modifiers` के साथ। `scrollTo` `UNSUPPORTED_CAPABILITY` देता है। `press` कीबोर्ड के नाम वाले बटन और US कीबोर्ड के कैरेक्टर लेता है; कोई भी दूसरा कैरेक्टर `UNSUPPORTED_CAPABILITY` देता है। |
+| `performAt` | विंडो के किसी पॉइंट पर `tap`, `doubleTap`, `secondaryTap`, `longPress`, `hover`, `dragTo`, `swipe`, और `swipeTo`। |
+| `keyboard` | विंडो में जो भी फ़ोकस में हो उसमें `type` और `press`: [`screen.keyboard`](/reference/screen#keyboard) उस स्क्रीन की विंडो पर, और एजेंट एक्टिव विंडो पर। |
+| `screens` | हर विंडो [टेस्ट के `context` की एक स्क्रीन](/reference/context) होती है: `context.screens()` और `context.waitForScreen()`, और हर स्क्रीन पर `title`, `url`, `locator`, `evaluate`, `isClosed`, `activate`, और `close`। `newScreen` नहीं है: विंडो सिर्फ़ ऐप खोलता है। `context.create()` अपनी अलग यूज़र-डेटा डायरेक्टरी पर दूसरा ऐप प्रोसेस शुरू करता है। |
+| `locate` | हर `screen` क्वेरी, और [`electron.locator`](#locator) के ज़रिए CSS सेलेक्टर। |
+| `readStyle`, `viewportIntersection` | डिक्लेयर हैं: किसी नोड की कंप्यूटेड CSS वैल्यू, और [`toBeInViewport`](/reference/expect#tobeinviewport)। |
+| `validateApp` | [टेस्ट हो रहा ऐप](#the-app-under-test) देखें। |
+| `session` | `back`, `restart`, `reset`, और एजेंट के टैब वर्ब, जो विंडो के बीच स्विच करते हैं और उन्हें बंद करते हैं। `open` नहीं है: `app.open()` को `restart` यानी नए लॉन्च से चलाया जाता है। एजेंट ऐप की इकलौती विंडो बंद नहीं कर सकता। |
+| `artifacts` | विंडो के स्क्रीनशॉट, या `fullPage` के साथ पूरे पेज के, जिनमें पासवर्ड फ़ील्ड काले रंग से ढके होते हैं, और वीडियो `video/video.webm` के रूप में। उसी अटेम्प्ट में बाद में शुरू हुई रिकॉर्डिंग `video/video-part<n>.webm` होती है। |
+| `state` | डिक्लेयर नहीं है। `test.setup` और `session:` उपलब्ध नहीं हैं। |
+
+### electron फ़िक्स्चर
+
+`electron` वे काम करता है जो टेस्ट किसी विंडो के कंट्रोल से नहीं बल्कि खुद ऐप से माँगता
+है।
+
+```ts
+test('opens on saved settings', async ({ electron, screen }) => {
+  await electron.launch({ launchArguments: ['--skip-onboarding'] });
+  await expect(screen.getByRole('heading', 'Projects')).toBeVisible();
+});
+```
+
+| मेंबर | रिटर्न |
+| --- | --- |
+| [`userDataDir`](#userdatadir) | `string` |
+| [`launch`](#launch) | `Promise<void>` |
+| [`evaluate`](#evaluate) | `Promise<R>` |
+| [`windows`](#windows) | `readonly ElectronWindow[]` |
+| [`activeWindow`](#activewindow) | `ElectronWindow` |
+| [`waitForWindow`](#waitforwindow) | `Promise<ElectronWindow>` |
+| [`window`](#window) | `Promise<ElectronWindow>` |
+| [`waitForDownload`](#waitfordownload) | `Promise<{ path, absolutePath, … }>` |
+| [`onDialog`](#ondialog) | `Promise<() => Promise<void>>` |
+| [`locator`](#locator) | `Locator` |
+| [`keyboard`](#keyboard) | `ElectronKeyboard` |
+| [`mouse`](#mouse) | `ElectronMouse` |
+| [`waitForURL`](#waitforurl) | `Promise<void>` |
+| [`expect(electron)`](#window-matchers) | `ElectronExpectation` |
+
+हर असिंक मेंबर `electron.<method>` नाम का रिकॉर्ड किया गया स्टेप होता है। हर मेंबर का
+टाइमआउट बजट [कॉन्फ़िग](/reference/config) तय करता है:
+
+- `launch`: टेस्ट का [`timeout`](/reference/config#timeout), या उसका अपना `timeout`
+  ऑप्शन।
+- `waitForWindow`, `window`, और `waitForDownload`:
+  [`actionTimeout`](/reference/config#actiontimeout), या उनका अपना `timeout` ऑप्शन।
+- `keyboard.type`: `actionTimeout`, और उसमें हर कैरेक्टर का `delay` जोड़कर।
+- `waitForURL`: [`expect.timeout`](/reference/config#expect-timeout), या उसका अपना
+  `timeout` ऑप्शन।
+- बाकी हर असिंक मेंबर: `actionTimeout`।
+- `userDataDir`, `windows`, `activeWindow`, और `locator` स्टेप नहीं हैं।
+- हर `timeout` ऑप्शन मिलीसेकंड में होता है।
+
+इन एंट्रीज़ में इस्तेमाल हुए टाइप [टाइप](#types) के नीचे हैं।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `APP_NOT_OPEN` | ऐप नहीं चल रहा है, उसकी कोई विंडो खुली नहीं है, या वह अपने आप बंद हो गया। इसे `app.open()` से खोलें। |
+| `APP_NOT_OPEN` | यह स्टेप किसी ऐसे डायलॉग के बाद आया है जिसका किसी हैंडलर ने जवाब नहीं दिया। [`onDialog`](#ondialog) देखें। |
+| `ACTION_FAILED` | मेंबर का टाइमआउट खत्म हो गया। इसकी जगह `waitForURL` `ASSERTION_FAILED` थ्रो करता है। |
+
+#### `userDataDir`
+
+```ts
+readonly userDataDir: string;
+```
+
+```ts
+writeFileSync(path.join(electron.userDataDir, 'settings.json'), '{"theme":"dark"}');
+```
+
+- यह ऐप लॉन्च होने से पहले ही मौजूद होती है और ऐप के इसमें लिखने तक खाली रहती है, ताकि
+  टेस्ट पहले इसमें डेटा रख सके या इसे [`launch({ env })`](#launch) के ज़रिए आगे दे सके।
+- हर अटेम्प्ट को OS की टेम्प डायरेक्टरी के अंदर `e2e-electron-<random>` नाम की एक नई
+  डायरेक्टरी मिलती है। अटेम्प्ट खत्म होने पर यह डिलीट कर दी जाती है।
+- `app.restart()` इसे बनाए रखता है। `app.clearState()` इसे खाली कर देता है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_STATE` | इसे किसी टेस्ट के बाहर पढ़ा गया। |
+
+#### `launch`
+
+```ts
+launch(options?: ElectronLaunchOptions): Promise<void>;
+```
+
+```ts
+await electron.launch({
+  launchArguments: ['--skip-onboarding'],
+  env: { APP_DATA_PATH: electron.userDataDir },
+});
+```
+
+| ऑप्शन | टाइप | डिफ़ॉल्ट |
+| --- | --- | --- |
+| `launchArguments` | `readonly string[]` | `[]` |
+| `env` | `Record<string, string>` | `{}` |
+| `cwd` | `string` | इंजन का `cwd` |
+| `timeout` | `number` | टेस्ट का `timeout` |
+
+- `launchArguments` टारगेट के `app.launchArguments` के बाद जुड़ते हैं।
+- `env` इंजन के [`env`](#env) के ऊपर लागू होता है। `cwd` इंजन के [`cwd`](#cwd) की जगह
+  लेता है, एब्सोल्यूट या प्रोजेक्ट रूट के सापेक्ष।
+- पहले से चल रहे ऐप को पहले बंद किया जाता है, और फिर ऐप नए सिरे से लॉन्च होता है, ठीक
+  वैसे जैसे `app.open()` में होता है।
+- ये ऑप्शन बाकी पूरे टेस्ट के लिए बने रहते हैं: `app.open()`, `app.restart()`, और
+  `app.clearState()` भी इन्हीं के साथ लॉन्च होते हैं। दोबारा `launch()` कॉल करने पर नए
+  ऑप्शन पुराने की जगह ले लेते हैं; वे उनमें जुड़ते नहीं।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `POLICY_DENIED` | ऑप्शन में कहीं भी कोई सीक्रेट दिया गया हो। |
+| `INVALID_ARGUMENT` | ऑप्शन कोई ऑब्जेक्ट न हो, या इन चारों के अलावा कोई और ऑप्शन दिया हो। |
+| `INVALID_ARGUMENT` | `launchArguments` स्ट्रिंग्स की लिस्ट न हो, या उसमें ऐसा स्विच हो जो इंजन का अपना है ([लॉन्च आर्ग्युमेंट](#launch-arguments) देखें)। |
+| `INVALID_ARGUMENT` | `env` वेरिएबल नाम से स्ट्रिंग वैल्यू का ऑब्जेक्ट न हो, उसमें खाली वेरिएबल नाम हो या `=` वाला नाम हो, या किसी भी लेटर केस में `ELECTRON_RUN_AS_NODE` या `NODE_OPTIONS` सेट हो। |
+| `INVALID_ARGUMENT` | `cwd` नॉन-एम्प्टी स्ट्रिंग न हो, या ऐसा पाथ बताए जो डायरेक्टरी न हो। |
+
+लॉन्च फ़ेल होने पर वही एरर थ्रो होते हैं जो `app.open()` में होते हैं;
+[टेस्ट हो रहा ऐप](#the-app-under-test) देखें।
+
+#### `evaluate`
+
+```ts
+evaluate<R>(fn: (electron: ElectronMainModule) => R | Promise<R>): Promise<R>;
+evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A): Promise<R>;
+```
+
+```ts
+const userData = await electron.evaluate(({ app }) => app.getPath('userData'));
+await electron.evaluate(({ dialog }, filePath) => {
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+}, '/tmp/report.csv');
+```
+
+- `fn` ऐप के मेन प्रोसेस में चलता है और इसे उसका `electron` मॉड्यूल मिलता है, जो प्रोजेक्ट
+  के अपने `electron` पैकेज से टाइप किया हुआ होता है।
+- `fn` को सोर्स टेक्स्ट के रूप में भेजा जाता है: यह टेस्ट के वेरिएबल को क्लोज़ ओवर नहीं कर
+  सकता, इसलिए उन्हें `arg` में पास करें।
+- `fn` के अंदर `require` स्कोप में नहीं होता। `electron` आर्ग्युमेंट या
+  `process.getBuiltinModule('node:fs')` इस्तेमाल करें।
+- `arg` सादा JSON होना चाहिए: स्ट्रिंग, फ़ाइनाइट नंबर, बूलियन, `null`, और उनसे बने ऐरे और
+  सादे ऑब्जेक्ट। वेब इंजन के `evaluate` की तरह, `undefined` प्रॉपर्टी, नॉन-फ़ाइनाइट नंबर,
+  फ़ंक्शन, `Date`, या क्लास इंस्टेंस को रास्ते में बदलने के बजाय मना कर दिया जाता है।
+- प्रॉमिस का इंतज़ार किया जाता है। रिज़ल्ट सादे डेटा के रूप में लौटता है: फ़ंक्शन या सिंबल
+  छोड़ दिए जाते हैं, साथ ही उसे रखने वाले किसी ऑब्जेक्ट का वापस रेफ़रेंस और 32
+  लेवल से ज़्यादा गहराई में नेस्ट की गई कोई भी चीज़ छोड़ दी जाती है। `bigint` स्ट्रिंग के
+  रूप में और `Date` अपनी JSON स्ट्रिंग के रूप में लौटता है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `POLICY_DENIED` | `arg` खुद सीक्रेट हो या उसमें कोई सीक्रेट हो। |
+| `INVALID_ARGUMENT` | `arg` JSON न हो, `fn` फ़ंक्शन न हो, या `fn` को सोर्स टेक्स्ट के रूप में भेजा न जा सके। एरो फ़ंक्शन या फ़ंक्शन एक्सप्रेशन पास करें। |
+| `EVALUATE_FAILED` | `fn` ने एरर थ्रो किया। एरर में उसका मैसेज होता है। |
+| `UNSUPPORTED_CAPABILITY` | मेन प्रोसेस ने कोई इंस्पेक्टर नहीं खोला, जैसा `EnableNodeCliInspectArguments` फ़्यूज़ बंद करके बनाए गए पैकेज्ड ऐप में होता है। |
+| `APP_NOT_OPEN` | ऐप चल नहीं रहा है, या `fn` के चलते समय बंद हो गया। |
+
+#### `windows`
+
+```ts
+windows(): readonly ElectronWindow[];
+```
+
+`@e2e-dev/electron` 0.2.0 से डेप्रिकेटेड: इसकी जगह
+[`context.screens()`](/reference/context#screens) इस्तेमाल करें। इसे 7 जून 2027 से पहले
+नहीं हटाया जाएगा।
+
+```ts
+const [main] = electron.windows();
+await main.activate();
+```
+
+- विंडो उसी क्रम में लिस्ट होती हैं जिस क्रम में इंजन ने उन्हें रजिस्टर किया: हर विंडो तब
+  जुड़ती है जब उसे रेंडरर मिल जाए और वह अपना पहला पेज लोड करना शुरू कर दे, न कि उस पेज के
+  लोड पूरा होने पर। यह ज़रूरी नहीं कि ठीक वही क्रम हो जिसमें उन्होंने लोड होना शुरू किया
+  था: देर से लोड शुरू करने वाली विंडो अपने बाद खुली विंडो के बाद आ सकती है, और लगभग एक ही
+  समय लोड शुरू करने वाली दो विंडो किसी भी क्रम में आ सकती हैं।
+- विंडो `BrowserWindow`, `WebContentsView`, या `<webview>` गेस्ट हो सकती है। ऐप की खोली
+  हुई DevTools विंडो लिस्ट में नहीं आती।
+- जब तक ऐप चलता रहता है, वही विंडो हमेशा वही ऑब्जेक्ट रहती है।
+- एक विंडो पर क्या-क्या किया जा सकता है, यह [विंडो](#windows-and-the-active-window) में
+  लिखा है।
+
+#### `activeWindow`
+
+```ts
+activeWindow(): ElectronWindow;
+```
+
+`@e2e-dev/electron` 0.2.0 से डेप्रिकेटेड: इसकी जगह किसी स्क्रीन पर
+[`isActive()`](/reference/context#screen-isactive) इस्तेमाल करें। इसे 7 जून 2027 से पहले
+नहीं हटाया जाएगा।
+
+```ts
+const window = electron.activeWindow();
+```
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_STATE` | ऐप नहीं चल रहा है या कोई विंडो खुली नहीं है। |
+
+#### `waitForWindow`
+
+```ts
+waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
+```
+
+`@e2e-dev/electron` 0.2.0 से डेप्रिकेटेड: इसकी जगह
+[`context.waitForScreen()`](/reference/context#waitforscreen) इस्तेमाल करें, और जब
+`electron` या एजेंट को उस पर काम करना हो तो उस स्क्रीन पर `activate()` कॉल करें। इसे 7
+जून 2027 से पहले नहीं हटाया जाएगा।
+
+```ts
+const settings = await electron.waitForWindow(() =>
+  screen.getByRole('button', 'Open settings').tap(),
+);
+```
+
+- यह उस पहली विंडो को लेता है जो ट्रिगर चलने से पहले खुली नहीं थी।
+- `screen` पहली विंडो पर ही रहती है: नई विंडो को पढ़ने के लिए
+  [`context.waitForScreen()`](/reference/context#waitforscreen) या `context.screens()`
+  इस्तेमाल करें।
+- इंतज़ार के समय में ट्रिगर का अपना समय भी शामिल होता है। अगर ट्रिगर थ्रो करे, तो कॉल उसी
+  के एरर से फ़ेल होती है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | `trigger` फ़ंक्शन नहीं है। |
+| `ACTION_FAILED` | समय पर कोई विंडो नहीं खुली। मैसेज होता है `no window opened within <n>ms; the trigger resolved after <m>ms`, या `electron.waitForWindow exceeded its timeout of <n>ms while its trigger ran`। |
+
+#### `window`
+
+```ts
+window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
+```
+
+`@e2e-dev/electron` 0.2.0 से डेप्रिकेटेड: इसकी जगह
+[`context.waitForScreen({ title, url })`](/reference/context#waitforscreen) इस्तेमाल
+करें। इसे 7 जून 2027 से पहले नहीं हटाया जाएगा।
+
+```ts
+const main = await electron.window({ title: 'My App' });
+await main.activate();
+const docs = await electron.window({ url: /\/docs\// });
+```
+
+- `title` और `url` दोनों सटीक स्ट्रिंग या `RegExp` लेते हैं। दोनों दिए होने पर विंडो को
+  दोनों से मैच होना ज़रूरी है। मैच होने वाली पहली खुली विंडो चुनी जाती है।
+- विंडो अपने आप एक्टिव नहीं होती: इसके लिए `activate()` कॉल करें।
+- `title` डॉक्यूमेंट के टाइटल या OS विंडो के टाइटल से मैच करता है।
+- जब मेन प्रोसेस ने कोई इंस्पेक्टर न खोला हो, तो `title` सिर्फ़ डॉक्यूमेंट के टाइटल से मैच
+  करता है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | `which` में न `title` हो न `url`, या उनमें से कोई न स्ट्रिंग हो न `RegExp`। |
+| `ACTION_FAILED` | समय पर कोई विंडो मैच नहीं हुई। मैसेज में `url` से मैच होने वाले URL पर खुली विंडो के टाइटल की लिस्ट होती है, या जब `which` में `title` न हो या ऐसे URL पर कोई विंडो न हो, तो खुली हुई विंडो के URL की लिस्ट होती है। |
+
+#### `waitForDownload`
+
+```ts
+waitForDownload(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<{ readonly path: string; readonly absolutePath: string; readonly suggestedFilename: string }>;
+```
+
+```ts
+const file = await electron.waitForDownload(() => screen.getByRole('link', 'Export').tap());
+expect(file.suggestedFilename).toBe('report.csv');
+```
+
+- यह फ़ाइल को `download` आर्टिफ़ैक्ट के रूप में `downloads/<NNN>-<name>` पर सेव और
+  रजिस्टर करता है, और वह रिलेटिव `path`, सेव हुई कॉपी का `absolutePath`, और
+  `suggestedFilename` लौटाता है।
+- इंजन डाउनलोड को आपके अपने Downloads फ़ोल्डर में नहीं, बल्कि टेस्ट की
+  [यूज़र-डेटा डायरेक्टरी](#userdatadir) के `Downloads` फ़ोल्डर में सेव करता है। अगर कोई
+  नाम वहाँ पहले से मौजूद हो (लॉन्च के समय वहाँ मौजूद किसी फ़ाइल, ऐप की खुद लिखी या सेव
+  की गई किसी फ़ाइल, या किसी दूसरे डाउनलोड से), तो नाम में नंबर जुड़ जाता है, जैसे
+  `note (1).txt`। Electron 32 से पुराने वर्ज़न सिर्फ़ लॉन्च के समय वहाँ मौजूद फ़ाइलों और
+  डाउनलोड को ही पहचानते हैं। अगर ऐप अपने `will-download` हैंडलर में खुद कोई पाथ सेट करे,
+  तो बिना नंबर जोड़े वही पाथ रहता है। जो डाउनलोड ऐप की पहली विंडो लोड होने से पहले शुरू हो
+  जाए, वह वहीं जाता है जहाँ ऐप उसे सेव करता है, और `waitForDownload` उसे नहीं देखता।
+- इंतज़ार के समय में ट्रिगर का अपना समय भी शामिल होता है। अगर ट्रिगर थ्रो करे, तो कॉल उसी
+  के एरर से फ़ेल होती है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | `trigger` फ़ंक्शन नहीं है। |
+| `ACTION_FAILED` | समय पर कोई डाउनलोड पूरा नहीं हुआ। मैसेज होता है `no download finished within <n>ms; the trigger resolved after <m>ms`, `electron.waitForDownload exceeded its timeout of <n>ms while its trigger ran`, या जब मेन प्रोसेस बहुत व्यस्त हो तो `no download finished within <n>ms: the app's main process did not answer`। |
+| `ENGINE_FAILURE` | डाउनलोड पूरा हुए बिना खत्म हो गया, जैसे वह डाउनलोड जिसे ऐप ने कैंसल कर दिया हो। |
+| `UNSUPPORTED_CAPABILITY` | मेन प्रोसेस ने कोई इंस्पेक्टर नहीं खोला, जैसा `EnableNodeCliInspectArguments` फ़्यूज़ बंद करके बनाए गए पैकेज्ड ऐप में होता है: इंजन ऐप के डाउनलोड मेन प्रोसेस से ही पढ़ता है। |
+
+#### `onDialog`
+
+```ts
+onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
+```
+
+```ts
+const off = await electron.onDialog('accept');
+await screen.getByRole('button', 'Delete').tap();
+await off();
+
+await electron.onDialog(async (dialog) => {
+  expect(dialog.message).toBe('Discard changes?');
+  await dialog.dismiss();
+});
+```
+
+- यह उसके बाद ऐप के खोले हुए `alert` और `confirm` डायलॉग का जवाब देता है। सबसे नया हैंडलर
+  चलता है।
+- यह एक फ़ंक्शन के साथ रिज़ॉल्व होता है जो इस हैंडलर को हटा देता है।
+- डिसमिस किया गया `confirm()` पेज में `false` लौटाता है।
+- जो फ़ंक्शन हैंडलर `accept` या `dismiss` कॉल किए बिना लौट जाए, उसका डायलॉग डिसमिस कर दिया
+  जाता है, ठीक वैसे जैसे बिना हैंडलर वाले डायलॉग के साथ होता है।
+- जो हैंडलर एरर थ्रो करता है, वह अगले स्टेप को अपने एरर से फ़ेल कर देता है, या आगे कोई
+  स्टेप न हो तो अटेम्प्ट के अंत में अटेम्प्ट को। जो जवाब देने से पहले थ्रो करे, उसका
+  डायलॉग डिसमिस हो जाता है।
+- हैंडलर टेस्ट खत्म होने तक बने रहते हैं।
+- Electron `window.prompt()` इम्प्लीमेंट नहीं करता, इसलिए जवाब देने के लिए कोई `prompt`
+  डायलॉग नहीं होता।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | `handler` न `'accept'` हो, न `'dismiss'`, और न कोई फ़ंक्शन। |
+
+बाकी एरर `onDialog` पर नहीं, बल्कि अगले स्टेप पर दिखते हैं:
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `APP_NOT_OPEN` | किसी हैंडलर ने डायलॉग नहीं लिया, या फ़ंक्शन हैंडलर ने किसी भी तरह जवाब नहीं दिया। |
+| `ASSERTION_FAILED` | हैंडलर का `expect` फ़ेल हो गया। |
+| `ENGINE_FAILURE` | हैंडलर ने बिना श्रेणी वाला एरर थ्रो किया। |
+
+#### `locator`
+
+```ts
+locator(selector: string): Locator;
+```
+
+```ts
+await electron.locator('.toolbar [data-action="export"]').tap();
+```
+
+- सेलेक्टर एक्टिव विंडो में मैच करता है: उसके डॉक्यूमेंट में और हर शैडो रूट में, एक समय पर
+  एक रूट में: ओपन रूट, या ऐसा क्लोज़्ड रूट जिसे किसी स्क्रिप्ट ने अटैच किया हो। यह कभी किसी फ़्रेम
+  के अंदर नहीं जाता। किसी दूसरी विंडो के लिए उस स्क्रीन का
+  [`locator`](/reference/context#screen-locator) इस्तेमाल करें।
+- इसे ऐसे एलिमेंट के लिए इस्तेमाल करें जिसे रोल, लेबल, टेक्स्ट, या टेस्ट id से नहीं ढूँढा जा सकता।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | `selector` स्ट्रिंग न हो, या खाली हो। |
+| `INVALID_LOCATOR` | सेलेक्टर वैध CSS न हो। यह तब थ्रो होता है जब लोकेटर इस्तेमाल किया जाता है। |
+
+#### `keyboard`
+
+```ts
+readonly keyboard: ElectronKeyboard;
+```
+
+```ts
+await electron.keyboard.press('Escape');
+await electron.keyboard.press('ControlOrMeta+P');
+await electron.keyboard.type('hello', { delay: 20 });
+```
+
+| मेथड | रिटर्न |
+| --- | --- |
+| `press(key)` | `Promise<void>` |
+| `down(key)` | `Promise<void>` |
+| `up(key)` | `Promise<void>` |
+| `type(text, { delay }?)` | `Promise<void>` |
+| `insertText(text)` | `Promise<void>` |
+
+- इनपुट एक्टिव विंडो में जो भी फ़ोकस में हो, उस पर जाता है। जब कोई एलिमेंट नाम से मिल सके,
+  तो `locator.press()` और `locator.fill()` को प्राथमिकता दें।
+- `press` अपने मॉडिफ़ायर के साथ कीबोर्ड का एक बटन लेता है। `down` किसी बटन को `up` से
+  छोड़े जाने तक दबाए रखता है; दोनों बिना मॉडिफ़ायर के एक बटन लेते हैं, और दबा हुआ मॉडिफ़ायर
+  बाद के “की” प्रेस और माउस इवेंट पर लागू रहता है, दूसरी विंडो में भी। `up` अपना key-up
+  इवेंट एक्टिव विंडो को भेजता है, और जिन-जिन विंडो में कोई बटन दबा था, उन सबके बंद या
+  क्रैश होने पर वह बटन छूट जाता है। एक ही कीबोर्ड हर विंडो के लिए काम करता है: पहले से दबे किसी
+  बटन को दोबारा दबाने पर वह छूट जाता है, चाहे किसी भी विंडो में हो। `ShiftRight` दबे रहने
+  पर `ShiftLeft` छोड़ने से `Shift` दबा ही रहता है, जबकि सादा `Shift` छोड़ने से दोनों छूट
+  जाते हैं। दबा हुआ `Shift`, `press` या `type` में पास किए गए कैरेक्टर को शिफ़्ट नहीं करता:
+  `'a'` या `'1'` नहीं, बल्कि `'A'` या `'!'` पास करें।
+- `type` सादा टेक्स्ट एक-एक बटन करके टाइप करता है, हर बटन के बीच `delay` मिलीसेकंड का अंतर
+  रखकर (डिफ़ॉल्ट `0`)। `insertText` इनपुट इवेंट भेजता है, कीबोर्ड इवेंट नहीं,
+  जैसे कोई इनपुट मेथड कमिट करते समय भेजता है।
+- जो शॉर्टकट पेज खुद हैंडल करता है, वह काम करता है। मेन्यू एक्सेलरेटर काम नहीं करता, और
+  `before-input-event` को ये “की” प्रेस कभी नहीं मिलते। किसी मेन्यू आइटम को चलाने के लिए
+  [`evaluate`](#evaluate) इस्तेमाल करें।
+- डिक्लेरेशन [`ElectronKeyboard`](#types) में है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `POLICY_DENIED` | कोई सीक्रेट दिया गया हो। सीक्रेट को `locator.fill()` से भरें। |
+| `INVALID_ARGUMENT` | बटन या टेक्स्ट स्ट्रिंग न हो, या `delay` नॉन-नेगेटिव नंबर न हो। |
+| `UNSUPPORTED_CAPABILITY` | कीबोर्ड पर ऐसा कोई बटन नहीं है: सिर्फ़ नाम वाले बटन और US कीबोर्ड के कैरेक्टर के लिए बटन होता है। |
+
+#### `mouse`
+
+```ts
+readonly mouse: ElectronMouse;
+```
+
+```ts
+await electron.mouse.move(120, 240);
+await electron.mouse.down();
+await electron.mouse.move(320, 240);
+await electron.mouse.up();
+```
+
+| मेथड | रिटर्न |
+| --- | --- |
+| `move(x, y)` | `Promise<void>` |
+| `down({ button }?)` | `Promise<void>` |
+| `up({ button }?)` | `Promise<void>` |
+| `wheel(deltaX, deltaY)` | `Promise<void>` |
+
+- पॉइंट व्यूपोर्ट के CSS पिक्सल में होते हैं। `down`, `up`, और `wheel` वहीं काम करते हैं
+  जहाँ पॉइंटर है। दबा हुआ बटन सभी विंडो में लागू रहता है जब तक `up` अपना रिलीज़ इवेंट
+  एक्टिव विंडो को न भेज दे, या जिन-जिन विंडो में वह दबा था वे सब बंद या क्रैश न हो जाएँ। अगर
+  `up` का इवेंट जाने से पहले विंडो बंद हो जाए, तब भी बटन छूट जाता है। एक ही माउस हर विंडो
+  के लिए काम करता है: टैप, लॉन्ग प्रेस, ड्रैग, या कोई भी क्लिक करने वाला एक्शन उस बटन को
+  छोड़ देता है जिसे वह दबाता है, अगर वह बटन पहले से दबा हो, चाहे किसी भी विंडो में हो।
+- `wheel` विंडो के अगले फ़्रेम का इंतज़ार करता है, ताकि जब यह रिज़ॉल्व हो तब पेज को इवेंट
+  मिल चुका हो। Linux पर `show: false` से बनी विंडो में किसी कीबोर्ड एडिट के बाद उस फ़्रेम
+  को आने में एक सेकंड तक लग सकता है। जिस विंडो का पेज खुद को छिपा हुआ बताता है (मिनिमाइज़
+  या दिखने के बाद छिपाई गई), वह कोई फ़्रेम ड्रॉ नहीं करती, और इवेंट भेजते ही `wheel`
+  रिज़ॉल्व हो जाता है।
+- `button` की वैल्यू `'left'`, `'right'`, या `'middle'` होती है। डिफ़ॉल्ट: `'left'`।
+- डिक्लेरेशन [`ElectronMouse`](#types) में है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | `move` या `wheel` में दो फ़ाइनाइट नंबर के अलावा कुछ और दिया हो, या `button` इन तीनों नामों में से कोई न हो। |
+
+#### `waitForURL`
+
+```ts
+waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
+```
+
+```ts
+await electron.waitForURL(/\/workspace\/[^/]+\/debug$/);
+```
+
+- एक्टिव विंडो के URL का इंतज़ार करता है और `timeout` या फिर
+  [`expect.timeout`](/reference/config#expect-timeout) तक पोल करता है।
+- स्ट्रिंग एक एब्सोल्यूट URL होती है और उसी रूप में तुलना होती है। Electron ऐप का कोई बेस
+  URL नहीं होता, इसलिए बिना स्कीम वाली स्ट्रिंग मना कर दी जाती है। स्ट्रिंग कभी ग्लॉब नहीं
+  होती: पैटर्न के लिए `RegExp` इस्तेमाल करें।
+- नेविगेशन के दौरान और ऐप चलते रहते हुए विंडो बंद होने पर भी यह इंतज़ार जारी रहता है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | `url` न एब्सोल्यूट URL हो न `RegExp`, या `timeout` के अलावा कोई और ऑप्शन दिया हो। |
+| `ASSERTION_FAILED` | समय पर URL मैच नहीं हुआ। एरर में आखिरी पढ़ा गया URL होता है। |
+
+#### विंडो मैचर
+
+`expect(electron)` एक्टिव विंडो पर असर्ट करता है।
+
+```ts
+await expect(electron).toHaveURL(/\/settings$/);
+await expect(electron).toHaveTitle('Settings');
+await expect(electron).toHaveClass(screen.getByRole('row', 'Draft'), /selected/);
+await expect(electron).not.toHaveTitle('Sign in');
+```
+
+| मैचर | क्या असर्ट करता है |
+| --- | --- |
+| `toHaveURL(expected, { ignoreCase, timeout }?)` | एक्टिव विंडो का URL, [`waitForURL`](#waitforurl) के नियमों के हिसाब से। `ignoreCase` केस-इनसेंसिटिव तुलना करता है |
+| `toHaveTitle(expected, { timeout }?)` | विंडो का टाइटल: डॉक्यूमेंट का टाइटल, या जब डॉक्यूमेंट में कोई टाइटल न हो तो OS विंडो का टाइटल |
+| `toHaveClass(target, expected, { timeout }?)` | उस अकेले नोड का `class` ऐट्रिब्यूट जिससे `target` मैच होता है |
+| `not` | यही मैचर, नेगेट किए गए |
+
+- हर मैचर `expect.<matcher>` नाम का रिकॉर्ड किया गया स्टेप होता है जो `expect.timeout` या
+  अपने `timeout` तक पोल करता है।
+- `toHaveClass` के लिए स्ट्रिंग पूरी क्लास लिस्ट होती है, व्हाइटस्पेस कोलैप्स करके,
+  और `RegExp` को उसी लिस्ट पर टेस्ट किया जाता है। जिस एलिमेंट में कोई `class`
+  ऐट्रिब्यूट न हो वह किसी भी स्ट्रिंग से मैच नहीं होता, `''` से भी नहीं।
+- अगर `target` अभी किसी से मैच न हो रहा हो, तो एक और पोल होता है।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `INVALID_ARGUMENT` | `expected` न स्ट्रिंग हो न `RegExp`, ऐसी URL स्ट्रिंग जो एब्सोल्यूट न हो, या ऐसा ऑप्शन जिसे मैचर नहीं लेता। |
+| `LOCATOR_AMBIGUOUS` | `target` एक से ज़्यादा नोड से मैच होता है। |
+| `APP_NOT_OPEN` | ऐप नहीं चल रहा है या इंतज़ार के दौरान बंद हो गया, स्टेप ऐसे डायलॉग के बाद आया जिसका किसी हैंडलर ने जवाब नहीं दिया, या `toHaveTitle` या `toHaveClass` ऐसी विंडो पढ़ रहा है जिसका रेंडरर क्रैश हो चुका है। |
+| `ACTION_FAILED` | विंडो के रीड ने समय पर जवाब नहीं दिया। |
+| `ASSERTION_FAILED` | समय पर शर्त पूरी नहीं हुई। एरर में आखिरी पढ़ी गई वैल्यू होती है। |
+
+#### विंडो और एक्टिव विंडो
+
+विंडो ठीक वैसे ही काम करती हैं जैसे [ब्राउज़र टेस्ट में टैब](/reference/web#tabs) करते
+हैं। `electron` फ़िक्स्चर, `expect(electron)`, और एजेंट एक एक्टिव विंडो पर काम करते हैं,
+जिसकी शुरुआत उस विंडो से होती है जो ऐप लॉन्च होने पर लोड हुई थी। ऐप जो नई विंडो खोलता है
+वह अपने आप एक्टिव नहीं होती: उसकी स्क्रीन पर `activate()` कॉल करने से वह एक्टिव होती है।
+
+`@e2e-dev/electron` 0.2.0 से `e2e` 0.27.0 के साथ, `screen` एक्टिव विंडो को फ़ॉलो नहीं
+करती; इससे पहले के रिलीज़ में करती थी। यह पहली विंडो पर ही टिकी रहती है, और बाकी हर
+विंडो टेस्ट के [`context`](/reference/context) की एक स्क्रीन होती है, जो
+`context.waitForScreen()` या `context.screens()` से मिलती है।
+
+नीचे दिया गया विंडो हैंडल `ElectronWindow`, `@e2e-dev/electron` 0.2.0 से डेप्रिकेटेड है:
+किसी विंडो की [स्क्रीन](/reference/context#which-screen-a-call-goes-to) पर इसके सारे मेथड
+मिलते हैं, बस वहाँ `isActive()` और `isClosed()` असिंक होते हैं। इसे 7 जून 2027 से पहले
+नहीं हटाया जाएगा।
+
+```ts
+const window = electron.activeWindow();
+const theme = await window.evaluate((key) => localStorage.getItem(key), 'theme');
+await window.reload();
+```
+
+| मेथड | रिटर्न |
+| --- | --- |
+| `title()` | `Promise<string>` |
+| `url()` | `Promise<string>` |
+| `isActive()` | `boolean` |
+| `isClosed()` | `boolean` |
+| `activate()` | `Promise<void>` |
+| `evaluate(fn, arg?)` | `Promise<R>` |
+| `reload()` | `Promise<void>` |
+| `close()` | `Promise<void>` |
+
+- `title()` डॉक्यूमेंट का टाइटल लौटाता है, या जब डॉक्यूमेंट में टाइटल न हो या वह जवाब न
+  दे, तो OS विंडो का टाइटल।
+- `evaluate()` विंडो के पेज में `fn` चलाता है, जहाँ ऐप के अपने ग्लोबल्स होते हैं। यह
+  [`electron.evaluate`](#evaluate) के नियमों पर चलता है: `fn` टेक्स्ट के रूप में जाता है,
+  और `arg` और रिज़ल्ट सादे JSON होते हैं।
+- `reload()` डॉक्यूमेंट के दोबारा लोड हो जाने पर रिज़ॉल्व होता है। जो `beforeunload` गार्ड
+  अनलोड को कैंसल कर दे उसे बायपास नहीं किया जाता, और `reload()` `ACTION_FAILED` के साथ
+  टाइमआउट हो जाता है।
+- `close()` किसी भी `beforeunload` गार्ड को नज़रअंदाज़ करके विंडो बंद कर देता है, ऐप की आखिरी
+  विंडो भी। पहले से बंद विंडो को बंद करने से कुछ नहीं होता।
+- जब एक्टिव विंडो बंद होती है, तो जिस विंडो ने उसे खोला था वह फिर से एक्टिव हो जाती है,
+  वरना उससे पहले एक्टिव रही वह विंडो जो अब भी खुली है, वरना सबसे नई विंडो।
+- एजेंट विंडो को टैब के रूप में देखता है और अपने आप उनके बीच स्विच करता है।
+- असिंक मेथड `window.<method>` नाम के रिकॉर्ड किए गए स्टेप होते हैं, जो `actionTimeout` की
+  सीमा में चलते हैं।
+- डिक्लेरेशन [`ElectronWindow`](#types) में है।
+- `context.screens()` से मिली विंडो की स्क्रीन पर भी ये मेथड होते हैं, और वह `screen`
+  क्वेरी भी लेती है। विंडो बंद हो जाने पर उसके `title`, `url`, `evaluate`, और `reload`
+  `ACTION_FAILED` से फ़ेल होते हैं, और `screen` पर तब भी जब ऐप की कोई विंडो खुली न हो या
+  ऐप चल न रहा हो।
+
+| थ्रो करता है | कब |
+| --- | --- |
+| `ACTION_FAILED` | बंद हो चुकी विंडो पर `activate`, `evaluate`, या `reload`। |
+| `POLICY_DENIED` | ऐसे `arg` के साथ `evaluate` जो खुद सीक्रेट हो या जिसमें कोई सीक्रेट हो। |
+| `INVALID_ARGUMENT` | ऐसे `arg` के साथ `evaluate` जो JSON न हो, या ऐसा `fn` जो फ़ंक्शन न हो या सोर्स टेक्स्ट के रूप में भेजा न जा सके। |
+| `EVALUATE_FAILED` | `evaluate` ने जो फ़ंक्शन चलाया उसने एरर थ्रो किया। |
+
+## Electron पर व्यवहार
+
+ये बातें Electron टारगेट पर लागू होती हैं और वेब टारगेट से अलग हैं।
+
+| हिस्सा | Electron पर |
+| --- | --- |
+| एलिमेंट ढूँढना | हर क्वेरी `inert` सबट्री के अंदर के एलिमेंट भी ढूँढ लेती है, जैसे मोडल के पीछे वाला पेज। उन पर इनपुट देना, जैसे `tap()` या `fill()`, `it is inert` के साथ फ़ेल होता है। |
+| बड़ी विंडो | 50,000 से ज़्यादा एलिमेंट वाली विंडो में लोकेटर फ़ेल हो जाता है। |
+| पैरेलल वर्कर | हर टेस्ट को अपनी अलग यूज़र-डेटा डायरेक्टरी मिलती है, इसलिए टेस्ट पैरेलल में चलते हैं। अगर आपका ऐप `app.setPath('userData', ...)` ओवरराइड करता है, तो `workers: 1` सेट करें। |
+| क्लिपबोर्ड | ऐप आपके OS का क्लिपबोर्ड इस्तेमाल करता है, इसलिए टेस्ट जो कॉपी करता है वह आपके क्लिपबोर्ड को ओवरराइट कर देता है। क्लिपबोर्ड वाले टेस्ट के लिए `workers: 1` सेट करें। |
+| थीम और लोकैल | `prefers-color-scheme` `nativeTheme` और OS के हिसाब से चलता है। Chromium UI की स्ट्रिंग्स OS के लोकैल के हिसाब से होती हैं; अंग्रेज़ी पिन करने के लिए `app.launchArguments` में `--lang=en-US` जोड़ें। |
+| लॉन्ग प्रेस | डिफ़ॉल्ट रूप से 800 ms तक दबाए रखता है, जबकि वेब पर यह 500 ms है। |
+| अपलोड | `setInputFiles` प्रोजेक्ट रूट के सापेक्ष पाथ से या मेमोरी से फ़ाइलें अटैच करता है, जहाँ मेमोरी की फ़ाइल आपके दिए गए `name` और `mimeType` रखती है। मेमोरी से आई फ़ाइल का डिस्क पर कोई पाथ नहीं होता, इसलिए उसके लिए `webUtils.getPathForFile()` खाली स्ट्रिंग लौटाता है: जब Electron ऐप को डिस्क पर मौजूद फ़ाइल चाहिए हो, तो फ़ाइल पाथ इस्तेमाल करें। यह फ़ाइल `<input>` पर और फ़ाइल चूज़र खोलने वाले बटन दोनों पर काम करता है, और `[]` इनपुट को साफ़ कर देता है। `webkitdirectory` वाला इनपुट अकेली एक डायरेक्टरी लेता है और उसके अंदर की फ़ाइलें पा लेता है। ऐसा पाथ जो किसी फ़ाइल का न हो, किसी और इनपुट के लिए या बाकी पाथ के साथ दी गई डायरेक्टरी, `webkitdirectory` वाले इनपुट के लिए फ़ाइलें, या ऐसा पाथ जिसे फ़ाइल सिस्टम खोज न सके (बहुत लंबा नाम, लिंक लूप) `INVALID_ARGUMENT` देता है, और एक फ़ाइल लेने वाले चूज़र को कई फ़ाइलें देने पर भी यही एरर आता है। |
+| क्रैश हुए रेंडरर | क्रैश हुई विंडो पर रीड `APP_NOT_OPEN` से फ़ेल होते हैं, जब तक आप उसे `electron.evaluate()` से रीलोड न करें या ऐप को रीस्टार्ट न करें। |
+| वीडियो | रिकॉर्डिंग एक्टिव विंडो को फ़ॉलो करती है, `app.restart()` के बाद भी, और एक `.webm` के रूप में सेव होती है। एनकोडिंग के लिए VP9 वाला ffmpeg चाहिए: जो `E2E_FFMPEG_PATH` में दिया हो, वरना वह जिसे इंजन ने पहले डाउनलोड करके e2e कैश में रखा हो, वरना आपके `PATH` पर मौजूद ffmpeg, वरना वह जिसे इंजन पहली रिकॉर्डिंग पर डाउनलोड करता है। डाउनलोड फ़ेल होने पर रिकॉर्डिंग `ELECTRON_INSTALL_FAILED` से फ़ेल होती है। जिस प्लेटफ़ॉर्म के लिए डाउनलोड करने को बिल्ड न हो, वहाँ `E2E_FFMPEG_PATH` सेट करने तक रिकॉर्डिंग `UNSUPPORTED_CAPABILITY` से फ़ेल होती है। |
+| हेडलेस मोड | जब तक आपका ऐप उन्हें छिपाए नहीं, Electron हमेशा विंडो खोलता है, और `--headed` का कोई असर नहीं होता। Linux CI पर `xvfb-run` के अंदर चलाएँ। |
+
+### अभी सपोर्टेड नहीं है
+
+- `iframe` या `webview` के अंदर का कंटेंट। `webview` गेस्ट एक विंडो के रूप में लिस्ट होता
+  है, इसलिए [`electron.window()`](#window) उस तक पहुँच जाता है।
+- रूट और कुकी। इनकी जगह [`electron.evaluate()`](#evaluate) में `session.defaultSession`
+  इस्तेमाल करें।
+- सेशन सेव और रिस्टोर करना।
+- टेस्ट से ऐप का कंसोल पढ़ना।
+
+## सुरक्षा
+
+- **अलग एनवायरनमेंट:** ऐप को सिर्फ़ [एनवायरनमेंट](#environment) के नीचे दिए गए वेरिएबल
+  मिलते हैं। आपके ऐप को जो भी और चाहिए, उसे [`env`](#env) से पास करें।
+- **पासवर्ड फ़ील्ड:** पासवर्ड की वैल्यू पढ़ी नहीं जा सकती और स्क्रीनशॉट में इसे काले रंग
+  से ढक दिया जाता है (`fullPage` स्क्रीनशॉट में विंडो के किनारे के नीचे भी)। अगर कोई
+  पासवर्ड फ़ील्ड ऐसे क्लोज़्ड शैडो रूट के अंदर हो जहाँ मास्क न पहुँच सके, तो उस विंडो के
+  स्क्रीनशॉट `POLICY_DENIED` के साथ रोक दिए जाते हैं। जो पेज स्क्रिप्ट किसी ऐसे बिल्ट-इन को
+  बदल दे जिसे रीडर कॉल करता है (जैसे `Element.prototype.matches`), वह पासवर्ड फ़ील्ड को
+  e2e से छिपा सकती है, जिससे e2e उसकी वैल्यू को सादे फ़ील्ड की तरह पढ़ लेता है।
+  [रेडैक्शन कहाँ रुकता है](/reference/security#where-redaction-stops) देखें।
+- **लोकल फ़ाइल सीमा:** अगर कोई विंडो आपके ऐप की डायरेक्टरी के बाहर के किसी `file:` पाथ पर
+  नेविगेट कर जाए, तो एजेंट को कोई ऑब्ज़र्वेशन नहीं मिलता, उसके स्क्रीनशॉट और वीडियो फ़्रेम
+  मना कर दिए जाते हैं, और `context.screens()` उसे खाली टाइटल के साथ लिस्ट करता है। ऐप की
+  डायरेक्टरी वही होती है जो मेन प्रोसेस बताता है, वरना `app.appPath`, वरना ऐप के दिखाए
+  पहले लोकल पेज की डायरेक्टरी या `.asar` आर्काइव। जब `app.appPath` किसी मेन स्क्रिप्ट का
+  नाम दे, तो यह प्रोजेक्ट के अंदर उस स्क्रिप्ट का पैकेज होता है। जब इनमें से कुछ न पता हो,
+  तो हर `file:` पेज बाहर माना जाता है।
+- **इंस्पेक्टर पोर्ट:** विंडो ऑटोमेशन एक प्राइवेट पाइप पर चलता है, जबकि हर टेस्ट के दौरान
+  [`electron.evaluate()`](#evaluate) के लिए मेन प्रोसेस एक बिना ऑथेंटिकेशन वाले लूपबैक
+  पोर्ट पर सुनता है।
+- **सीक्रेट:** `launch`, `evaluate`, `keyboard`, और विंडो का `evaluate` किसी भी सीक्रेट को
+  `POLICY_DENIED` के साथ मना कर देते हैं। सीक्रेट को किसी फ़ील्ड में भरने के लिए
+  `locator.fill()` इस्तेमाल करें।
+
+## टाइप
+
+`@e2e-dev/electron` से `ElectronEngine`, `ElectronOptions`, `Electron`, `ElectronFixtures`,
+`ElectronWindow`, `ElectronContext`, `ElectronScreen`, `ElectronKeyboard`,
+`ElectronMouse`, `ElectronExpectation`, `ElectronLaunchOptions`, `ElectronMainModule`, `WindowMatcher`, `Dialog`, और
+`DialogHandler` एक्सपोर्ट होते हैं। रनटाइम एक्सपोर्ट हैं `electron` (जो डिफ़ॉल्ट एक्सपोर्ट
+भी है), और `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, और `afterAll`, जो
+`electron` फ़िक्स्चर और [`ElectronContext` और `ElectronScreen`](/reference/context#types)
+के रूप में `context` और `screen` के साथ टाइप किए गए हैं।
+
+`@e2e-dev/electron/engine` बिना `test` के `electron` और टाइप एक्सपोर्ट करता है, ऐसे प्रोग्राम
+के लिए जो [`@e2e-dev/core`](/reference/core) के साथ Electron ऐप चलाता है। `e2e` इंस्टॉल
+न होने पर भी `electron()` लोड हो जाता है, और मेन एंट्री से लिया गया `test` इस्तेमाल करने
+पर `RUNNER_NOT_INSTALLED` थ्रो करता है।
+
+हर `ElectronOptions` मेंबर अपनी [ऑप्शन](#options) एंट्री में डिक्लेयर है, और हर `Electron`
+मेंबर अपनी [फ़िक्स्चर](#context-members) एंट्री में।
+
+```ts
+export interface ElectronWindow {
+  title(): Promise<string>;
+  url(): Promise<string>;
+  isActive(): boolean;
+  isClosed(): boolean;
+  activate(): Promise<void>;
+  evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
+  evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A): Promise<R>;
+  reload(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface WindowMatcher {
+  readonly title?: string | RegExp;
+  readonly url?: string | RegExp;
+}
+
+export type ElectronMainModule = typeof import('electron');
+
+export interface ElectronLaunchOptions {
+  readonly launchArguments?: readonly string[] | undefined;
+  readonly env?: Readonly<Record<string, string>> | undefined;
+  readonly cwd?: string | undefined;
+  readonly timeout?: number | undefined;
+}
+
+export interface ElectronKeyboard {
+  press(key: string): Promise<void>;
+  down(key: string): Promise<void>;
+  up(key: string): Promise<void>;
+  type(text: string, options?: { readonly delay?: number }): Promise<void>;
+  insertText(text: string): Promise<void>;
+}
+
+export interface ElectronMouse {
+  move(x: number, y: number): Promise<void>;
+  down(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
+  up(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
+  wheel(deltaX: number, deltaY: number): Promise<void>;
+}
+
+export interface Dialog {
+  readonly type: 'alert' | 'confirm';
+  readonly message: string;
+  accept(): Promise<void>;
+  dismiss(): Promise<void>;
+}
+
+export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | Promise<void>);
+```
+
+## संबंधित
+
+[Electron](/electron) गाइड सेटअप, हर फ़िक्स्चर मेंबर की रेसिपी, पैकेज्ड ऐप्स, और Linux CI
+को कवर करता है। पोर्टेबल लाइफ़साइकिल मेथड [`app`](/reference/app) पर हैं।

@@ -1,37 +1,17 @@
 /** The test-only operations around a single automation client. */
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
-import { createClient, type ArtifactSink, type ClientEnvironment } from '@e2e-dev/core/lib/run/client';
-import { createScreenshotContext, type ScreenshotContext, type WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
-import type { TestTargetPair } from '../collect/select.ts';
-import type { ResolvedConfig } from '../config/project.ts';
+import { createClient, type ClientEnvironment } from '@e2e-dev/core/lib/run/client';
 import { lazily } from '@e2e-dev/core/lib/run/screen-lifecycle';
 import type { SetupSession, TestFixtures } from '../types/fixtures.ts';
 import { testAgent, testContext } from './test-context.ts';
 import { createRequest } from './request.ts';
 
-export type AttemptFixtures = TestFixtures & { readonly session: SetupSession };
+type AttemptFixtures = TestFixtures & { readonly session: SetupSession };
 
 type TestEnvironment = ClientEnvironment & {
   readonly launch?: TestFixtures['launch'];
   readonly saveSession?: ((name: string) => Promise<void>) | undefined;
 };
-
-/** Select the baseline and comparison settings for one test on one target. */
-export function testScreenshots(config: ResolvedConfig, pair: TestTargetPair, written: WrittenScreenshots, artifacts: ArtifactSink): ScreenshotContext {
-  return createScreenshotContext({
-    projectRoot: config.projectRoot,
-    ci: config.ci,
-    update: config.updateSnapshots,
-    targetName: pair.target.name,
-    pathTemplate: config.snapshotPathTemplate,
-    file: pair.test.file,
-    titlePath: pair.test.titlePath,
-    written,
-    ignore: config.ignoreSnapshots,
-    artifacts,
-    tolerance: config.toHaveScreenshot,
-  });
-}
 
 /** Preserve lazy acquisition and share the exact app and screen objects with context. */
 export function createFixtures(environment: TestEnvironment) {

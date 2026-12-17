@@ -1,0 +1,51 @@
+---
+title: इंजन
+description: "डेस्कटॉप ऐप या TV जैसा कोई UI प्लेटफ़ॉर्म e2e में जोड़ें: चुनें कि इंजन TypeScript में बनाना है या इंजन प्रोटोकॉल पर किसी दूसरी भाषा में।"
+---
+
+इंजन `screen`, `app` और एजेंट के लिए किसी यूज़र इंटरफ़ेस को चलाता है, जैसे
+ब्राउज़र, सिम्युलेटर या TV। `@e2e-dev/web`, `@e2e-dev/mobile`,
+`@e2e-dev/desktop` और `@e2e-dev/electron` इंजन हैं, और आप किसी दूसरे प्लेटफ़ॉर्म
+के लिए भी एक इंजन लिख सकते हैं। रनर हर इंजन को
+[इंजन प्रोटोकॉल](/reference/engine) पर चलाता है: JSON-RPC मैसेज, हर
+इंजन मेंबर के लिए एक।
+
+```mermaid
+flowchart LR
+  R[e2e runner] -- engine protocol --> T{transport}
+  T -- in process --> A[defineEngine: web, mobile, yours]
+  T -- child process --> B[serveEngine, or a server in any language]
+  T -- socket --> C[a server on another machine or device]
+```
+
+## चुनें कि इसे कैसे लिखना है
+
+| आपको क्या चाहिए | क्या लिखें | कहाँ से शुरू करें |
+| --- | --- | --- |
+| TypeScript में एक इंजन | `defineEngine`, किसी टारगेट पर सेट किया हुआ | [इंजन लिखना](/writing-an-engine) |
+| अपनी अलग प्रोसेस में TypeScript इंजन | `defineEngine`, जिसे `serveEngine` से सर्व किया गया हो | [TypeScript इंजन सर्व करें](/reference/engine) |
+| किसी दूसरी भाषा में या किसी डिवाइस पर इंजन | एक सर्वर जो प्रोटोकॉल के मैसेज का जवाब दे | [दूसरी भाषा में सर्वर लिखें](/reference/engine) |
+
+`defineEngine` से बना इंजन रनर की प्रोसेस में चलता है। फिर भी हर कॉल प्रोटोकॉल
+से होकर ही जाती है, इसलिए जो इंजन अपना सूट पास कर ले, उसे ऐसी किसी चीज़ की
+ज़रूरत नहीं होती जो कहीं और चल रहा सर्वर न पा सके।
+
+## कोई टाइप या मैसेज ढूँढें
+
+हर रास्ता एक ही कॉन्ट्रैक्ट को लागू करता है, और वह पूरा का पूरा दो पेज में है:
+
+| आपको क्या चाहिए | पेज |
+| --- | --- |
+| कॉन्ट्रैक्ट का कोई मेंबर, हुक, कैपेबिलिटी, टाइप, या एरर कोड | [`e2e/engine`](/reference/engine) |
+| किसी मैसेज के params और result, कोई ट्रांसपोर्ट, या `connectEngine` और `serveEngine` | [इंजन प्रोटोकॉल](/reference/engine) |
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="इंजन लिखना" icon="code" href="/writing-an-engine">
+    `defineEngine` के साथ स्टेप-बाय-स्टेप इंजन बनाएँ।
+  </Card>
+  <Card title="इंजन सर्वर" icon="network-wired" href="/reference/engine">
+    इंजन को दूसरी प्रोसेस, मशीन या भाषा में चलाएँ।
+  </Card>
+</CardGroup>

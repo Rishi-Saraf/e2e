@@ -15,6 +15,8 @@ import { preparedBrand as prepared } from '../internal/brands.ts';
 import { classifyErrors, ConfigurationError, E2EError, isE2EError, TestError } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import { MAX_TIMER_MS, NEVER_ABORTS, cancelledError, waitAtMost, withAbort } from '../internal/time.ts';
+import { localArtifacts } from '../run/artifacts.ts';
+import { launchSession } from '../run/automation-session.ts';
 import { createLaunchedContext } from '../run/context.ts';
 import { checkContextName, checkOverrides, checkSignal, checkStorage } from '../run/context-options.ts';
 import { cleanupFailure, hostOutput, throwClosingErrors, type ClosingFailure, type HostOutput } from '../run/host-lifecycle.ts';
@@ -189,21 +191,19 @@ function checkClient(options: ContextOptions): ContextOptions {
   };
 }
 
-/** Refuses an app `launch` cannot drive. The rest is the engine's `validate`'s to check, when the app is resolved. */
+/** Standalone launches leave app startup to the caller. */
 function checkLaunchApp(app: unknown): void {
   if (typeof app !== 'object' || app === null || Array.isArray(app)) {
     throw new TestError('INVALID_ARGUMENT', `launch app must be an object, got ${app === null ? 'null' : Array.isArray(app) ? 'an array' : typeof app}`);
   }
-  const refused = ['command', 'readyUrl', 'environment'].find((key) => Object.hasOwn(app, key));
-  if (refused === 'environment') throw new TestError('INVALID_ARGUMENT', 'launch app does not take environment: launch writes no report to label');
+  const refused = ['command', 'readyUrl'].find((key) => Object.hasOwn(app, key));
   if (refused !== undefined) throw new TestError('INVALID_ARGUMENT', `launch app does not take ${refused}: launch runs no app process, so start the app before launch()`);
 }
 
 /** Resources shared by all contexts launched on the same engine. */
 interface Family {
-  readonly config: ResolvedConfig;
-  readonly target: ResolvedTarget;
   readonly host: StandaloneHost;
+  readonly hostId: string;
   readonly recordings: StoredRecordings | undefined;
   readonly timeout: number | undefined;
   readonly output: HostOutput;
@@ -222,7 +222,7 @@ interface ContextLifetime {
   closing?: Promise<void>;
 }
 
-type LaunchConfig = { target: ResolvedTarget; config: Omit<ResolvedConfig, 'output'>; withdrawSecrets: () => void };
+type LaunchConfig = { target: ResolvedTarget; config: ResolvedConfig; withdrawSecrets: () => void };
 
 /** Validate storage before memoizing startup or provisioning anything. */
 function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { storage, overrides }: ContextOptions): LaunchConfig {
@@ -262,7 +262,7 @@ function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { st
       target, withdrawSecrets,
       config: {
         ...auth, ...agents, limits: runLimits(agents.agents.values()), ci, cache,
-        projectRoot, artifactStore: undefined, timeout: 120_000, cleanupTimeout: 30_000,
+        projectRoot, timeout: 120_000, cleanupTimeout: 30_000,
         launchTimeout: timeout ?? 60_000, actionTimeout: timeout ?? 30_000, assertionTimeout: timeout ?? 5_000,
       },
     };
@@ -276,15 +276,14 @@ function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { st
 /** Starts the runtime once. Each launch opens its own client. */
 async function startFamily(
   options: PrepareOptions,
-  { config: resolved, target, withdrawSecrets }: LaunchConfig,
+  { config, target, withdrawSecrets }: LaunchConfig,
   owner: { signal: AbortSignal; errors: ClosingFailure[] } | { client: ContextOptions },
 ): Promise<Family> {
   const { artifactsDir, timeout, headed, onEvent: listener } = options;
   const cleanup = 'errors' in owner ? owner.errors : [];
   let output: HostOutput | undefined;
   try {
-    output = await hostOutput(artifactsDir === undefined ? undefined : path.resolve(resolved.projectRoot, artifactsDir));
-    const config: ResolvedConfig = { ...resolved, output: output.dir };
+    output = await hostOutput(artifactsDir === undefined ? undefined : path.resolve(config.projectRoot, artifactsDir));
     const recordings = storedRecordingsFor(config.cache);
     const onEvent = listener === undefined ? undefined : (event: SessionEvent) => tell(listener, event);
     const hostId = randomBytes(12).toString('hex');
@@ -295,8 +294,8 @@ async function startFamily(
         : { signal: owner.signal }),
       onStartupCleanup: (error) => cleanup.push(error),
       ...(onEvent === undefined ? {} : { notice: (_target: string, message: string) => onEvent({ type: 'notice', message }) }),
-    }, (id) => ({ testId: `core:${id}`, segments: ['core', `host-${hostId}-${id}`] })));
-    return { config, target, host, output, withdrawSecrets, recordings, timeout, open: new Set(), lostCleanups: [] };
+    }));
+    return { host, hostId, output, withdrawSecrets, recordings, timeout, open: new Set(), lostCleanups: [] };
   } catch (cause) {
     await output?.remove();
     withdrawSecrets();
@@ -362,7 +361,7 @@ function contextDisposed(): E2EError {
 
 /** Opens the context's session and builds the members its engine supplies. */
 async function openSession(family: Family, own: ContextLifetime, options: ContextOptions): Promise<Context> {
-  const { config, target } = family;
+  const { config, target } = family.host;
   const { storage, signal = NEVER_ABORTS } = options;
   if (options.name && processSecrets.redact(options.name) !== options.name) throw new TestError('INVALID_ARGUMENT', 'launch() name must not contain a secret');
   const dispose = (): Promise<void> => closeContext(family, own);
@@ -378,7 +377,8 @@ async function openSession(family: Family, own: ContextLifetime, options: Contex
     recordings: family.recordings,
   });
   // An engine's open or storage restore can fail with a cause holding a cookie or a proxy password; none of it leaves core.
-  const opened = await redactOpening(() => family.host.openSession({
+  const opened = await redactOpening(() => launchSession(family.host, {
+    output: ({ id, ledger }) => localArtifacts(path.join(family.output.dir, 'results', 'core', `host-${family.hostId}-${id}`), id, ledger),
     signal,
     overrides: options.overrides,
     onProgress: failures.onProgress,
@@ -389,11 +389,9 @@ async function openSession(family: Family, own: ContextLifetime, options: Contex
     // No report stands between an operation's error and the program, so the error itself is classified and redacted.
     redactThrown: true,
     ...(restored === undefined ? {} : { state: restored }),
-    environment: () => ({
-      ...(cache === undefined ? {} : { cache }),
-      // A model failure a program caught belongs to that call alone.
-      models: new ModelAdapters(),
-    }),
+    createCache: () => cache,
+    // A model failure a program caught belongs to that call alone.
+    models: new ModelAdapters(),
   }));
   opened.steps.limitHistory();
   own.closeAttempt = async () => {

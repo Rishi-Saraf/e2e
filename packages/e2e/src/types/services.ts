@@ -24,7 +24,14 @@ export type ServiceStartContext = {
  * or a database) started before the app commands and stopped at the end of
  * the run. One instance is shared across all workers.
  */
-export type Service<Value extends object = object> = {
+export type Service<Value extends object = object, AutoStart extends boolean = true> = {
+  /**
+   * Whether the service starts in every run and `e2e mcp` session (default
+   * `true`). With `false`, it starts only when a target that runs tests lists
+   * it in `needs`, and only the targets that list it see its value. Other
+   * targets read `undefined`.
+   */
+  autoStart?: AutoStart;
   /**
    * Milliseconds the service gets to yield (default 60000). When the timeout
    * passes, the service's signal aborts and startup fails with
@@ -45,7 +52,7 @@ export type Service<Value extends object = object> = {
 };
 
 /** Configured services, keyed by name. An `undefined` entry starts nothing. */
-export type ServiceMap = Readonly<Record<string, Service | undefined>>;
+export type ServiceMap = Readonly<Record<string, Service<object, boolean> | undefined>>;
 
 /** Built-in classes that keep their type when copied with `v8.serialize`. */
 type CopiedValue = Date | RegExp | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> | ArrayBuffer | ArrayBufferView | Error;
@@ -128,10 +135,56 @@ export type ServiceValue<Value> = Value extends (...args: infer Args) => infer R
         ? { [Key in keyof Value]: ServiceValue<Value[Key]> }
         : Value;
 
-/** Service values from `Services`, keyed by name, as tests and `env` functions receive them. */
-export type ServiceValues<Services> = {
-  readonly [Name in keyof Services]: ConfiguredServiceValue<Services[Name]>;
+/**
+ * Service values from `Services`, keyed by name, as tests and `env` functions
+ * receive them. `Needs` are the names a target always lists in `needs`: a
+ * service with `autoStart: false` is `undefined` unless its name is one of
+ * them.
+ */
+export type ServiceValues<Services, Needs = never> = {
+  readonly [Name in keyof Services]: ConfiguredServiceValue<Services[Name], Name extends Needs ? true : false>;
 };
 
-/** The value of one `services` entry, `undefined` for an entry that starts nothing. */
-type ConfiguredServiceValue<Entry> = Entry extends Service<infer Value> ? ServiceValue<Value> : Entry extends undefined ? undefined : never;
+/**
+ * The service names a target's `needs` lists whatever value it has at run
+ * time: each name with a position of its own in a tuple, in every member of
+ * a union. A list typed `string[]`, a position typed as a union of names,
+ * and a list that may be empty or missing guarantee none.
+ */
+export type GuaranteedNeeds<Needs> = InEvery<Needs, TupleNames<Needs>>;
+
+/** The names at the required positions of a tuple, each position holding one name. */
+type TupleNames<List> = List extends readonly [infer Head, ...infer Rest] ? OneName<Head> | TupleNames<Rest> : never;
+
+/** `Name` when it is one string literal, else `never`. */
+type OneName<Name, Whole = Name> = Name extends string ? (string extends Name ? never : [Exclude<Whole, Name>] extends [never] ? Name : never) : never;
+
+/** Each of `Name` that every member of `Each` lists. */
+type InEvery<Each, Name> = Name extends unknown ? ([Each extends unknown ? (Name extends TupleNames<Each> ? never : Each) : never] extends [never] ? Name : never) : never;
+
+/**
+ * The value of one `services` entry: `undefined` for an entry that starts
+ * nothing, and possibly `undefined` for one that may not start on its own
+ * and that the target doesn't need.
+ */
+type ConfiguredServiceValue<Entry, Needed extends boolean> = Entry extends Service<infer Value, boolean>
+  ? Needed extends true
+    ? ServiceValue<Value>
+    : MayNotStart<Entry> extends true
+      ? ServiceValue<Value> | undefined
+      : ServiceValue<Value>
+  : Entry extends undefined
+    ? undefined
+    : never;
+
+/**
+ * Whether a service entry can have `autoStart: false`. An entry without the
+ * property, or one typed `undefined`, starts on its own.
+ */
+type MayNotStart<Entry> = 'autoStart' extends keyof Entry
+  ? Entry extends { readonly autoStart?: infer AutoStart }
+    ? false extends AutoStart
+      ? true
+      : false
+    : false
+  : false;

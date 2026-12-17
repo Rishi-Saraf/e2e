@@ -36,12 +36,13 @@
   },
   "devDependencies": {
     "@e2e-dev/github": "workspace:*",
+    "@e2e-dev/html-reporter": "workspace:*",
     "@e2e-dev/mobile": "workspace:*",
     "@expo/fingerprint": "0.20.17",
     "@expo/repack-app": "0.10.4",
     "@types/node": "26.6.12",
-    "@types/react": "19.3.3",
-    "ai": "7.1.4",
+    "@types/react": "19.3.4",
+    "ai": "7.1.5",
     "e2e": "workspace:*",
     "typescript": "7.0.2"
   }

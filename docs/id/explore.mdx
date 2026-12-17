@@ -211,6 +211,45 @@ Explore menggunakan target, perintah aplikasi, model, dan agent dari
 Agent yang berjalan di [coding agent Anda](/subscriptions#use-your-coding-agent)
 melakukan eksplorasi di sana dan tidak memerlukan model.
 
+## Abaikan temuan yang sudah ditinjau
+
+Eksplorasi tidak mengetahui temuan yang dilaporkan pada eksekusi sebelumnya.
+Cantumkan temuan yang sudah ditolak tim di [`context`](/reference/config#context) agent, lalu jalankan
+eksplorasi dengan `--agent explorer`:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const vocabulary = 'The catalog lists books. A backorder is a book sold before it is in stock.';
+
+const reviewed = `
+Already reviewed by the team. Do not report these again unless the app now
+behaves clearly differently or worse, and then say what changed:
+- /catalog: a book shows a negative stock count (intended: backorders)
+- /checkout: "Recieve" is misspelled on the newsletter label (already filed)
+`;
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: { model: gateway('openai/gpt-6-luna-fast'), context: vocabulary },
+    explorer: { model: gateway('openai/gpt-6-luna-fast'), context: `${vocabulary}\n${reviewed}` },
+  },
+} satisfies E2EConfig;
+```
+
+- Agent tidak mewarisi `default`, jadi `explorer` mengulang kosakata bersama
+  sebelum daftar temuan.
+- Sebutkan layar dan alasannya. Entri yang terlalu luas dapat menyembunyikan
+  bug yang sebenarnya.
+- Daftar ini memberi panduan kepada model dan tidak memfilter temuan, jadi
+  temuan yang sama masih dapat muncul.
+- Untuk daftar panjang, naikkan
+  [`maxContextBytes`](/reference/config#maxcontextbytes) dan
+  [`maxInputTokens`](/reference/config#maxinputtokens) bersama-sama.
+
 ## Jalankan eksplorasi dari kode
 
 Untuk memulai eksplorasi dari kode Anda sendiri dengan nilai konfigurasi,
@@ -242,13 +281,13 @@ temuan dan melaporkannya sebagai bug hanya jika tes tersebut gagal.
   serta durasinya saat selesai.
 - Jangan mengubah data pada situs bersama atau situs produksi.
 
-Agent menangani penyiapan lainnya, seperti akun berisi data awal dan sign-in,
-berdasarkan skill.
+Agent menangani penyiapan lainnya (seperti akun berisi data awal dan sign-in)
+dengan skill `e2e` dan dokumen bawaan `node_modules/e2e/docs/explore.mdx`.
 
 ### Pasang skill
 
-Coding agent menjalankan bug bash menggunakan [`e2e` skill](/coding-agents),
-yang dipasang oleh `e2e init`. Untuk memasangnya tanpa `init`:
+Pasang [skill `e2e`](/coding-agents) agar coding agent mengikuti alur bug bash
+(`e2e init` memasangnya otomatis). Untuk memasangnya tanpa `init`:
 
 <CodeGroup>
 ```bash npm
@@ -305,8 +344,6 @@ screenshot dan video explorer jika engine merekamnya.
 Video tidak disamarkan. Jika explorer mengetik kata sandi, periksa video
 sebelum membagikannya.
 </Warning>
-
-Untuk membaca prosedur lengkap, jalankan `npx e2e guide bug-bash`.
 
 ### Tes reproduksi
 

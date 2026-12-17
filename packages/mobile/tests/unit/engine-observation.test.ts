@@ -49,12 +49,12 @@ describe('observation', () => {
   it('retries a sparse snapshot device-side before returning it', async () => {
     autoAdvanceTimers();
     const h = harness();
+    await openHandle(h);
     let calls = 0;
     h.fake.respond('capture.snapshot', () => {
       calls += 1;
       return calls < 2 ? { nodes: [{ ref: '@e1', type: 'application' }], snapshotQuality: { state: 'sparse' } } : SETTINGS_SNAPSHOT;
     });
-    await openHandle(h);
     const snapshot = await h.handle.observe!({}, operation());
     expect(calls).toBe(2);
     expect([...walk(snapshot.root)]).toHaveLength(11);
@@ -151,7 +151,11 @@ describe('observation', () => {
     free.fake.respond('capture.screenshot', () => ({ logicalWidth: 390, logicalHeight: 844, width: 1170, height: 2532, pixelDensity: 3 }));
     await openHandle(free);
     await expect(free.handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    free.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
     await free.surface.openApp('Settings', {}, operation().signal);
+    free.fake.respond('capture.snapshot', () => {
+      throw new AppError('SESSION_NOT_FOUND', 'No active app session');
+    });
     const empty = await free.handle.observe!({}, operation());
     expect(empty).toEqual({
       location: 'com.apple.Preferences',
@@ -173,10 +177,10 @@ describe('observation', () => {
     });
 
     const pinned = harness();
+    await openHandle(pinned);
     pinned.fake.respond('capture.snapshot', () => {
       throw new AppError('SESSION_NOT_FOUND', 'No active app session');
     });
-    await openHandle(pinned);
     await expect(pinned.handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 
@@ -506,8 +510,8 @@ describe('observation', () => {
 
   it('cancels a snapshot when the operation aborts', async () => {
     const h = harness();
-    h.fake.respond('capture.snapshot', () => new Promise(() => undefined));
     await openHandle(h);
+    h.fake.respond('capture.snapshot', () => new Promise(() => undefined));
     const controller = new AbortController();
     const pending = h.handle.observe!({}, operation(controller.signal));
     controller.abort();
@@ -642,9 +646,10 @@ describe('a screen agent-device cannot read yet', () => {
     }
   });
 
-  it('locates nothing on an iOS app not running yet after a launch, and fails on one that exits later', async () => {
+  it('locates nothing on an iOS app not running yet after screen.navigate, and fails on one that exits later', async () => {
     const h = harness();
     await openHandle(h);
+    await h.handle.navigate!({ url: 'myapp://orders/42' }, { ...operation(), origin: 'test' });
     const notRunning = () => {
       throw new AppError('COMMAND_FAILED', "app 'com.foo' is not running", { runnerErrorCode: 'APP_NOT_RUNNING' });
     };

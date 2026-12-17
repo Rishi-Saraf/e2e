@@ -1,18 +1,19 @@
 /** Options needed to drive an automation client, independent of test scheduling and reporting. */
 import os from 'node:os';
 import path from 'node:path';
-import { envFlag, envValue } from '../internal/env.ts';
+import { envValue } from '../internal/env.ts';
 import { ConfigurationError } from '../internal/errors.ts';
 import { didYouMean } from '../internal/suggest.ts';
 import { isStepExecutor } from '../agent/executor.ts';
 import { isRecord } from '../internal/objects.ts';
 import { describeValue } from './validate.ts';
-import type { ArtifactStore, CacheMode, SecretProvider, SecretPurpose, CacheStore, AgentsConfig, CacheConfig, CredentialConfig, SecretsConfig } from '../types.ts';
+import type { CacheMode, SecretProvider, SecretPurpose, CacheStore, AgentsConfig, CacheConfig, CredentialConfig, SecretsConfig } from '../types.ts';
 import { resolveAgentConfig, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { TARGET_NAME_PATTERN } from './targets.ts';
 import { declaredBasicAuthPasswords, registerBasicAuthPasswords, type BasicAuthPassword } from './basic-auth.ts';
 import { credentialSecretName, envName, isSecretValue, secretValueProblem } from './secrets.ts';
 
+export { isCiMode } from './ci.ts';
 export type { ResolvedAgentConfig, ResolvedLimits } from './agent.ts';
 export type { ResolvedApp } from './app.ts';
 export type { ResolvedTarget } from './targets.ts';
@@ -41,10 +42,6 @@ export interface ResolvedConfig {
   readonly actionTimeout: number;
   readonly assertionTimeout: number;
   readonly cleanupTimeout: number;
-  /** Host store every produced artifact is handed to; undefined keeps files local only. */
-  readonly artifactStore: ArtifactStore | undefined;
-  /** Absolute directory the run writes its results to: `--output`, else the config's `output`, else `<projectRoot>/.e2e`. */
-  readonly output: string;
   readonly agentNames: readonly string[];
   /** The first of `agentNames`: the run's agent where exactly one is wanted (`e2e explore`). */
   readonly agent: ResolvedAgentConfig;
@@ -89,11 +86,6 @@ export interface CacheStrictSource {
 
 const CACHE_KEYS = new Set(['mode', 'store', 'dir', 'strict']);
 const CACHE_MODES = new Set(['off', 'read-only', 'read-write']);
-
-/** True when CI mode is active. */
-export function isCiMode(env: NodeJS.ProcessEnv = process.env): boolean {
-  return envFlag(env, 'CI');
-}
 
 /** Applies a project's environment overrides, including overrides of providers. */
 export function withProjectSecrets<Config extends SecretConfig>(raw: Config, env: NodeJS.ProcessEnv): Omit<Config, 'secrets'> & SecretConfig {

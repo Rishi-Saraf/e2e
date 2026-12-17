@@ -162,6 +162,63 @@ when the rerun left out a test that the first pass never finished. The
 rerun's own exit code counts only what it ran. Each attempt's evidence links
 to its own files.
 
+## Pull request artifacts
+
+Pass `artifact` to `github()` to publish a report to the pull request's
+**Artifacts** tab using the same `pull-requests: write` permission and
+`GITHUB_TOKEN`. Use `htmlReport()` from [`@e2e-dev/html-reporter`](/html-report)
+to publish an interactive HTML report (`type: 'embedded_html'`):
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { htmlReport } from '@e2e-dev/html-reporter';
+import { github } from '@e2e-dev/github';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  reporters: ['list', github({ artifact: htmlReport() })],
+} satisfies E2EConfig;
+```
+
+`htmlReport()` renders the page in memory (no disk file needed) and defaults
+to `media: 'screenshots'`, embedding screenshot files while skipping video,
+download, and log artifact files (redacted `appLog` entries recorded in the
+report document still appear in the App log panel). You can still keep
+`htmlReporter()` in `reporters` with its default linked media if you also want
+`.e2e/report.html` and videos in a workflow artifact.
+
+- **Built-in Markdown artifact:** pass `artifact: 'markdown'` to publish the
+  same Markdown summary as a `generic` pull request artifact.
+- **Custom HTML or Markdown artifact:** pass any function
+  `(run, signal) => ({ format: 'html' | 'markdown', body, name? })` (returning
+  `undefined` skips publishing). On a `--last-failed` rerun, `run` already
+  carries the folded results so the artifact matches the comment.
+- **Custom name:** pass `artifact: { report: htmlReport(), name: 'Checkout E2E' }`
+  or `htmlReport({ name: 'Checkout E2E' })`. Without an explicit name, the
+  reporter names HTML artifacts `e2e report` (and Markdown `e2e summary`),
+  appending `key` or the Actions job name so matrix jobs and multi-job
+  workflows stay apart. Jobs that share the same `key` also share an artifact
+  name, so set a distinct `artifact.name` per job if you want separate reports.
+- **Artifact without a comment:** set `comment: false` alongside `artifact`.
+- **Independent failures:** the comment and artifact run independently, so an
+  error on one never hides the other's summary row.
+
+<Warning>
+An HTML pull request artifact includes the full report, redacted test code
+frames, and (with `media: 'screenshots'` or `'embed'`) unredacted screenshot
+or video pixels. Each push adds a version on the pull request. Check what
+your tests put on screen before publishing artifacts on public repositories;
+use `htmlReport({ media: 'none' })` for text-only HTML.
+</Warning>
+
+<Note>
+GitHub Pull Request Artifacts is in public preview on github.com. Reviewers see
+the **Artifacts** tab after enabling "Pull Request Artifacts" in GitHub Feature
+Preview; the reporter keeps posting the pull request comment alongside it
+unless `comment: false` is set.
+</Note>
+
 ## Matrix jobs
 
 The reporter finds its comment by project, workflow, and job, which matrix

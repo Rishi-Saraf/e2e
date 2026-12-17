@@ -224,6 +224,11 @@ describe('context apps and settings', () => {
     const h = harness();
     await openHandle(h);
     h.fake.respond('command.appState', () => ({ platform: 'ios', appName: 'Settings', appBundleId: 'com.apple.Preferences' }));
+    h.fake.respond('command.lockScreen', (args) => ({
+      action: 'lock-screen',
+      state: (args as { action: string }).action === 'lock' ? 'locked' : 'unlocked',
+      message: 'done',
+    }));
     h.fake.respond('command.clipboard', (args) =>
       (args as { action: string }).action === 'read' ? { action: 'read', text: 'pasted' } : { action: 'write', textLength: 1 },
     );
@@ -248,6 +253,7 @@ describe('context apps and settings', () => {
     await device.shake();
     await device.lock();
     await device.unlock();
+    expect(await device.isLocked()).toBe(false);
     await device.alert('accept');
     await h.handle.keyboard!.dismiss!(operation());
     expect(await device.clipboard()).toBe('pasted');
@@ -263,15 +269,18 @@ describe('context apps and settings', () => {
       ['settings.update', { platform: 'ios', setting: 'fingerprint', state: 'nonmatch' }],
       ['settings.update', { platform: 'ios', setting: 'touchid', state: 'enroll' }],
       ['apps.open', { snapshot: false, app: 'Reminders', platform: 'ios', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       // The close names the app the session observed, so agent-device terminates it before the session ends.
       ['apps.close', { platform: 'ios', app: 'Settings' }],
       ['apps.open', { snapshot: false, app: 'Settings', platform: 'ios', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['command.appState', {}],
       ['command.home', { platform: 'ios' }],
       ['command.back', { settle: true, settleQuietMs: 150 }],
       ['command.shake', { platform: 'ios' }],
       ['command.lockScreen', { platform: 'ios', action: 'lock' }],
       ['command.lockScreen', { platform: 'ios', action: 'unlock' }],
+      ['command.lockScreen', { platform: 'ios', action: 'status' }],
       ['command.alert', { platform: 'ios', action: 'accept' }],
       ['command.keyboard', { action: 'dismiss' }],
       ['command.clipboard', { platform: 'ios', action: 'read' }],
@@ -293,6 +302,7 @@ describe('context apps and settings', () => {
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['settings.update', { setting: 'permission', permission: 'microphone', state: 'reset', platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
       ['apps.open', { snapshot: false, app: 'com.other', platform: 'ios', device: 'iPhone 16e', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['apps.close', { platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
       ['settings.update', { setting: 'permission', permission: 'camera', state: 'grant', platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
     ]);
@@ -320,6 +330,7 @@ describe('context apps and settings', () => {
     expect(h.fake.calls.map((call) => [call.method, call.args])).toEqual([
       ['devices.boot', selection],
       ['apps.open', { snapshot: false, ...selection, app: 'Settings', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['apps.close', { ...selection, app: 'Settings' }],
       ['settings.update', { ...selection, setting: 'reset-keychain', state: 'clear' }],
       ['settings.update', { ...selection, setting: 'appearance', state: 'dark' }],
@@ -327,6 +338,7 @@ describe('context apps and settings', () => {
       // A state clear leaves the app closed.
       ['settings.update', { ...selection, setting: 'clear-app-state', state: 'clear', app: 'Settings' }],
       ['apps.open', { snapshot: false, ...selection, app: 'Settings', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['command.appState', {}],
       ['capture.snapshot', { interactiveOnly: false }],
       ['sessions.close', undefined],
@@ -485,6 +497,7 @@ describe('context apps and settings', () => {
     await h.handle.openApp!({ app: 'com.apple.mobilesafari' }, operation());
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['apps.open', { snapshot: false, app: 'com.apple.mobilesafari', platform: 'ios', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
     ]);
   });
 
@@ -567,7 +580,10 @@ describe('context apps and settings', () => {
     await h.handle.openApp!({ app: 'com.other', restart: true }, operation());
     await h.handle.closeApp!(operation());
     await h.handle.openApp!({ restart: true }, operation());
-    const open = (extra: Record<string, unknown>): [string, unknown] => ['apps.open', { snapshot: false, platform: 'ios', ...extra }];
+    const open = (extra: Record<string, unknown>): [string, unknown][] => [
+      ['apps.open', { snapshot: false, platform: 'ios', ...extra }],
+      ['capture.snapshot', { interactiveOnly: true }],
+    ];
     const permission = (name: string, state: string): [string, unknown] => [
       'settings.update',
       { setting: 'permission', permission: name, state, platform: 'ios', app: 'com.example.app' },
@@ -577,22 +593,22 @@ describe('context apps and settings', () => {
       // The permissions name the app, so they go in before the first launch with no open to bind the session.
       permission('camera', 'grant'),
       permission('location', 'deny'),
-      fresh,
+      ...fresh,
       permission('camera', 'grant'),
       permission('location', 'deny'),
-      fresh,
+      ...fresh,
       // A state clear leaves the app closed: the next fresh launch puts the permissions back.
       ['settings.update', { platform: 'ios', setting: 'clear-app-state', state: 'clear', app: 'com.example.app' }],
       permission('camera', 'grant'),
       permission('location', 'deny'),
-      fresh,
+      ...fresh,
       // A foreground-only open, and another app, take none of the engine's options.
-      open({ app: 'com.example.app' }),
-      open({ app: 'com.other', relaunch: true }),
+      ...open({ app: 'com.example.app' }),
+      ...open({ app: 'com.other', relaunch: true }),
       ['apps.close', { platform: 'ios', app: 'com.example.app' }],
       permission('camera', 'grant'),
       permission('location', 'deny'),
-      fresh,
+      ...fresh,
     ]);
   });
 
@@ -608,13 +624,17 @@ describe('context apps and settings', () => {
       await h.handle.openApp!({ app: 'com.other', restart: true, permissions: 'all' }, operation());
       // agent-device expands `all` itself: the app's declared permissions on Android, each privacy service on iOS.
       const all = (app: string): [string, unknown][] => [['settings.update', { setting: 'permission', permission: 'all', state: 'grant', platform, app }]];
-      const fresh: [string, unknown] = ['apps.open', { snapshot: false, platform, app: 'com.example.app', relaunch: true }];
+      const fresh: [string, unknown][] = [
+        ['apps.open', { snapshot: false, platform, app: 'com.example.app', relaunch: true }],
+        ['capture.snapshot', { interactiveOnly: true }],
+      ];
       expect(h.fake.calls.slice(before).map((call) => [call.method, call.args]), platform).toEqual([
         ...all('com.example.app'),
-        fresh,
+        ...fresh,
         ['settings.update', { platform, setting: 'clear-app-state', state: 'clear', app: 'com.example.app' }],
         ...all('com.other'),
         ['apps.open', { snapshot: false, platform, app: 'com.other', relaunch: true }],
+        ['capture.snapshot', { interactiveOnly: true }],
       ]);
     }
   });
@@ -644,10 +664,14 @@ describe('context apps and settings', () => {
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['settings.update', { setting: 'permission', permission: 'photos', state: 'reset', platform: 'ios', app: 'com.other' }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true, launchArgs: ['--reset-onboarding'] }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true, launchArgs: ['-AppleLocale', 'fr_FR', '-resetOnboarding', 'YES'] }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['settings.update', { setting: 'permission', permission: 'photos', state: 'reset', platform: 'ios', app: 'com.other' }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true }],
+      ['capture.snapshot', { interactiveOnly: true }],
     ]);
   });
 
@@ -843,6 +867,116 @@ describe('context apps and settings', () => {
       throw new AppError('COMMAND_FAILED', 'Pixel 9 still reports the keyguard hidden', { reason: 'lock-screen-unverified', dispatched: 'unknown' });
     });
     await expect(contextFor(h).lock()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('still reports the keyguard hidden') });
+  });
+
+  it('reads the lock state through lock-screen status on Android and iOS', async () => {
+    const android = harness({ platform: 'android', device: 'emulator-5554', bundleId: 'com.example.app' });
+    await openHandle(android);
+    let state: 'locked' | 'unlocked' = 'unlocked';
+    android.fake.respond('command.lockScreen', () => ({ action: 'lock-screen', state, message: `Screen is ${state}` }));
+    const before = android.fake.calls.length;
+    await expect(contextFor(android).isLocked()).resolves.toBe(false);
+    state = 'locked';
+    await expect(contextFor(android).isLocked()).resolves.toBe(true);
+    expect(android.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
+      ['command.lockScreen', { platform: 'android', serial: 'emulator-5554', action: 'status' }],
+      ['command.lockScreen', { platform: 'android', serial: 'emulator-5554', action: 'status' }],
+    ]);
+
+    const ios = harness({ device: 'iPhone 16e' });
+    await openHandle(ios);
+    ios.fake.respond('command.lockScreen', () => ({ action: 'lock-screen', state: 'locked', message: 'Screen is locked' }));
+    const iosBefore = ios.fake.calls.length;
+    await expect(contextFor(ios).isLocked()).resolves.toBe(true);
+    expect(ios.fake.calls.slice(iosBefore).map((call) => [call.method, call.args])).toEqual([
+      ['command.lockScreen', { platform: 'ios', device: 'iPhone 16e', action: 'status' }],
+    ]);
+  });
+
+  it('maps unsupported devices and pre-0.21.47 daemons on isLocked() to UNSUPPORTED_CAPABILITY, and keeps missing sessions as INVALID_STATE', async () => {
+    const unsupportedCases = [
+      new AppError('UNSUPPORTED_OPERATION', 'Runtime operation lock-screen status is unavailable', {
+        reason: 'unsupported-device-kind',
+        hint: 'lock-screen is supported on iPhone and iPad simulators only.',
+      }),
+      // A provider daemon pinned to agent-device 0.21.43-0.21.46 accepts only lock and unlock.
+      new AppError('INVALID_ARGS', 'lock-screen requires exactly one action: lock, unlock.'),
+      // A provider daemon pinned to agent-device <=0.21.42 has no lock-screen runtime at all.
+      new AppError('COMMAND_FAILED', 'lock-screen has no runtime execution on the generic route', {
+        reason: 'generic-route-runtime-missing',
+      }),
+    ];
+    for (const error of unsupportedCases) {
+      const h = harness();
+      await openHandle(h);
+      h.fake.respond('command.lockScreen', () => {
+        throw error;
+      });
+      await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+        code: 'UNSUPPORTED_CAPABILITY',
+        message: expect.stringContaining(error.message),
+      });
+    }
+
+    const sessionCases = [
+      new AppError('SESSION_NOT_FOUND', 'No active session "e2e-ios-0". Run open with --session e2e-ios-0 first.'),
+      new AppError('INVALID_ARGS', 'lock-screen requires an active session or an explicit device selector.', {
+        reason: 'session_or_device_selector_required',
+        dispatched: 'no',
+      }),
+    ];
+    for (const error of sessionCases) {
+      const h = harness();
+      await openHandle(h);
+      h.fake.respond('command.lockScreen', () => {
+        throw error;
+      });
+      await expect(contextFor(h).isLocked()).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    }
+  });
+
+  it('keeps other INVALID_ARGS refusals on isLocked() as ENGINE_FAILURE with their hint, such as a session selector conflict', async () => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('command.lockScreen', () => {
+      throw new AppError('INVALID_ARGS', 'Session "e2e-ios-0" is already bound to iPhone 16e, but this request selected device=iPhone 17 Pro.', {
+        session: 'e2e-ios-0',
+        conflicts: ['device=iPhone 17 Pro'],
+        hint: 'To use the selected device, open it with a different --session name.',
+      });
+    });
+    await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringMatching(/already bound to iPhone 16e.*Hint: To use the selected device, open it with a different --session name\./),
+    });
+  });
+
+  it('reports unreadable or unexpected lock-screen status responses as ENGINE_FAILURE', async () => {
+    const h = harness({ platform: 'android', bundleId: 'com.example.app' });
+    await openHandle(h);
+
+    h.fake.respond('command.lockScreen', () => {
+      throw new AppError('COMMAND_FAILED', 'Unable to read the keyguard state of Pixel 9', {
+        reason: 'lock-screen-state-unreadable',
+        dispatched: 'no',
+      });
+    });
+    await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('Unable to read the keyguard state'),
+    });
+
+    h.fake.respond('command.lockScreen', () => ({ action: 'lock-screen' }));
+    await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('reported no lock state'),
+    });
+
+    h.fake.respond('command.lockScreen', () => ({ action: 'lock-screen', state: 'unknown' }));
+    await expect(contextFor(h).isLocked()).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('unexpected lock state "unknown"'),
+    });
   });
 
   it('measures toBeInViewport against the unfolded screen after fold', async () => {

@@ -9,12 +9,18 @@ import type { RawNodeData, RawObservedNode } from './read-node.ts';
 
 export type Rect = NonNullable<SemanticNode['rect']>;
 
+/** A frame element's border box in the top-level viewport, and where its content box sits inside it. */
+interface FrameBox {
+  readonly border: Rect;
+  readonly inset: Rect;
+}
+
 /**
  * Where the frame a node was located in sits: its element's border box and
- * the content box inside it. Null for a frame with no box, undefined for a
- * node of the top-level document.
+ * the content box inside it, with the same for every frame around it. Null
+ * for a frame with no box, undefined for a node of the top-level document.
  */
-export type LocatedFrame = { readonly border: Rect; readonly inset: Rect } | null | undefined;
+export type LocatedFrame = (FrameBox & { readonly ancestors: readonly FrameBox[] }) | null | undefined;
 
 /** A child document's tree, and where its viewport sits inside the frame element's border box. */
 export interface FrameChild {
@@ -45,7 +51,7 @@ export function assembleTree(nodes: readonly RawObservedNode[], ids: readonly st
       // overflows its frame cannot claim a point over the page around it. A
       // frame under a CSS transform is not unwound: its boxes are where the
       // untransformed frame would put them.
-      children.unshift(placeInFrame(tree, contentBox(raw.rect, embedded.inset)));
+      children.unshift(placeInFrame(tree, contentBox({ border: raw.rect, inset: embedded.inset })));
     } else if (embedded !== undefined) {
       // An iframe with no box (display: none) still holds its document, every node of it hidden and nowhere on screen.
       children.unshift(hideTree(unplaced(embedded.tree)));
@@ -60,17 +66,21 @@ export function assembleTree(nodes: readonly RawObservedNode[], ids: readonly st
 /**
  * One located node, outside any tree, as the observation tree would report
  * it: its box in the top-level viewport's space, and no box when its frame
- * has none or the node lies outside it.
+ * has none or the node lies outside it or outside a frame around it.
  */
 export function locatedNode(ref: NodeRef, raw: RawNodeData, frame: LocatedFrame): SemanticNode {
   const node = toSemanticNode(ref, raw);
   if (frame === undefined || node.rect === undefined) return node;
   const { rect, origin, ...rest } = node;
-  return frame === null ? rest : { ...rest, ...placeBoxInFrame(rect, origin, contentBox(frame.border, frame.inset)) };
+  if (frame === null) return rest;
+  const box = contentBox(frame);
+  // The tree is clipped once per frame it is placed in; a located node meets all its frames at once.
+  const shown = frame.ancestors.reduce<Rect | undefined>((bounds, ancestor) => bounds && clipRect(bounds, contentBox(ancestor)), box);
+  return shown === undefined ? rest : { ...rest, ...placeBoxInFrame(rect, origin, box, shown) };
 }
 
 /** A frame element's content box, from its border box and where the content box sits inside it. */
-function contentBox(border: Rect, inset: Rect): Rect {
+function contentBox({ border, inset }: FrameBox): Rect {
   return { x: border.x + inset.x, y: border.y + inset.y, width: inset.width, height: inset.height };
 }
 
@@ -98,13 +108,13 @@ function placeInFrame(node: SemanticNode, frame: Rect): SemanticNode {
 /**
  * A node box a child document measured against its own viewport, in the
  * top-level viewport's space: `rect` shifted by the frame's box and clipped
- * to it, empty when nothing of it is inside the frame. `origin` is shifted
- * but never clipped, and a clip that moves the box's corner keeps the
- * unclipped corner as `origin`, so an offset into the node lands where it
- * would at the top level.
+ * to `bounds`, the part of that box showing, empty when nothing of it is
+ * inside. `origin` is shifted but never clipped, and a clip that moves the
+ * box's corner keeps the unclipped corner as `origin`, so an offset into the
+ * node lands where it would at the top level.
  */
-export function placeBoxInFrame(rect: Rect, origin: ViewportPoint | undefined, frame: Rect): Pick<SemanticNode, 'rect' | 'origin'> {
-  const placed = clipRect(offsetRect(rect, frame), frame);
+export function placeBoxInFrame(rect: Rect, origin: ViewportPoint | undefined, frame: Rect, bounds: Rect = frame): Pick<SemanticNode, 'rect' | 'origin'> {
+  const placed = clipRect(offsetRect(rect, frame), bounds);
   if (placed === undefined) return {};
   const corner = origin ?? rect;
   const shifted = { x: corner.x + frame.x, y: corner.y + frame.y };

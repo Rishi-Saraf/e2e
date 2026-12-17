@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { formatDuration, type ReportError, type ReportModel, type Step } from './data.ts';
+import { tokenize, type TokenKind } from './highlight.ts';
 
 type Source = NonNullable<Step['source']>;
 
@@ -170,13 +171,28 @@ export function hasFrame(source: Source | undefined, model: ReportModel): source
   return source !== undefined && model.sources[source.file]?.[String(source.line)] !== undefined;
 }
 
+/** Longest note a frame shows under its line; the error block holds the whole value. */
+const MAX_NOTE_CHARS = 120;
+
 /**
- * The test code around a source location: line numbers, the line marked, and
- * a caret under the column. The marker is red only where the code `failed`;
- * a passed step's frame just points.
+ * What a failed step's frame says under its line: what the app showed where
+ * the error holds it, since the line itself states what was expected, else
+ * the error's first line.
  */
-export function CodeFrame({ source, model, failed = false }: { source: Source; model: ReportModel; failed?: boolean }) {
-  const pointer = failed ? 'text-status-failed' : 'text-shade-300';
+export function errorNote(error: ReportError): string {
+  const [headline = '', ...rest] = error.message.split('\n');
+  const received = errorFacts(error, rest).rows.find((row) => row.tone === 'received');
+  const [note = ''] = (received === undefined ? headline : `received ${received.value}`).split('\n');
+  return note.length > MAX_NOTE_CHARS ? `${note.slice(0, MAX_NOTE_CHARS - 1)}…` : note;
+}
+
+/**
+ * The test code around a source location, as a code block: the file and
+ * position on top, line numbers a selection skips, the line marked, the call
+ * at the column tinted, and a `note` under that call. The marks are red only
+ * where the code `failed`; a passed step's frame just points.
+ */
+export function CodeFrame({ source, model, failed = false, note }: { source: Source; model: ReportModel; failed?: boolean; note?: string | undefined }) {
   const lines = model.sources[source.file];
   if (lines === undefined || lines[String(source.line)] === undefined) return null;
   const numbers = Object.keys(lines)
@@ -184,31 +200,77 @@ export function CodeFrame({ source, model, failed = false }: { source: Source; m
     .filter((line) => Math.abs(line - source.line) <= 2)
     .toSorted((a, b) => a - b);
   const width = String(numbers.at(-1) ?? source.line).length;
+  const marked = failed
+    ? { row: 'bg-status-failed/10 shadow-[inset_2px_0_0_var(--color-status-failed)]', number: 'text-status-failed', call: 'bg-status-failed/30', note: 'text-status-failed' }
+    : { row: 'bg-shade-800 shadow-[inset_2px_0_0_var(--color-shade-500)]', number: 'text-shade-300', call: 'bg-shade-700', note: 'text-shade-400' };
   return (
-    <figure aria-label={`${source.file}:${source.line}`} className="flex flex-col gap-e2e-half">
-      <pre className="type-code-s overflow-x-auto bg-shade-900 px-e2e-2 py-e2e-1 [font-variant-ligatures:none]">
-        {numbers.map((line) => {
-          const at = line === source.line;
-          const code = lines[String(line)] ?? '';
-          const gutter = `${at ? '>' : ' '} ${String(line).padStart(width)} | `;
-          return (
-            <span key={line} className={`block ${at ? 'text-shade-100' : 'text-shade-500'}`}>
-              <span className={at ? pointer : 'text-shade-600'}>{gutter}</span>
-              {code}
-              {at ? (
-                // The caret sits under the column by laying out the same text, invisible: tabs and wide glyphs line up too.
-                <span aria-hidden className={`block ${pointer}`}>
-                  <span className="invisible">{gutter}{code.slice(0, Math.max(0, source.column - 1))}</span>^
-                </span>
-              ) : null}
-            </span>
-          );
-        })}
-      </pre>
-      <figcaption className="type-caption text-shade-500">
+    <figure aria-label={`${source.file}:${source.line}`} className="border border-shade-700 bg-shade-900">
+      <figcaption className="type-caption border-b border-shade-700 px-e2e-2 py-e2e-1 text-shade-500">
         {source.file}:{source.line}:{source.column}
       </figcaption>
+      <pre className="type-code-s overflow-x-auto py-e2e-1 [font-variant-ligatures:none]">
+        {/* As wide as the longest line, so the marked line's band spans the scrolled width too. */}
+        <span className="block w-max min-w-full">
+          {numbers.map((line) => {
+            const code = lines[String(line)] ?? '';
+            if (line !== source.line) {
+              return (
+                <span key={line} className="flex text-shade-300">
+                  <span className="shrink-0 px-e2e-2 text-shade-600 select-none">{String(line).padStart(width)}</span>
+                  <span className="pr-e2e-2">
+                    <Highlighted code={code} />
+                  </span>
+                </span>
+              );
+            }
+            const start = Math.max(0, source.column - 1);
+            // The call the step made: the name at the column.
+            const call = /^[\w$]+/u.exec(code.slice(start))?.[0] ?? '';
+            return (
+              <span key={line} className={`block text-shade-100 ${marked.row}`}>
+                <span className="flex">
+                  <span className={`shrink-0 px-e2e-2 select-none ${marked.number}`}>{String(line).padStart(width)}</span>
+                  <span className="pr-e2e-2">
+                    <Highlighted code={code.slice(0, start)} />
+                    {call === '' ? null : <mark className={`rounded-[1px] text-inherit ${marked.call}`}>{call}</mark>}
+                    <Highlighted code={code.slice(start + call.length)} />
+                  </span>
+                </span>
+                {note === undefined ? null : (
+                  <span className={`flex select-none ${marked.note}`}>
+                    <span className="shrink-0 px-e2e-2">{' '.repeat(width)}</span>
+                    <span className="pr-e2e-2">
+                      {/* The note starts under the call by laying out the code before it, invisible: tabs and wide glyphs line up too. */}
+                      <span className="invisible">{code.slice(0, start)}</span>╰─ {note}
+                    </span>
+                  </span>
+                )}
+              </span>
+            );
+          })}
+        </span>
+      </pre>
     </figure>
+  );
+}
+
+const TOKEN_TONE = {
+  comment: 'text-shade-500',
+  string: 'text-mint',
+  keyword: 'text-focus',
+  number: 'text-mint',
+} satisfies Record<TokenKind, string>;
+
+/** A line of code with its strings, comments, keywords, and numbers coloured. */
+function Highlighted({ code }: { code: string }) {
+  return tokenize(code).map((token, index) =>
+    token.kind === undefined ? (
+      token.text
+    ) : (
+      <span key={index} className={TOKEN_TONE[token.kind]}>
+        {token.text}
+      </span>
+    ),
   );
 }
 

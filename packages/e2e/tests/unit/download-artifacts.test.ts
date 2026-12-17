@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SessionDownloadEvent, TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
-import { createAttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { createAttemptArtifacts } from '../../src/run/artifacts.ts';
 import { routeDownloads } from '@e2e-dev/core/lib/run/downloads';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
 

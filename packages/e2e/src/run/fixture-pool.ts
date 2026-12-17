@@ -14,9 +14,9 @@
 
 import { planAttempt, type FixtureInputs, type FixturePlan, type FixtureUser, type PlannedFixture } from '../collect/fixture-plan.ts';
 import type { FixtureDefinition, RegisteredTest, TestBody, TestHook } from '../collect/registry.ts';
-import { HELD_FIXTURES, withHeldOverrides, type HeldOverrides } from './test-context.ts';
-import type { BuiltInTarget } from '../collect/built-ins.ts';
-import { pollLineage, type PollLineage } from '@e2e-dev/core/lib/expect/poll-scope';
+import { HELD_FIXTURES, type BuiltInTarget } from '../collect/built-ins.ts';
+import { withHeldOverrides, type HeldOverrides } from './test-context.ts';
+import { pollLineage, type PollLineage } from '../expect/poll-scope.ts';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 
 /** Reads one built-in fixture by name, off whatever attempt runs the code. */

@@ -205,9 +205,11 @@ Integration tests need Chromium:
 pnpm --filter @e2e-dev/web exec playwright-core install chromium
 ```
 
-Docs are part of the change, not a follow-up. A behavior change updates its
-page under `docs/` in the same review, and `skills/e2e/` when the
-skill describes that surface.
+Docs are part of the change, not a follow-up. A user-facing behavior change
+updates its page under `docs/` in the same review (user-relevant edge cases
+go in `docs/reference/`; skip docs for implementation details or unimportant
+bugfix caveats). Update `skills/e2e/` only when an existing rule, workflow,
+or doc route in the skill would otherwise be wrong.
 
 ```sh
 pnpm docs:check   # check the links, anchors, examples, package manager tabs, and logos

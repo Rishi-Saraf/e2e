@@ -112,8 +112,9 @@ export default defineConfig({
 Services start in the order of their keys in `services` and stop in reverse
 order.
 
-The `env` function is called one time per run, after services start and before
-any app commands start. For the other `env` rules, see
+The `env` function is called after services start and before any app commands
+start, once for each set of services the targets that share it see. That's one
+time per run when those targets all see the same services. For the other `env` rules, see
 [`command`](/reference/config#command) in the config reference.
 
 Use [`defineConfig`](/reference/config#defineconfig) instead of
@@ -165,6 +166,58 @@ running in other workers at the same time. Instead, have the service give
 each test a unique ID and keep each test's data apart by that ID. In the test
 above, `createInbox()` returns an inbox with a unique address, and the test
 reads only the emails sent to it.
+
+## Start a service for some targets
+
+If only some targets use a service, set `autoStart: false` on the service and
+list its name in those targets' [`needs`](/reference/config#needs):
+
+```ts title="e2e.config.ts"
+import { defineConfig, defineService } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { email } from './services/email.ts';
+import { startPayments } from './services/payments.ts';
+
+const payments = defineService({
+  autoStart: false,
+  async *start({ signal }) {
+    const server = await startPayments({ signal });
+
+    yield { url: server.url, charges: (orderId: string) => server.charges(orderId) };
+
+    await server.close();
+  },
+});
+
+export default defineConfig({
+  services: { email, payments },
+  targets: [
+    { name: 'shop', engine: web(), needs: ['payments'], app: { url: 'http://localhost:3000' } },
+    { name: 'blog', engine: web(), app: { url: 'http://localhost:3001' } },
+  ],
+});
+```
+
+Here, `payments` starts only when a `shop` test runs, so
+`e2e run --target blog` skips it. On `blog`, `services.payments` is
+`undefined`, even when `shop` tests run alongside it.
+
+Restrict a test with [`targets`](/reference/test#targets) to use
+`services.payments` without checking for `undefined`:
+
+```ts title="tests/checkout.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('charges the card', { targets: ['shop'] }, async ({ screen, services }) => {
+  const orderId = crypto.randomUUID();
+
+  await screen.navigate(`/checkout?order=${orderId}`);
+  await screen.getByRole('button', { name: 'Pay' }).click();
+
+  await expect.poll(() => services.payments.charges(orderId)).toHaveLength(1);
+});
+```
 
 ## Use a service in agent tools
 
@@ -231,11 +284,15 @@ The [error reference](/reference/errors#runner-codes) lists the failure codes:
 
 ## Services in e2e mcp
 
-`e2e mcp` starts a config file's services when the first session on it opens
-and stops them when the last one closes. All sessions on that file share them.
+`e2e mcp` starts each of a config file's services when the first session on
+it that uses the service opens, and stops it when the last of those sessions
+closes. All sessions on that file share them.
+A service with `autoStart: false` starts when the first session opens for a
+target that lists it in `needs`, and stops when the last session using it
+closes.
 If you edit the config while sessions on it are open, the running services
-don't change. Your changes to the services apply after the last session on
-that file closes and a new one opens.
+don't change. A new session joins a running service as it is, and your changes
+to it apply after the last session using it closes and a new one opens.
 
 ## Run a local API emulator
 

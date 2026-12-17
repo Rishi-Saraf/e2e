@@ -50,8 +50,6 @@ import {
 import { type Deadline, isOperationTimeout, POLL_INTERVAL_MS, pollReads } from '../internal/time.ts';
 import { SampleHistory } from '../expect/samples.ts';
 import type { ArtifactSink } from '../run/client.ts';
-import type { ScreenshotContext } from '../run/screenshots.ts';
-import { captureMatch } from './element-screenshot.ts';
 
 export interface SecretResolver {
   /**
@@ -70,8 +68,6 @@ export interface ScreenContext {
   readonly artifacts: ArtifactSink;
   /** Base directory for resolving relative file paths, e.g. uploads. */
   readonly projectRoot?: string;
-  /** Where `toHaveScreenshot` keeps screenshots; absent outside a test. */
-  readonly screenshots?: ScreenshotContext;
   /** Renders an observation as `screen.tree()` returns it: redacted, one node per line. */
   readonly renderTree: (observation: Observation) => string;
 }
@@ -756,6 +752,7 @@ class LocatorImpl extends QueriesImpl implements Locator {
     }
     const { artifacts, engine, steps } = this.context;
     return steps.run('locator', 'locator.screenshot', label === undefined ? this.label : `${this.label} → ${label}`, async () => {
+      const { captureMatch } = await import('./element-screenshot.ts');
       const relative = await captureMatch(engine, artifacts.dir, this.expression, label);
       steps.attachArtifact(artifacts.register('screenshot', relative));
       return nodePath.join(artifacts.dir, relative);

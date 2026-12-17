@@ -7,12 +7,9 @@ import { cancelledError, withAbort, withTimeout } from '../internal/time.ts';
 import { availability, HostReservations, resourceBusy, type HostAllocation, type ReserveHost } from './reservations.ts';
 import { EngineHost } from './engine-host.ts';
 import type { SessionEvent } from '../engine/session.ts';
-import { outputLayout } from './output.ts';
 import { EngineResources } from './provision.ts';
 import { processSecrets } from './secrecy.ts';
-import {
-  launchSession, type SessionIdentity, type SessionHost, type AutomationSession, type StandaloneSessionOptions,
-} from './automation-session.ts';
+import type { SessionHost } from './automation-session.ts';
 
 const standalone = new HostReservations();
 
@@ -35,15 +32,12 @@ export interface StandaloneHostOptions {
 }
 
 /** A shared host accepts new sessions until it closes. */
-export interface StandaloneHost {
-  readonly engine: EngineHost;
-  /** Opens one more attempt on the host, beside any already open. */
-  openSession(options: StandaloneSessionOptions): Promise<AutomationSession>;
+export interface StandaloneHost extends SessionHost {
   close(): Promise<readonly SerializedError[]>;
 }
 
 /** Prepare the runtime. Callers close their own sessions before releasing it. */
-export async function startHost(options: StandaloneHostOptions, identify: SessionIdentity): Promise<StandaloneHost> {
+export async function startHost(options: StandaloneHostOptions): Promise<StandaloneHost> {
   const { config, target } = options;
   const end = new AbortController();
   const signal = AbortSignal.any([options.signal, end.signal]);
@@ -57,7 +51,6 @@ export async function startHost(options: StandaloneHostOptions, identify: Sessio
   };
   const runId = uuidv7();
   const engines = new EngineResources();
-  const layout = outputLayout(config.output);
   const errors: SerializedError[] = [];
   const failure = (cause: unknown): void => {
     errors.push(serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: config.projectRoot, redact: processSecrets.redact }));
@@ -97,7 +90,7 @@ export async function startHost(options: StandaloneHostOptions, identify: Sessio
     const checkCapacity = (limit: number | undefined) => {
       if (limit !== undefined && held.occupied >= limit) {
         const message = `target "${target.name}" has no free runtime slots (limit ${limit})`;
-        if (held.workers < limit) throw resourceBusy(message);
+        if (held.fixed < limit) throw resourceBusy(message);
         throw new ConfigurationError('UNSUPPORTED_CAPABILITY', message);
       }
     };
@@ -147,10 +140,9 @@ export async function startHost(options: StandaloneHostOptions, identify: Sessio
   } finally {
     options.startupSignal?.removeEventListener('abort', cancel);
   }
-  const host: SessionHost = { config, target, runId, engine, resultsDir: layout.results, debug, signal, services: options.services ?? {} };
   return {
-    engine,
-    openSession: (client) => launchSession(host, identify, client, (error) => errors.push(error)),
+    config, target, runId, engine, signal, services: options.services ?? {},
+    onLaunchCleanup: (error) => errors.push(error),
     close: async () => {
       end.abort();
       await teardown();

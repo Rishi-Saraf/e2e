@@ -151,9 +151,9 @@ Methods: `setNetwork`, `setAirplaneMode`, `setPermission`, `setLocation`,
 `clearLocation`, `setAppearance`, `setLocale`, `setOrientation`, `fold`,
 `setBiometrics`, `enrollBiometrics`, `clearKeychain`,
 `foregroundApp`, `home`, `pressRemote`, `pressButton`, `shake`, `lock`,
-`unlock`, `alert`, `clipboard`, and `setClipboard`. `app` has `open`,
-`close`, `install`, `uninstall`, and `isInstalled`. Back, the keyboard, and
-agent-device selectors are on `screen`: `screen.back()`,
+`unlock`, `isLocked`, `alert`, `clipboard`, and `setClipboard`. `app` has
+`open`, `close`, `install`, `uninstall`, and `isInstalled`. Back, the
+keyboard, and agent-device selectors are on `screen`: `screen.back()`,
 `screen.keyboard.type()` and `screen.keyboard.press()` for the focused
 field, `screen.keyboard.dismiss()`, `screen.keyboard.isShown()`, and
 `screen.locator(selector)`.

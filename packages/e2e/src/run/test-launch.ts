@@ -6,7 +6,6 @@ import type { ClientEnvironment } from '@e2e-dev/core/lib/run/client';
 import { checkContextName, checkOverrides, checkSignal, checkStorage } from '@e2e-dev/core/lib/run/context-options';
 import type { EngineHost, RestoredState } from '@e2e-dev/core/lib/run/engine-host';
 import { throwClosingErrors } from '@e2e-dev/core/lib/run/host-lifecycle';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { ReserveHost } from '@e2e-dev/core/lib/run/reservations';
 import { startHost, type StandaloneHost } from '@e2e-dev/core/lib/run/standalone';
@@ -15,6 +14,7 @@ import type { ResolvedConfig } from '../config/project.ts';
 import type { LaunchFixture, TestContext } from '../types/context.ts';
 import type { ContextRecordings } from './context-recordings.ts';
 import type { AttemptGuestSessions, GuestName } from './guests.ts';
+import type { TestArtifacts } from './screenshots.ts';
 import { testContext } from './test-context.ts';
 
 interface Hosting {
@@ -75,7 +75,8 @@ export function createLaunch(environment: ClientEnvironment, hosting: Hosting): 
     names.add(lower);
     // Escape Windows device names and trailing dots only on disk. The replay actor is always the original name.
     const stem = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name) ? `~${name}` : name;
-    const made = { name, key: stem.endsWith('.') ? `${stem}~` : stem };
+    const { screenshots }: TestArtifacts = environment.artifacts;
+    const made = { name, screenshots, key: stem.endsWith('.') ? `${stem}~` : stem };
     const guest = hosting.guests.session(made, options.destination ? undefined : () => hosting.engine.retire());
     let sessionOpened = false;
     const opening = openClient(environment, hosting, made, guest, options, () => { sessionOpened = true; });
@@ -92,14 +93,13 @@ export function createLaunch(environment: ClientEnvironment, hosting: Hosting): 
 
 /** A client borrows the worker runtime on its own target and owns a host on another. */
 async function openClient(
-  environment: ClientEnvironment, hosting: Hosting, { name, key }: GuestName,
+  environment: ClientEnvironment, hosting: Hosting, { name }: GuestName,
   guest: ReturnType<AttemptGuestSessions['session']>, options: ReturnType<typeof checkOptions>,
   onSessionOpen: () => void,
 ): Promise<TestContext> {
   const { session, storage, overrides, destination } = options;
   const target = destination ?? environment.target;
   const { config, runId } = environment;
-  const identify = () => ({ testId: environment.attempt.testId, segments: ['context', key] });
   const notice = (message: string) => hosting.notice?.(processSecrets.redact(`context "${name}": ${message}`));
   const onCleanup = (error: SerializedError) => {
     if (guest.pending()) hosting.onLaunchCleanup(error);
@@ -134,31 +134,24 @@ async function openClient(
         config, target, headed: hosting.headed, signal: interrupt,
         reserveHost: hosting.reserveHost, startupSignal: signal, overrides,
         notice: (_target, message) => notice(message), onStartupCleanup: onCleanup,
-      }, identify);
+      });
     }
     const engine = dedicated?.engine ?? hosting.engine;
     opened = await launchSession({
-      config, target, engine, debug: engine.debug, runId, resultsDir: outputLayout(config.output).results,
-      signal: interrupt, services: environment.services ?? {}, holdSecrets: hosting.guests.holdSecrets, onSessionOpen,
+      config, target, engine, runId,
+      signal: interrupt, services: environment.services ?? {}, holdSecrets: hosting.guests.holdSecrets, onLaunchCleanup: onCleanup,
       onEvent: (event) => { if (event.type === 'notice') notice(event.message); },
-    }, identify, {
-      signal, parentBudget: environment.budget, agent: environment.agent, report: guest.report, overrides,
+    }, {
+      signal, parentBudget: environment.budget, overrides, onSessionOpen, state,
+      test: environment.attempt, ...guest.report,
+      agent: environment.agent, agentContext: environment.agentContext, models: environment.models,
+      createCache: () => hosting.recordings?.cache(name, target, overrides),
       ...(hosting.guests.recordsVideo ? { video: 'best-effort' as const } : {}),
       cancelsOnClose: {
         closed: () => new E2EError('infrastructure', 'CANCELLED', `context "${name}" is closed`),
         cut: (call) => new E2EError('infrastructure', 'CANCELLED', `context "${name}" closed while ${call} was running`),
       },
-      ...(state === undefined ? {} : { state }),
-      environment: (own) => {
-        const cache = hosting.recordings?.cache(name, target, overrides);
-        return {
-          screenshots: environment.screenshots && { ...environment.screenshots, context: key, artifacts: own.artifacts },
-          attempt: { ...own.attempt, titlePath: environment.attempt.titlePath, index: environment.attempt.index },
-          agentContext: environment.agentContext, models: environment.models,
-          ...(cache === undefined ? {} : { cache }),
-        };
-      },
-    }, onCleanup);
+    });
     const client = opened;
     const context = testContext(client.client, target.name, { name, dispose: () => explicit ??= close(true) });
     if (signal.aborted || !guest.take({

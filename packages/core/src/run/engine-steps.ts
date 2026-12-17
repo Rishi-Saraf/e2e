@@ -83,8 +83,11 @@ function resolvedBudget(
       return engine.actionTimeout;
     case 'assertion':
       return engine.assertionTimeout;
-    case 'test':
-      return Math.max(0, environment.budget.deadline.remaining());
+    case 'test': {
+      // A session with no deadline, such as one `launch()` opened, would let a wait with no timeout of its own run for weeks.
+      const remaining = environment.budget.deadline.remaining();
+      return Number.isFinite(remaining) ? remaining : engine.actionTimeout;
+    }
     case 'lifecycle':
     case 'navigation': {
       const navigation = declared === 'navigation' ? engine.navigationTimeout : undefined;

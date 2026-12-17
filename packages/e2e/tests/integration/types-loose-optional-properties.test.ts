@@ -85,6 +85,60 @@ defineConfig({
   targets: [{ engine: web() }],
 });
 
+const payments = defineService({
+  autoStart: false,
+  async *start() {
+    yield { url: 'http://localhost:4010' };
+  },
+});
+
+const neededConfig = defineConfig({
+  services: { email, payments },
+  targets: [
+    {
+      name: 'shop',
+      engine: web(),
+      needs: ['payments'],
+      app: { url: 'http://localhost:3000', command: { executable: 'node', env: ({ services }) => ({ PAYMENTS_URL: services.payments.url }) } },
+    },
+    { name: 'blog', engine: web(), app: { url: 'http://localhost:3001' } },
+  ],
+});
+void run({ config: neededConfig });
+
+const neededTest = test.extend<{}, {}, typeof neededConfig>();
+neededTest('reads a service only one target needs', async ({ services }) => {
+  const url: string | undefined = services.payments?.url;
+  void url;
+});
+neededTest('reads a service its target needs', { targets: ['shop'] }, async ({ services }) => {
+  const url: string = services.payments.url;
+  void url;
+});
+
+defineConfig({
+  services: { email, payments },
+  // @ts-expect-error the config defines no sms service
+  targets: [{ engine: web(), needs: ['sms'] }],
+});
+
+// autoStart: undefined starts the service on its own, like leaving it out.
+const unsetConfig = defineConfig({
+  services: {
+    unset: defineService({
+      autoStart: undefined,
+      async *start() {
+        yield { url: 'http://localhost:4020' };
+      },
+    }),
+  },
+  targets: [{ engine: web() }],
+});
+test.extend<{}, {}, typeof unsetConfig>()('reads a service with autoStart: undefined', async ({ services }) => {
+  const url: string = services.unset.url;
+  void url;
+});
+
 defineConfig({
   // @ts-expect-error a permission state is grant, deny, or reset
   targets: [{ engine: web(), app: { url: 'http://localhost:3000', permissions: ci ? { geolocation: 'granted' } : {} } }],

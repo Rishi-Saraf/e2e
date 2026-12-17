@@ -8,7 +8,7 @@
  */
 
 import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
-import type { AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
+import type { AttemptTimeout } from './attempt-timeout.ts';
 import type { StepHoldRequest } from '@e2e-dev/core/lib/run/steps';
 import { diagnosticCall, type EngineCall, type TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import type { HeldTestAttachment } from './step-attachment-wire.ts';

@@ -54,11 +54,11 @@ function screenPng(background: Rgb, button: Rgb, scale = 1): ObservationPixels {
   return { data: new Uint8Array(encodeSync({ width, height, data: rgba }, { format: 'png' })), mediaType: 'image/png', scale };
 }
 
-/** A white page `height` CSS pixels tall and as wide as the viewport, at one image pixel per CSS pixel, scrolled down by `scrollY`. */
-function pagePng(height: number, scrollY: number): ObservationPixels {
-  const rgba = new Uint8Array(WIDTH * height * 4).fill(255);
-  const data = new Uint8Array(encodeSync({ width: WIDTH, height, data: rgba }, { format: 'png' }));
-  return { data, mediaType: 'image/png', scale: 1, scroll: { x: 0, y: scrollY } };
+/** A white page `height` CSS pixels tall and as wide as the viewport, at `scale` image pixels per CSS pixel, scrolled down by `scrollY`. */
+function pagePng(height: number, scrollY: number, scale = 1): ObservationPixels {
+  const rgba = new Uint8Array(WIDTH * scale * height * scale * 4).fill(255);
+  const data = new Uint8Array(encodeSync({ width: WIDTH * scale, height: height * scale, data: rgba }, { format: 'png' }));
+  return { data, mediaType: 'image/png', scale, scroll: { x: 0, y: scrollY } };
 }
 
 /** The RGB of one pixel of an image the runner stored. */
@@ -852,6 +852,7 @@ test('${title}', async ({ screen }) => {
     ['a negative timeout', `'home', { timeout: -1 }`, 'timeout must be a finite number of milliseconds, 0 or more'],
     ['a mask that is not a locator', `'home', { mask: ['#clock'] }`, 'mask must be an array of locators'],
     ['a mask color that is not #rrggbb', `'home', { maskColor: 'red' }`, 'maskColor must be a color written #rrggbb'],
+    ['a scale that is not css or device', `'home', { scale: 'native' }`, 'scale must be "css" or "device"'],
     ['a name too long for a file name', `'${'あ'.repeat(60)}'`, 'at most 150 bytes'],
   ])('refuses %s before it reads the screen', async (_label, args, message) => {
     const { fake, asked } = screenEngine(() => screenPng(WHITE, BLUE));
@@ -1003,6 +1004,150 @@ test('home', async ({ screen }) => {
       }
     },
     30_000,
+  );
+
+  it(
+    'captures native device pixels with scale: "device" for screen, locator, clip, fullPage, and masks, and honors config.expect.toHaveScreenshot.scale',
+    async () => {
+      const raw3x = screenPng(WHITE, BLUE, 3);
+      const { fake: fake3x } = screenEngine(() => raw3x);
+      const screenAndLocatorTest = `import { test, expect } from 'e2e';
+
+test('device screen', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen).toHaveScreenshot('screen-3x', { scale: 'device' });
+});
+
+test('device masked screen', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen).toHaveScreenshot('screen-masked-3x', { scale: 'device', mask: [screen.getByTestId('clock')], maskColor: '#00ff00' });
+});
+
+test('device button', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen.getByRole('button')).toHaveScreenshot('button-3x', { scale: 'device' });
+});
+
+test('device masked button', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen.getByRole('button')).toHaveScreenshot('button-masked-3x', { scale: 'device', mask: [screen.getByRole('button')], maskColor: '#00ff00' });
+});
+`;
+      const { project: p3x } = await runProject(
+        { 'tests/device.e2e.ts': screenAndLocatorTest },
+        { appUrl: FAKE_APP_URL, config: fakeConfig(fake3x), runOptions: { updateSnapshots: true } },
+      );
+      try {
+        const directory = path.join(p3x.dir, 'tests', 'device.e2e.ts-snapshots');
+        const storedScreen = path.join(directory, `screen-3x${SUFFIX}.png`);
+        // Unmodified native PNG bytes are written verbatim when there is no crop or mask.
+        expect(Buffer.compare(readFileSync(storedScreen), raw3x.data)).toBe(0);
+        const full = readPng(storedScreen);
+        expect([full.width, full.height]).toEqual([WIDTH * 3, HEIGHT * 3]);
+
+        const maskedScreen = readPng(path.join(directory, `screen-masked-3x${SUFFIX}.png`));
+        expect([maskedScreen.width, maskedScreen.height]).toEqual([WIDTH * 3, HEIGHT * 3]);
+        // Clock rect is { x: 300, y: 10, width: 50, height: 10 } in logical coords -> { x: 900, y: 30, width: 150, height: 30 } at 3x.
+        expect(rgbAt(maskedScreen, 900, 30)).toEqual([0, 255, 0]);
+        expect(rgbAt(maskedScreen, 1049, 59)).toEqual([0, 255, 0]);
+        expect(rgbAt(maskedScreen, 899, 30)).toEqual([...WHITE]);
+
+        const button = readPng(path.join(directory, `button-3x${SUFFIX}.png`));
+        expect([button.width, button.height]).toEqual([BUTTON.width * 3, BUTTON.height * 3]);
+        expect(rgbAt(button, 0, 0)).toEqual([...BLUE]);
+        expect(rgbAt(button, BUTTON.width * 3 - 1, BUTTON.height * 3 - 1)).toEqual([...BLUE]);
+
+        const maskedButton = readPng(path.join(directory, `button-masked-3x${SUFFIX}.png`));
+        expect([maskedButton.width, maskedButton.height]).toEqual([BUTTON.width * 3, BUTTON.height * 3]);
+        expect(rgbAt(maskedButton, 0, 0)).toEqual([0, 255, 0]);
+        expect(rgbAt(maskedButton, BUTTON.width * 3 - 1, BUTTON.height * 3 - 1)).toEqual([0, 255, 0]);
+      } finally {
+        p3x.cleanup();
+      }
+
+      // Clip, masks, outside-viewport error reporting in logical units, and config default + per-call override on a 2x screen.
+      const { fake: fake2x } = screenEngine(() => screenPng(WHITE, BLUE, 2));
+      const clipAndConfigTest = `import { test, expect } from 'e2e';
+
+test('config device default', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen).toHaveScreenshot('from-config');
+});
+
+test('per-call css override', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen).toHaveScreenshot('override-css', { scale: 'css' });
+});
+
+test('device clip with mask', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen).toHaveScreenshot('clipped-2x', { clip: { x: 90, y: 0, width: 300, height: 100 }, mask: [screen.getByTestId('clock')], maskColor: '#00ff00' });
+});
+
+test('device clip outside viewport', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen).toHaveScreenshot('outside', { clip: { x: 0, y: ${HEIGHT + 10}, width: 10, height: 10 }, timeout: 5000 });
+});
+`;
+      const { outcome: clipOutcome, project: p2x } = await runProject(
+        { 'tests/config-scale.e2e.ts': clipAndConfigTest },
+        {
+          appUrl: FAKE_APP_URL,
+          config: fakeConfig(fake2x, { expect: { toHaveScreenshot: { scale: 'device' } } }),
+          runOptions: { updateSnapshots: true },
+        },
+      );
+      try {
+        const directory = path.join(p2x.dir, 'tests', 'config-scale.e2e.ts-snapshots');
+        const fromConfig = readPng(path.join(directory, `from-config${SUFFIX}.png`));
+        expect([fromConfig.width, fromConfig.height]).toEqual([WIDTH * 2, HEIGHT * 2]);
+
+        const overrideCss = readPng(path.join(directory, `override-css${SUFFIX}.png`));
+        expect([overrideCss.width, overrideCss.height]).toEqual([WIDTH, HEIGHT]);
+
+        const clipped = readPng(path.join(directory, `clipped-2x${SUFFIX}.png`));
+        expect([clipped.width, clipped.height]).toEqual([600, 200]);
+        expect(rgbAt(clipped, (BUTTON.x - 90) * 2, BUTTON.y * 2)).toEqual([...BLUE]);
+        expect(rgbAt(clipped, (310 - 90) * 2, 15 * 2)).toEqual([0, 255, 0]);
+        expect(rgbAt(clipped, 0, 0)).toEqual([...WHITE]);
+
+        // Outside-viewport error reports logical viewport size matching the clip coordinate units.
+        const outside = attemptOf(clipOutcome, 'device clip outside viewport');
+        expect(outside.error).toMatchObject({
+          code: 'INVALID_ARGUMENT',
+          message: expect.stringContaining(`is outside the ${WIDTH}x${HEIGHT} viewport`),
+        });
+      } finally {
+        p2x.cleanup();
+      }
+
+      // fullPage with scroll, mask, and clip at 2x device scale.
+      const { fake: fakePage2x } = screenEngine(() => pagePng(HEIGHT * 3, 600, 2), { fullPage: true });
+      const pageTest = `import { test, expect } from 'e2e';
+
+test('device fullPage', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen).toHaveScreenshot('page-2x', { fullPage: true, scale: 'device', mask: [screen.getByTestId('clock')], maskColor: '#00ff00' });
+  await expect(screen).toHaveScreenshot('footer-2x', { fullPage: true, scale: 'device', clip: { x: 0, y: ${HEIGHT * 3 - 100}, width: 200, height: 500 } });
+});
+`;
+      const { project: pPage } = await runProject(
+        { 'tests/page-device.e2e.ts': pageTest },
+        { appUrl: FAKE_APP_URL, config: fakeConfig(fakePage2x), runOptions: { updateSnapshots: true } },
+      );
+      try {
+        const directory = path.join(pPage.dir, 'tests', 'page-device.e2e.ts-snapshots');
+        const page = readPng(path.join(directory, `page-2x${SUFFIX}.png`));
+        expect([page.width, page.height]).toEqual([WIDTH * 2, HEIGHT * 3 * 2]);
+        expect(rgbAt(page, 310 * 2, (600 + 15) * 2)).toEqual([0, 255, 0]);
+        expect(rgbAt(page, 310 * 2, 15 * 2)).toEqual([...WHITE]);
+        const footer = readPng(path.join(directory, `footer-2x${SUFFIX}.png`));
+        expect([footer.width, footer.height]).toEqual([400, 200]);
+      } finally {
+        pPage.cleanup();
+      }
+    },
+    60_000,
   );
 
   it(

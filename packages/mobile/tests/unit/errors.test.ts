@@ -367,6 +367,7 @@ describe('automation runner failures through the engine', () => {
 
   it('takes a snapshot the runner could not present once more, and fails the observation on the second failure', async () => {
     const h = harness({ device: 'iPhone 17 Pro' });
+    await openHandle(h);
     let failures = 1;
     h.fake.respond('capture.snapshot', () => {
       if (failures > 0) {
@@ -375,10 +376,10 @@ describe('automation runner failures through the engine', () => {
       }
       return SETTINGS_SNAPSHOT;
     });
-    await openHandle(h);
+    const before = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
     const snapshot = await h.handle.observe!({}, operation());
     expect(snapshot.root.children?.length).toBeGreaterThan(0);
-    expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(2);
+    expect(h.fake.methods().filter((method) => method === 'capture.snapshot').length - before).toBe(2);
 
     failures = 2;
     await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({
@@ -387,7 +388,7 @@ describe('automation runner failures through the engine', () => {
         `snapshot failed: the iOS automation runner could not present the accessibility snapshot (session e2e-${OWNER}-run_1-${IOS_TARGET}-0 on iPhone 17 Pro)`,
       ),
     });
-    expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(4);
+    expect(h.fake.methods().filter((method) => method === 'capture.snapshot').length - before).toBe(4);
   });
 
   it('names the session and device when a node action or the screen scroll meets a busy runner', async () => {
@@ -419,14 +420,15 @@ describe('automation runner failures through the engine', () => {
 
   it('does not retake a snapshot that failed for any other reason', async () => {
     const h = harness();
+    await openHandle(h);
     h.fake.respond('capture.snapshot', () => {
       throw runnerBusy();
     });
-    await openHandle(h);
+    const before = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
     await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining(`the iOS automation runner is still finishing a command that overran its watchdog (session e2e-${OWNER}-run_1-${IOS_TARGET}-0)`),
     });
-    expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(1);
+    expect(h.fake.methods().filter((method) => method === 'capture.snapshot').length - before).toBe(1);
   });
 });

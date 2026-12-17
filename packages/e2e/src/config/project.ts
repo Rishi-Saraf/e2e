@@ -6,15 +6,16 @@ import path from 'node:path';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { canonicalDigest, sha256Hex } from '@e2e-dev/core/lib/internal/ids';
 import { isStrictlyInside, realpathOfExisting } from '@e2e-dev/core/lib/internal/paths';
-import type { ImageTolerance } from '@e2e-dev/core/lib/internal/image';
+import type { ScreenshotDefaults } from '@e2e-dev/core/lib/config/screenshot-tolerance';
 import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
 import { isRecordingMode, legacyTraceSpelling, RECORDING_MODES, type RecordingKind, type ResolvedRecording } from '../run/recording-modes.ts';
 import { compileGlob, compileGlobList, literalPrefix } from '@e2e-dev/core/lib/internal/globs';
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
 import { boundedInt, describeValue, optionalBoolean, timerMs } from '@e2e-dev/core/lib/config/validate';
-import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions } from '@e2e-dev/core/lib/types';
+import type { ArtifactStore, ArtifactsConfig } from '../types/artifacts.ts';
+import type { CacheMode, ModelInstance, PassOptions } from '@e2e-dev/core/lib/types';
 import type { ProjectConfig, RecordingMode } from '../types/project.ts';
-import { resolveSnapshotPathTemplate } from '@e2e-dev/core/lib/config/snapshot-path';
+import { resolveSnapshotPathTemplate } from './snapshot-path.ts';
 import { isModelInstance, runLimits } from '@e2e-dev/core/lib/config/agent';
 import { basicAuthPasswords, checkBasicAuthSecrets } from '@e2e-dev/core/lib/config/basic-auth';
 import { isCiMode, resolveAgents, resolveCacheConfig, resolveSecrets, withProjectSecrets, type CacheDirSource, type ResolvedConfig as AutomationConfig } from '@e2e-dev/core/lib/config/resolve';
@@ -25,6 +26,10 @@ export { isCiMode, resolveAvailableSecrets, type ResolvedCredential, type Resolv
 export type { PortAssignments, ResolvedTarget } from './targets.ts';
 
 export interface ResolvedConfig extends AutomationConfig {
+  /** Host store every produced artifact is handed to; undefined keeps files local only. */
+  readonly artifactStore: ArtifactStore | undefined;
+  /** Absolute directory the run writes its results to: `--output`, else the config's `output`, else `<projectRoot>/.e2e`. */
+  readonly output: string;
   readonly projectId: string;
   readonly configPath: string | undefined;
   readonly targets: readonly ResolvedTarget[];
@@ -32,8 +37,8 @@ export interface ResolvedConfig extends AutomationConfig {
   readonly ports: PortAssignments;
   readonly tests: readonly string[];
   readonly toPass: Readonly<Required<PassOptions>>;
-  /** The tolerance a `toHaveScreenshot` call starts from: the config's `expect.toHaveScreenshot` over the defaults. */
-  readonly toHaveScreenshot: ImageTolerance;
+  /** The tolerance and scale a `toHaveScreenshot` call starts from: the config's `expect.toHaveScreenshot` over the defaults. */
+  readonly toHaveScreenshot: ScreenshotDefaults;
   readonly retries: number;
   readonly failOnSkippedFailure: boolean;
   /** Milliseconds the run may spend running tests before it stops; undefined for no limit. */
@@ -632,7 +637,8 @@ function computeConfigDigest(
   // A test filter decides what runs before any worker starts and never
   // changes what a test does, so adding one leaves the replays valid, like
   // a reporter. A service is a dependency the app uses at runtime, so it
-  // isn't included in the digest either. `telemetry` decides only what the
+  // isn't included in the digest either, nor is a target's `needs`, which
+  // only decides which services start. `telemetry` decides only what the
   // CLI sends about the run.
   // `targets` digest by declaration below and never enter the clone: an
   // engine handle holds live functions, and `app.basicAuth` may hold a
