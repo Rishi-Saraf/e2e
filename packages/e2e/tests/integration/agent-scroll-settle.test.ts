@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
+import { isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { engineFailure } from '../helpers/engine-runtime.ts';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
@@ -118,15 +119,16 @@ describe('the look after scrolling to text', () => {
   });
 
   /**
-   * Runs one step that scrolls to "Final row" on `engine` and reports how the
-   * scroll ended. With `stepTimeout`, the step has that timeout, and the run
-   * may fail when it runs out.
+   * Runs one step that scrolls to "Final row" on `engine` and returns the
+   * code of the error the scroll threw and the code the report gives the
+   * step, each undefined when there was none. With `stepTimeout`, the step
+   * has that timeout. `interrupt` interrupts the run when it aborts.
    */
   async function scrollToFinalRow(
     engine: ReturnType<typeof createFakeEngine>['engine'],
-    options: { readonly actionTimeout?: number; readonly stepTimeout?: number } = {},
-  ): Promise<string | undefined> {
-    let error: string | undefined;
+    options: { readonly actionTimeout?: number; readonly stepTimeout?: number; readonly interrupt?: AbortSignal } = {},
+  ): Promise<{ thrown: string | undefined; reported: string | undefined }> {
+    let thrown: string | undefined;
     const executor: StepExecutor = {
       name: 'scroll-to-row',
       async runStep(context) {
@@ -134,7 +136,8 @@ describe('the look after scrolling to text', () => {
         try {
           await context.actions.scrollUntil('Final row', 'down');
         } catch (cause) {
-          error = (cause as { code?: string }).code;
+          if (isE2EError(cause)) thrown = cause.code;
+          throw cause;
         }
         return { status: 'passed', summary: 'scrolled' };
       },
@@ -152,12 +155,13 @@ describe('the look after scrolling to text', () => {
           agents: { default: { executor } },
           ...(options.actionTimeout === undefined ? {} : { actionTimeout: options.actionTimeout }),
         },
+        ...(options.interrupt === undefined ? {} : { runOptions: { interruptSignal: options.interrupt } }),
       });
-      if (options.stepTimeout === undefined) expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
+      const steps = resultByTitle(outcome, 'reaches and taps the row').attempts.at(-1)?.steps ?? [];
+      return { thrown, reported: steps.find((step) => step.api === 'agent.act')?.error?.code };
     } finally {
       project.cleanup();
     }
-    return error;
   }
 
   it('reads the row again when a windowed list remounted it between the look and the scroll into view', async () => {
@@ -172,7 +176,7 @@ describe('the look after scrolling to text', () => {
       },
       scene: () => [{ id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } }],
     });
-    expect(await scrollToFinalRow(fake.engine)).toBeUndefined();
+    expect(await scrollToFinalRow(fake.engine)).toEqual({ thrown: undefined, reported: undefined });
     expect(intoView).toBe(2);
   });
 
@@ -188,7 +192,7 @@ describe('the look after scrolling to text', () => {
       },
       scene: () => [{ id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } }],
     });
-    expect(await scrollToFinalRow(fake.engine, { actionTimeout: 30_000 })).toBeUndefined();
+    expect(await scrollToFinalRow(fake.engine, { actionTimeout: 30_000 })).toEqual({ thrown: undefined, reported: undefined });
     expect(timeouts).toHaveLength(1);
     expect(timeouts[0]).toBeLessThanOrEqual(10_000);
   });
@@ -204,7 +208,42 @@ describe('the look after scrolling to text', () => {
       },
       scene: () => [{ id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } }],
     });
-    expect(await scrollToFinalRow(fake.engine, { stepTimeout: 1_500 })).toBe('STEP_TIMEOUT');
+    expect(await scrollToFinalRow(fake.engine, { stepTimeout: 1_500 })).toEqual({ thrown: 'STEP_TIMEOUT', reported: 'STEP_TIMEOUT' });
+  });
+
+  it('does not accept a row hidden while the engine fails to scroll it into view', async () => {
+    let swipes = 0;
+    const row: ScriptedNode = { id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } };
+    const fake = createFakeEngine({
+      platform: 'web',
+      actions: ['swipe', 'scrollIntoView'],
+      perform: (_ref, action) => {
+        if (action.kind === 'swipe') {
+          swipes += 1;
+          return;
+        }
+        row.states = { hidden: true };
+        throw engineFailure('NOT_ACTIONABLE', 'the element cannot be scrolled into view: it is still moving');
+      },
+      scene: () => [row],
+    });
+    expect(await scrollToFinalRow(fake.engine)).toEqual({ thrown: 'LOCATOR_NOT_FOUND', reported: 'LOCATOR_NOT_FOUND' });
+    expect(swipes).toBeGreaterThan(0);
+  });
+
+  it('fails as cancelled when the run is interrupted while the engine scrolls a row into view', async () => {
+    const interrupt = new AbortController();
+    const fake = createFakeEngine({
+      platform: 'web',
+      actions: ['swipe', 'scrollIntoView'],
+      perform: (_ref, action) => {
+        if (action.kind !== 'scrollIntoView') return;
+        interrupt.abort();
+        throw engineFailure('OPERATION_TIMEOUT', 'the scroll was cut short');
+      },
+      scene: () => [{ id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } }],
+    });
+    expect((await scrollToFinalRow(fake.engine, { interrupt: interrupt.signal })).thrown).toBe('CANCELLED');
   });
 
   it('scrolls a moving row into view only once while paging toward it from below the viewport', async () => {
@@ -224,7 +263,7 @@ describe('the look after scrolling to text', () => {
       },
       scene: () => [row],
     });
-    expect(await scrollToFinalRow(fake.engine)).toBeUndefined();
+    expect(await scrollToFinalRow(fake.engine)).toEqual({ thrown: undefined, reported: undefined });
     expect(intoView).toBe(1);
     expect(swipes).toBe(2);
   });
@@ -238,7 +277,7 @@ describe('the look after scrolling to text', () => {
       },
       scene: () => [{ id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } }],
     });
-    expect(await scrollToFinalRow(fake.engine)).toBeUndefined();
+    expect(await scrollToFinalRow(fake.engine)).toEqual({ thrown: undefined, reported: undefined });
   });
 
   it('pages once more when the scroll into view leaves a row past the edge, as a device does for a row outside any scroll container', async () => {
@@ -254,7 +293,7 @@ describe('the look after scrolling to text', () => {
       },
       scene: () => [row],
     });
-    expect(await scrollToFinalRow(fake.engine)).toBeUndefined();
+    expect(await scrollToFinalRow(fake.engine)).toEqual({ thrown: undefined, reported: undefined });
     expect(swipes).toBe(2);
   });
 });

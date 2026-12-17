@@ -2,7 +2,7 @@
 
 import type { CaptureScreenshotResult, PressOptions } from 'agent-device';
 import { EngineError, isTimeoutReason, withTimeout, type ScrollDirection, type ViewportSize } from '@e2e-dev/core/engine';
-import type { AgentDeviceClient, MobilePlatform } from './options.ts';
+import type { AgentDeviceClient } from './options.ts';
 
 export interface Point {
   readonly x: number;
@@ -218,14 +218,16 @@ const DRAG_START = 0.25;
 /** The longest single drag, as a share of the box: from `DRAG_START` in to a tenth from the far edge. */
 const MAX_SINGLE_DRAG = 0.65;
 
+/** The unit of a device's node boxes: iOS points, or Android dp or, under `coordinates: 'px'`, physical pixels. */
+export type BoxUnit = 'points' | 'dp' | 'px';
+
 /**
- * The shortest centring move, above the touch slop: iOS's of about 11 to 12
- * points, and Android's default of 8 dp. Android's node boxes are in
- * physical pixels, where 8 dp is 21 to 28 px at common densities. A
- * shorter drag is taken as a tap or moves the content by a pixel or two,
- * for a full pan's duration.
+ * The shortest centring move, in the boxes' unit, about 1.5 times the touch
+ * slop: iOS's of about 11 to 12 points, and Android's default of 8 dp, which
+ * is 21 to 28 px at common densities. A shorter drag is taken as a tap or
+ * moves the content by a pixel or two, for a full pan's duration.
  */
-const MIN_CENTRING_MOVE: Readonly<Record<MobilePlatform, number>> = { ios: 16, android: 32 };
+const MIN_CENTRING_MOVE: Readonly<Record<BoxUnit, number>> = { points: 16, dp: 12, px: 32 };
 
 /**
  * Returns the drags that scroll `box`'s content in `direction` by `distance`
@@ -273,11 +275,11 @@ export function dragWithin(box: Rect, direction: ScrollDirection, distance: numb
  *
  * The drags are vertical only. A node in a vertical list often sits off the
  * list's horizontal middle, and a sideways drag on a row can trigger the
- * row's swipe action. A move shorter than the touch slop on `platform`
+ * row's swipe action. A move shorter than the touch slop in `unit`
  * (`MIN_CENTRING_MOVE`) sends nothing, and a move never scrolls more than
  * the container's height.
  */
-export function centringDrags(rect: Rect, container: ScrollBox, platform: MobilePlatform): Drag[] {
+export function centringDrags(rect: Rect, container: ScrollBox, unit: BoxUnit): Drag[] {
   const top = container.y;
   const bottom = container.y + container.height;
   const end = rect.y + rect.height;
@@ -289,7 +291,7 @@ export function centringDrags(rect: Rect, container: ScrollBox, platform: Mobile
     ? Math.max(rect.y - top, 0) + Math.min(end - bottom, 0)
     : rect.y + rect.height / 2 - (top + container.height / 2);
   const direction = offset > 0 ? 'down' : 'up';
-  if (Math.abs(offset) < MIN_CENTRING_MOVE[platform]) return [];
+  if (Math.abs(offset) < MIN_CENTRING_MOVE[unit]) return [];
   return swipeDrags(container, direction, Math.min(Math.abs(offset) / container.height, 1));
 }
 

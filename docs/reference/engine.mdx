@@ -1107,10 +1107,11 @@ when nothing went out, or `ACTION_MAY_HAVE_COMMITTED` when some input did,
 either with an `OPERATION_TIMEOUT` `cause`. On a `swipe`,
 `scrollUntilVisible()` treats these as its timeout expiring.
 
-The `scrollIntoView` call of `scrollUntilVisible()` and `scroll_to` gets a
-`timeoutMs` of at most 10 seconds. On these errors and on `NOT_ACTIONABLE`,
-they read the target again and count it as found if it still reads as
-visible.
+The `scrollIntoView` call of `scrollUntilVisible()` and of the agent's
+`scroll_to({ text })` gets a `timeoutMs` of at most 10 seconds. On these
+errors and on `NOT_ACTIONABLE`, they read the target again and count it as
+found if it still reads as visible. `scroll_to({ target })` uses the action
+timeout as any other action does.
 
 `scrollUntilVisible()` and the agent's `scroll_to` call `scrollIntoView` once
 they find the target, even if it was already visible. Leave a node that is

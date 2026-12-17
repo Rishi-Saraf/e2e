@@ -752,9 +752,9 @@ await feed.scrollUntilVisible(feed.getByText('Design review'));
   supports it, even on the first check. On a device, it may drag the element
   toward the middle of its container
   ([Mobile scrolling](/reference/mobile#scrolling)). If the element keeps
-  moving, the search stops trying to bring it into view after 10 seconds and
-  returns once it still reads as visible. On the web, a moving element can
-  then stay outside the viewport.
+  moving, the search stops trying to bring it into view after at most 10
+  seconds and returns if it still reads as visible. On the web, a moving
+  element can then stay outside the viewport.
 
 | Throws | When |
 | --- | --- |

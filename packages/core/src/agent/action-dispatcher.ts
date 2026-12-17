@@ -12,7 +12,7 @@
 
 import { isKeyModifier, KEY_MODIFIERS, SCROLL_STEP, type KeyModifier } from '../engine/contract.ts';
 import type { LocatorAction, LocatorActionKind, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
-import { asEngineError, ConfigurationError, TestError } from '../internal/errors.ts';
+import { asEngineError, ConfigurationError, MAX_STALE_RELOCATIONS, TestError } from '../internal/errors.ts';
 import { requireKey } from '../internal/keys.ts';
 import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, SWIPE } from '../internal/swipe.ts';
 import { sleep } from '../internal/time.ts';
@@ -67,15 +67,6 @@ const CREDENTIAL_PROBE_BASE = 'http://navigate.invalid/';
 
 /** Bare integers in a tool's input below this are never this run's data; see `derivedInput`. */
 const SMALL_INPUT_NUMBER = 1000;
-
-/**
- * How many times a targeted action re-finds its node after the engine reports
- * it stale. One relocation covers a re-render between the observation and the
- * action; the second covers a render tick landing between the fresh look and
- * the action itself. A control that keeps vanishing faster than that is
- * reported to the model as gone.
- */
-const MAX_STALE_RELOCATIONS = 2;
 
 /**
  * How many pages a scroll to a text may turn. Each page is one
@@ -785,6 +776,8 @@ export class ActionDispatcher {
               if (!scrollIntoViewGaveUp(cause)) throw cause;
               intoViewGaveUp = true;
               observation = await this.feed.look('raw');
+              // The step may have ended or been cancelled during the look.
+              this.accounting.checkpoint();
               continue;
             }
             if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };

@@ -214,6 +214,15 @@ function isEngineErrorCode(value: unknown): value is EngineErrorCode {
   return typeof value === 'string' && (ENGINE_ERROR_CODES as readonly string[]).includes(value);
 }
 
+/**
+ * How many times an action or a search re-finds its node after the engine
+ * reports it stale. One relocation covers a re-render between the read and
+ * the action; the second covers a render tick landing between the fresh read
+ * and the action itself. A node that keeps vanishing faster than that is
+ * reported as gone.
+ */
+export const MAX_STALE_RELOCATIONS = 2;
+
 /** Every error category, for checking one read off the wire. */
 export const ERROR_CATEGORIES: ReadonlySet<unknown> = new Set<ErrorCategory>([
   'test',

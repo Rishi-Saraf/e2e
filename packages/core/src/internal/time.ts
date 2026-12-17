@@ -180,6 +180,15 @@ export class ReadWindow {
   }
 
   /**
+   * A window for one more read, which can run past this one's deadline: to
+   * that deadline, the slowest read this window finished, or `minMs` from
+   * now, whichever is longest, still capped by the running phase's deadline.
+   */
+  confirming(minMs: number): ReadWindow {
+    return new ReadWindow(new Deadline(Math.max(minMs, this.slowestMs, this.deadline.remaining())), this.cap);
+  }
+
+  /**
    * Whether `cause` is a read the deadline cut off: an operation timeout of
    * this window's latest read when it started with less than one poll tick,
    * or the longest read this wait finished, of the deadline left, so it timed out because the wait

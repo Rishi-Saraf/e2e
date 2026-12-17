@@ -6,7 +6,7 @@ import { isKeyModifier, KEY_MODIFIERS, SCROLL_EDGES, SCROLL_STEP, type KeyModifi
 import type { LocatorAction, LocatorExpression, Observation, SemanticNode } from '../engine/surface.ts';
 import { locatorBrand } from '../internal/brands.ts';
 import { isSecret } from '../secrets.ts';
-import { asEngineError, TestError, withHint } from '../internal/errors.ts';
+import { asEngineError, MAX_STALE_RELOCATIONS, TestError, withHint } from '../internal/errors.ts';
 import { isPercentage, requireFinitePoint } from '../internal/geometry.ts';
 import { isCheckable, isValueControl } from '../internal/roles.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
@@ -373,16 +373,22 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
         ...(cause === undefined ? {} : { cause }),
       });
     const reads = engine.reads(deadline);
+    let sampled = false;
     let swiped = false;
+    let stale = 0;
     // A scroll into view that gave up leaves the next read to decide: the
-    // node counts as found only if it still reads as visible.
+    // node counts as found only if it still reads as visible. That read
+    // runs even when the scroll used up the deadline, on at least a poll
+    // interval and the slowest read so far.
     let gaveUp: { readonly cause: unknown } | undefined;
     for (;;) {
+      const window = gaveUp === undefined ? reads : reads.confirming(POLL_INTERVAL_MS);
       let node: SemanticNode | null;
       try {
-        ({ node } = await engine.tryRead(internals.expression, reads));
+        ({ node } = await engine.tryRead(internals.expression, window));
+        sampled = true;
       } catch (cause) {
-        if (swiped && reads.cutOff(cause)) throw notVisible(cause);
+        if (sampled && (window.cutOff(cause) || (gaveUp !== undefined && isOperationTimeout(cause)))) throw notVisible(gaveUp?.cause ?? cause);
         throw cause;
       }
       if (isNodeVisible(node)) {
@@ -398,12 +404,13 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
           try {
             await engine.session.perform(node.ref, { kind: 'scrollIntoView' }, engine.readOperation(Math.min(deadline.remaining(), SCROLL_INTO_VIEW_LIMIT_MS)));
           } catch (cause) {
-            if (engine.signal.aborted) throw abortError(engine.signal, () => cancelledError());
+            if (engine.signal.aborted) throw abortError(engine.signal, () => cancelledError(cause));
             // A node that left the screen before the scroll reached it must
             // be read as visible again.
             const engineError = asEngineError(cause);
             if (engineError?.code === 'NODE_STALE' && engineError.retryable) {
-              if (deadline.expired()) throw notVisible(cause);
+              if (deadline.expired() || stale >= MAX_STALE_RELOCATIONS) throw notVisible(cause);
+              stale += 1;
               continue;
             }
             // The node is visible, so a scroll that can't finish in its time,
@@ -411,12 +418,10 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
             // doesn't fail the search. A scroll cut off after its input went
             // out may have committed, which an engine reports with an
             // `OPERATION_TIMEOUT` cause. The node may have been hidden since
-            // the read, so with time left it is read once more.
+            // the read, so it is read once more.
             if (!scrollIntoViewGaveUp(cause)) throw translateLocatorError(cause, internals.expression);
-            if (!deadline.expired()) {
-              gaveUp = { cause };
-              continue;
-            }
+            gaveUp = { cause };
+            continue;
           }
         }
         return;

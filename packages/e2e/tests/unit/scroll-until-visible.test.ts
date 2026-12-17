@@ -75,11 +75,12 @@ interface ScrollScript {
    * than the time left, `moving` with a NOT_ACTIONABLE for a target that
    * keeps moving, `hidden` the same for a target that is hidden from then
    * on, `hang` with an OPERATION_TIMEOUT once the time it was given runs
-   * out, as an engine waiting for that target does, and `aborted` with an
+   * out, as an engine waiting for that target does, `hiddenHang` the same
+   * for a target hidden while the engine waits, and `aborted` with an
    * OPERATION_TIMEOUT after aborting `abort`, as a test cancelled during
    * the scroll does.
    */
-  readonly intoViewFails?: 'timeout' | 'budget' | 'stale' | 'gone' | 'cancelled' | 'cut' | 'committed' | 'moving' | 'hidden' | 'hang' | 'aborted';
+  readonly intoViewFails?: 'timeout' | 'budget' | 'stale' | 'gone' | 'cancelled' | 'cut' | 'committed' | 'moving' | 'hidden' | 'hang' | 'hiddenHang' | 'aborted';
   /** The attempt's controller, which `aborted` aborts. */
   readonly abort?: AbortController;
   /** The attempt's deadline in milliseconds; default 10000. */
@@ -136,7 +137,8 @@ async function scrollScreen(script: ScrollScript) {
                 script.abort?.abort();
                 throw new EngineError('OPERATION_TIMEOUT', 'the scroll was cut short', { retryable: false });
               }
-              if (script.intoViewFails === 'hang') {
+              if (script.intoViewFails === 'hang' || script.intoViewFails === 'hiddenHang') {
+                hidden = script.intoViewFails === 'hiddenHang';
                 await sleep(operation.timeoutMs);
                 throw new EngineError('OPERATION_TIMEOUT', 'the element was still moving when the time ran out', { retryable: false });
               }
@@ -263,10 +265,11 @@ describe('screen.scrollUntilVisible', () => {
     expect(swipes).toEqual([{ ref: 'root', direction: 'down', ...STEP }]);
   });
 
-  it('passes once the target is visible, when the deadline cuts off a drag bringing it into view that may have committed', async () => {
-    const { screen, swipes } = await scrollScreen({ screens: [[], [TARGET]], bringsIntoView: true, intoViewFails: 'cut' });
+  it('passes once the target still reads as visible, when the deadline cuts off a drag bringing it into view that may have committed', async () => {
+    const { screen, swipes, located } = await scrollScreen({ screens: [[], [TARGET]], bringsIntoView: true, intoViewFails: 'cut' });
     await screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 300 });
     expect(swipes).toEqual([{ ref: 'root', direction: 'down', ...STEP }]);
+    expect(located).toEqual(['target', 'target']);
   });
 
   it('passes once the target is visible, when the engine refuses to bring it into view because it keeps moving', async () => {
@@ -282,11 +285,18 @@ describe('screen.scrollUntilVisible', () => {
     expect(Date.now() - started).toBe(10_000);
   });
 
-  it('gives up bringing a visible target that never stops moving into view when a shorter timeout ends, and passes', async () => {
-    const { screen } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'hang', attemptMs: 60_000 });
+  it('gives up bringing a visible target that never stops moving into view when a shorter timeout ends, and passes once it still reads as visible', async () => {
+    const { screen, located } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'hang', attemptMs: 60_000 });
     const started = Date.now();
     await screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 3_000 });
     expect(Date.now() - started).toBe(3_000);
+    expect(located).toEqual(['target', 'target']);
+  });
+
+  it('fails as LOCATOR_NOT_FOUND on a target hidden while bringing it into view uses up the timeout', async () => {
+    const { screen, swipes } = await scrollScreen({ screens: [[TARGET]], bringsIntoView: true, intoViewFails: 'hiddenHang', attemptMs: 60_000 });
+    await expect(screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 3_000 })).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
+    expect(swipes).toEqual([]);
   });
 
   it('keeps searching for a target hidden after it was read visible, when bringing it into view fails', async () => {
