@@ -72,12 +72,13 @@ burns its budget or hits the deadline.
   looks without a change to the listing, location, or tabs (verdict at 10),
   or 12 total consecutive looks even when the screen changes (verdict at 20).
 - **Same-turn verdicts.** When a step asks only for actions, the agent can
-  report success with its last action. The runner refuses this if an action
-  fails or the last action changes nothing. Models that send one tool call
-  at a time can save a call on a single button command like `Tap Increment once`
-  or `Click "Save draft"`. Custom `system` instructions disable this single-tap
-  shortcut because they can require verification. If a step asks for an outcome,
-  the agent needs to check the result first.
+  report success with its last action. The runner rejects that verdict if an
+  action fails or the last action changes nothing. Models that send one tool
+  call at a time can save a call on a single button command like
+  `Tap Increment once`, as long as the button is the first action and the
+  only change is an existing status showing the exact final text the model
+  predicted. Custom `system` instructions turn off this shortcut. When a step
+  asks for an outcome, the agent checks the result first.
 </Accordion>
 
 ## Assertion exploration

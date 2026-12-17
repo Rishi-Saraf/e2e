@@ -14,8 +14,10 @@ describe('conditional verdict on the last tap', () => {
     expect(BASE_RULES).toContain('Conclude "passed" only when the latest result shows the outcome the step asked for.');
   });
 
-  it('accepts a quoted button name when the whole instruction is one click', async () => {
+  it.each(['Draft saved', 'Saving draft', 'Save rejected', 'disabled button'])('checks a single quoted click against the result: %s', async (result) => {
     let clicks = 0;
+    const confirmed = result === 'Draft saved';
+    const disabled = result === 'disabled button';
     const engine = defineEngine({
       name: 'editor',
       version: '1',
@@ -23,26 +25,60 @@ describe('conditional verdict on the last tap', () => {
       start: startWith({
         actions: { kinds: LOCATOR_ACTION_KINDS },
         observe: async () => snapshot([
-          { ref: { id: 'save', revision: '' }, role: 'button', name: 'Save draft' },
-          { ref: { id: 'count', revision: '' }, role: 'status', text: String(clicks) },
+          { ref: { id: 'save', revision: '' }, role: 'button', name: 'Save draft', states: { disabled: disabled && clicks > 0 } },
+          { ref: { id: 'notice', revision: '' }, role: 'status', text: clicks === 0 || disabled ? 'Unsaved changes' : result },
         ]),
         perform: async () => { clicks += 1; },
       }),
     });
-    const model = installFakeLoopModel(({ prompt }) => [
-      { toolName: 'tap', input: { target: nodeIdFor(prompt, /button "Save draft"/), finish: 'Clicked Save draft.' } },
-    ]);
+    const model = installFakeLoopModel(({ turn, prompt }) => turn === 1
+      ? [{ toolName: 'tap', input: { target: nodeIdFor(prompt, /button "Save draft"/), finish: 'Draft saved' } }]
+      : [{ toolName: 'complete_step', input: { status: 'failed', summary: 'The save was not confirmed.' } }]);
     // The loop reserves the last two turns for complete_step.
     const { fixtures } = await attemptFixtures(engine, { config: { agents: { default: { model, maxModelCalls: 3 } } } });
-    await fixtures.agent.act('Click "Save draft".');
-    expect(loopCalls).toHaveLength(1);
+    const step = fixtures.agent.act('Click "Save draft".');
+    if (confirmed) {
+      await step;
+      expect(loopCalls).toHaveLength(1);
+    } else {
+      await expect(step).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      expect(loopCalls).toHaveLength(2);
+      expect(loopCalls[1]!.toolResults.join(' ')).toContain(disabled ? 'disabled' : result);
+    }
     expect(clicks).toBe(1);
+  });
+
+  it('reads the result after a previous action even when a second tap shows the predicted status', async () => {
+    let taps = 0;
+    const engine = defineEngine({
+      name: 'counter',
+      version: '1',
+      platform: 'custom',
+      start: startWith({
+        actions: { kinds: LOCATOR_ACTION_KINDS },
+        observe: async () => snapshot([
+          { ref: { id: 'plus', revision: '' }, role: 'button', name: 'Increment' },
+          { ref: { id: 'count', revision: '' }, role: 'status', text: String(taps) },
+        ]),
+        perform: async () => { taps += 1; },
+      }),
+    });
+    const model = installFakeLoopModel(({ turn, prompt }) => {
+      const target = nodeIdFor(prompt, /button "Increment"/);
+      if (turn === 1) return [{ toolName: 'tap', input: { target } }];
+      if (turn === 2) return [{ toolName: 'tap', input: { target, finish: '2' } }];
+      return [{ toolName: 'complete_step', input: { status: 'failed', summary: 'Incremented twice.' } }];
+    });
+    const { fixtures } = await attemptFixtures(engine, { config: { agents: { default: { model } } } });
+    await expect(fixtures.agent.act('Tap Increment once.')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    expect(taps).toBe(2);
+    expect(loopCalls).toHaveLength(3);
   });
 
   it.each([
     'keyboard closed', 'measured keyboard closed', 'truncated before', 'truncated after',
     'failed after updating', 'action limit', 'blank summary', 'long summary', 'requested outcome', 'system verification',
-    'wrong button', 'more actions',
+    'wrong button', 'more actions', 'different role', 'additional change', 'already visible',
   ])('does not pass on a tap alone with %s', async (scenario) => {
     let taps = 0;
     const limited = scenario === 'action limit';
@@ -56,9 +92,15 @@ describe('conditional verdict on the last tap', () => {
         observe: async () => {
           const nodes: SemanticNode[] = [
             { ref: { id: 'plus', revision: '' }, role: 'button', name: 'Increment' },
-            { ref: { id: 'count', revision: '' }, role: 'status', text: verify && taps > 0 ? 'Request rejected' : String(taps) },
+            {
+              ref: { id: 'count', revision: '' },
+              role: scenario === 'different role' ? 'heading' : 'status',
+              text: verify && taps > 0 ? 'Request rejected' : String(taps),
+            },
           ];
           if (scenario === 'keyboard closed' && taps === 0) nodes.push({ ref: { id: 'keys', revision: '' }, role: 'keyboard' });
+          if (scenario === 'additional change' && taps > 0) nodes.push({ ref: { id: 'error', revision: '' }, role: 'alert', text: 'Rejected' });
+          if (scenario === 'already visible') nodes.push({ ref: { id: 'existing', revision: '' }, role: 'status', text: 'Already here' });
           return snapshot(nodes, {
             truncated: scenario === (taps === 0 ? 'truncated before' : 'truncated after'),
             ...(scenario === 'measured keyboard closed' ? { keyboardVisible: taps === 0 } : {}),
@@ -74,7 +116,13 @@ describe('conditional verdict on the last tap', () => {
       const target = nodeIdFor(prompt, /button "Increment"/);
       if (turn === 1 && (limited || scenario === 'system verification')) return [{ toolName: 'tap', input: { target } }];
       if (turn === (limited ? 2 : 1)) {
-        const finish = scenario === 'blank summary' ? '   ' : scenario === 'long summary' ? 'x'.repeat(2_001) : 'Tapped Increment.';
+        const values: Record<string, string> = {
+          'blank summary': '   ',
+          'long summary': 'x'.repeat(2_001),
+          'already visible': 'Already here',
+          'requested outcome': 'Request rejected',
+        };
+        const finish = values[scenario] ?? '1';
         return [{ toolName: 'tap', input: { target, finish } }];
       }
       return [{ toolName: 'complete_step', input: { status: 'failed', summary: 'Check the result.' } }];
@@ -97,7 +145,7 @@ describe('conditional verdict on the last tap', () => {
     if (verify) expect(loopCalls[1]!.toolResults.join(' ')).toContain('Request rejected');
     if (scenario === 'system verification') {
       expect(loopCalls[0]!.system).toContain(system);
-      expect(loopCalls[0]!.system).not.toContain('Click "Save draft"');
+      expect(loopCalls[0]!.system).not.toContain('finish field');
     }
     expect(taps).toBe(1);
   });

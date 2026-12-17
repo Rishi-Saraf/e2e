@@ -177,7 +177,8 @@ function loopTools(
     ...guardedTools(helpers, createProjectTools(context, { ...tools, ...context.step.tools })),
     ...grammarTools(context, {
       guard: helpers.guard, screen, secretsListedByCaller: true,
-      finishTap: finishTap === undefined ? undefined : (id) => button !== undefined && screen.showsButton(id, button) ? finishTap : undefined,
+      finishTap: finishTap === undefined ? undefined : (id) =>
+        button !== undefined && context.budgets.actionsUsed() === 0 && screen.showsButton(id, button) ? finishTap : undefined,
     }),
   };
 }

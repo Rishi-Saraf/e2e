@@ -77,9 +77,9 @@ describe('a verdict sent in the same turn as the last action', () => {
     await app?.close();
   });
 
-  it('accepts an explicit verdict on a lone final tap without another model call', async () => {
+  it('accepts a lone tap when the counter shows the predicted status without another model call', async () => {
     const model = installFakeLoopModel((call) => call.turn === 1
-      ? [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Increment"/), finish: 'Tapped Increment.' } }]
+      ? [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Increment"/), finish: '1' } }]
       : [{ toolName: 'complete_step', input: { status: 'failed', summary: 'unexpected extra call' } }]);
     const { outcome, project } = await runProject(
       { 'tests/counter.e2e.ts': COUNTER_SUITE },
@@ -92,6 +92,7 @@ describe('a verdict sent in the same turn as the last action', () => {
       expect(result.status).toBe('passed');
       expect(step.metrics).toMatchObject({ actionSteps: 1, modelCalls: 1 });
       expect(loopCalls[0]!.system).toContain('only asks for actions');
+      expect(loopCalls[0]!.system).toContain('exact final text');
       expect(loopCalls[0]!.system).toContain('omit finish');
     } finally {
       project.cleanup();
@@ -102,7 +103,7 @@ describe('a verdict sent in the same turn as the last action', () => {
     const model = installFakeLoopModel((call) => call.turn === 1
       ? [
           { toolName: 'tap', input: { target: 'n99999' } },
-          { toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Increment"/), finish: 'Tapped it.' } },
+          { toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Increment"/), finish: '1' } },
         ]
       : [{ toolName: 'complete_step', input: PASSED }]);
     const { outcome, project } = await runProject(

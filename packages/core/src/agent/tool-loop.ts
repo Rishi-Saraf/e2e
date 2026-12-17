@@ -316,7 +316,7 @@ class LoopRun {
    * is wrong). A call the SDK refused before dispatch never gets here.
    */
   private readonly ranCalls = new Map<string, Promise<string | undefined>>();
-  /** A single tap requested a verdict and its resulting screen showed a change. */
+  /** A single tap requested a verdict and the resulting screen confirmed its predicted status. */
   private tapSummary: string | undefined;
   /** The executor's own tools, before the loop wraps them: the loop guard reads their handlers' marks. */
   private executorTools: ToolSet = {};
@@ -378,11 +378,16 @@ class LoopRun {
     );
   }
 
-  async run(): Promise<StepVerdict> {
+  /** Only the built-in act tools can record a confirmed status for the turn. */
+  private createExecutorTools(): ToolSet {
     const helpers = this.helpers();
-    this.executorTools = 'tools' in this.options
+    return 'tools' in this.options
       ? this.options.tools(this.context, helpers)
       : this.options.actTools(this.context, helpers, (summary) => { this.tapSummary = summary; });
+  }
+
+  async run(): Promise<StepVerdict> {
+    this.executorTools = this.createExecutorTools();
     const tools: ToolSet = {
       ...this.inTurnOrder(this.executorTools),
       complete_step: this.sameTurnConclusion(),

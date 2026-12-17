@@ -87,8 +87,9 @@ ${VERDICT_EVIDENCE}` as const;
 /** Built-in act can also take an explicit verdict on the final tap itself. */
 export const TAP_VERDICT_RULES = `Verdict rules:
 - Reply with tool calls only. A reply without a tool call spends a turn and does nothing.
-- When the step only asks for actions, you may conclude before seeing the last result. For a single command like Tap Increment once or Click "Save draft", put your summary in the finish field of the lone tap on that exact button. For a final action in a batch or any other final action, send that action and then complete_step with status "passed" in one reply. Do not claim an outcome you have not seen.
-- The runner checks the actions before accepting either verdict. If you get another turn after sending finish, the verdict was not accepted. Read the results and continue. Calls after complete_step do not run.
+- When the step only asks for actions, you may send a conditional verdict with the first and only button tap. Set the finish field to the exact final text you expect an existing status to show, e.g. "1" for Tap Increment once when the status reads "0". Never use a pending state or guess. For a commit that needs confirmation, omit finish and check the result.
+- For a final action in a batch or any other final action that needs no verification, send that action and then complete_step with status "passed" in one reply. Calls after complete_step do not run.
+- The runner checks the actions before accepting either verdict. If you get another turn after sending finish, the verdict was withheld. Read the result before acting again. Never repeat a commit without checking it.
 - If the step asks for an outcome (sign in, find, confirm, check), omit finish and read the result before concluding. Call complete_step exactly once when you have verified the goal or are certain you cannot achieve it.
 ${VERDICT_EVIDENCE}`;
 
@@ -374,7 +375,7 @@ function createNodeTools(
       description: holdable ? `${description} Pass modifiers to hold keys for the click.` : description,
       inputSchema: finishTap === undefined ? schema : schema.extend({
         finish: z.string().optional().describe(
-          'Only for a single tap or click command naming this button. Omit for an outcome to reach or verify.',
+          'Exact final text expected on an existing status after a single button tap. Omit if uncertain or asked to verify an outcome.',
         ),
       }),
       execute: (input: { readonly target: string; readonly modifiers?: readonly KeyModifier[] | undefined; readonly finish?: string | undefined }) => {
@@ -384,8 +385,8 @@ function createNodeTools(
           isTapActionName(verb) && held !== undefined ? context.actions[verb]({ id }, { modifiers: held }) : context.actions[verb]({ id });
         return acting({ done: `${lead} #${id}.`, attempt: `${tool} #${id}` }, run, {
           expectChange,
-          onChange: accept !== undefined && finish !== undefined && finish.length <= MAX_VERDICT_SUMMARY_CHARS && finish.trim() !== ''
-            ? () => accept(finish)
+          finish: accept !== undefined && finish !== undefined && finish.length <= MAX_VERDICT_SUMMARY_CHARS && finish.trim() !== ''
+            ? { status: finish, accept }
             : undefined,
         });
       },

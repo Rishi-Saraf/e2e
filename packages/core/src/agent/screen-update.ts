@@ -75,8 +75,8 @@ export interface ScreenUpdateOptions {
    * visible effect, which is what the model needs to stop repeating it.
    */
   readonly expectChange?: boolean | undefined;
-  /** Called only for a visible change between complete listings that did not dismiss a keyboard. */
-  readonly onChange?: (() => void) | undefined;
+  /** A tap can finish only when the screen confirms the exact status the model predicted. */
+  readonly finish?: { readonly status: string; readonly accept: (status: string) => void } | undefined;
   /**
    * Whether an on-screen keyboard leaving with the action is pointed out,
    * since on a touch screen the tap that closes it may have done nothing
@@ -278,7 +278,7 @@ export class ScreenPresenter {
     if (tabs?.moved === true) return `${lead}${tabs.note} ${this.full(observation)}${closed}`;
     const diff = diffScreens(previous, next);
     const changes = diff.length;
-    if (changes > 0 && !previous.truncated && !next.truncated && closed === '') options.onChange?.();
+    confirmTap(options.finish, previous, next, changes);
     // A new location with nothing listed changed (a save that only moved the URL) is said, not hidden.
     const moved = changes === 0 && located;
     // A tab opened or a new location is the action's effect, so an unchanged screen blames no control.
@@ -482,6 +482,25 @@ function tabNote(previous: ShownScreen['tabs'], next: ShownScreen['tabs']): { re
   }
   if (next === undefined) return { note: `${TABS_CLOSED}${before.count > 2 ? 's' : ''} closed; the screen shows the one tab still open.`, moved: true };
   return { note: `${TAB_SHOWN}${String(after.active)} of ${String(after.count)} now.`, moved: true };
+}
+
+/** A changed button, navigation or a pending message alone cannot confirm the requested result. */
+function confirmTap(finish: ScreenUpdateOptions['finish'], previous: ShownScreen, next: ShownScreen, changes: number): void {
+  if (finish === undefined || changes !== 1 || previous.truncated || next.truncated) return;
+  if (previous.keyboard !== next.keyboard || previous.path !== next.path || previous.tabs?.count !== next.tabs?.count) return;
+  if (statusChangedTo(previous, next, JSON.stringify(finish.status))) finish.accept(finish.status);
+}
+
+/** A status can expose its text as its accessible name or separately from a label. */
+function statusChangedTo(previous: ShownScreen, next: ShownScreen, expected: string): boolean {
+  for (const [id, line] of next.byId) {
+    const before = previous.byId.get(id);
+    if (before === line) continue;
+    const prefix = `#${id} status `;
+    if (!before?.startsWith(prefix) || before.includes(expected)) return false;
+    return line === prefix + expected || (line.startsWith(prefix) && line.endsWith(` text=${expected}`));
+  }
+  return false;
 }
 
 /** Node id at the head of one rendered line, or undefined for a marker line. */
