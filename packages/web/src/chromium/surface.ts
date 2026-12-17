@@ -348,6 +348,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
   private reconnecting: Promise<void> | undefined;
   private readonly lifetime = new AbortController();
   private disposed = false;
+  private disposing: Promise<void> | undefined;
   private generation: object = {};
   private readonly ids = new RefIds();
   private readonly tabs = new TabSet<ChromiumTab>();
@@ -1239,10 +1240,17 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
    * Closes the handle: retires the binding before awaiting its cleanup, so
    * late work reaches nothing, then releases a dedicated browser or a lease
    * and removes the handle's directory, each whatever the earlier steps did.
+   * Concurrent calls await the in-flight cleanup.
    */
-  async dispose(options: EngineDisposeOptions): Promise<void> {
-    if (this.disposed) return;
+  dispose(options: EngineDisposeOptions): Promise<void> {
+    if (this.disposing !== undefined) return raceAbort(this.disposing, options.signal, 'disposing the handle');
     this.disposed = true;
+    this.disposing = this.closeHandle(options);
+    return this.disposing;
+  }
+
+  /** Performs one-time handle teardown for `dispose()`. */
+  private async closeHandle(options: EngineDisposeOptions): Promise<void> {
     this.lifetime.abort();
     this.generation = {};
     this.tabs.dropAll();
