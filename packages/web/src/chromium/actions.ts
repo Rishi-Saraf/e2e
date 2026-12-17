@@ -80,7 +80,7 @@ type SwipeAction = { readonly direction: ScrollDirection; readonly momentum?: Mo
 type SwipePath = { readonly from: ViewportPoint; readonly to: ViewportPoint };
 
 /** Puts one finger down at a point, runs `held` while it is down, and lifts it. */
-type Touch = (at: ViewportPoint, held?: () => Promise<void>) => Promise<void>;
+type Touch = (at: ViewportPoint, held?: (going: () => void) => Promise<void>) => Promise<void>;
 
 /** One action on one node: the node, and the budget its input goes through. */
 interface Step extends NodeTarget {
@@ -1003,8 +1003,10 @@ async function wheel(page: CdpPage, budget: CallBudget, box: { readonly width: n
  * it is then. The gesture puts its finger down with `touch`, which counts
  * the finger as down once its touchStart is sent, since a send that failed
  * may still have reached the page: any failure from then on, the call's
- * cancellation, and `RELEASE_MARGIN_MS` before its deadline cancel the
- * touch, so the app never reads the failed gesture as a tap. The finger
+ * cancellation, and `RELEASE_MARGIN_MS` before its deadline, or a quarter
+ * of the time left when the touch starts if that is less, cancel the touch,
+ * so the app never reads the failed gesture as a tap. Nothing the finger
+ * does after the cancel goes out. The finger
  * lifts once, as the mouse's button does in `holding`, and the cancel goes
  * out before the call fails: a touchStart whose reply comes after the call
  * ended cannot cancel the touch of a later gesture. A tab that closes once
@@ -1025,17 +1027,23 @@ async function touchGesture(page: CdpPage, budget: CallBudget, modifiers: readon
       stopped = true;
       void lift(true).catch(() => undefined);
     };
-    signal.addEventListener('abort', stop, { once: true });
-    const timer = setTimeout(stop, Math.max(0, budget.deadline.remaining() - RELEASE_MARGIN_MS));
-    try {
+    // Fails what the finger does next once the touch was cancelled.
+    const going = (): void => {
       if (stopped) throw cut();
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    // A call with little time left keeps a share of it for the touch, so a tap that takes a moment is not cancelled at once.
+    const left = budget.deadline.remaining();
+    const timer = setTimeout(stop, Math.max(0, left - Math.min(RELEASE_MARGIN_MS, left / 4)));
+    try {
       await budget.send(() => {
         down = true;
         return page.touchscreen.start(at.x, at.y);
       });
-      await held?.();
+      going();
+      await held?.(going);
       budget.check();
-      if (stopped) throw cut();
+      going();
       await lift(false);
     } catch (cause) {
       await lift(true).catch(() => undefined);
@@ -1120,8 +1128,11 @@ async function touchDrag(page: CdpPage, budget: CallBudget, route: SwipePath, op
   const { holdMs, durationMs, settle = false } = options;
   const steps = durationMs === undefined ? TOUCH_STEPS : Math.max(2, Math.round(durationMs / FRAME_MS));
   const at = (index: number): ViewportPoint => ({ x: from.x + ((to.x - from.x) * index) / steps, y: from.y + ((to.y - from.y) * index) / steps });
-  const move = (point: ViewportPoint): Promise<void> => budget.send(() => page.touchscreen.move(point.x, point.y));
-  await touchGesture(page, budget, [], (touch) => touch(from, async () => {
+  await touchGesture(page, budget, [], (touch) => touch(from, async (going) => {
+    const move = (point: ViewportPoint): Promise<void> => {
+      going();
+      return budget.send(() => page.touchscreen.move(point.x, point.y));
+    };
     if (holdMs !== undefined) await holdFinger(budget, holdMs);
     if (durationMs === undefined) {
       // FIXME: a move that scrolls is answered with the page's next frame. When each move waits for its answer, each lands in

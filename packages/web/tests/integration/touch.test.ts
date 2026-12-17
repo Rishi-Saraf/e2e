@@ -242,6 +242,8 @@ const ROUTES: Record<string, string> = {
     document.querySelector('[role=list]').scrollTop = 500;
   </script>`,
   '/frame-drawer': `<!doctype html><style>body{margin:0}iframe{position:fixed;left:0;top:0;width:300px;height:400px;border:0;transform:translateX(300px);transition:transform 450ms linear}iframe.open{transform:none}</style><iframe srcdoc="<style>body{margin:0}</style><div role='list' ontouchstart='parent.frameAt = parent.document.querySelector(&quot;iframe&quot;).getBoundingClientRect().x' style='height:400px;overflow:auto'><div style='height:3000px'>Rows</div></div>"></iframe>`,
+  // The page holds the touch until after the touch was cancelled, short of the step's deadline.
+  '/briefly-blocking-touch': `<!doctype html><style>body{margin:0}button{display:block;width:200px;height:100px;border:0}</style><script>window.heard = []</script><button ontouchstart="if (!window.blocked) { window.blocked = true; const end = Date.now() + 450; while (Date.now() < end); }" ontouchmove="heard.push('moved')">Block</button><button onclick="heard.push('Other')">Other</button>`,
   '/blocking-touch': `<!doctype html><style>body{margin:0}button{display:block;width:200px;height:100px;border:0}</style><script>window.heard = []</script><button ontouchstart="if (!window.blocked) { window.blocked = true; const end = Date.now() + 1500; while (Date.now() < end); }">Block</button><button onclick="heard.push('Other')" ontouchcancel="heard.push('cancelled')">Other</button>`,
   '/list-at-edge': `<!doctype html><style>body{margin:0}</style><div role="list" ontouchstart="window.touched = true" style="position:fixed;left:0;top:100%;width:200px;height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
   '/hidden-list-below': `<!doctype html><style>body{margin:0}</style><div style="height:2000px"></div><div role="list" aria-label="Hidden" style="visibility:hidden;height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
@@ -629,6 +631,23 @@ describe('web({ touchscreen })', () => {
     await session.screen.navigate('/blocking-touch');
     await expect(session.screen.getByRole('button', 'Block').tap({ timeout: 500 })).rejects.toThrow();
     await session.screen.tapAt({ x: 100, y: 150 });
+    expect(await session.screen.evaluate('window.heard')).toEqual(['Other']);
+  });
+
+  it('fails a swipe whose touch the page holds past its timeout as a touch cut short, and lifts its finger', async () => {
+    await using session = await launch(web({ touchscreen: true }), { app: { url }, timeout: 500 });
+    await session.screen.navigate('/briefly-blocking-touch');
+    await expect(session.screen.swipe({ from: { x: 100, y: 80 }, to: { x: 100, y: 20 } })).rejects.toMatchObject({
+      message: expect.stringContaining('the touch was cancelled before it ended'),
+    });
+    await session.screen.tapAt({ x: 100, y: 150 });
+    expect(await session.screen.evaluate('window.heard')).toEqual(['Other']);
+  });
+
+  it('taps a point with a timeout of a tenth of a second', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/blocking-touch');
+    await session.screen.tapAt({ x: 100, y: 150 }, { timeout: 100 });
     expect(await session.screen.evaluate('window.heard')).toEqual(['Other']);
   });
 
