@@ -84,7 +84,7 @@ const ROUTES: Record<string, string> = {
   '/contents-slides': `<!doctype html><style>body{margin:0}@keyframes slide{from{transform:translateX(0)}to{transform:translateX(200px)}}span{display:inline-block;width:120px;height:40px;animation:slide 600ms linear forwards}</style><button style="display:contents" onclick="window.state = document.querySelector('span').getAnimations()[0]?.playState ?? 'none'"><span>Slides</span></button>`,
   '/swipe-leaves': `<!doctype html><style>body{margin:0}</style><div role="list" ontouchend="setTimeout(() => { location.href = '/' }, 5)" style="height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
   '/contents-flat-root': `<!doctype html><style>body{margin:0}</style><script>window.heard = []</script><iframe style="display:block;border:0;width:200px;height:120px;transform:scale(2);transform-origin:0 0" srcdoc="<style>html,body{margin:0;height:0}</style><button style='display:contents' onclick='parent.heard.push(&quot;Fixed&quot;)'><span style='position:fixed;top:60px;left:20px;width:100px;height:40px'>Fixed</span></button>"></iframe>`,
-  '/shift-overlap': `<!doctype html><style>body{margin:0}button{display:block;width:120px;height:40px}</style><script>window.seen = []</script><button disabled onclick="seen.push('Wait ' + event.shiftKey)">Wait</button><button onclick="seen.push('Other ' + event.shiftKey)">Other</button><button onpointerdown="seen.push('Press ' + event.shiftKey)">Press</button><button id="soon" disabled onclick="seen.push('Soon ' + event.shiftKey)">Soon</button><script>setTimeout(() => { document.querySelector('button').disabled = false; }, 1500); setTimeout(() => { document.getElementById('soon').disabled = false; }, 600)</script>`,
+  '/shift-overlap': `<!doctype html><style>body{margin:0}button{display:block;width:120px;height:40px}</style><script>window.seen = []</script><button disabled onclick="seen.push('Wait ' + event.shiftKey)">Wait</button><button onclick="seen.push('Other ' + event.shiftKey)">Other</button><button onpointerdown="seen.push('Press ' + event.shiftKey)">Press</button><button id="soon" disabled onclick="seen.push('Soon ' + event.shiftKey)">Soon</button><button onmousedown="seen.push('Busy ' + event.altKey + ' ' + event.shiftKey); const end = Date.now() + 1000; while (Date.now() < end);">Busy</button><script>setTimeout(() => { document.querySelector('button').disabled = false; }, 1500); setTimeout(() => { document.getElementById('soon').disabled = false; }, 600)</script>`,
   '/slotted-closed': `<!doctype html><div id="host"><span>Slotted</span></div>${LISTEN}<script>
     document.getElementById('host').attachShadow({ mode: 'closed' }).innerHTML = '<button style="width:140px;height:60px"><slot></slot></button>';
   </script>`,
@@ -1016,6 +1016,30 @@ describe('web({ touchscreen })', () => {
     await second;
     await session.screen.getByRole('button', 'Other').tap();
     expect(await session.screen.evaluate<string[]>('window.seen')).toEqual(['Soon true', 'Wait true', 'Other false']);
+  });
+
+  it('keeps a modifier down for a tap that waits after a tap started with it at the same time ends', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/shift-overlap');
+    await Promise.all([
+      session.screen.getByRole('button', 'Soon').tap({ modifiers: ['Shift'], timeout: 5_000 }),
+      session.screen.getByRole('button', 'Wait').tap({ modifiers: ['Shift'], timeout: 5_000 }),
+    ]);
+    await session.screen.getByRole('button', 'Other').tap();
+    expect(await session.screen.evaluate<string[]>('window.seen')).toEqual(['Soon true', 'Wait true', 'Other false']);
+  });
+
+  it('releases a modifier a tap held when the tap ends while a click with other modifiers has it up', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/shift-overlap');
+    const waiting = session.screen.getByRole('button', 'Wait').tap({ modifiers: ['Shift'], timeout: 800 });
+    await sleep(300);
+    // The page stays busy for a second from the click's press, so the tap ends while the click still has Shift up.
+    const busy = session.screen.getByRole('button', 'Busy').click({ modifiers: ['Alt'], timeout: 5_000 });
+    await expect(waiting).rejects.toThrow();
+    await busy;
+    await session.screen.getByRole('button', 'Other').tap();
+    expect(await session.screen.evaluate<string[]>('window.seen')).toEqual(['Busy true false', 'Other false']);
   });
 
   it('leaves a modifier down after a tap when the test released and pressed it again while the tap waited', async () => {
