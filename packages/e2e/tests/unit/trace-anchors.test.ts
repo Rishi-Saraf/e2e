@@ -252,6 +252,7 @@ describe('describeDelta', () => {
   it('does not mistake emails, URLs, paths, packages, redaction markers, or query strings for symbol secrets', () => {
     const stable = [
       'alice2026@example.com',
+      'alice2026@example.com.',
       '(alice2026@example.com)',
       '"alice2026@example.com."',
       'https://api2.example.com/v1?a=1',
@@ -262,6 +263,7 @@ describe('describeDelta', () => {
       'v12.34.56-beta.1',
       'price=$19.99/mo',
       'page=1&sort=asc',
+      '?page=2&sort=price+tax',
       '100%Guaranteed!',
       'Order#1234567',
       'Step(1/10):Save',
@@ -556,6 +558,9 @@ describe('deltaMismatch', () => {
     expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7%' }], [issued('a', 'zY9@pL4$wR8!cT2&')])).toBe(true);
     expect(holds([{ role: 'alert', text: 'Temporary password: "aB3!kQ9#xZ2$mN7%".' }], [issued('a', '"zY9@pL4$wR8!cT2&".')])).toBe(true);
     expect(holds([{ role: 'alert', text: 'Temporary password: "aB3!kQ9#xZ2."' }], [issued('a', '"zY9@pL4$wR8;"')])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7.' }], [issued('a', 'zY9@pL4$wR8!cT2;')])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7.' }], [issued('a', 'zY9@pL4$wR8!cT2&')])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'Query failed: ?page=2&sort=price+tax' }], [node('q', { role: 'alert', text: 'Query failed: ?page=2&sort=price+shipping' })])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7%' }], [node('x', { role: 'alert', text: 'Password reset failed' })])).toBe(false);
   });
 

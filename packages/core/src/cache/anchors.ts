@@ -233,7 +233,7 @@ const STRUCTURED_TOKEN: readonly RegExp[] = [
   /^(?:\.\.?\/|\/|~\/|[A-Za-z]:\\)/,
   /^@[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+(?:@\S+)?$/,
   /^[A-Za-z0-9][A-Za-z0-9._-]*@v?\d+(?:\.\d+){1,2}(?:[-+][A-Za-z0-9.-]+)?$/,
-  /^\??[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+(?:&[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+)*$/,
+  /^\??[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.+-]+(?:&[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.+-]+)*$/,
   /^(?:[A-Za-z_]+=)?(?:[A-Z]{2,3})?[$€£¥]\d[\d,]*(?:\.\d+)?(?:\/[A-Za-z0-9]+)?$/,
 ];
 
@@ -299,8 +299,8 @@ function hasSymbolSecret(text: string): boolean {
   for (const match of text.matchAll(/\S+/g)) {
     const raw = match[0];
     const { lead, body } = unwrapToken(raw);
+    if (lead === '' && body !== raw && isSymbolSecret(raw)) return true;
     if (isSymbolSecret(body)) return true;
-    if (lead === '' && body.length < 12 && body !== raw && isSymbolSecret(raw)) return true;
   }
   return false;
 }
@@ -308,8 +308,8 @@ function hasSymbolSecret(text: string): boolean {
 function maskSymbolSecrets(text: string): string {
   return text.replace(/\S+/g, (raw) => {
     const { lead, body, trail } = unwrapToken(raw);
+    if (lead === '' && body !== raw && isSymbolSecret(raw)) return '#';
     if (isSymbolSecret(body)) return `${lead}#${trail}`;
-    if (lead === '' && body.length < 12 && body !== raw && isSymbolSecret(raw)) return '#';
     return raw;
   });
 }
