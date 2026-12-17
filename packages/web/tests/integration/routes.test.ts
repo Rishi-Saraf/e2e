@@ -351,15 +351,22 @@ describe('browser route and waitForResponse decisions', () => {
     });
     const [link] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'link', exact: true }, name: { kind: 'string', value: 'Stalled navigation', exact: true } } }, call({ timeoutMs: 5_000 }));
     let continued = false;
+    let innerError: unknown;
     try {
       await expect(browser.waitForDownload(async () => {
-        await surface.perform(link!.ref, { kind: 'tap' }, call({ timeoutMs: 5_000 }));
-        continued = true;
+        try {
+          await surface.perform(link!.ref, { kind: 'tap' }, call({ timeoutMs: 5_000 }));
+          continued = true;
+        } catch (cause) {
+          innerError = cause;
+          throw cause;
+        }
       }, { timeout: 250 })).rejects.toMatchObject({
         code: 'ACTION_FAILED',
         message: expect.stringContaining('exceeded its timeout'),
       });
       expect(continued).toBe(false);
+      expect(innerError).toBeDefined();
     } finally {
       server.closeAllConnections();
     }
