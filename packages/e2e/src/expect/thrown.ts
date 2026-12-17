@@ -1,11 +1,11 @@
 /** What `toThrow` compares: a thrown value or a rejection against the caller's expectation. */
 
 import { types } from 'node:util';
-import { equals, isAsymmetric, iterableEquality } from '@vitest/expect';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import type { ThrowExpectation } from '../types/expect.ts';
 import { format, isError } from './format.ts';
+import { vitestExpect } from './vitest-expect.ts';
 
 /** A thrown value's message as Jest reads it: its `message` when that is a string, else the value as text. */
 function messageOf(value: unknown): string {
@@ -33,7 +33,10 @@ function sameError(wanted: Messaged, got: Messaged): boolean {
     if (wanted.message !== got.message) return false;
     const [wantedCause, gotCause] = [wanted.cause, got.cause];
     if (wantedCause == null || gotCause == null) return wantedCause == null && gotCause == null;
-    if (!isError(wantedCause) || !isError(gotCause)) return equals(wantedCause, gotCause, [iterableEquality]);
+    if (!isError(wantedCause) || !isError(gotCause)) {
+      const { equals, iterableEquality } = vitestExpect();
+      return equals(wantedCause, gotCause, [iterableEquality]);
+    }
     // Two chains that came back to a pair already compared are the same loop.
     const against = compared.get(wantedCause) ?? new Set();
     if (against.has(gotCause)) return true;
@@ -80,7 +83,7 @@ export function describeExpected(expected: ThrowExpectation | undefined): string
     requireClass('toThrow', expected);
     return ` an instance of ${expected.name || 'the class'}`;
   }
-  if (isAsymmetric(expected)) return ` a value matching ${format(expected)}`;
+  if (vitestExpect().isAsymmetric(expected)) return ` a value matching ${format(expected)}`;
   if (hasMessage(expected)) {
     const cause = expected.cause == null ? '' : ` and the cause ${format(expected.cause)}`;
     return ` an error with the message ${format(expected.message)}${cause}`;
@@ -102,6 +105,6 @@ export function matchesThrown(thrown: unknown, expected: ThrowExpectation | unde
   // A global or sticky RegExp keeps `lastIndex`, which `testPattern` resets: the same error matches the same way every time.
   if (types.isRegExp(expected)) return testPattern(expected.source, expected.flags, messageOf(thrown));
   if (typeof expected === 'function') return isInstance('toThrow', thrown, expected);
-  if (isAsymmetric(expected)) return expected.asymmetricMatch(thrown);
+  if (vitestExpect().isAsymmetric(expected)) return expected.asymmetricMatch(thrown);
   return hasMessage(expected) && sameError(expected, hasMessage(thrown) ? thrown : { message: messageOf(thrown) });
 }

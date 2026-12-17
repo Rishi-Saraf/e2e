@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { locatedNode, placeBoxInFrame } from '../../src/project.ts';
-import type { RawNodeData } from '../../src/read-node.ts';
+import type { SemanticNode } from '@e2e-dev/core/engine';
+import { assembleTree, locatedNode, placeBoxInFrame, type FrameChild } from '../../src/project.ts';
+import type { RawNodeData, RawObservedNode } from '../../src/read-node.ts';
 
 const FRAME = { x: 40, y: 30, width: 300, height: 150 };
 
@@ -52,11 +53,63 @@ describe('locatedNode', () => {
   });
 
   it('places the box in the frame content box, past its border and padding', () => {
-    const frame = { border: { x: 30, y: 20, width: 320, height: 170 }, inset: { x: 10, y: 10, width: 300, height: 150 } };
+    const frame = { border: { x: 30, y: 20, width: 320, height: 170 }, inset: { x: 10, y: 10, width: 300, height: 150 }, ancestors: [] };
     expect(locatedNode(ref, raw, frame).rect).toEqual({ x: 50, y: 50, width: 50, height: 40 });
   });
 
   it('leaves a node of a frame with no box without one', () => {
     expect(locatedNode(ref, raw, null).rect).toBeUndefined();
+  });
+
+  describe('in a frame that overflows the frame around it', () => {
+    // The outer frame's content box starts at (105, 55) and is 100 wide. The
+    // inner frame sits 90 into the outer document, so only its first 10px show.
+    const outer = { border: { x: 100, y: 50, width: 110, height: 90 }, inset: { x: 5, y: 5, width: 100, height: 80 } };
+    const innerInOuter = { x: 90, y: 10, width: 60, height: 60 };
+    const inset = { x: 0, y: 0, width: 60, height: 60 };
+    const inner = { border: { x: 195, y: 65, width: 60, height: 60 }, inset, ancestors: [outer] };
+
+    /** The node as `observe` reports it: read in the inner document, then placed through both frames. */
+    function observed(rect: NonNullable<RawNodeData['rect']>): SemanticNode {
+      const root: RawObservedNode = { ...raw, role: null, name: null, rect: null, parent: -1 };
+      /** A document holding one node, with a child document under it when it is a frame. */
+      const documentOf = (node: RawNodeData, child?: FrameChild): SemanticNode =>
+        assembleTree([root, { ...node, parent: 0 }], ['root', 'node'], [], new Map(child === undefined ? [] : [[1, child]]));
+      const frame = { ...root, role: 'iframe' };
+      const innerDocument = documentOf({ ...raw, rect });
+      const outerDocument = documentOf({ ...frame, rect: innerInOuter }, { tree: innerDocument, inset });
+      const host = documentOf({ ...frame, rect: outer.border }, { tree: outerDocument, inset: outer.inset });
+      // Host root, outer frame, outer root, inner frame, inner root, then the node.
+      return [0, 0, 0, 0, 0].reduce((node) => node.children![0]!, host);
+    }
+
+    it('drops the box of a node the outer frame hides, as the observed tree does', () => {
+      const rect = { x: 20, y: 10, width: 30, height: 20 };
+      const located = locatedNode(ref, { ...raw, rect }, inner);
+      expect(located.rect).toBeUndefined();
+      expect(located.origin).toBeUndefined();
+      expect(observed(rect).rect).toBeUndefined();
+    });
+
+    it('clips a node the outer frame cuts to the part showing, as the observed tree does', () => {
+      const rect = { x: 0, y: 10, width: 30, height: 20 };
+      const located = locatedNode(ref, { ...raw, rect }, inner);
+      expect(located.rect).toEqual({ x: 195, y: 75, width: 10, height: 20 });
+      expect(located.rect).toEqual(observed(rect).rect);
+      expect(located.origin).toEqual(observed(rect).origin);
+    });
+
+    it('keeps the unclipped corner as the origin when the outer frame clips it away', () => {
+      const cut = { border: { x: 55, y: 65, width: 60, height: 60 }, inset, ancestors: [outer] };
+      expect(locatedNode(ref, { ...raw, rect: { x: 40, y: 10, width: 20, height: 20 } }, cut)).toMatchObject({
+        rect: { x: 105, y: 75, width: 10, height: 20 },
+        origin: { x: 95, y: 75 },
+      });
+    });
+
+    it('leaves a node without a box when the outer frame shows nothing of its frame', () => {
+      const away = { border: { x: 400, y: 65, width: 60, height: 60 }, inset, ancestors: [outer] };
+      expect(locatedNode(ref, raw, away).rect).toBeUndefined();
+    });
   });
 });

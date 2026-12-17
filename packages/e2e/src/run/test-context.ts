@@ -1,3 +1,4 @@
+import type { HELD_FIXTURES } from '../collect/built-ins.ts';
 import type { Client } from '@e2e-dev/core/lib/run/client';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { compose } from '@e2e-dev/core/lib/run/context';
@@ -25,9 +26,6 @@ export function testContext(client: Client, target: string, owner?: { name: stri
     [Symbol.asyncDispose]: () => (owner ? owner.dispose() : Promise.resolve()),
   });
 }
-
-/** The fixtures the test's own context holds under the same names: an override of one from `test.extend()` is what the context holds too. */
-export const HELD_FIXTURES = ['app', 'screen', 'agent'] as const satisfies readonly (keyof TestContext)[];
 
 /** The values `test.extend()` overrides handed over for some of the fixtures a context holds, by name. */
 export type HeldOverrides = Partial<Record<(typeof HELD_FIXTURES)[number], unknown>>;

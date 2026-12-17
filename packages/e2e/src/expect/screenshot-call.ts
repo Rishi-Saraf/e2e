@@ -2,13 +2,14 @@
 
 import { createHash } from 'node:crypto';
 import type { LocatorExpression } from '@e2e-dev/core/lib/engine/surface';
-import { isFraction, isPixelCount } from '@e2e-dev/core/lib/config/screenshot-tolerance';
+import { isFraction, isPixelCount, isScreenshotScale } from '@e2e-dev/core/lib/config/screenshot-tolerance';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import type { ImageTolerance } from '@e2e-dev/core/lib/internal/image';
 import { checkStepTimeout } from '@e2e-dev/core/lib/internal/time';
 import { isPlainObject, rejectUnknownOptions } from '@e2e-dev/core/lib/internal/options';
 import { parseScreenshotRegion, type ScreenshotRegion } from '@e2e-dev/core/lib/internal/screenshot-region';
 import { locatorInternals, ownedLocator, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
+import type { ScreenshotScale } from '@e2e-dev/core/lib/types';
 import type { ScreenshotContext } from '../run/screenshots.ts';
 import type { ScreenshotAssertionOptions } from '../types/expect.ts';
 
@@ -17,6 +18,7 @@ export interface ScreenshotCall {
   /** The stored screenshot's name without its suffix and extension. */
   readonly stem: string;
   readonly tolerance: ImageTolerance;
+  readonly scale: ScreenshotScale;
   readonly masks: readonly LocatorExpression[];
   readonly maskColor: readonly [number, number, number];
   readonly timeout: number | undefined;
@@ -28,7 +30,7 @@ export type ScreenshotTarget =
   | { readonly kind: 'locator'; readonly expression: LocatorExpression }
   | { readonly kind: 'screen'; readonly region: ScreenshotRegion };
 
-const OPTION_KEYS = ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio', 'mask', 'maskColor', 'timeout', 'fullPage', 'clip'] as const;
+const OPTION_KEYS = ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio', 'scale', 'mask', 'maskColor', 'timeout', 'fullPage', 'clip'] as const;
 const DEFAULT_MASK_COLOR: readonly [number, number, number] = [255, 0, 255];
 /** Characters a stored screenshot's name may not hold: path separators, controls, and what Windows refuses in a file name. */
 const UNSAFE_NAME = /[\\/<>:"|?*\p{Cc}]/u;
@@ -70,6 +72,10 @@ export function parseScreenshotCall(
   if (maxDiffPixels !== undefined && !isPixelCount(maxDiffPixels)) {
     throw new TestError('INVALID_ARGUMENT', `${api} option maxDiffPixels must be a whole number of pixels, 0 or more`);
   }
+  const scale: unknown = options?.scale;
+  if (scale !== undefined && !isScreenshotScale(scale)) {
+    throw new TestError('INVALID_ARGUMENT', `${api} option scale must be "css" or "device"`);
+  }
   const timeout: unknown = options?.timeout;
   checkStepTimeout(timeout, `${api} option`);
   const maxDiffPixelRatio = fraction(api, 'maxDiffPixelRatio', options?.maxDiffPixelRatio);
@@ -82,6 +88,7 @@ export function parseScreenshotCall(
       maxDiffPixels: budget.maxDiffPixels,
       maxDiffPixelRatio: budget.maxDiffPixelRatio,
     },
+    scale: scale ?? store.scale ?? 'css',
     masks: maskExpressions(api, context, options?.mask),
     maskColor: options?.maskColor === undefined ? DEFAULT_MASK_COLOR : parseColor(api, options.maskColor),
     timeout,

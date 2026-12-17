@@ -8,7 +8,7 @@
  * more to say, never an error.
  */
 
-import { isCiMode } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode } from '@e2e-dev/core/lib/config/ci';
 import { githubPullRequestPayload } from './github-event.ts';
 
 /** The CI run; present in CI mode or when a provider below names its run, `{}` when none does. */

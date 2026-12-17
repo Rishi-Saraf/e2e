@@ -9,6 +9,62 @@ import { EngineError, InfrastructureError, type EngineDoctorCheck } from '@e2e-d
 import { browserType, type BrowserName } from './browser-connection.ts';
 import { missingHostLibraries, missingLibrariesMessage, type HostLibraryProbe } from './host-libraries.ts';
 
+const ownRequire = createRequire(import.meta.url);
+
+/** Playwright checks npm aliases only for unset variables. An empty value masks both aliases. */
+function playwrightEnv(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  return env[key] ?? env[`npm_config_${key.toLowerCase()}`] ?? env[`npm_package_config_${key.toLowerCase()}`];
+}
+
+/** The registry directory used by the pinned Playwright on Linux and macOS. */
+function browserCache(env: NodeJS.ProcessEnv, packageRoot: string): string {
+  const configured = playwrightEnv(env, 'PLAYWRIGHT_BROWSERS_PATH');
+  if (configured === '0') return path.join(packageRoot, '.local-browsers');
+  const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Caches') : env['XDG_CACHE_HOME'] || path.join(os.homedir(), '.cache');
+  const directory = configured || path.join(base, 'ms-playwright');
+  return path.isAbsolute(directory) ? directory : path.resolve(playwrightEnv(env, 'INIT_CWD') || process.cwd(), directory);
+}
+
+interface BrowserDescriptor {
+  name: string;
+  revision: string;
+  revisionOverrides?: Record<string, string>;
+}
+
+/** Only a cache hit can bypass Playwright. It owns platform overrides and all install decisions. */
+function cachedExecutable(name: BrowserName, env: NodeJS.ProcessEnv, headed: boolean): string | undefined {
+  const shell = name === 'chromium' && !headed;
+  if (process.platform !== 'linux' && !(process.platform === 'darwin' && shell)) return undefined;
+  if (process.arch !== 'x64' && process.arch !== 'arm64') return undefined;
+  if (env['PLAYWRIGHT_HOST_PLATFORM_OVERRIDE'] || process.env['PLAYWRIGHT_HOST_PLATFORM_OVERRIDE']) return undefined;
+
+  try {
+    // Once loaded, Playwright keeps the registry it computed at import time, even if process.env changes.
+    const entry = ownRequire.resolve('playwright-core');
+    if (ownRequire.cache[entry]) return undefined;
+    const root = path.dirname(entry);
+    const cache = browserCache(process.env, root);
+    if (env !== process.env && browserCache(env, root) !== cache) return undefined;
+    const { browsers } = ownRequire(path.join(root, 'browsers.json')) as { browsers: BrowserDescriptor[] };
+    const browser = browsers.find((item) => item.name === name);
+    if (!browser?.revision || browser.revisionOverrides) return undefined;
+    if (shell) {
+      const build = browsers.find((item) => item.name === 'chromium-headless-shell');
+      if (build?.revision !== browser.revision || build.revisionOverrides) return undefined;
+      return headlessShellExecutable(cache, browser.revision);
+    }
+    const relative = {
+      chromium: process.arch === 'arm64' ? 'chrome-linux-arm64/chrome' : 'chrome-linux64/chrome',
+      firefox: 'firefox/firefox',
+      webkit: 'pw_run.sh',
+    };
+    const executable = path.join(cache, `${name}-${browser.revision}`, relative[name]);
+    return existsSync(executable) ? executable : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The executable of `chromium_headless_shell-<revision>` under `browsersPath`, once it finished installing. */
 function headlessShellExecutable(browsersPath: string, revision: string): string | undefined {
   const shellRoot = path.join(browsersPath, `chromium_headless_shell-${revision}`);
@@ -25,8 +81,10 @@ function headlessShellExecutable(browsersPath: string, revision: string): string
  * full build), false when it is not on disk, or undefined when `env` points at another cache
  * than this process loaded.
  */
-async function installedExecutable(name: BrowserName, env: NodeJS.ProcessEnv, headed: boolean): Promise<string | false | undefined> {
+export async function installedExecutable(name: BrowserName, env: NodeJS.ProcessEnv, headed: boolean): Promise<string | false | undefined> {
   if (env['PLAYWRIGHT_BROWSERS_PATH'] !== process.env['PLAYWRIGHT_BROWSERS_PATH']) return undefined;
+  const cached = cachedExecutable(name, env, headed);
+  if (cached) return cached;
   try {
     const executable = (await browserType(name)).executablePath();
     if (headed || name !== 'chromium') return existsSync(executable) && executable;
@@ -61,8 +119,7 @@ export async function missingBrowserLibraries(name: BrowserName, env: NodeJS.Pro
 
 /** The `node` arguments that run the pinned `playwright-core` CLI with `args`. */
 function playwrightCliArgs(args: readonly string[]): string[] {
-  const require = createRequire(import.meta.url);
-  return [path.join(path.dirname(require.resolve('playwright-core/package.json')), 'cli.js'), ...args];
+  return [path.join(path.dirname(ownRequire.resolve('playwright-core/package.json')), 'cli.js'), ...args];
 }
 
 /**

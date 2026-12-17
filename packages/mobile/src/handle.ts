@@ -70,7 +70,7 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
       await operate(held, 'screen.navigate', call, (surface, budget) => surface.navigate(screenLink(url, surface.linkBase), checked.app, call.signal, budget));
     },
     back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
-    openApp: (options, call) => operate(held, 'app.open', call, (surface) => surface.openRequestedApp(openOptions(options), call.signal), true),
+    openApp: (options, call) => operate(held, 'app.open', call, (surface, budget) => surface.openRequestedApp(openOptions(options), call.signal, budget), true),
     reset: (call) => operate(held, 'reset', call, (surface) => surface.reset(call), true),
     closeApp: (call) => operate(held, 'close', call, (surface) => surface.closeApp(call.signal), true),
     keyboard: {

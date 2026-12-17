@@ -213,7 +213,7 @@ describe('registration', () => {
     expect(registration.tests.map((item) => [item.mode, item.options, item.tags])).toEqual([
       ['skip', { tags: ['@fs'], timeout: 5000, skip: true }, ['@fs']],
       ['skip', { skip: 'no inotify on macOS' }, []],
-      ['skip', { skip: '' }, []],
+      ['skip', { skip: true }, []],
       ['skip', { skip: true }, []],
       ['skip', { only: true, skip: true }, []],
       ['normal', { tags: ['@fs'] }, ['@fs']],

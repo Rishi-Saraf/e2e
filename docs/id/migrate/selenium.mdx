@@ -12,13 +12,13 @@ export const migrationPrompt = `Migrasikan tes Selenium proyek ini ke e2e, satu 
 1. Baca panduan migrasi di atas. Panduan itu memetakan konfigurasi Selenium dan panggilan WebDriver ke e2e, serta mencantumkan apa yang belum dimiliki e2e.
 2. Tes e2e berupa TypeScript. Jika rangkaian tes Selenium berupa Java, Python, atau bahasa lain, tanyakan saya di mana proyek tes baru harus berada, misalnya folder \`e2e/\` dengan \`package.json\` sendiri.
 3. Jika proyek itu belum punya konfigurasi e2e (\`e2e.config.ts\`, \`.mts\`, \`.js\`, atau \`.mjs\`), jalankan \`npx e2e init --yes\` (atau padanannya di pnpm atau bun) di sana. Perintah itu menulis konfigurasi dan tes contoh, dan belum memasang apa pun.
-4. Baca skill e2e (\`npx e2e guide\` mencetaknya, \`npx e2e guide <topic>\` mencetak satu topik) dan ikuti untuk setiap langkah di bawah.
+4. Baca skill e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\`, atau \`node_modules/e2e/skills/e2e/SKILL.md\`; jika belum ada, jalankan \`npx skills add e2e-inc/e2e\` atau pasang dependensi lebih dulu) dan ikuti untuk setiap langkah di bawah.
 5. Jika Anda menjalankan init, tanyakan model mana yang dipakai untuk langkah agent: langganan ChatGPT, GitHub Copilot, OpenCode Console, atau SuperGrok, API key, atau model lokal. Konfigurasikan dengan paket providernya. Jika perlu masuk, berikan saya perintah \`npx e2e login\` dan tunggu sampai saya mengonfirmasi.
 6. Atur \`app\` milik target ke URL yang dipakai setiap \`driver.get\`, dan perintah yang memulai aplikasi bila rangkaian tes yang memulainya. Pindahkan kata sandi dan token ke \`credentials\` atau \`secrets\`.
 7. Pasang dependensi.
 8. Daftarkan page object dan alur yang memakainya, lalu tanyakan saya mana yang dipindahkan lebih dulu. Sarankan satu page object beserta alurnya.
 9. Tulis ulang alur itu sebagai file \`.e2e.ts\` di bawah \`tests/\` (e2e menjalankan \`tests/**/*.e2e.ts\` secara bawaan) dengan tabel di panduan. Periksa "Yang belum dimiliki e2e" sebelum mem-porting alur. Jika daftar itu memuat panggilan yang dibutuhkan alur, pakai solusi "Gunakan hari ini", atau biarkan alur di Selenium dan sebutkan alasannya. Utamakan query role, label, dan test id daripada CSS dan XPath. Ganti setiap wait dan \`Thread.sleep\` dengan assertion locator. Persempit query yang cocok dengan beberapa node. Ubah kode penyiapan page object menjadi fixture.
-10. Jaga navigasi dan assertion akhir tetap deterministik, dengan \`app.open()\` dan assertion locator. Jika serangkaian interaksi berskrip sering rusak, usulkan tujuan \`agent.act\` sebagai gantinya.
+10. Jaga navigasi dan assertion akhir tetap deterministik, dengan \`screen.navigate()\` dan assertion locator. Jika serangkaian interaksi berskrip sering rusak, usulkan tujuan \`agent.act\` sebagai gantinya.
 11. Jalankan file baru dengan \`npx e2e run <file>\` dan perbaiki sampai lolos. Simpan tes Selenium sampai saya mengonfirmasi bahwa tes itu boleh dihapus.
 12. Ringkas alur mana yang dipindahkan, mana yang tetap di Selenium, dan alasannya.`;
 
@@ -33,7 +33,7 @@ jalankan kedua rangkaian dan pindahkan satu alur demi satu alur.
 
 </SetupPrompt>
 
-Untuk migrasi yang berlangsung lintas beberapa sesi, [skill `migrate-to-e2e`](/migrate#let-an-agent-migrate-the-suite) mencatat apa yang sudah dipindahkan di file progres dan menjaga rangkaian tes lama tetap berjalan sampai Anda memensiunkan setiap tes.
+Untuk migrasi yang berlangsung lintas beberapa sesi, pasang [skill `e2e`](/migrate#let-an-agent-migrate-the-suite) agar agent Anda terus memindahkan satu bagian demi satu bagian selagi rangkaian tes lama tetap hijau.
 
 ## Porting konfigurasi
 
@@ -64,13 +64,13 @@ assertEquals("Welcome back, admin!",
 import { test } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 
-test('signs in', async ({ app, screen, browser }) => {
+test('signs in', async ({ screen, context }) => {
   const admin = credentials.user('admin');
-  await app.open('/login');
+  await screen.navigate('/login');
   await screen.getByLabel('Username').fill(admin.username);
   await screen.getByLabel('Password').fill(admin.password);
   await screen.getByRole('button', 'Sign in').tap();
-  await expect(browser).toHaveURL('/dashboard');
+  await expect(screen).toHaveURL('/dashboard');
   await expect(screen.getByRole('status')).toHaveText('Welcome back, admin!');
 });
 ```
@@ -79,24 +79,28 @@ test('signs in', async ({ app, screen, browser }) => {
 
 | Selenium | e2e |
 | --- | --- |
-| `driver.get(url)`, `navigate().back()`, `.forward()`, `.refresh()` | `app.open(path)`, `app.back()`, `browser.forward()`, `browser.reload()` |
-| `getCurrentUrl()`, `getTitle()`, `manage().addCookie`, `getScreenshotAs` | `browser.url()`, `browser.title()`, `browser.setCookies`, `app.screenshot('label')` |
-| `By.id('x')` | `browser.locator('#x')`, atau `'[id="x"]'` bila id memuat `:`, `.`, `$`, atau diawali angka |
-| `By.name`, `By.cssSelector`, `By.xpath` | `browser.locator('[name="x"]')`, `browser.locator('css or xpath')` |
+| `driver.get(url)`, `navigate().back()`, `.forward()`, `.refresh()` | `screen.navigate(path)`, `screen.back()`, `screen.forward()`, `screen.reload()` |
+| `getCurrentUrl()`, `getTitle()`, `manage().addCookie`, `getScreenshotAs` | `screen.url()`, `screen.title()`, `context.setCookies`, `screen.screenshot('label')` |
+| `element.getScreenshotAs()`, `getFullPageScreenshotAs()` | `locator.screenshot('label')`, `screen.screenshot('label', { fullPage: true })` |
+| `By.id('x')` | `screen.locator('#x')`, atau `'[id="x"]'` bila id memuat `:`, `.`, `$`, atau diawali angka |
+| `By.name`, `By.cssSelector`, `By.xpath` | `screen.locator('[name="x"]')`, `screen.locator('css or xpath')` |
 | `By.linkText`, `By.partialLinkText` | `screen.getByRole('link', { name })`, `name: /part/` |
 | `findElements(...).size()`, `.get(n)` | `await locator.count()`, `locator.nth(n)` |
+| `element.findElement(By.cssSelector)`, WebdriverIO `$('a').$('b')` | `screen.locator('b', { within: a })`, dengan `a` sebagai locator |
 | `.click()`, `.clear()`, `Actions.moveToElement`, `Actions.dragAndDrop` | `.tap()`, `.clear()`, `.hover()`, `.dragTo(target)` |
 | `.sendKeys('text')` | `.fill('text')` mengganti isinya, `.pressSequentially('text')` menambahkan |
 | `.sendKeys(Keys.ENTER)`, `Actions.keyDown(CONTROL).sendKeys('a')` | `.press('Enter')`, `.press('ControlOrMeta+a')` |
 | `.sendKeys(path)` pada input file, `new Select(el).selectByVisibleText` | `.setInputFiles(path)`, `.selectOption({ label })` |
 | `.getText()`, `.isDisplayed()`, `.getDomAttribute(name)` | `.textContent()`, `.isVisible()`, `.getAttribute(name)` |
 | `.getAttribute('value')`, `.getAttribute('checked')` | `.inputValue()`, `.isChecked()`. `.getAttribute()` di e2e membaca atribut DOM, bukan properti |
-| `wait.until(visibilityOf(...))`, `textToBe(...)`, `urlContains(...)` | `expect(locator).toBeVisible()`, `.toHaveText(...)`, `expect(browser).toHaveURL(/.../)` |
-| `switchTo().frame()`, `switchTo().alert().accept()` | `browser.frameLocator('#frame')`, `browser.onDialog('accept')` sebelum tindakan |
-| `switchTo().window(handle)`, `getWindowHandles()`, `switchTo().newWindow()` | `tab.activate()`, `browser.tabs()`, `browser.newTab()`; `browser.waitForPopup(() => trigger)` untuk tab yang dibuka aplikasi, lihat [Tab](/reference/web#tabs) |
-| `getCapabilities().getBrowserName()`, `getBrowserVersion()`, WebdriverIO `browser.capabilities` | [`browser.name`](/reference/web#metadata), yaitu `chromium`, `firefox`, atau `webkit` dan tidak pernah merek, serta `browser.version` |
-| `getCapabilities().getPlatformName()` | `process.platform` untuk browser di mesin runner; untuk browser cloud, `browser.evaluate(() => navigator.platform)` |
-| `executeScript(script, args)` | `browser.evaluate(fn, arg)`, hanya JSON masuk dan keluar |
+| `wait.until(visibilityOf(...))`, `textToBe(...)`, `urlContains(...)` | `expect(locator).toBeVisible()`, `.toHaveText(...)`, `expect(screen).toHaveURL(/.../)` |
+| `switchTo().frame()`, `switchTo().alert().accept()` | `screen.frameLocator('#frame')`, `context.onDialog('accept')` sebelum tindakan |
+| `switchTo().window(handle)`, `getWindowHandles()`, `switchTo().newWindow()` | Tidak ada perpindahan: setiap tab adalah screen yang Anda kendalikan langsung. `context.screens()`, `context.newScreen()`, dan `context.waitForScreen(() => trigger)` untuk tab yang dibuka aplikasi, lihat [Tab](/reference/web#tabs) |
+| Dua driver dalam satu tes, WebdriverIO `multiremote` | `await launch({ name: 'reviewer', session: 'reviewer' })` dengan `sessions: ['reviewer']` pada tes. Lihat [Dua pengguna dalam satu tes](/authentication#two-users-in-one-test) |
+| `getCapabilities().getBrowserName()`, `getBrowserVersion()`, WebdriverIO `browser.capabilities` | [`context.metadata.browser`](/reference/web#metadata), yaitu `chromium`, `firefox`, atau `webkit` dan tidak pernah merek, serta `context.metadata.version` |
+| `getCapabilities().getPlatformName()` | `process.platform` untuk browser di mesin runner; untuk browser cloud, `screen.evaluate(() => navigator.platform)` |
+| `executeScript(script, args)` | `screen.evaluate(fn, arg)`, hanya JSON masuk dan keluar |
+| `manage().logs().get('browser')` | Panggil `snapshot()` pada [`app.logs`](/reference/app#logs) untuk keluaran console dan pada [`app.errors`](/reference/app#errors) untuk error yang tidak tertangkap. Memanggil `snapshot()` mempertahankan entri yang tersimpan |
 | Page object | Fixture dari `test.extend`, atau tujuan untuk `agent.act`, lihat [Page object](/page-object-model) |
 
 ## Yang belum dimiliki e2e
@@ -108,21 +112,19 @@ Tidak direncanakan berarti e2e sengaja tidak menyertakannya.
 
 | Selenium | Gunakan hari ini |
 | --- | --- |
-| `executeScript(script, element)`, `getDomProperty`, `getCssValue` | Tindakan locator seperti `.tap()` atau `.scrollIntoView()`, atau `browser.evaluate` dengan selector CSS |
-| `element.findElement(By.cssSelector)`, WebdriverIO `$('a').$('b')` | Satu selector `browser.locator('a >> b')`, atau query `getBy*` berantai |
+| `executeScript(script, element)`, `getDomProperty`, `getCssValue` | Tindakan locator seperti `.tap()` atau `.scrollIntoView()`, atau `screen.evaluate` dengan selector CSS |
 | `ChromeOptions.addArguments`, `setBinary`, `Proxy`, `acceptInsecureCerts` | Jalankan Chrome atau Edge dengan flag-nya, lalu sambungkan dengan `web({ connect })` |
 | `@BeforeSuite`, `@AfterSuite`, fixture pytest berskop sesi, WebdriverIO `onPrepare` | Sekali per eksekusi: skrip yang dijalankan `app.command`, atau wrapper di sekitar `e2e run`. Sekali per file: `beforeAll` dan `afterAll`. Proses masuk: `test.setup` tingkat atas yang menyimpan sesi |
 | BrowserStack atau Sauce Labs untuk web | [Provider browser](/reference/web#write-a-provider) buatan Anda sendiri, jika vendornya punya endpoint CDP |
-| `manage().logs()`, listener request, geolokasi | Patch halaman di `browser.addInitScript`, catat request di `browser.route` |
-| `setNetworkConditions` | Untuk offline, [`browser.setNetwork('offline')`](/reference/web#setnetwork). Tanpa throttling atau latensi, biarkan tes itu di Selenium |
+| Listener request, geolokasi | Catat request di `context.route`, stub geolokasi di `context.addInitScript` |
+| `setNetworkConditions` | Untuk offline, [`context.setNetwork('offline')`](/reference/web#setnetwork). Tanpa throttling atau latensi, biarkan tes itu di Selenium |
 
 ### Belum ada
 
 | Selenium | Gunakan hari ini |
 | --- | --- |
 | `new RemoteWebDriver(gridUrl)`, Firefox atau Safari di node jarak jauh | `web({ connect })` ke endpoint CDP. Jalankan target `firefox` dan `webkit` secara lokal |
-| Dua driver dalam satu tes, WebdriverIO `multiremote` | Gerakkan pengguna kedua lewat API aplikasi |
-| `getPageSource()`, `getLocalStorage()`, `getSessionStorage()` | `browser.evaluate`, seperti `() => localStorage.getItem('k')` |
+| `getPageSource()`, `getLocalStorage()`, `getSessionStorage()` | `screen.evaluate`, seperti `() => localStorage.getItem('k')` |
 | Binding Java, Python, C#, atau Ruby | Tes berupa TypeScript atau JavaScript |
 
 ### Tidak direncanakan
@@ -131,7 +133,7 @@ Tidak direncanakan berarti e2e sengaja tidak menyertakannya.
 | --- | --- |
 | File feature Cucumber | Tulis ulang setiap skenario sebagai tes. Satu langkah sering cukup dengan satu tujuan `agent.act` |
 | `Thread.sleep`, `Actions.pause`, `wait.until(elementToBeClickable(...))` | Assertion locator pada state yang ditunggu. Setiap tindakan menunggu node-nya |
-| `switchTo().alert()` setelah dialog terbuka, `alertIsPresent()` | `browser.onDialog(handler)` sebelum tindakan yang membukanya |
+| `switchTo().alert()` setelah dialog terbuka, `alertIsPresent()` | `context.onDialog(handler)` sebelum tindakan yang membukanya |
 | Safari asli, mode IE | `webkit` adalah build yang paling mendekati Safari. Biarkan tes mode IE di Selenium |
 | `executeCdpCommand`, `DevTools.send`, SDK yang menerima driver | Biarkan tes itu di Selenium. Panggilan driver mentah tidak dicatat atau disamarkan |
 | Laporan Allure | Berikan XML dari reporter `junit` ke Allure, atau gunakan `htmlReporter()` |
@@ -142,7 +144,7 @@ Tidak direncanakan berarti e2e sengaja tidak menyertakannya.
   `LOCATOR_AMBIGUOUS` bila ada beberapa, jadi persempit dengan `.filter()`,
   `.first()`, atau `.nth()`.
 - Tidak ada implicit wait. Tindakan dan assertion menunggu sendiri, sampai
-  `actionTimeout` dan `assertionTimeout`.
+  `actionTimeout` dan [`expect.timeout`](/reference/config#expect-timeout).
 - Setiap tes mendapat konteks browser baru, bukan driver bersama. Untuk masuk
   satu kali, gunakan `test.setup` dan `{ session }`, lihat
   [Autentikasi](/authentication).

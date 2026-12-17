@@ -3,14 +3,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { AgentError, isAgentError } from '../agent/error.ts';
 import type { ReplayHandOffReason } from '../agent/executor.ts';
-import type { CacheWrite } from '../cache/context.ts';
+import type { CacheWrite, TraceStep } from '../cache/context.ts';
 import type { TraceReplayMissReason } from '../cache/decide.ts';
 import { MAX_TRACE_DESCRIPTOR_CHARS, type RecordedModel, type DerivedReason } from '../cache/trace.ts';
 import { readRecordedModel } from '../cache/trace-fields.ts';
 import { bound } from '../internal/text.ts';
 import { markAbandonedRejection, relocateStack } from '../internal/abandoned.ts';
 import { withAiTraceStep } from '../internal/ai-trace.ts';
-import { asEngineError, classifyError, redactErrorDetails, serializeError, TestError, withHint, type SerializedError } from '../internal/errors.ts';
+import { asEngineError, classifyError, redactErrorDetails, serializeError, TestError, withHint, type E2EError, type SerializedError } from '../internal/errors.ts';
 import { timestamp } from '../internal/ids.ts';
 import { abortError, cancelledError, withAbort } from '../internal/time.ts';
 import { sourceLocation, type SourceLocation } from '../internal/source.ts';
@@ -18,16 +18,13 @@ import type { PhaseTimeout } from './budget.ts';
 import type { AppLogEntry, AppLogSource } from '../engine/surface.ts';
 import { APP_LOG_LIMITS } from '../engine/session-routes.ts';
 import type { AppEvent } from '../engine/surface.ts';
-import { MAX_EVENT_DETAIL_CHARS, type StepEvent } from './step-event.ts';
+import { MAX_EVENT_DETAIL_CHARS, type STEP_KINDS, type StepEvent } from './step-event.ts';
 import { compareScreens, type ScreenText, type StepScreen } from './step-screens.ts';
 import { readSignal } from './operation-scope.ts';
 import { processSecrets, registerProviderKeys } from './secrecy.ts';
 import { AppLogStore } from './log-stream.ts';
 
 export { MAX_EVENT_DETAIL_CHARS, type StepEvent };
-
-/** The closed step kind set; the type is derived from it, so the two cannot drift. */
-export const STEP_KINDS = ['agent', 'locator', 'assertion', 'screen', 'app', 'session', 'resource', 'step'] as const;
 
 /** The api of a step the test names with `test.step`, the one step of kind `step`. */
 export const TEST_STEP_API = 'test.step';
@@ -479,9 +476,51 @@ export interface StepGroupOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * The line each failed step reported, by the value it threw on. A step that
+ * fails later with the same value replaces the line: an error a test caught
+ * and threw again elsewhere failed there, not where it first did.
+ */
+class FailedSources {
+  /** Held weakly: a recorder that outlives its steps must not keep what they threw. */
+  private readonly objects = new WeakMap<object, SourceLocation>();
+  /** A string or another primitive has no identity to hold, so it is matched by value, and only as what was thrown. */
+  private readonly primitives = new Map<unknown, SourceLocation>();
+
+  /** Has `thrown` carry `source`, in place of any line it carried before. */
+  set(thrown: unknown, source: SourceLocation): void {
+    if (isWeakKey(thrown)) this.objects.set(thrown, source);
+    else this.primitives.set(thrown, source);
+  }
+
+  /**
+   * The line reported for `thrown`, or for the error it wraps as its `cause`.
+   * A cause that is a string or another primitive names no step: an error
+   * made anywhere with an equal value would take the line of a step it never
+   * ran in, over the line its own stack names.
+   */
+  get(thrown: unknown): SourceLocation | undefined {
+    const own = this.of(thrown);
+    if (own !== undefined || !isWeakKey(thrown) || !('cause' in thrown)) return own;
+    return isWeakKey(thrown.cause) ? this.objects.get(thrown.cause) : undefined;
+  }
+
+  /** The line reported for `thrown` itself. */
+  private of(thrown: unknown): SourceLocation | undefined {
+    return isWeakKey(thrown) ? this.objects.get(thrown) : this.primitives.get(thrown);
+  }
+}
+
+/** Whether `value` has an identity a `WeakMap` can key on. */
+function isWeakKey(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
 /** What the recorder keeps about one step while its body runs; dropped whole when the body ends. */
 interface ActiveStep {
   readonly record: StepRecord;
+  /** Shared with a staged recording until this step passes. */
+  completion?: TraceStep;
   /** The `test.step` the step runs inside. */
   readonly group: ActiveGroup | undefined;
   /** The `owner` that started the step, as `abandonRunning` names it. */
@@ -496,6 +535,8 @@ interface ActiveStep {
   named?: { readonly reason: Error; readonly error: Error };
   /** The last screen the step saw, read only when it ends. */
   seenScreen?: () => ScreenText | undefined;
+  /** The lines the steps that failed inside it reported: the one this step reports when it fails with what one of them threw. */
+  failedInside?: FailedSources;
 }
 
 /** A running `test.step`. */
@@ -550,8 +591,10 @@ export class StepRecorder {
   private readonly active = new Map<string, ActiveStep>();
   /** The promises of abandoned steps, for the wait before teardown. */
   private readonly abandonedPromises: Promise<unknown>[] = [];
-  /** The index every step before which a passed verification proves, or -1 when none has passed. */
+  /** Latest verification boundary, or -1 when no check has passed. */
   private lastVerified = -1;
+  /** A failure and an action can finish in either order without another step starting between them. */
+  private completedAgents = 0;
   /** What the app logged this attempt, within `APP_LOG_LIMITS`: redacted when it arrived, and cut only to `KEPT_APP_LOG_CHARS`, so `appLog` can redact it again before its own cut. */
   private readonly logged: AppLogRecord[] = [];
   /** What `app.logs` and `app.errors` read: the console entries and errors, whole, apart from `logged`. */
@@ -579,6 +622,8 @@ export class StepRecorder {
   private readonly actor: string | undefined;
   /** Set once the attempt settled without this context: a call made later is refused, not filed. */
   private cut = false;
+  /** The lines this attempt's failed steps reported, a context's included: what `sourceOf` reads. */
+  private readonly failed = new FailedSources();
 
   constructor(
     private readonly idPrefix: string,
@@ -641,9 +686,19 @@ export class StepRecorder {
       step.abandoned = true;
       step.pending?.catch(() => undefined);
       step.record.status = 'cancelled';
+      this.finalizeAgentRecord(step.record, `${step.record.api} cancelled`);
       step.record.durationMs = Math.max(0, Date.now() - Date.parse(step.record.startedAt));
       this.publishEnd(step.record);
     }
+  }
+
+  /**
+   * The line the step that failed with `thrown`, or with the value `thrown`
+   * wraps, reported. The attempt that fails with it reports the same line,
+   * whatever its stack kept and whether or not it is an error at all.
+   */
+  sourceOf(thrown: unknown): SourceLocation | undefined {
+    return this.failed.get(thrown);
   }
 
   /** Replaces secret values in text the way every record is redacted; identity without a redactor. */
@@ -661,12 +716,20 @@ export class StepRecorder {
     return this.current()?.id;
   }
 
-  /** Timeline index of the currently executing step. */
-  get currentStepIndex(): number | undefined {
-    return this.current()?.index;
+  /** A staged trace outlives the step. Until it passes, no check can confirm it. */
+  trackCompletion(): Readonly<TraceStep> | undefined {
+    const step = this.currentStep();
+    if (step === undefined) return undefined;
+    step.completion ??= { index: step.record.index, firstCheck: Infinity, completionOrder: Infinity };
+    return step.completion;
   }
 
-  /** The index every step before which a passed verification proves, or -1 when none has passed. */
+  /** Agent steps that have passed across this report's contexts. */
+  get completedAgentSteps(): number {
+    return this.report.completedAgents;
+  }
+
+  /** Latest verification boundary, or -1 when no check has passed. */
   get lastVerifiedStepIndex(): number {
     return this.report.lastVerified;
   }
@@ -685,16 +748,15 @@ export class StepRecorder {
     // The label is published, reported, and traced as is: a secret the test
     // spelled into an instruction or a locator stops here, once.
     const label = this.redact?.(rawLabel) ?? rawLabel;
-    const parent = this.current();
     // Only the test names steps, so a made context's call stands in the `test.step` the test made it in.
     const group = this.report.enclosingGroup();
     const stack = stepStack(this.projectRoot);
     // A step inside another (an `onAction` hook's) or inside an `expect.poll`
     // read or a `toPass` block is part of what holds it, so only a top-level step waits.
-    if (this.hold?.steps === true && this.holdable && parent === undefined && readSignal() === undefined) {
+    if (this.hold?.steps === true && this.holdable && this.current() === undefined && readSignal() === undefined) {
       return this.runHeld(this.hold.ask, { group, kind, api, label, stack, options, cancel: new AbortController(), promise: Promise.resolve() }, body);
     }
-    return this.start(kind, api, label, stack, body, options, parent, group);
+    return this.start(kind, api, label, stack, body, options, group);
   }
 
   /**
@@ -749,7 +811,12 @@ export class StepRecorder {
       if (options.passesThrough?.(thrown) !== true) {
         const error = classifyError(thrown);
         record.status = failedStatus(error, thrown);
-        if (!step.rethrown.has(thrown)) record.error = serializeError(error, { projectRoot: this.projectRoot, redact: this.redact });
+        if (!step.rethrown.has(thrown)) {
+          this.recordError(step, error, thrown, thrown);
+        } else if (record.status !== 'cancelled') {
+          const inner = step.failedInside?.get(thrown);
+          if (inner !== undefined) this.carry(step, thrown, inner);
+        }
       }
       step.group?.rethrown.add(thrown);
       throw thrown;
@@ -883,13 +950,13 @@ export class StepRecorder {
       } finally {
         this.held.delete(call);
       }
-      return this.start(call.kind, call.api, call.label, call.stack, body, call.options, undefined, call.group);
+      return this.start(call.kind, call.api, call.label, call.stack, body, call.options, call.group);
     })();
     call.promise = promise;
     return promise;
   }
 
-  /** Records the step as started now and runs its body; `parent` is the step it runs inside, if any, and `group` the `test.step`. */
+  /** Records the step as started now and runs its body inside its `test.step`, if any. */
   private start<T>(
     kind: StepKind,
     api: string,
@@ -897,15 +964,10 @@ export class StepRecorder {
     stack: string | undefined,
     body: () => Promise<T>,
     options: StepRunOptions,
-    parent: StepRecord | undefined,
     group: ActiveGroup | undefined,
   ): Promise<T> {
-    // A verification run inside another step (an `onAction` hook's) proves
-    // only what the steps before that one left, never the step still running.
-    // The same holds for a made context's check inside one of the test's own calls.
-    const verifiesBefore = (this.report === this ? undefined : this.report.current()?.index) ?? parent?.index ?? this.report.opened;
     const step = this.open(kind, api, label, stack, options, group);
-    const promise = this.execute(step, body, options, verifiesBefore);
+    const promise = this.execute(step, body, options);
     step.pending = promise;
     this.runsInside(group, promise);
     return promise;
@@ -963,7 +1025,44 @@ export class StepRecorder {
     return signals.length > 1 ? AbortSignal.any(signals) : signals[0];
   }
 
-  private async execute<T>(step: ActiveStep, body: () => Promise<T>, options: StepRunOptions, verifiesBefore: number): Promise<T> {
+  /**
+   * Records `error` on the step it failed. Its line is the one a step that
+   * failed inside this one reported for `caught`, what the body threw: the
+   * innermost call is the one that failed. Else it is the first project line
+   * of a stack, else the step's own call. `onward`, the value the step throws
+   * on, carries the line to the steps around this one and to the attempt, so
+   * whichever fails with it next reports the same line. A line is never read
+   * from a step that ran elsewhere: one error can fail two steps in turn. A
+   * cut step did not fail: the timeout or interrupt that cut it gets no line.
+   */
+  private recordError(step: ActiveStep, error: E2EError, caught: unknown, onward: unknown): void {
+    const { record } = step;
+    const failed = record.status !== 'cancelled';
+    record.error = serializeError(error, {
+      projectRoot: this.projectRoot,
+      redact: this.redact,
+      ...(failed ? { stepSource: step.failedInside?.get(caught), callSite: record.source } : {}),
+    });
+    const { source } = record.error;
+    if (!failed || source === undefined) return;
+    this.carry(step, onward, source);
+    this.report.failed.set(onward, source);
+  }
+
+  /**
+   * Has the steps `step` failed inside report `source` when they fail with
+   * `thrown` in turn: its `test.step`, the call it ran in on its own context,
+   * and the call of the test's own that a made context's call ran in, such as
+   * an agent action. That call would report its own line otherwise, and hand
+   * it to the attempt in place of this one.
+   */
+  private carry(step: ActiveStep, thrown: unknown, source: SourceLocation): void {
+    for (const around of new Set([step.group, this.currentStep(), this.report.currentStep()])) {
+      if (around !== undefined) (around.failedInside ??= new FailedSources()).set(thrown, source);
+    }
+  }
+
+  private async execute<T>(step: ActiveStep, body: () => Promise<T>, options: StepRunOptions): Promise<T> {
     const { record } = step;
     const startedMs = Date.now();
     const reading = readSignal();
@@ -974,7 +1073,12 @@ export class StepRecorder {
       const result = await (signal === undefined ? work : withAbort(work, signal, () => new TestError('CANCELLED', `${record.api} cancelled`)));
       if (step.abandoned) return result;
       record.durationMs = Date.now() - startedMs;
-      if (options.verifies === true) this.report.lastVerified = Math.max(this.report.lastVerified, verifiesBefore);
+      if (step.completion !== undefined) {
+        step.completion.firstCheck = this.report.opened;
+        this.report.completedAgents += 1;
+        step.completion.completionOrder = this.report.completedAgents;
+      }
+      if (options.verifies === true) this.report.lastVerified = Math.max(this.report.lastVerified, record.index);
       return result;
     } catch (thrown) {
       registerProviderKeys(process.env);
@@ -993,9 +1097,9 @@ export class StepRecorder {
       const cut = failed.code !== 'CANCELLED' && this.phaseTimeout?.timeOutIfDue() === true ? cancelledError(failure ?? cause) : undefined;
       const error = cut ?? failed;
       record.status = failedStatus(error, cause);
-      record.error = serializeError(error, { projectRoot: this.projectRoot, redact: this.redact });
       // A test catching a handle failure must see the same public code as the step report.
       const onward = cut ?? failure ?? (this.redactThrown || asEngineError(cause) !== undefined ? error : cause);
+      this.recordError(step, error, cause, onward);
       if (reading?.aborted === true && (error.code === 'CANCELLED' || thrown === reading.reason)) {
         markAbandonedRejection(onward);
       }
@@ -1006,6 +1110,7 @@ export class StepRecorder {
       this.active.delete(record.id);
       // An abandoned step reported its end when the body returned; what it did since is not the test's.
       if (!step.abandoned) {
+        this.finalizeAgentRecord(record, record.error?.message ?? `${record.api} ${record.status}`);
         this.settleScreen(record, step.seenScreen);
         this.publishEnd(record);
       }
@@ -1065,6 +1170,7 @@ export class StepRecorder {
       first ??= error;
       step.abandoned = true;
       record.status = 'failed';
+      this.finalizeAgentRecord(record, error.message);
       record.durationMs = Math.max(0, Date.now() - Date.parse(record.startedAt));
       record.error = serializeError(error, { projectRoot: this.projectRoot, redact: this.redact });
       if (step.pending !== undefined) {
@@ -1097,6 +1203,32 @@ export class StepRecorder {
   /** Resolves once every abandoned step has settled, however it did; the caller bounds the wait. */
   async settleAbandoned(): Promise<void> {
     await Promise.allSettled(this.abandonedPromises);
+  }
+
+  /**
+   * Freezes live agent metrics before the step ends or is abandoned, and ensures
+   * unfinished `agent.assert` steps with model calls still satisfy the report-1 schema.
+   */
+  private finalizeAgentRecord(record: StepRecord, fallbackExplanation: string): void {
+    if (record.kind !== 'agent') return;
+    record.metrics = record.metrics === undefined
+      ? {
+        modelCalls: record.events.filter((item) => item.kind === 'model').length,
+        actionSteps: 0,
+        observationBytes: record.visionOnly === true
+          ? 0
+          : record.events.reduce(
+            (max, item) => (item.kind === 'observation' && item.bytes !== undefined ? Math.max(max, item.bytes) : max),
+            0,
+          ),
+        contextBytes: 0,
+        ledgerBytes: 0,
+      }
+      : { ...record.metrics };
+    if (record.api === 'agent.assert' && record.metrics.modelCalls >= 1) {
+      record.observationRevision ??= 'abandoned';
+      record.explanation ??= this.redact?.(fallbackExplanation) ?? fallbackExplanation;
+    }
   }
 
   private publishEnd(record: StepRecord): void {

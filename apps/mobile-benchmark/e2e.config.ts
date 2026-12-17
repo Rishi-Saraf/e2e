@@ -1,6 +1,7 @@
 import type { E2EConfig } from 'e2e';
 import { mobile } from '@e2e-dev/mobile';
 import { github } from '@e2e-dev/github';
+import { htmlReport } from '@e2e-dev/html-reporter';
 
 /**
  * Deterministic suite against the benchmark app on an iOS simulator and an
@@ -70,7 +71,7 @@ export default {
   // One worker per simulator in the pool; an engine with fewer devices
   // narrows its own target. Each worker slot drives its own session.
   workers: Math.max(1, iosDevices?.length ?? 1),
-  reporters: ['list', github(comment === undefined ? {} : { key: comment })],
+  reporters: ['list', github({ ...(comment === undefined ? {} : { key: comment }), artifact: htmlReport() })],
   credentials: {
     // The Login Form and Flattened Login scenarios' hardcoded account; the
     // Login Form screen prints it as a hint.

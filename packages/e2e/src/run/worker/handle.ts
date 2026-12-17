@@ -8,7 +8,7 @@ import { WARNED_TSCONFIGS_ENV, warnedTsconfigs } from '../../config/tsconfig.ts'
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { onBun } from '../../internal/runtime.ts';
 import type { HostReservation, ReserveHost } from '@e2e-dev/core/lib/run/reservations';
-import type { ServiceCaller } from '../services.ts';
+import type { RunServices, ServiceCaller } from '../services.ts';
 import type { SpawnUnitRunner, UnitRunner, UnitRunnerEvents } from '../unit-runner.ts';
 import type {
   ChildProcessInbound,
@@ -46,23 +46,24 @@ function workerExecArgv(env: NodeJS.ProcessEnv, loader: string[]): string[] {
 }
 
 /** Run-wide settings every child-process worker boots with. */
-export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'workerSlot' | 'resource'> & {
+export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'workerSlot' | 'resource' | 'services'> & {
   /** The environment every worker process is spawned with. */
   readonly env: NodeJS.ProcessEnv;
   /** The entry of what the target's engine prepared that the worker in `workerSlot` starts with; see `WorkerBootstrap.resource`. */
   readonly resourceFor: (targetName: string, workerSlot: number) => WorkerBootstrap['resource'];
   readonly reserveHost: ReserveHost;
-  /** Handles a worker's call to a service function. */
-  readonly callService: ServiceCaller;
+  /** The started services a target's workers see, and the handler of their calls to a service function. */
+  readonly servicesFor: (targetName: string) => Pick<RunServices, 'wire' | 'call'>;
 };
 
 /** Creates the spawn factory the scheduler uses for child-process execution. */
 export function childProcessSpawner(options: ChildProcessSpawnOptions): SpawnUnitRunner {
-  const { env, resourceFor, callService, reserveHost, ...bootstrap } = options;
+  const { env, resourceFor, servicesFor, reserveHost, ...bootstrap } = options;
   return (targetName, workerSlot, events) => {
+    const services = servicesFor(targetName);
     return new ChildProcessRunner(
-      { ...bootstrap, targetName, workerSlot, resource: resourceFor(targetName, workerSlot) },
-      { projectRoot: bootstrap.projectRoot, env, callService, reserveHost },
+      { ...bootstrap, targetName, workerSlot, services: services.wire, resource: resourceFor(targetName, workerSlot) },
+      { projectRoot: bootstrap.projectRoot, env, callService: services.call, reserveHost },
       events,
     );
   };
@@ -76,7 +77,7 @@ class ChildProcessRunner implements UnitRunner {
 
   constructor(
     bootstrap: WorkerBootstrap,
-    spawn: Pick<ChildProcessSpawnOptions, 'projectRoot' | 'env' | 'callService' | 'reserveHost'>,
+    spawn: Pick<ChildProcessSpawnOptions, 'projectRoot' | 'env' | 'reserveHost'> & { readonly callService: ServiceCaller },
     events: UnitRunnerEvents,
   ) {
     const entry = resolveEntry();

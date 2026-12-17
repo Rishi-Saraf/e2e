@@ -62,7 +62,7 @@ import { failedSkipIds, recordSinceLastRun, type SinceLastRun } from './since-la
 import { carryForward, fileDurationKey, lastFailedIds, readLastRun, readWithReruns, reportArtifactPaths, retainCollectedHistory, type RerunCollection } from './last-run.ts';
 import { loadTimings, writeTimings } from './timings.ts';
 import { childProcessSpawner } from './worker/handle.ts';
-import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from './services.ts';
+import { copyServiceValues, neededServices, NO_SERVICES, pickServices, startServices, type RunServices } from './services.ts';
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { RecordingMode } from '../types/project.ts';
 import type { BuiltinReporter, E2EConfig, Reporter } from '../run-types.ts';
@@ -78,6 +78,9 @@ import { startDeclaredProcesses } from './app-processes.ts';
 import { HostReservations } from '@e2e-dev/core/lib/run/reservations';
 import { EngineResources, type ProvisionScope } from '@e2e-dev/core/lib/run/provision';
 import { changeBase, filterSelection, rankingNotice } from './test-filters.ts';
+
+/** The services one target sees, with a copy of their values for its `env` function and the agent tool check. */
+type ServiceView = Pick<RunServices, 'wire' | 'call'> & { readonly values: Readonly<Record<string, unknown>> };
 
 /** Options for holding a run at steps and pauses. */
 type RunHold = {
@@ -551,8 +554,12 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   const reserveStdoutFor = (reporters: readonly Reporter[]): void => {
     if (reporters.some((reporter) => builtinId(reporter) === 'json')) processOutput?.reserveStdout();
   };
+  let gitPending: Promise<GitInfo | undefined> | undefined;
   const loadConfig = async (): Promise<ResolvedRunConfig> => {
     const config = await loadRunConfig(options, cwd, env, runCli, graph);
+    // Start after config evaluation finishes (in case the config modifies tracked files),
+    // overlapping with port allocation, CI detection, and reporter setup.
+    gitPending = detectGit(config.projectRoot, env);
     // Before what the config printed while it loaded is released.
     reserveStdoutFor(config.reporters);
     registerStaticSecrets(config.allSecrets);
@@ -755,14 +762,13 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   /**
    * Folds the run's file durations into the timings history. Advisory like
    * the history itself: a write that fails is a line on stderr, never a run
-   * error. Runs before the report is written, because an absent timings file
-   * falls back to the previous report as the history to merge into.
+   * error.
    */
-  const writeTimingsHistory = async (config: ResolvedRunConfig, document: Report1Document): Promise<void> => {
+  const writeTimingsHistory = async (config: ResolvedRunConfig, document: Report1Document, history: ReadonlyMap<string, number>): Promise<void> => {
     try {
       await writeTimings(document, {
         timingsPath: timingsPath(config),
-        reportPath: outputLayout(config.output).report,
+        history,
         projectRoot: config.projectRoot,
         targets: new Set(config.targets.map((target) => target.name)),
       });
@@ -840,6 +846,17 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     }
   };
 
+  /** Read the previous report, if needed, before either write can replace it. */
+  const writeReports = async (config: ResolvedRunConfig, document: Report1Document): Promise<string | undefined> => {
+    const report = outputLayout(config.output).report;
+    const timings = timingsPath(config);
+    const history = await loadTimings(timings, report);
+    if (timings !== report) await writeTimingsHistory(config, document, history);
+    const reportPath = await writeCanonicalReport(config, document);
+    if (reportPath !== undefined) await writeWithReruns(config, document);
+    return reportPath;
+  };
+
   /**
    * Whether the run got as far as its tests. Only such a run writes into the
    * output directory: one that stopped before leaves the previous run's
@@ -855,10 +872,9 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     // Only a failed write, itself a run error, forces a rebuild that records it.
     const document = buildRunReport(currentExitCode());
     const recorded = runErrors.length;
-    if (written !== undefined) await writeTimingsHistory(written, document);
-    const reportPath = written === undefined ? undefined : await writeCanonicalReport(written, document);
-    if (written !== undefined && reportPath !== undefined) await writeWithReruns(written, document);
-    const traces = written === undefined ? new Map<string, string>() : await writeTraces(written, document);
+    const [reportPath, traces] = written === undefined
+      ? [undefined, new Map<string, string>()] as const
+      : await Promise.all([writeReports(written, document), writeTraces(written, document)]);
     const exitCode = currentExitCode();
     const report = runErrors.length === recorded ? document : buildRunReport(exitCode);
     // Whether or not a test started: a run the filters left empty has still
@@ -932,7 +948,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     return finish();
   }
   const config = loaded.config;
-  git = redactGit(await detectGit(config.projectRoot, env), redactStaticSecrets(config.allSecrets));
+  git = redactGit(await (gitPending ?? detectGit(config.projectRoot, env)), redactStaticSecrets(config.allSecrets));
 
   setSecretRegistry(config);
   // Several run agents have no one model to name; each step names its own.
@@ -1173,13 +1189,17 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     };
 
     // Start configured services before app commands, each as a setup step,
-    // because a command's `env` function can read their values.
+    // because a command's `env` function can read their values. Only a
+    // target with tests to run starts the services it needs.
     const serviceStep = (name: string) => ({ kind: 'service' as const, label: `service "${name}"` });
+    const activeNames = new Set(plans.filter((plan) => plan.setupUnits.length + plan.fileUnits.length > 0).map((plan) => plan.target.name));
+    const activeTargets = targets.filter((target) => activeNames.has(target.name));
+    const started = new Set(neededServices(config.services, activeTargets).map(([name]) => name));
 
     if (hasWork) {
       services = await debug.time('services.start', () =>
         startServices(
-          config.services,
+          config.services.filter(([name]) => started.has(name)),
           interrupted,
           forceController.signal,
           {
@@ -1195,11 +1215,42 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       return;
     }
 
+    // Each target sees the services that start on their own and the ones it
+    // needs, never a service only another target needs. Targets that see the
+    // same services share one copy of their values. A target with no test to
+    // run still starts its app command, and its `env` function doesn't see
+    // the `autoStart: false` services it needs, since none started for it.
+    const views = new Map<string, ServiceView>();
+    const serviceView = (target: ResolvedTarget): ServiceView => {
+      const names = neededServices(config.services, [target]).map(([name]) => name).filter((name) => started.has(name));
+      const key = JSON.stringify(names);
+      const known = views.get(key);
+
+      if (known !== undefined) {
+        return known;
+      }
+
+      const picked = pickServices(services, names);
+      const wire = { ...picked.wire, hiddenNames: config.services.map(([name]) => name).filter((name) => !names.includes(name)) };
+      const view = { ...picked, wire, values: copyServiceValues(wire, picked.call) };
+
+      views.set(key, view);
+
+      return view;
+    };
+    const targetViews = new Map(activeTargets.map((target) => [target.name, serviceView(target)]));
+    const servicesFor = (targetName: string): Pick<RunServices, 'wire' | 'call'> => targetViews.get(targetName) ?? NO_SERVICES;
+
     if (hasWork) {
-      const serviceValues = copyServiceValues(services.wire, services.call);
       // The in-memory tests' agents replace the config's of the same name, as `explore` replaces the one it explores as.
-      checkAgentTools(options.tests?.agents === undefined ? config.agents : new Map([...config.agents, ...options.tests.agents]), serviceValues);
-      processes = await startDeclaredProcesses(targets, config.projectRoot, processHooks, interrupted, debug, { services: serviceValues });
+      const agents = options.tests?.agents === undefined ? config.agents : new Map([...config.agents, ...options.tests.agents]);
+
+      // A worker builds an agent's tools from its target's services, so each set of services a target sees is checked.
+      for (const view of views.values()) {
+        checkAgentTools(agents, view.values);
+      }
+
+      processes = await startDeclaredProcesses(targets, config.projectRoot, processHooks, interrupted, debug, { services: (target) => serviceView(target).values });
     }
 
     // A run cancelled while the app was starting runs no test: the interrupt
@@ -1260,7 +1311,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     const spawn =
       workerConfigPath === undefined
         ? (await import('./in-process.ts')).inProcessSpawner({
-            ...workerOptions, config, selection, inMemory: options.tests, sessionStore: store, debug, services,
+            ...workerOptions, config, selection, inMemory: options.tests, sessionStore: store, debug, servicesFor,
           })
         : childProcessSpawner({
             ...workerOptions,
@@ -1273,8 +1324,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             sessionKeyBase64: store.exportKeyForWorker(),
             debug: debug.enabled,
             aiTrace: aiTrace !== undefined,
-            services: services.wire,
-            callService: services.call,
+            servicesFor,
             env,
           });
 

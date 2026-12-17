@@ -1,8 +1,9 @@
 import type { Engine } from '@e2e-dev/core/engine';
 import type {
-  AgentsConfig, ArtifactsConfig, CacheConfig, CacheMode, CredentialConfig, PassOptions,
+  AgentsConfig, CacheConfig, CacheMode, CredentialConfig, PassOptions,
   ScreenshotOptions, SecretsConfig, AppConfig,
 } from '@e2e-dev/core/lib/types';
+import type { ArtifactsConfig } from './artifacts.ts';
 
 /**
  * The function form of `CommandConfig.env`.
@@ -31,10 +32,12 @@ export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
    * Added to the inherited set, with `{port}` expanded in values. An `env`
    * function is called after services start and before any app commands start.
    * The call happens one time per run in `e2e run` and `e2e explore`, and one
-   * time per session in `e2e mcp`. The function
+   * time per session in `e2e mcp`. Targets that share the function but see
+   * different services (from `needs`) each get their own call. The function
    * still runs when `reuseExisting` is set and a process is already running.
    * The running process doesn't get the returned variables, and a notice is
-   * printed. The function receives the same `services` object tests get. The
+   * printed. The function receives the same `services` object the target's
+   * tests get. The
    * returned variables are validated the same way as an `env` object. Targets
    * with the same command and the same variables share one process.
    */
@@ -61,14 +64,8 @@ export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
   reuseExisting?: boolean;
 }
 
-/** A test target can label the app and start its server with the project's services. */
+/** A test target can start the app's server with the project's services. */
 export interface TargetApp<Services = Readonly<Record<string, unknown>>> extends AppConfig {
-  /**
-   * Labels the target in the report and joins the cache and session identity
-   * digest; never gates a run. Defaults to `test` for loopback, `.localhost`,
-   * and `.test` hosts and for an app without a URL, `production` otherwise.
-   */
-  environment?: 'test' | 'staging' | 'production' | undefined;
   /**
    * Process the runner starts before the first test and stops at the end of
    * the run (a dev server, Metro for a debug build). Structured, never
@@ -106,11 +103,11 @@ export interface ExpectConfig {
   /** Default timeout and pauses for `expect(fn).toPass()`. */
   toPass?: PassOptions;
   /**
-   * Default tolerance of every `toHaveScreenshot` call. A call's `threshold`
-   * replaces the config's, and a call that sets `maxDiffPixels` or
-   * `maxDiffPixelRatio` uses neither of the config's.
+   * Default tolerance and scale of every `toHaveScreenshot` call. A call's
+   * `threshold` and `scale` replace the config's, and a call that sets
+   * `maxDiffPixels` or `maxDiffPixelRatio` uses neither of the config's.
    */
-  toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
+  toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio' | 'scale'>;
 }
 
 /**
@@ -133,6 +130,12 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   engine: Engine;
   /** The app under test: what it is, where it is served, and the command that starts it. */
   app?: TargetApp<Services>;
+  /**
+   * Names of configured services the target requires. A service with
+   * `autoStart: false` starts only when a target that runs tests lists it
+   * here, and only the targets that list it see its value.
+   */
+  needs?: readonly string[];
   /**
    * Which attempts on this target keep a trace, in place of the config's
    * `trace`; `--trace` and a test's own `trace` win over it.

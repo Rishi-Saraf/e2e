@@ -1,0 +1,274 @@
+---
+title: टेस्ट फ़िल्टर
+description: "CI तेज़ करें: --changed-since के साथ टेस्ट फ़िल्टर सिर्फ़ वही टेस्ट चलाते हैं जिन पर पुल रिक्वेस्ट का असर पड़ सकता है, और जिन टेस्ट पर असर पड़ने की संभावना सबसे ज़्यादा हो, उन्हें पहले शुरू करते हैं।"
+"og:image": "https://e2e.com/docs/images/og/filters.png?v=2de53e0ea4"
+"twitter:image": "https://e2e.com/docs/images/og/filters.png?v=2de53e0ea4"
+---
+
+import { Video } from '../snippets/video.jsx';
+
+`--changed-since <ref>` के साथ टेस्ट फ़िल्टर वे टेस्ट छोड़ देता है जिन पर उस रेफ़
+के बाद हुए बदलाव का असर नहीं पड़ सकता। साथ ही वह उन फ़ाइलों को पहले शुरू करता है
+जिनके फ़ेल होने की संभावना सबसे ज़्यादा हो। डिसीज़न फ़िल्टर हर टेस्ट के बारे में
+किसी [डिसीज़न मॉडल](/decision-models) से पूछता है, जैसे Jev। इस फ़्लैग के बिना,
+जैसे `main` पर और लोकल पर, हर टेस्ट चलता है।
+
+<Video>
+  <video src="/images/filters.mp4" aria-label="दो रन अगल-बगल। --changed-since के साथ डिसीज़न फ़िल्टर 27 में से 25 टेस्ट छोड़ देता है और रन 12 सेकंड में पास हो जाता है। पूरा रन 30 सेकंड बाद भी चल रहा है।" muted loop playsInline controls />
+
+  `--changed-since origin/main` के साथ डिसीज़न फ़िल्टर 27 में से 25 टेस्ट छोड़ देता है।
+</Video>
+
+## डिसीज़न फ़िल्टर जोड़ें
+
+<CodeGroup>
+```bash npm
+npm install -D @e2e-dev/decision ai
+```
+
+```bash pnpm
+pnpm add -D @e2e-dev/decision ai
+```
+
+```bash bun
+bun add -d @e2e-dev/decision ai
+```
+</CodeGroup>
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+import { decisionFilter } from '@e2e-dev/decision';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  filters: [decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') })],
+} satisfies E2EConfig;
+```
+
+CI में पुल रिक्वेस्ट पर `--changed-since` पास करें, और e2e स्टेप को AI Gateway
+key दें:
+
+```yaml title=".github/workflows/e2e.yml"
+steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    with:
+      fetch-depth: 0
+  # ...
+  - run: npx e2e run ${{ github.event_name == 'pull_request' && format('--changed-since origin/{0}', github.base_ref) || '' }}
+    env:
+      AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+```
+
+`--changed-since` सिर्फ़ `pull_request` इवेंट पर पास करें, ताकि पुश, मर्ज क्यू और
+शेड्यूल किए गए रन अब भी पूरा सूट चलाएँ। इसे `pull_request_target` पर कभी इस्तेमाल
+न करें (वहाँ उन फ़ोर्क के डिफ़, जिन पर आप भरोसा नहीं करते, आपके सीक्रेट के साथ चलते
+हैं)। `fetch-depth: 0` git को बेस ब्रांच की वह हिस्ट्री देता है जो मर्ज बेस
+निकालने के लिए ज़रूरी है। इसके बिना रन फ़ेल हो जाता है।
+
+डिसीज़न फ़िल्टर आपकी ब्रांच के कमिट की तुलना मर्ज बेस से करता है। वह डिफ़ के
+साथ आपकी टेस्ट और सेटअप फ़ाइलें पढ़ता है (स्टैटिक सीक्रेट छिपाकर, सिवाय उन वैल्यू
+के जो किसी सीक्रेट प्रोवाइडर से लौटती हैं), और जिन टेस्ट पर असर पड़ने की संभावना
+20% से कम आँकी जाए उन्हें छोड़ देता है। जिसे मॉडल परख न पाए (बहुत बड़ा डिफ़, बहुत
+बड़ी टेस्ट फ़ाइल, या कोई फ़ेल कॉल, जैसे फ़ोर्क PR पर गायब API key), वह टेस्ट फिर भी
+चलता है। आउटपुट में वॉर्निंग दिखती है और सीधे एडिट किए गए टेस्ट सबसे पहले चलाए
+जाते हैं। इसके लिए `ai` 7.0.134+ चाहिए।
+
+कोई भी [डिसीज़न मॉडल](/decision-models) जो `boolean` सवालों के जवाब दे, काम करता
+है (जैसे `TYPESAFE_AI_API_KEY` के साथ `@ai-sdk/typesafe-ai` से सीधे
+`typeSafeAi.decisionModel('jev-latest')`)। गेटवे सेटिंग्स, जैसे
+`{ gateway: { zeroDataRetention: true } }`, के लिए `providerOptions` पास करें।
+
+## लोकल पर प्रीव्यू करें
+
+<CodeGroup>
+```bash npm
+npx e2e list --changed-since origin/main
+```
+
+```bash pnpm
+pnpm exec e2e list --changed-since origin/main
+```
+
+```bash bun
+bunx e2e list --changed-since origin/main
+```
+</CodeGroup>
+
+`e2e list` हर वह टेस्ट प्रिंट करता है जिसे किसी फ़िल्टर ने छोड़ा, साथ में उसकी वजह
+भी। यह आपका ऐप शुरू नहीं करता, और वही मॉडल कॉल करता है जो एक रन करता है। पहले
+अपने बदलाव कमिट करें ताकि फ़िल्टर डिफ़ पढ़ सके।
+
+## क्या हमेशा चलता है
+
+- पूरा सूट, जब भी `--changed-since` पास न किया गया हो (या मर्ज बेस के बाद कुछ
+  न बदला हो)।
+- `--last-failed` रीरन और बाद के `--watch` रीरन।
+
+डिसीज़न फ़िल्टर इन्हें भी हमेशा चलाता है:
+
+- कोई भी टेस्ट जिसकी टेस्ट फ़ाइल, सेटअप फ़ाइल या सेव किए गए स्क्रीनशॉट बदले हों।
+- पूरा सूट, जब भी आपकी `e2e.config.*` या कोई डिपेंडेंसी लॉकफ़ाइल बदले (जैसे
+  `pnpm-lock.yaml`, `Podfile.lock`, `gradle.lockfile`, `Gemfile.lock`,
+  `go.sum`, `Cargo.lock` या `libs.versions.toml`)।
+
+अगर कोई फ़िल्टर थ्रो करे, इनवैलिड नतीजा लौटाए या 5 मिनट बाद टाइमआउट हो जाए, तो e2e
+वॉर्निंग लॉग करता है और वह फ़िल्टर कुछ नहीं छोड़ता (चेन के आगे के फ़िल्टर फिर भी
+चलते हैं)। दूसरी CI सर्विसों पर, PR बिल्ड में `--changed-since origin/main` पास
+करें और मर्ज बेस के लिए काफ़ी git हिस्ट्री रखें
+([GitLab](/ci/gitlab#run-only-affected-tests) देखें)। `--shard` के साथ हर शार्ड
+सिर्फ़ अपने हिस्से को फ़िल्टर करता है।
+
+## सबसे ज़्यादा संभावना वाले टेस्ट पहले चलाएँ
+
+डिसीज़न फ़िल्टर रखे गए हर टेस्ट को इस आधार पर स्कोर देता है कि उस पर असर पड़ने की
+संभावना कितनी है (सीधे एडिट किए गए टेस्ट, सेटअप और स्नैपशॉट के लिए 100%; बाकी के
+लिए मॉडल की प्रॉबेबिलिटी)। वह सबसे ज़्यादा जोखिम वाली फ़ाइलें पहले चलाता है ताकि
+फ़ेलियर जल्दी दिख जाएँ, ख़ासकर `--max-failures` या CI के सिंगल-वर्कर डिफ़ॉल्ट के
+साथ। हर प्रायोरिटी बैंड के अंदर, कई वर्कर वाले रन
+[टाइमिंग हिस्ट्री](/ci#cache-the-timings-history) के हिसाब से भी क्रम तय करते हैं।
+
+कस्टम फ़िल्टर 0 से 1 के बीच `relevance` स्कोर लौटाकर यही क्रम दे सकते हैं
+([नीचे देखें](#write-your-own))।
+
+## आपको क्या दिखता है
+
+- **टर्मिनल**: हर फ़िल्टर के लिए एक लाइन, जैसे
+  `decision kept 7 of 77 tests, left out 70 (1 call, 17.6k tokens, $0.0007)`।
+  डिसीज़न फ़िल्टर के नोट के आख़िर में उसका खर्च होता है: मॉडल कॉल, टोकन और लागत,
+  अगर प्रोवाइडर लागत बताए, जैसे AI Gateway बताता है। जब स्कोर टेस्ट को एक से
+  ज़्यादा बैंड में बाँटें, तो इसके बाद
+  `ranked 7 of 7 tests by relevance, likeliest first` जैसी एक लाइन आती है। समरी
+  में एक `Left out` रो भी दिखती है। जब फ़िल्टर के बाद चलाने के लिए कोई टेस्ट न
+  बचे, तो रन पास हो जाता है और कोई ऐप शुरू नहीं होता।
+- **[पुल रिक्वेस्ट कमेंट](/github) और `summary.md`**: हेडलाइन
+  `7 passed, 70 left out by filters`, और टेस्ट की फ़ोल्ड की हुई टेबल उनकी वजह के
+  साथ।
+- **`junit.xml` और `report.json`**: छोड़ा गया हर टेस्ट एक स्किप्ड केस होता है,
+  जिसमें रिपोर्ट के अंदर `run.filters` और `run.changes` के बगल में `skip.filter`
+  होता है। [रिपोर्टर](/reference/reporters#test-filters) देखें।
+
+## डिसीज़न फ़िल्टर में बदलाव करें
+
+डिसीज़न फ़िल्टर क्या परखे, यह बदलने के लिए उसे रैप कर दें। नीचे वाला फ़िल्टर
+`infra/` बदलने पर हर टेस्ट चलाता है; `apps/mobile/` तक ये टेस्ट नहीं पहुँचते,
+इसलिए यह उसे बदलाव से बाहर रखता है; और `smoke` टेस्ट हमेशा चलाता है:
+
+```ts title="tuned-filter.ts"
+import type { TestFilter } from 'e2e';
+import { gateway } from 'ai';
+import { decisionFilter } from '@e2e-dev/decision';
+
+const decision = decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') });
+
+export const tuned = {
+  name: 'decision',
+  filter(tests, context) {
+    if (context.changes.files.some((file) => file.startsWith('infra/'))) return { exclude: {}, note: 'infra/ changed' };
+    const judged = tests.filter((test) => !test.tags.includes('smoke'));
+    const files = context.changes.files.filter((file) => !file.startsWith('apps/mobile/'));
+    if (files.length === 0) return { exclude: Object.fromEntries(judged.map((test) => [test.id, 'only apps/mobile/ changed'])) };
+    return decision.filter(judged, { ...context, changes: { ...context.changes, files } });
+  },
+} satisfies TestFilter;
+```
+
+`filters` में `decisionFilter(...)` की जगह `tuned` रखें। किसी एक पुल रिक्वेस्ट
+पर हर टेस्ट चलाने के लिए, जब उस पर `all-tests` लेबल लगा हो तो `--changed-since`
+छोड़ दें। इवेंट्स में `labeled` जोड़ें ताकि लेबल लगाते ही एक रन शुरू हो जाए:
+
+```yaml title=".github/workflows/e2e.yml"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+# ...
+      - run: npx e2e run ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'all-tests') && format('--changed-since origin/{0}', github.base_ref) || '' }}
+```
+
+## अपना फ़िल्टर लिखें
+
+फ़िल्टर `{ name, filter }` होता है: `filter` को टेस्ट और बदलाव मिलते हैं, और वह
+छोड़े जाने वाले टेस्ट हर एक की वजह के साथ लौटाता है। यह बाकी टेस्ट को `relevance`
+के ज़रिए 0 से 1 के बीच स्कोर भी दे सकता है। नीचे वाला फ़िल्टर बदले हुए पाथ को
+टेस्ट टैग से जोड़ता है, और उन टेस्ट को पहले शुरू करता है जिनके हिस्से तक बदलाव
+पहुँचता है:
+
+```ts title="areas-filter.ts"
+import type { TestFilter } from 'e2e';
+
+/** The test tags each part of the app reaches, by path from the repository root. */
+const AREAS: Readonly<Record<string, readonly string[]>> = {
+  'src/todos/': ['todos'],
+  'src/auth/': ['auth', 'smoke'],
+  'src/checkout/': ['checkout'],
+};
+/** Every tag an area reaches; a test without one always runs. */
+const AREA_TAGS: ReadonlySet<string> = new Set(Object.values(AREAS).flat());
+
+export const areas = {
+  name: 'areas',
+  filter(tests, { changes }) {
+    const reached = new Set<string>();
+    let unmapped: string | undefined;
+    for (const file of changes.files) {
+      const area = Object.keys(AREAS).find((prefix) => file.startsWith(prefix));
+      if (area === undefined) unmapped = file;
+      else for (const tag of AREAS[area] ?? []) reached.add(tag);
+    }
+    const exclude: Record<string, string> = {};
+    const relevance: Record<string, number> = {};
+    for (const test of tests) {
+      const tags = test.tags.filter((tag) => AREA_TAGS.has(tag));
+      if (tags.some((tag) => reached.has(tag))) relevance[test.id] = 1;
+      else if (tags.length > 0 && unmapped === undefined) exclude[test.id] = 'the change reaches none of its areas';
+    }
+    if (unmapped === undefined) return { exclude, relevance };
+    return { exclude, relevance, note: `${unmapped} is in no area, so areas leaves nothing out` };
+  },
+} satisfies TestFilter;
+```
+
+इसे डिसीज़न फ़िल्टर से पहले रखें, ताकि मॉडल सिर्फ़ उन्हीं टेस्ट को परखे जिन्हें
+`areas` ने रखा है:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+import { decisionFilter } from '@e2e-dev/decision';
+import { areas } from './areas-filter.ts';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  filters: [areas, decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') })],
+} satisfies E2EConfig;
+```
+
+- जिस टेस्ट को आप `exclude` में नहीं डालते, वह चलता है (और वह छोड़ा गया टेस्ट भी
+  जो किसी रखे गए टेस्ट के साथ एक ही सीरियल ग्रुप में हो)।
+- `relevance` टेस्ट id को 0 से 1 के बीच के स्कोर से मैप करता है (एक से ज़्यादा
+  फ़िल्टर हों तो सबसे ज़्यादा स्कोर माना जाता है)। थ्रो करने वाला फ़िल्टर भी अपने
+  एरर के साथ `relevance` मैप जोड़ सकता है ताकि सीधे बदले गए टेस्ट फिर भी पहले
+  चलें।
+- फ़िल्टर क्रम से एक के बाद एक चलते हैं, इसलिए हर फ़िल्टर को सिर्फ़ वे टेस्ट
+  दिखते हैं जिन्हें पिछले फ़िल्टर ने रखा है।
+- किसी भी async काम को `signal` पास करें, और प्रॉम्प्ट को मॉडल तक भेजने से पहले
+  `redact` से गुज़ारें। `redact` स्टैटिक सीक्रेट और क्रेडेंशियल पासवर्ड छिपाता है
+  (उनका 8 या ज़्यादा कैरेक्टर वाला कोई भी हिस्सा भी), लेकिन सीक्रेट प्रोवाइडर से
+  लौटी वैल्यू सीधे आगे चली जाती हैं।
+- फ़िल्टरिंग का काम मॉड्यूल के टॉप लेवल पर नहीं, `filter()` के अंदर रखें, क्योंकि
+  वर्कर प्रोसेस भी आपकी कॉन्फ़िग फ़ाइल इंपोर्ट करते हैं।
+
+टाइप्स के लिए [`TestFilter`](/reference/config#testfilter) देखें।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="कंटीन्यूअस इंटीग्रेशन (CI)" icon="rotate" href="/ci">
+    पुल रिक्वेस्ट गेट करें, शार्ड करें और फ़ेल हुए टेस्ट दोबारा चलाएँ।
+  </Card>
+  <Card title="रिपोर्टर" icon="file-lines" href="/reference/reporters">
+    अपने खुद के रिपोर्टर में `run.changes`, `run.filters` और `skip.filter` पढ़ें।
+  </Card>
+</CardGroup>

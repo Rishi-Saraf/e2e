@@ -3,7 +3,6 @@
 import picocolors from 'picocolors';
 import { optionalBoolean } from '@e2e-dev/core/lib/config/validate';
 import { classifyError, errorMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
-import { resolveAvailableSecrets } from '@e2e-dev/core/lib/config/resolve';
 import { redactError, registerProviderKeys, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { failureLine } from '../report/format.ts';
 import { discoverConfig, loadConfigModule } from '../config/load.ts';
@@ -78,6 +77,7 @@ async function projectTelemetry(cwd: string, config: string | undefined): Promis
   if (configPath === undefined) return undefined;
   registerProviderKeys(process.env);
   return claimRunnerOutput().withholdDuring(async () => {
+    const { resolveAvailableSecrets } = await import('@e2e-dev/core/lib/config/resolve');
     const raw = await loadConfigModule(configPath);
     registerStaticSecrets(resolveAvailableSecrets(raw, process.env));
     return optionalBoolean(raw.telemetry, 'telemetry') ?? true;

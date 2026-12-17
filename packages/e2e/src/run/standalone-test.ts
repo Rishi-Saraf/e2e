@@ -21,6 +21,8 @@ import type { EngineCall } from '@e2e-dev/core/lib/engine/surface';
 import { publishAttempt } from '../expect/attempt.ts';
 import { PollScope, runInPollScope } from '../expect/poll-scope.ts';
 import { SoftFailures } from '../expect/soft.ts';
+import { preloadVitestExpectIfNeeded } from '../expect/vitest-expect.ts';
+import { preloadAgentIfNeeded } from '@e2e-dev/core/lib/run/client';
 import {
   classifyError, ConfigurationError, E2EError, InfrastructureError, serializeError, TestError, TestTimeoutError, type ErrorPhase, type SerializedError,
 } from '@e2e-dev/core/lib/internal/errors';
@@ -225,7 +227,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     attempt: { ...env.environment.attempt, titlePath: test.pair.test.titlePath },
     budget, agentContext: test.pair.options.agentContext,
     ...(cache === undefined ? {} : { cache }),
-    artifacts: testArtifacts(config, test.pair, new WrittenScreenshots(env.artifactsDir), env.artifacts.sink),
+    artifacts: testArtifacts(config, test.pair, new WrittenScreenshots(env.artifacts.dir), env.artifacts),
   };
   const { fixtures: builtIns } = createFixtures({ ...environment, launch: createLaunch(environment, { ...hosting, recordings }) });
   const runErrors: RunError[] = [];
@@ -236,8 +238,9 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
   /** Whether the run's turn came; a teardown before then leaves nothing to tear down. */
   let begun = false;
   let tearingDown: Promise<readonly SerializedError[]> | undefined;
-  const serialize = (cause: unknown, phase: ErrorPhase): SerializedError =>
-    serializeError(classifyError(cause), { phase, projectRoot: config.projectRoot, redact: env.redact });
+  /** `stepSource` is the line the step that threw `cause` reported, read off `cause` unless it was classified already. */
+  const serialize = (cause: unknown, phase: ErrorPhase, stepSource = steps.sourceOf(cause)): SerializedError =>
+    serializeError(classifyError(cause), { phase, projectRoot: config.projectRoot, redact: env.redact, stepSource });
   /** What a promise the test left rejected with after its turn ended. */
   const lateErrors: SerializedError[] = [];
   const self = {
@@ -253,6 +256,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
   const operation = (signal: AbortSignal, timeoutMs: number): EngineCall => ({ signal, timeoutMs, origin: 'test' });
 
   const execute = async (): Promise<{ started: Started; outcome: StandaloneTestOutcome }> => {
+    await Promise.all([preloadVitestExpectIfNeeded(), preloadAgentIfNeeded()]);
     const startedMs = Date.now();
     const { pair } = test;
     const realm = realms.adopt(test.file.registration, test.file);
@@ -261,6 +265,8 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     const secondaryErrors: SerializedError[] = [];
     let failure: E2EError | undefined;
     let failurePhase: RunPhase = 'beforeAll';
+    /** The line the step that threw `failure` reported, read off what was thrown: classifying a string keeps no trace of it. */
+    let failureSource: SerializedError['source'];
     let skipped: CaughtRuntimeSkip | undefined;
     let expectedFailure = pair.options.expectedFailure;
     let timedOut = false;
@@ -270,14 +276,16 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     let implicatesUnconfirmed = false;
     const fail = (cause: unknown, phase: RunPhase): void => {
       const classified = classifyError(cause);
+      const stepSource = steps.sourceOf(cause);
       if (!isModelUnreachable(classified)) implicatesUnconfirmed = true;
       if (failure !== undefined) {
-        secondaryErrors.push(serialize(classified, phase));
+        secondaryErrors.push(serialize(classified, phase, stepSource));
         return;
       }
       lastVerifiedAtFailure = steps.lastVerifiedStepIndex;
       failure = classified;
       failurePhase = phase;
+      failureSource = stepSource;
     };
     let phase: RunPhase = 'beforeAll';
     /** How many steps the test had recorded when its body ended; a body cut short that runs on records more. */
@@ -329,6 +337,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         /** Set once the body's race settled: a body cut short that runs on is no longer the test's to report. */
         let bodyOver = false;
         const enter = (next: RunPhase, owner: string): void => {
+          timeout.checkSetup();
           phase = next;
           steps.phase = next === 'beforeEach' ? 'beforeEach' : undefined;
           steps.owner = owner;
@@ -418,7 +427,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         config,
         appOrigin: target.app.base?.origin,
         appBase: target.app.base,
-        artifacts: env.artifacts.sink,
+        artifacts: env.artifacts,
         operation,
         interrupt: env.signal,
       }).catch(() => undefined);
@@ -437,7 +446,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     budget.end();
     const verdict: { status: StandaloneTestOutcome['status']; error?: SerializedError; skip?: string; secondaryErrors: SerializedError[]; expectedFailure?: ExpectedFailureInfo } = {
       status,
-      ...(failure === undefined ? {} : { error: serialize(failure, failurePhase) }),
+      ...(failure === undefined ? {} : { error: serialize(failure, failurePhase, failureSource) }),
       ...(skipped === undefined ? {} : { skip: skipped.reason }),
       secondaryErrors,
     };

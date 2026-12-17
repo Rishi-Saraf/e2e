@@ -135,15 +135,17 @@ The simulator boots with no apps. Choose one way to put yours on it:
 | `buildId`               | none        | See [Install the app](#install-the-app). |
 | `applicationArchiveUrl` | none        | See [Install the app](#install-the-app). |
 | `device`                | Expo's pick | iOS device name or UDID (`'iPhone 17 Pro'`), or an Android AVD hardware profile (`'pixel_9'`). |
+| `systemImage`           | Expo's pick | Android only. The system image package the emulator boots, as `sdkmanager` names it (`'system-images;android-36;google_apis;x86_64'`). Combine it with `device` or use it alone. |
 | `maxIdleTimeMinutes`    | `10`        | Minutes without an agent-device command before Expo stops the session, which also stops the sessions of a run that died. A shorter `maxDurationMinutes` lowers the default to one less. |
 | `maxDurationMinutes`    | account cap | Minutes a session can run after it is ready. Expo caps it at 40, or 115 on a high-priority plan. |
 | `agentDeviceVersion`    | the engine's | The agent-device version of the session's daemon. The default is the version `@e2e-dev/mobile` reports for its client. |
 | `tags`                  | `[]`        | Tags on every session, beside the run's own. |
 
-An unknown option, `buildId` with `applicationArchiveUrl`, or a
-`maxIdleTimeMinutes` not below a `maxDurationMinutes` passed with it fails
-the config load
-with `INVALID_CONFIG`. Both minute limits must be non-negative integers.
+An unknown option, `buildId` with `applicationArchiveUrl`, a blank
+`systemImage`, or a `maxIdleTimeMinutes` not below a `maxDurationMinutes`
+passed with it fails the config load with `INVALID_CONFIG`. Both minute
+limits must be non-negative integers. A `systemImage` on an iOS target fails
+the lease with `INVALID_CONFIG` before any session starts.
 
 ## Sessions
 

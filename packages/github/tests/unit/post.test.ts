@@ -1,7 +1,7 @@
 /** The comment protocol against a fake GitHub: find by author and marker, edit or create, and fail with one message. */
 
 import { describe, expect, it } from 'vitest';
-import { upsertComment } from '../../src/post.ts';
+import { upsertArtifact, upsertComment } from '../../src/post.ts';
 import { fakeGitHub, json } from './fake-github.ts';
 
 const MARKER = '<!-- e2e-github project=x -->';
@@ -160,6 +160,123 @@ describe('upsertComment', () => {
     const controller = new AbortController();
     controller.abort(new Error('budget spent'));
     await expect(upsertComment(params(fetch, controller.signal))).rejects.toThrow('budget spent');
+    expect(calls).toHaveLength(1);
+  });
+});
+
+const artifactParams = (
+  fetchImpl: typeof fetch,
+  overrides: Partial<Parameters<typeof upsertArtifact>[0]> = {},
+): Parameters<typeof upsertArtifact>[0] => ({
+  fetch: fetchImpl,
+  signal: new AbortController().signal,
+  apiUrl: 'https://api.github.com',
+  serverUrl: 'https://github.com',
+  token: 'ghs_token',
+  repository: 'octo/app',
+  pullRequest: 41,
+  type: 'embedded_html',
+  name: 'e2e report',
+  body: '<!doctype html><html><body>ok</body></html>',
+  commitOid: 'A'.repeat(40),
+  ...overrides,
+});
+
+describe('upsertArtifact', () => {
+  it('creates or updates an embedded_html artifact by encoded name, lowercases commit_oid, and builds its URL from number', async () => {
+    const { fetch, calls } = fakeGitHub({
+      'PUT /repos/octo/app/pulls/41/artifacts/e2e%20report%20chromium': () => json(201, { id: 90, number: 7, type: 'embedded_html' }),
+    });
+    await expect(upsertArtifact(artifactParams(fetch, { name: 'e2e report chromium' }))).resolves.toBe(
+      'https://github.com/octo/app/pull/41/artifacts/7',
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.headers).toMatchObject({
+      authorization: 'Bearer ghs_token',
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': '2022-11-28',
+      'user-agent': '@e2e-dev/github',
+      'content-type': 'application/json',
+    });
+    expect(calls[0]?.body).toEqual({
+      type: 'embedded_html',
+      body: '<!doctype html><html><body>ok</body></html>',
+      commit_oid: 'a'.repeat(40),
+    });
+  });
+
+  it('publishes generic markdown artifacts and omits commit_oid when missing or not a full hex OID', async () => {
+    const { fetch, calls } = fakeGitHub({
+      'PUT /repos/octo/app/pulls/41/artifacts/e2e%20summary': () => json(200, { id: 90, number: 8, type: 'generic' }),
+    });
+    await expect(
+      upsertArtifact(
+        artifactParams(fetch, {
+          serverUrl: 'https://ghe.example',
+          type: 'generic',
+          name: 'e2e summary',
+          body: '### e2e',
+          commitOid: 'short-sha',
+        }),
+      ),
+    ).resolves.toBe('https://ghe.example/octo/app/pull/41/artifacts/8');
+    expect(calls[0]?.body).toEqual({
+      type: 'generic',
+      body: '### e2e',
+    });
+  });
+
+  it('preserves GitHub response details on errors and explains permissions, conflicts, size limits, throttling, and malformed responses', async () => {
+    const unauthorized = fakeGitHub({ 'PUT *': () => json(401, { message: 'Bad credentials' }) });
+    await expect(upsertArtifact(artifactParams(unauthorized.fetch))).rejects.toThrow('GitHub rejected the token (GITHUB_TOKEN or GH_TOKEN)');
+
+    const forbidden = fakeGitHub({ 'PUT *': () => json(403, { message: 'Resource not accessible by integration' }) });
+    await expect(upsertArtifact(artifactParams(forbidden.fetch))).rejects.toThrow(
+      'the token cannot publish pull request artifacts on octo/app#41: a pull request from a fork runs with a read-only token, and the job needs `permissions: pull-requests: write` ({"message":"Resource not accessible by integration"})',
+    );
+
+    const notFound = fakeGitHub({ 'PUT *': () => json(404, { message: 'Not Found' }) });
+    await expect(upsertArtifact(artifactParams(notFound.fetch))).rejects.toThrow(
+      'could not publish pull request artifact on octo/app#41: pull request artifacts may not be available on this host, or the token lacks `permissions: pull-requests: write` ({"message":"Not Found"})',
+    );
+
+    const conflict = fakeGitHub({ 'PUT *': () => json(409, { message: 'Artifact type mismatch' }) });
+    await expect(upsertArtifact(artifactParams(conflict.fetch))).rejects.toThrow(
+      'conflict publishing pull request artifact "e2e report" on octo/app#41 (for example, an artifact with this name already exists with a different type) ({"message":"Artifact type mismatch"})',
+    );
+
+    const tooLarge = fakeGitHub({ 'PUT *': () => new Response('request entity too large', { status: 413 }) });
+    await expect(upsertArtifact(artifactParams(tooLarge.fetch))).rejects.toThrow(
+      'pull request artifact "e2e report" is too large for octo/app#41; try htmlReport({ media: \'none\' }) or omit embedded videos (request entity too large)',
+    );
+
+    // 422 validation messages pass through verbatim instead of guessing a cause.
+    const validation = fakeGitHub({ 'PUT *': () => json(422, { message: 'artifact count limit reached' }) });
+    await expect(upsertArtifact(artifactParams(validation.fetch))).rejects.toThrow(
+      'GitHub responded 422 to PUT /repos/octo/app/pulls/41/artifacts/e2e%20report: {"message":"artifact count limit reached"}',
+    );
+
+    const throttled = fakeGitHub({ 'PUT *': () => new Response('slow down', { status: 429 }) });
+    await expect(upsertArtifact(artifactParams(throttled.fetch))).rejects.toThrow(
+      'GitHub rate limited PUT /repos/octo/app/pulls/41/artifacts/e2e%20report; wait for the rate-limit reset or Retry-After before rerunning the job',
+    );
+
+    const broken = fakeGitHub({ 'PUT *': () => new Response('upstream sad', { status: 502 }) });
+    await expect(upsertArtifact(artifactParams(broken.fetch))).rejects.toThrow(
+      'GitHub responded 502 to PUT /repos/octo/app/pulls/41/artifacts/e2e%20report: upstream sad',
+    );
+
+    const noNumber = fakeGitHub({ 'PUT *': () => json(201, { id: 90 }) });
+    await expect(upsertArtifact(artifactParams(noNumber.fetch))).rejects.toThrow(
+      'GitHub answered the pull request artifact without its number',
+    );
+  });
+
+  it('aborts immediately when the signal is aborted', async () => {
+    const { fetch, calls } = fakeGitHub({ 'PUT *': () => json(201, { id: 1, number: 1 }) });
+    const controller = new AbortController();
+    controller.abort(new Error('budget spent'));
+    await expect(upsertArtifact(artifactParams(fetch, { signal: controller.signal }))).rejects.toThrow('budget spent');
     expect(calls).toHaveLength(1);
   });
 });

@@ -59,6 +59,9 @@ export const actionsEnv = {
 /** Event payloads by path, the way `readFile` hands them to `detectActions`. */
 const events: Record<string, string> = {
   '/event.json': JSON.stringify({ pull_request: { number: 41, head: { sha: 'head-sha' } } }),
+  '/event/pr-sha.json': JSON.stringify({
+    pull_request: { number: 41, head: { sha: '0123456789ABCDEF0123456789abcdef01234567' } },
+  }),
   '/event/comment.json': JSON.stringify({ issue: { number: 7, pull_request: { url: 'x' } } }),
   '/event/issue.json': JSON.stringify({ issue: { number: 8 } }),
   '/event/push.json': JSON.stringify({ ref: 'refs/heads/main' }),

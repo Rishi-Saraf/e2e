@@ -49,10 +49,8 @@ export interface ReportModel {
 
 /** Reads the payload the reporter embedded; undefined when the page was opened unfilled. */
 export function readPayload(): ReportPayload | undefined {
-  const text = document.getElementById('e2e-report')?.textContent;
-  if (text === undefined || text === null) return undefined;
-  const value: unknown = JSON.parse(text);
-  return typeof value === 'object' && value !== null ? (value as ReportPayload) : undefined;
+  const embedded = (globalThis as { e2eReportPayload?: unknown }).e2eReportPayload;
+  return typeof embedded === 'object' && embedded !== null ? (embedded as ReportPayload) : undefined;
 }
 
 export function buildModel(payload: ReportPayload): ReportModel {
@@ -219,37 +217,32 @@ function embeddedUrl(artifactPath: string, files: Readonly<Record<string, string
   const dataUrl = Object.hasOwn(files, artifactPath) ? files[artifactPath] : undefined;
   const match = dataUrl === undefined ? null : /^data:([^;,]+);base64,/u.exec(dataUrl);
   if (dataUrl === undefined || match === null) return undefined;
-  const binary = atob(dataUrl.slice(match[0].length));
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  const url = URL.createObjectURL(new Blob([bytes], { type: match[1] ?? '' }));
-  blobUrls.set(artifactPath, url);
-  return url;
+  try {
+    const binary = atob(dataUrl.slice(match[0].length));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    const url = URL.createObjectURL(new Blob([bytes], { type: match[1] ?? '' }));
+    blobUrls.set(artifactPath, url);
+    return url;
+  } catch {
+    return dataUrl;
+  }
 }
 
-/** A video segment of an attempt and the span of the run it covers. */
+/** A playable video segment and its start time in milliseconds since the epoch. */
 export interface TimedVideo {
   readonly artifact: Artifact;
   readonly url: string;
   readonly startsAt: number;
-  readonly endsAt: number;
 }
 
-/**
- * The attempt's playable videos in recording order, each ending where the
- * next of its session begins: a session the test opened beside its own
- * records at the same time as the test's, so its video ends no other's.
- */
+/** The attempt's playable videos in recording order, with ties in artifact order. */
 export function timedVideos(artifacts: readonly Artifact[], media: ReportMedia): TimedVideo[] {
   const videos = artifacts.flatMap((artifact) => {
     const url = artifact.kind === 'video' ? artifactUrl(artifact, media) : undefined;
     return url === undefined || artifact.startedAt === undefined ? [] : [{ artifact, url, startsAt: Date.parse(artifact.startedAt) }];
   });
-  const sorted = videos.toSorted((a, b) => a.startsAt - b.startsAt);
-  return sorted.map((video, index) => ({
-    ...video,
-    endsAt: sorted.slice(index + 1).find((next) => next.artifact.actor === video.artifact.actor)?.startsAt ?? Infinity,
-  }));
+  return videos.toSorted((a, b) => a.startsAt - b.startsAt);
 }
 
 /**
@@ -272,9 +265,8 @@ export function videoName(video: TimedVideo, videos: readonly TimedVideo[]): str
  */
 export function videoPosition(step: Step, videos: readonly TimedVideo[]): { readonly video: number; readonly seconds: number } | undefined {
   const at = Date.parse(step.startedAt);
-  // A step is in the recording of the session it ran on, never in one of a session beside it.
   const ofSession = (video: TimedVideo): boolean => video.artifact.actor === step.actor;
-  const index = videos.findLastIndex((video) => ofSession(video) && video.startsAt <= at && at < video.endsAt);
+  const index = videos.findLastIndex((video) => ofSession(video) && video.startsAt <= at);
   if (index !== -1) return { video: index, seconds: (at - (videos[index]?.startsAt ?? at)) / 1000 };
   const first = videos.findIndex(ofSession);
   return first !== -1 && at < (videos[first]?.startsAt ?? 0) ? { video: first, seconds: 0 } : undefined;

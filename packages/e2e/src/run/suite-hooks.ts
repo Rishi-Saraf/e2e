@@ -53,9 +53,10 @@ export class SuiteHooks implements SuiteHookRunner {
     const plan = planSuiteHook(target, hook);
     const label = `${hook.kind} hook`;
     const running = hook.kind === 'beforeAll' ? { name: 'a beforeAll hook', settable: true } : { name: 'an afterAll hook', settable: false };
-    await this.within(label, timeoutMs, running, async (builtIns) => {
+    await this.within(label, timeoutMs, running, async (builtIns, timeout) => {
       const bound = bindFixtures({ plan, builtIns, pool: workerFixtures });
-      await bound.setUp();
+      await bound.setUp(() => timeout.checkSetup());
+      timeout.checkSetup();
       await bound.call(hook);
     });
   }
@@ -68,7 +69,7 @@ export class SuiteHooks implements SuiteHookRunner {
     label: string,
     timeoutMs: number,
     running: { readonly name: string; readonly settable: boolean },
-    body: (builtIns: BuiltInReader) => Promise<void>,
+    body: (builtIns: BuiltInReader, timeout: AttemptTimeout) => Promise<void>,
   ): Promise<void> {
     const { target, config, interruptSignal, services } = this.context;
     const builtIns = attemptlessBuiltIns(target, services, testFixtureRefused(label));
@@ -85,7 +86,7 @@ export class SuiteHooks implements SuiteHookRunner {
       ...(running.settable ? { setTimeout: (update) => (timeout.set(update(timeout.timeoutMs)) ? 'set' : 'ended') } : {}),
     };
     try {
-      await inSuiteHook(hook, () => runHook(label, () => body(builtIns), timeout, () => hookAbort.abort()));
+      await inSuiteHook(hook, () => runHook(label, () => body(builtIns, timeout), timeout, () => hookAbort.abort()));
     } catch (cause) {
       if (cause instanceof TestTimeoutError && hookAbort.signal.aborted) {
         // Let cancelled retries record their last failures before reporting the hook error.
@@ -100,14 +101,17 @@ export class SuiteHooks implements SuiteHookRunner {
    * Tears the worker fixtures down, last set up first, each within its own
    * cleanup budget. A failed teardown is a run error.
    */
-  async tearDownWorkerFixtures(): Promise<void> {
-    const { config, workerFixtures, runErrors } = this.context;
+  async tearDownWorkerFixtures(report?: (error: RunError) => void | Promise<void>): Promise<void> {
+    const { config, workerFixtures } = this.context;
     for (const teardown of workerFixtures.close()) {
       try {
         const label = `fixture "${teardown.name}" teardown`;
         await this.within(label, config.cleanupTimeout, { name: `a worker ${label}`, settable: false }, () => teardown.run());
       } catch (cause) {
-        runErrors.push({ error: serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: config.projectRoot }) });
+        const error = { error: serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: config.projectRoot }) };
+        // The next teardown can block the loop before a queued failure reaches the runner.
+        if (report !== undefined) await report(error);
+        else this.context.runErrors.push(error);
       }
     }
   }

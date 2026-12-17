@@ -65,7 +65,7 @@ Pasang `@openrouter/ai-sdk-provider` dan atur `OPENROUTER_API_KEY`:
 ```ts title="Model setup"
 import { openrouter } from '@openrouter/ai-sdk-provider';
 
-const agent = { model: openrouter('openai/gpt-6-luna-fast') };
+const agent = { model: openrouter('openai/gpt-6-luna') };
 ```
   </Tab>
   <Tab title="API key provider">
@@ -176,18 +176,25 @@ baru.
 Langkah agent meminta setiap model untuk memanggil tool pada setiap giliran.
 Claude Opus 5.5, Sonnet 5.5, dan Fable 5.1 menolak bentuk permintaan itu,
 model V4 milik DeepSeek (`@ai-sdk/deepseek`) menolaknya karena berpikir secara
-bawaan, dan model Muse Spark hanya menerima `auto`. e2e melanjutkan dengan
-`auto`, dan langkah berikutnya pada model itu dimulai dengan cara yang sama.
-Mode berpikir dapat tetap menyala.
+bawaan, dan model Muse Spark hanya menerima `auto`. Claude juga menolak
+pemakaian tool yang dipaksakan saat extended thinking manual diaktifkan. Dalam
+setiap kasus, e2e melanjutkan dengan `auto` dan mempertahankan pengaturan
+berpikir. Bila penolakan menyatakan model tidak pernah menerima pilihan yang
+dipaksakan, seperti Fable 5.1 dan Muse Spark, setiap langkah berikutnya pada
+model itu dimulai dengan `auto`. Selain itu, langkah berikutnya pada model itu
+dengan provider options yang sama dimulai dengan `auto`, sedangkan agent dengan
+provider options lain tetap memakai pemanggilan tool yang dipaksakan.
 </Accordion>
 
 <Accordion title="Claude Opus 5.5, Sonnet 5.5, dan Fable 5.1">
-Model-model ini mengikat setiap blok berpikir pada system prompt dan pesan
-sebelumnya, dan menolak permintaan yang memutar ulang blok itu setelah
+Model-model ini mengikat setiap blok berpikir pada system prompt, daftar tool,
+dan pesan sebelumnya, dan menolak permintaan yang memutar ulang blok itu setelah
 salah satunya berubah. Langkah agent menjaga prompt-nya tetap, dan begitu
 langkah itu menghilangkan layar atau screenshot yang sudah digantikan dari
 pesan sebelumnya, langkah itu berhenti mengirim proses berpikir dari pesan
-tersebut dan seterusnya. Transkrip `--debug` langkah mencatatnya.
+tersebut dan seterusnya. Giliran kesimpulan paksanya hanya menawarkan
+`complete_step`, jadi proses berpikir sebelumnya juga tidak dikirim saat itu.
+Transkrip `--debug` langkah mencatatnya.
 </Accordion>
 
 ## Beberapa model dalam satu konfigurasi
@@ -295,7 +302,7 @@ zero data retention tidak dapat memakainya.
 | Agent bawaan tidak memiliki model | `MODEL_UNAVAILABLE` | Atur `agents.<name>.model`. |
 | GitHub Copilot tidak melayani model untuk akun Anda | `MODEL_UNAVAILABLE` | Pilih id yang dilayani paket Anda. Lihat [Pilih model](/subscriptions#pick-a-model). |
 | Provider yang membaca key-nya saat konfigurasi dimuat tidak memilikinya | `CONFIG_LOAD_FAILED` | Atur key. |
-| Variabel key model tidak diatur | `MODEL_PROVIDER_FAILED` | Atur variabel yang disebut pesan, seperti `AI_GATEWAY_API_KEY`. Hanya langkah yang memanggil model yang gagal. Langkah `agent.act` yang sudah direkam dan tes tanpa panggilan agent tetap berjalan. |
+| Variabel key model tidak diatur | `MODEL_UNAVAILABLE` | Atur variabel yang disebut pesan, seperti `AI_GATEWAY_API_KEY`. Hanya langkah yang memanggil model yang gagal. Langkah `agent.act` yang sudah direkam dan tes tanpa panggilan agent tetap berjalan. |
 | Autentikasi gagal pada panggilan model pertama | `MODEL_PROVIDER_FAILED` | Periksa API key provider, atau jalankan `npx e2e login` untuk langganan. Untuk Vercel OIDC, pesan hanya menyebut `AI_GATEWAY_API_KEY`. Periksa `vercel login` dan `.vercel/project.json`. |
 | Paket `ai` tidak ada | `MODEL_UNAVAILABLE` | Pasang `ai`. Lihat [Pilih gateway atau provider](#pick-a-gateway-or-a-provider). |
 | Giliran kedua sebuah langkah gagal dengan `Item with id 'rs_…' not found` | `MODEL_PROVIDER_FAILED` | Biarkan `store` mati di `providerOptions`, yang merupakan bawaan, atau panggil OpenAI langsung, bukan melalui gateway. |

@@ -170,7 +170,10 @@ memilikinya. `dragAt(from, to)` menyeret di antara kedua titik melalui jenis
 pointer `dragTo` milik engine. Tanpanya, engine dengan tindakan `dragTo`
 menyeret berdasarkan id ketika kedua titik jatuh pada dua kontrol tercantum
 yang berbeda. `dragAt` lainnya gagal dengan `UNSUPPORTED_CAPABILITY`.
-`hitTest(point)` menemukan kontrol di sebuah titik tanpa bertindak. Engine
+`swipeAt(from, to)` menggeser di antara kedua titik melalui jenis pointer
+`swipeTo`. Titik awalnya direkam seperti titik `tapAt`, dan replay mempertahankan
+jalur dari sana. `hitTest(point)`
+menemukan kontrol di sebuah titik tanpa bertindak. Engine
 dengan keyboard menambahkan `typeText`, `pressKey`, dan `dismissKeyboard`
 untuk kontrol yang difokuskan. `upload(target, paths)` menerima jalur relatif
 terhadap proyek dan file `sample:` yang tercantum di bawah
@@ -188,18 +191,32 @@ hilang tidak membuktikan bahwa sebuah kontrol tidak ada.
 
 ## Yang ditangani executor
 
-`act` dan `assert` sampai ke `runStep` dengan `maxSteps`, `maxModelCalls`,
-dan `timeout` milik agent. Pada `assert`, `vision` tiba sebagai
-`ctx.step.vision` hanya ketika executor mendeklarasikan `vision: true`; jika
-tidak, panggilan gagal dengan `UNSUPPORTED_CAPABILITY`. `screenshot` tetap
+`act` dan `assert` diteruskan ke `runStep` dengan `maxSteps`, `maxModelCalls`,
+dan `timeout` milik agent. Pada `assert`, `vision` tersedia melalui
+`ctx.step.vision` hanya jika executor mendeklarasikan `vision: true`; jika
+tidak, pemanggilan gagal dengan `UNSUPPORTED_CAPABILITY`. `screenshot` tetap
 melampirkan bukti setelah verdict Anda.
 
-`waitFor` dan `extract` memakai penilaian bawaan, pada `judge` atau `model`
-milik agent. Jika keduanya tidak dikonfigurasi, keduanya sampai ke
-`answer(question)` opsional milik executor: e2e mengirim layar yang
-disamarkan dan instruksi sebagai teks, ditambah screenshot di `images` ketika
-panggilan meminta `vision`, lalu memeriksa JSON yang dikembalikan. Tanpa
-`answer`, keduanya gagal dengan `MODEL_UNAVAILABLE`.
+Tool pada pemanggilan `act` mengikuti aturan
+yang sama: tool tersedia melalui `ctx.step.tools` hanya jika executor
+mendeklarasikan `tools: true`. Berikan tool kepada model dengan
+`createProjectTools(ctx, ctx.step.tools ?? {})`. Fungsi ini menjalankannya
+dengan pencatatan anggaran langkah dan memungkinkan pemanggilan hanya-baca
+diputar ulang sesuai [aturan cache](/tools#cached-runs) yang sama dengan agent
+bawaan. Jika tool yang
+dikembalikan memiliki `toModelOutput`, panggil metode itu untuk membuat hasil
+yang akan dibaca model.
+
+`waitFor` dan `extract` menggunakan penilaian bawaan, dari `judge` atau `model`
+milik agent. Jika keduanya tidak dikonfigurasi, pemanggilan diteruskan ke
+`answer(question)` opsional milik executor: e2e mengirim layar dan instruksi
+yang sudah disamarkan sebagai teks, serta screenshot di `images` jika
+pemanggilan meminta `vision`, lalu memeriksa JSON yang dikembalikan. Tanpa
+`answer`, pemanggilan gagal dengan `MODEL_UNAVAILABLE`. JSON boleh ditulis
+langsung atau di dalam code fence bertanda `json`, `jsonc` (dengan kapitalisasi
+apa pun, misalnya `JSON`), atau tanpa tag. Tulis tag langsung setelah tiga backtick tanpa spasi;
+pembuka ```` ``` json ```` tidak valid, begitu juga jawaban `jsonc` yang
+berisi komentar.
 
 ```ts
 const own: StepExecutor = {
@@ -211,99 +228,90 @@ const own: StepExecutor = {
 };
 ```
 
-[`e2e explore`](/explore) berjalan pada executor yang memiliki
-`extend(extension)`, yang mengembalikan salinan yang mengikuti
-`extension.system` dan menawarkan `extension.tools`.
-`createProjectTools(ctx, tools)` dari `e2e/agent` menjalankan tool tersebut di
-bawah akuntansi langkah. Tanpa `extend`, explore menjalankan agent bawaan
-sebagai pengganti executor.
+[`e2e explore`](/explore) berjalan dengan executor yang memiliki
+`extend(extension)`. Metode itu mengembalikan salinan yang mengikuti
+`extension.system` dan menyediakan `extension.tools`.
+`createProjectTools(ctx, tools)` dari `e2e/agent` menjalankan tool tersebut
+dengan pencatatan anggaran langkah. Tanpa `extend`, explore menjalankan agent
+bawaan sebagai pengganti executor.
 
 ## Verdict
 
 Kembalikan `passed`, `failed`, atau `blocked` beserta ringkasan. Verdict
-blocked memerlukan kode error, dan verdict passed tidak memilikinya.
-[Cara kerja langkah agent](/agent-steps#how-a-step-ends) mencantumkan
-kodenya. Kembalikan `STEP_BUDGET_EXHAUSTED`, `STEP_TIMEOUT`, atau `CANCELLED`
-hanya ketika anggaran itu habis, tenggat terlewati, atau tes dibatalkan.
-Runner menolak pemakaian lainnya, dan verdict passed yang memiliki kode,
-dengan `MODEL_OUTPUT_INVALID`.
+`blocked` memerlukan kode error, sedangkan `passed` tidak memilikinya.
+[Cara kerja langkah agent](/agent-steps#how-a-step-ends) mencantumkan kodenya.
+Kembalikan `STEP_BUDGET_EXHAUSTED`, `STEP_TIMEOUT`, atau `CANCELLED` hanya
+ketika anggaran habis, batas waktu terlewati, atau tes dibatalkan. Runner
+menolak penggunaan lainnya dan verdict `passed` yang memiliki kode dengan
+`MODEL_OUTPUT_INVALID`.
 
-Untuk model yang Anda kendalikan sendiri dari executor,
-`createVerdictTool(ctx.step.kind)` dari `e2e/agent` adalah `complete_step`
-milik agent bawaan. Berikan `tool` dan `VERDICT_RULES`-nya kepada model, lalu
-kembalikan `verdict()`. Pada langkah `act`, fungsi ini menghapus
-`ASSERTION_INCONCLUSIVE` dari verdict yang gagal.
+Untuk model yang dikendalikan sendiri oleh executor, `createVerdictTool(ctx.step.kind)`
+dari `e2e/agent` adalah tool `complete_step` milik agent bawaan. Berikan
+`tool` dan `VERDICT_RULES` kepada model, lalu kembalikan `verdict()`. Pada
+langkah `act`, fungsi ini menghapus `ASSERTION_INCONCLUSIVE` dari verdict yang
+gagal.
 
 ## Cache replay
 
-`cache` pada `StepExecutor` menentukan bagaimana langkah `act`-nya memakai
+`cache` pada `StepExecutor` menentukan cara langkah `act` menggunakan
 [cache replay](/cache). Langkah `assert` tidak pernah di-cache.
 
-`'inherit'`, yang menjadi bawaan, mengikuti mode cache yang dikonfigurasi:
-langkah yang sudah direkam diputar ulang tanpa memanggil `runStep`. `'off'`
-tidak pernah memutar ulang atau merekam. Gunakan bila riwayat atau memori
-executor sendiri adalah sumber kebenaran.
+`'inherit'` (bawaan) mengikuti mode cache yang dikonfigurasi: langkah yang
+sudah direkam diputar ulang tanpa memanggil `runStep`. `'off'` tidak pernah
+memutar ulang atau merekam. Gunakan opsi ini jika riwayat atau memori executor
+sendiri menjadi sumber kebenaran.
 
-Ketika replay berhenti di tengah jalan, runner memanggil `runStep` dengan
-`ctx.replayedPrefix`: tindakan yang sudah diputar ulang dan alasan replay
-berhenti. Lanjutkan dari layar saat ini tanpa mengulanginya.
+Jika replay berhenti di tengah langkah, e2e memanggil `runStep` dengan
+`ctx.replayedPrefix`, yang mencantumkan tindakan yang sudah diputar ulang dan
+alasan replay berhenti. Lanjutkan dari layar saat ini tanpa mengulang tindakan
+tersebut. Jika replay menjalankan tool hanya-baca dari `ctx.step.tools`, entri
+pemanggilan itu di `ctx.replayedPrefix.replayedActions` menyertakan output JSON
+tool yang telah dipangkas jika outputnya tidak mengandung secret.
 
-Cache merekam apa yang dilakukan langkah melalui `ctx.actions`. Panggilan tool
-yang bermutasi meninggalkan celah yang diisi executor saat replay. Entri
-dikunci oleh agent terkonfigurasi dan konteksnya, bukan executor, sehingga
-mengganti executor sebuah agent mempertahankan entrinya.
+Cache merekam tindakan melalui `ctx.actions` (termasuk tool dari
+`createGrammarTools`) dan tool hanya-baca dari `ctx.step.tools` yang diberikan
+melalui `createProjectTools(ctx, ctx.step.tools ?? {})`. Ini juga berlaku bagi
+executor `@e2e-dev/acp`, seperti `claudeCode()` dan `codex()`. Cache hanya memakai nama untuk menentukan apakah pemanggilan tool hanya-baca
+dari executor dapat diputar ulang. Jika tool hanya-baca yang dibungkus dengan
+`createProjectTools` memiliki nama sama dengan tool dari pemanggilan
+`agent.act` atau konfigurasi agent, cache merekamnya sebagai pemanggilan tool
+tersebut dan replay menjalankan tool langkah dengan nama tersebut. Tool lain
+yang dibawa executor sendiri mengakhiri rekaman sebagai celah pada pemanggilan
+pertamanya, apa pun nilai `mutates`-nya: tool dengan nama lain, tool dari
+`extend({ tools })`, pemanggilan `ctx.budgets.runTool` biasa, atau tool lain
+yang ditambahkan ke `createToolLoopExecutor`. Agent dengan executor kustom tidak
+memiliki `tools` terkonfigurasi, jadi hanya tool `agent.act` yang dapat cocok.
+Rilis sebelumnya hanya meninggalkan celah untuk pemanggilan `mutates: true` dan
+memutar ulang langkah dengan tool loop kustom secara utuh. Entri diberi kunci
+berdasarkan agent terkonfigurasi dan konteksnya, bukan executor, sehingga
+mengganti executor agent tetap mempertahankan entrinya.
 
 ## Mengendalikan halaman sendiri
 
-Pada engine web, `surfaceOf(handle)` dari `@e2e-dev/web` memberi Anda `Page`
-dan `BrowserContext` milik attempt saat ini. Kedua accessor melempar
-`INVALID_STATE` di luar attempt yang aktif atau pada handle yang tidak
-dijalankan target mana pun, dan `page()` juga melakukannya ketika tidak ada
-halaman yang terbuka.
+Gunakan `ctx.actions` dalam executor kustom. `ctx`-nya menggambarkan langkah
+agent dan tidak menyediakan halaman Playwright.
 
-```ts
-import type { E2EConfig, StepExecutor } from 'e2e';
-import { web, surfaceOf } from '@e2e-dev/web';
+Untuk akses Playwright langsung di dalam tes, teruskan `context` milik tes ke
+[`surfaceOf(context)`](/reference/web#surfaceof). Satu engine dapat melayani
+beberapa context sekaligus, sehingga engine saja tidak cukup untuk menentukan
+halaman yang tepat. Pemanggilan Playwright langsung melewati otorisasi tindakan
+dan replay.
 
-const engine = web();
-const own: StepExecutor = {
-  name: 'own-tools',
-  version: '1',
-  cache: 'off',
-  async runStep(ctx) {
-    const page = surfaceOf(engine)!.page();   // the page app.open() navigated
-    await ctx.budgets.runTool({ name: 'click', mutates: true }, () =>
-      page.getByRole('button', { name: 'Save' }).click(),
-    );
-    return { status: 'passed', summary: 'saved' };
-  },
-};
+## Kunci provider
 
-export default {
-  targets: [{ engine, app: { url: 'http://localhost:3000' } }],
-  agents: { default: { executor: own } },
-} satisfies E2EConfig;
-```
-
-Panggilan Playwright langsung melewati otorisasi tindakan dan cache replay,
-dan tidak meninggalkan artefak. Tenggat langkah dan catatan verdict tetap
-berlaku.
-
-## Provider key
-
-Eksekusi menyamarkan [provider key](/reference/security#provider-keys) yang
-ditemukannya di environment dari apa pun yang dikembalikan executor. Lima
-fungsi dari `e2e/agent` mencakup sisanya:
+Eksekusi menyamarkan [kunci provider](/reference/security#provider-keys) yang
+ditemukan di environment dari nilai apa pun yang dikembalikan executor. Lima
+fungsi dari `e2e/agent` menangani sisanya:
 
 | Fungsi | Kegunaan |
 | --- | --- |
-| `registerProviderKey(name, value)` | Key yang dipakai agent Anda untuk masuk yang tidak dipegang oleh variabel tercantum mana pun, seperti yang dibacanya dari file login miliknya sendiri. Sejak itu tampil sebagai `<secret:name>`. `name` menerima huruf, angka, `_`, `.`, dan `-`; nilai yang lebih pendek dari 20 karakter, lebih panjang dari 8.192, atau bukan string dibiarkan. |
-| `registerProviderKeys(env)` | Variabel tercantum dari environment yang Anda pakai untuk memulai agent, bila bukan environment milik eksekusi. |
+| `registerProviderKey(name, value)` | Key yang dipakai agent untuk masuk dan tidak tersimpan di variabel yang tercantum, misalnya key yang dibaca dari file login agent. Setelah didaftarkan, key tampil sebagai `<secret:name>`. `name` hanya boleh berisi huruf, angka, `_`, `.`, dan `-`. Nilai yang lebih pendek dari 20 karakter, lebih panjang dari 8.192 karakter, atau bukan string tidak disamarkan. |
+| `registerProviderKeys(env)` | Variabel yang tercantum dari environment yang Anda gunakan untuk memulai agent, jika environment itu bukan milik eksekusi. |
 | `redactSecrets(text)` | Teks yang Anda potong atau simpan sebelum dikembalikan. Samarkan lebih dulu: setengah key tidak lagi cocok. |
-| `redactProviderKeys(text)` | Teks yang sudah disamarkan oleh eksekusi, seperti pertanyaan `answer`, tepat sebelum keluar: hanya provider key yang diketahui saat ini. |
-| `redactStepText(ctx, text)` | Teks yang Anda kirim ke agent yang tidak dibangun oleh eksekusi, seperti prompt dengan `system` Anda sendiri: secret milik langkah dan provider key yang diketahui saat ini, tanpa nilai yang dipelajari tes sebelumnya. Panggil tepat sebelum teks keluar. |
+| `redactProviderKeys(text)` | Teks yang sudah disamarkan eksekusi, seperti pertanyaan `answer`, tepat sebelum dikirim: hanya kunci provider yang diketahui saat itu. |
+| `redactStepText(ctx, text)` | Teks yang dikirim ke agent dan tidak dibuat oleh eksekusi, seperti prompt dengan `system` sendiri: secret langkah dan kunci provider yang diketahui saat itu, tanpa nilai yang dipelajari tes sebelumnya. Panggil tepat sebelum teks dikirim. |
 
-Model yang dibuat dengan key di dalam kode dapat mendaftarkannya juga di
+Model yang dibuat dengan key di dalam kode juga dapat mendaftarkan key itu di
 `e2e.config.ts`:
 
 ```ts

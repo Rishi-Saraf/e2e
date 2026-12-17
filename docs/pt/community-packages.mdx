@@ -17,6 +17,18 @@ Mantenedor: [Vivek Krishna](https://github.com/vivekkrishna). A versão `0.1.0` 
 
 [npm](https://www.npmjs.com/package/e2e-cige) · [Repositório e configuração](https://github.com/vivekkrishna/cige)
 
+### `e2e-cost`
+
+Um reporter que lê, do `report.json`, o uso de modelo e o resultado do cache de replay de cada passo do agente, mantém um histórico entre execuções e escreve um relatório do custo de IA por teste e por passo, da taxa de replay do `agent.act` e dos passos que continuam dando cache miss. Cada achado vem com uma sugestão de correção. Inclui a CLI `e2e-cost analyze` para relatórios salvos.
+
+```ts
+reporters: ['list', costReporter({ runsPerDay: 30 })],
+```
+
+Mantenedor: [Pratik Mahalle](https://github.com/pratik-mahalle). A versão `0.1.1`, publicada em 9 de dezembro de 2026, declara `e2e >=0.26.0 <1`.
+
+[npm](https://www.npmjs.com/package/e2e-cost) · [Repositório e configuração](https://github.com/pratik-mahalle/e2e-cost)
+
 ### `@appduct/e2e`
 
 Chama as ferramentas Appduct de um app a partir de fixtures de teste ou de passos do agente, via MCP. Suporta alvos web, de simulador iOS e de emulador Android.

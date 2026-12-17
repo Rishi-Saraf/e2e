@@ -13,7 +13,8 @@ próprio orçamento de chamadas ao modelo.
 ```ts title="tests/team.e2e.ts"
 import { test } from 'e2e';
 
-test('invite a teammate', async ({ agent }) => {
+test('invite a teammate', async ({ app, agent }) => {
+  await app.open();
   await agent.act('invite {email} as an editor', { params: { email: 'ada@example.test' } });
   await agent.waitFor('the members list shows ada@example.test');
   await agent.assert('ada@example.test is listed as an editor');
@@ -78,6 +79,10 @@ const { summary, cache } = await agent.act('Sign in', {
 | `onAction` | [`ActionHook`](#types) | nenhum |
 | `onBeforeAction` | [`BeforeActionHook`](#types) | nenhum |
 
+As mesmas opções valem para os [contextos que você
+inicia](/core#replay-recorded-steps). Passe `name` a `launch` para separar as
+gravações por fluxo.
+
 Os valores de `params` vêm do seu código, nunca do modelo. Eles são seguros
 para JSON, com no máximo 64 KiB e 32 níveis de profundidade. Envolva em
 [`unique()`](#unique) um valor que muda a cada execução. De um `Secret`, o
@@ -103,7 +108,7 @@ gravação do passo.
 ```ts
 await agent.act('open settings and turn on dark mode', {
   onAction: async ({ index, action }) => {
-    await app.screenshot(`${index} ${action}`);
+    await screen.screenshot(`${index} ${action}`);
   },
 });
 ```
@@ -134,7 +139,7 @@ Mesmo assim, uma ação pode falhar depois do hook, sem chamada a `onAction`.
 ```ts
 await agent.act('open settings and turn on dark mode', {
   onBeforeAction: async ({ index }) => {
-    await app.screenshot(`before ${index}`);
+    await screen.screenshot(`before ${index}`);
   },
 });
 ```
@@ -372,8 +377,8 @@ O agente embutido oferece uma ferramenta por verbo que a engine do alvo
 declara, e nenhuma para um verbo que ela não declara. Uma ferramenta que mira
 um nó toma o id do nó da observação mais recente. Toda ferramenta retorna o
 que mudou na tela e é gravada para o [cache de replay](/cache), com o nó,
-quando há um. Em uma engine que declara `tapModifiers`, `tap`, `double_tap` e
-`right_click` aceitam `modifiers` (`Shift`, `Control`, `Alt`, `Meta`,
+quando há um. Em uma engine cujas `actions` declaram `modifiers`, `tap`,
+`double_tap` e `right_click` aceitam `modifiers` (`Shift`, `Control`, `Alt`, `Meta`,
 `ControlOrMeta`) para segurar teclas durante o clique, como quando um clique
 com Shift estende uma seleção.
 

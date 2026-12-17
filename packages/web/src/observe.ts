@@ -1,7 +1,7 @@
 /** Masked pixel capture for an observation. */
 
 import type { Locator, Page } from 'playwright-core';
-import type { ObservationPixels, EngineCall } from '@e2e-dev/core/engine';
+import type { ObservationPixels, EngineCall, ScreenshotScale } from '@e2e-dev/core/engine';
 import { CaptureScope } from './capture-scope.ts';
 import { CLOSED_SHADOW_SELECTOR_ENGINE } from './closed-shadow.ts';
 import { readableFrames } from './frame-document.ts';
@@ -47,6 +47,15 @@ function pageScroll(page: Page): Promise<{ x: number; y: number }> {
   return page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
 }
 
+/** How far the page is scrolled in CSS pixels, and its device-pixel ratio when the engine has no configured factor (e.g. `viewport: null`). */
+function pageGeometry(page: Page): Promise<{ x: number; y: number; dpr: number }> {
+  return page.evaluate(() => ({
+    x: window.scrollX,
+    y: window.scrollY,
+    dpr: Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1,
+  }));
+}
+
 export interface PixelCapture {
   readonly pixels: ObservationPixels;
   readonly maskedRegionCount: number;
@@ -70,7 +79,11 @@ export interface PixelCapture {
 export async function capturePixels(
   page: Page,
   operation: EngineCall,
-  { fullPage = false }: { readonly fullPage?: boolean } = {},
+  {
+    fullPage = false,
+    scale = 'css',
+    deviceScaleFactor,
+  }: { readonly fullPage?: boolean; readonly scale?: ScreenshotScale; readonly deviceScaleFactor?: number | undefined } = {},
 ): Promise<PixelCapture> {
   const deadline = Date.now() + operation.timeoutMs;
   const scope = new CaptureScope(deadline, operation.signal);
@@ -79,27 +92,30 @@ export async function capturePixels(
     // A frame that detaches mid-sweep contributes nothing to the count, which can
     // only push the observation toward withholding the image.
     const counts = await scope.read(() => Promise.allSettled(masks.map((mask) => mask.count())));
-    const scroll = fullPage ? await scope.read(() => pageScroll(page)) : undefined;
+    // Prefer the engine's configured deviceScaleFactor so page JS cannot spoof mask/crop density.
+    const fullPageState = !fullPage
+      ? undefined
+      : scale === 'device' && deviceScaleFactor === undefined
+        ? await scope.read(() => pageGeometry(page))
+        : { ...(await scope.read(() => pageScroll(page))), dpr: scale === 'device' ? (deviceScaleFactor ?? 1) : 1 };
     // The adopted stylesheet hides the caret where Playwright's own option would write an inline style a hydrating framework flags.
     const image = await scope.read(() => withHiddenCaret(page, () => page.screenshot({
       type: 'png',
-      scale: 'css',
+      scale,
       animations: 'disabled',
       caret: 'initial',
       ...(fullPage ? { fullPage: true } : {}),
       timeout: Math.max(1, Math.min(deadline - Date.now(), PIXEL_CAPTURE_TIMEOUT_MS)),
       ...maskOptions(masks),
     })));
-    // `scale: 'css'` is asked for so one image pixel is one CSS pixel; on the
-    // viewport e2e still measures the ratio off the image, so a capture that ever
-    // came back at device scale cannot displace the coordinates the model reads
-    // off it. A whole page has no width measured at the same moment as the capture
+    // On the viewport e2e measures the ratio off the image against viewport.width.
+    // A whole page has no width measured at the same moment as the capture
     // (Playwright stops animations first), so there the asked-for scale stands.
     return {
       pixels: {
         data: new Uint8Array(image),
         mediaType: 'image/png',
-        ...(scroll === undefined ? {} : { scale: 1, scroll }),
+        ...(fullPageState === undefined ? {} : { scale: fullPageState.dpr, scroll: { x: fullPageState.x, y: fullPageState.y } }),
       },
       maskedRegionCount: counts.reduce((total, count) => total + (count.status === 'fulfilled' ? count.value : 0), 0),
       maskingProven: masks.length > 0 && counts.every((count) => count.status === 'fulfilled'),

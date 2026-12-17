@@ -31,7 +31,7 @@ bunx e2e init
 | `.agents/skills/e2e/` | Codex, Cursor, OpenCode, dan agent lain yang membaca `.agents/skills` |
 | `.claude/skills/e2e/` | Claude Code. Symlink ke `.agents/skills/e2e/` bila keduanya dipasang. |
 
-`init` menulis `SKILL.md` dan referensi topik di sana, dan
+`init` menulis `SKILL.md` di sana, dan
 [`e2e upgrade`](/reference/cli#e2e-upgrade) menjaganya tetap mutakhir. Perintah
 itu juga menambahkan penunjuk ke `AGENTS.md` (dan ke `CLAUDE.md`, dengan jalur
 `.claude/skills`), membuat file bila perlu, sehingga prompt seperti "tambahkan
@@ -42,10 +42,11 @@ End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or run
 ```
 
 Tanpa `init`, pasang skill dengan `npx skills add e2e-inc/e2e` dan tambahkan
-baris itu sendiri, atau cetak skill dengan `npx e2e guide [topic]`. Paket ini
-juga menyertakan dokumentasi ini secara offline di `node_modules/e2e/docs/`.
+baris itu sendiri, atau baca langsung `node_modules/e2e/skills/e2e/SKILL.md`.
+Skill ini memuat aturan yang tidak kentara dan menunjuk ke dokumentasi lengkap
+yang disertakan secara offline di `node_modules/e2e/docs/`.
 
-Claude Code, Codex, dan Cursor juga dapat memasang ketiga skill e2e sebagai
+Claude Code, Codex, dan Cursor juga dapat memasang kedua skill e2e dan server MCP sebagai
 [plugin](/reference/cli#plugins-and-skill-registries), dan pnpm dapat
 [menautkan skill](/reference/cli#skills-linked-by-pnpm) alih-alih menyimpan
 salinan.
@@ -65,7 +66,9 @@ memeriksa hasil kerjanya.
 | Menunjukkan perubahan di PR | Mendeskripsikannya | Merekam video |
 
 Server ini tidak memerlukan model. Anda hanya memerlukannya bila agent
-menjalankan tes dengan langkah agent yang belum ada di cache.
+menjalankan tes dengan langkah agent yang belum ada di cache. Untuk menjalankan
+langkah itu lewat login coding agent Anda sendiri, lihat
+[Gunakan coding agent Anda](/subscriptions#use-your-coding-agent).
 
 ### Daftarkan server
 
@@ -112,29 +115,29 @@ direktori proyek:
   </Tab>
 </Tabs>
 
-Percayai proyek di Codex, dan mulai sesi baru di klien mana pun. Jika target
-Anda mendefinisikan `app.command`, sesi menjalankan aplikasi Anda dan mencetak
+Percayai project di Codex, lalu mulai sesi baru di client mana pun. Jika
+target mendefinisikan `app.command`, sesi akan memulai aplikasi dan mencetak
 URL serta port-nya. Konfigurasi membaca environment server MCP, bukan shell
 agent Anda.
 
 Lihat [Penyiapan](/reference/mcp#setup) untuk `claude mcp add`, package
 manager lain, dan error `Connection closed`. Tanpa `e2e.config.ts`, agent
-membuka sesi dengan [menyebut engine-nya](/reference/mcp#without-a-config).
+membuka sesi dengan [menyebut nama engine](/reference/mcp#without-a-config).
 
-## Minta kepada agent
+## Beri tugas kepada agent
 
 - "Tambahkan checkbox Remember me ke formulir login. Periksa di aplikasi dengan e2e."
-- "Tulis tes untuk checkout selagi kamu menelusurinya di aplikasi."
-- "Reproduksi issue #123 di aplikasi dan rekam videonya."
+- "Tulis tes checkout sambil menelusuri alurnya di aplikasi."
+- "Reproduksi issue #123 di aplikasi dan rekam video."
 
-Tambahkan "headed" untuk menonton browser atau simulator lokal.
+Tambahkan kata "headed" untuk melihat browser lokal atau simulator.
 
-## Bagaimana agent menulis dan menjalankan tes
+## Cara agent menulis dan menjalankan tes
 
-Skill menyuruh agent membaca konfigurasi dan satu tes yang sudah ada lebih
-dulu. Dengan `e2e mcp`, agent kemudian menelusuri alur dalam sebuah sesi.
-Setiap tindakan dijawab dengan [baris tes](/reference/mcp#test_lines) yang
-mengulanginya, dan agent mencoba baris lain, seperti assertion, dengan
+Skill mengarahkan agent membaca konfigurasi dan tes yang sudah ada terlebih
+dahulu. Dengan `e2e mcp`, agent lalu menelusuri alur dalam sebuah sesi. Setiap
+tindakan menghasilkan [baris tes](/reference/mcp#test_lines) yang mengulanginya.
+Untuk baris lain, seperti assertion, agent mencoba menjalankannya melalui
 [`run_code`](/reference/mcp#run_code) sebelum menuliskannya:
 
 ```text wrap
@@ -142,16 +145,17 @@ Tapped #n31.
 Test line: await screen.getByRole("button", "Sign in").tap();
 ```
 
-Setiap tes memeriksa satu perilaku: siapkan state awal, bertindak menuju satu
-tujuan, lalu periksa hasilnya di akhir.
+Setiap tes memeriksa satu perilaku: siapkan state awal, lakukan tindakan
+menuju satu tujuan, lalu periksa hasilnya di akhir.
 
 ```ts title="tests/shop.e2e.ts"
-import { test, expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 
-test('filters the shop to items under $20', { session: 'customer' }, async ({ app, agent, screen }) => {
+test('filters the shop to items under $20', { session: 'customer' }, async ({ agent, screen }) => {
   const results = screen.getByRole('status', 'Results');
   const products = screen.getByRole('list', 'Products').getByRole('listitem');
-  await app.open('/shop');
+  await screen.navigate('/shop');
   await results.waitFor();
   await products.filter({ hasText: 'Leather Backpack, $90' }).waitFor();
 
@@ -173,8 +177,9 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 - **Sesi terpisah untuk setiap pengguna, dan tanpa secret di dalam tes.**
   [Tes setup](/authentication) masuk dengan `credentials.user(name)` dan
   menyimpan sesi pengguna itu. Alur seperti chat
-  [membuka sesi kedua](/reference/context#create), yang mendapat
-  secret-nya lewat `launch({ secrets })`.
+  mencantumkan `sessions: ['reviewer']` pada opsi tesnya dan memulihkan sesi
+  pengguna kedua dengan
+  [`launch({ name: 'reviewer', session: 'reviewer' })`](/reference/context#launch).
 
 Selagi beriterasi, agent hanya menjalankan tes yang sedang diedit, berdasarkan
 nomor baris, seperti `npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000`,
@@ -212,12 +217,13 @@ terakhir agent, dan layar saat gagal.
 
 Skill `e2e` mengajarkan kerangka kerjanya, bukan aplikasi Anda. Skill
 `create-verification-skill` menulis skill `.agents/skills/verify-<app>/` lokal
-proyek untuk aplikasi Anda dan mengujinya sekali sebelum selesai. Pasang
+proyek untuk aplikasi Anda dan membuktikannya sekali sebelum selesai. Pasang
 dengan plugin atau dengan
 `npx skills add e2e-inc/e2e --skill create-verification-skill`, lalu minta
 agent menjalankan `/create-verification-skill`. Bila dipasang lewat plugin,
 namanya `/e2e:create-verification-skill` di Claude Code dan
-`$e2e:create-verification-skill` di Codex.
+`$e2e:create-verification-skill` di Codex. Skill ini menetapkan
+`disable-model-invocation: true`, sehingga baru dimuat saat dipanggil.
 
 Skill yang dihasilkan memuat perintah peluncuran dan doctor dari konfigurasi
 Anda, dua cara menggerakkan aplikasi (sesi `e2e mcp` langsung dan sebuah tes),
@@ -229,10 +235,30 @@ dari pstack milik poteto, dengan e2e sebagai pengganti harness buatan sendiri.
 
 ## Migrasikan rangkaian tes yang sudah ada
 
-Skill `migrate-to-e2e` memindahkan rangkaian tes Playwright, Cypress,
-Selenium, Appium, Detox, Maestro, atau TesterArmy ke e2e satu bagian per sesi,
-selagi rangkaian tes lama tetap berjalan. Lihat
+Skill `e2e` mengarahkan agent langsung ke panduan migrasi bawaan runner di
+`node_modules/e2e/docs/migrate/` dan menjaga rangkaian tes lama tetap berjalan
+di samping e2e selagi Anda memindahkan satu bagian demi satu bagian. Lihat
 [Biarkan agent memigrasikan rangkaian tes](/migrate#let-an-agent-migrate-the-suite).
+
+## Gunakan aplikasi desktop
+
+Dengan `e2e mcp` terdaftar (melalui plugin atau konfigurasi klien Anda), agent
+dapat mengoperasikan aplikasi native di komputer Anda tanpa proyek atau
+konfigurasi e2e, misalnya untuk membuka kalkulator dan menghitung 12 x 34.
+Instruksi server MCP meminta agent memanggil
+`open_session {engine: "@e2e-dev/desktop", app: {bundleId: "<app>"}}`,
+membaca kontrol sebagai teks dari pohon aksesibilitas, lalu berinteraksi
+dengannya. Di sebagian besar aplikasi, pointer dan keyboard Anda tetap bebas.
+Ini berjalan di sistem yang mendukung [engine desktop](/desktop), dan pada
+sesi pertama agent diminta memasang engine sekali di `~/.e2e/engines`.
+
+Skill ini cocok untuk aplikasi yang tersusun dari kontrol seperti tombol,
+daftar, formulir, dan layar pengaturan. Konten yang digambar sendiri oleh
+aplikasi, seperti kisi sel spreadsheet atau kanvas desain, tidak tersedia di
+pohon aksesibilitas. Di macOS, aplikasi yang berada di latar belakang
+menonaktifkan perintah seperti Bold dan Save. Karena itu, agent membawa
+aplikasi ke depan saat mengedit dokumen: pointer Anda tetap bebas, tetapi
+ketikan masuk ke aplikasi tersebut selama berada di depan.
 
 ## Selanjutnya
 

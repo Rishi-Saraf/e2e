@@ -11,13 +11,14 @@ import { markAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { classifyError, classifyErrors, InfrastructureError, TestError, withHint, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import { keeps, type Keep } from './recording-modes.ts';
 import { withTimeout } from '@e2e-dev/core/lib/internal/time';
-import { artifactFile, type AttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
-import type { SessionReport } from '@e2e-dev/core/lib/run/automation-session';
+import type { SessionOutputOptions } from '@e2e-dev/core/lib/run/automation-session';
+import { artifactFile } from '@e2e-dev/core/lib/run/artifacts';
+import type { AttemptArtifacts, ContextArtifacts } from './artifacts.ts';
 import type { TestArtifacts } from './screenshots.ts';
 import type { AttemptRecord } from './records.ts';
-import type { StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import type { StepRecorder, StepRecorderOptions } from '@e2e-dev/core/lib/run/steps';
 
-/** Where an attempt's videos go, beside its own `video.webm`; a report path, so POSIX. */
+/** Shared by the main recording and client videos. Report paths use POSIX separators. */
 const VIDEO_DIR = 'video';
 /** Where each context's own artifact directory goes, under the attempt's; a report path, so POSIX. */
 const CONTEXT_DIR = 'contexts';
@@ -160,8 +161,9 @@ export class AttemptGuestSessions {
       }
       const part = (parts.get(video.key) ?? 0) + 1;
       parts.set(video.key, part);
-      // `~` is in no context's name, so a part's file is no other context's: one named `guest-part2` keeps `guest-part2.webm`.
-      const file = path.posix.join(VIDEO_DIR, `${this.options.videoPrefix}${video.key}${part === 1 ? '' : `~part${part}`}${path.extname(video.file)}`);
+      // Main video segments start at 001. No client name contains the escape or part marker `~`.
+      const stem = /^\d{3,}$/.test(video.key) ? `~${video.key}` : video.key;
+      const file = path.posix.join(VIDEO_DIR, `${this.options.videoPrefix}${stem}${part === 1 ? '' : `~part${part}`}${path.extname(video.file)}`);
       try {
         // Moved beside the test's own video, where a context's has always been kept.
         await mkdir(path.join(sink.dir, VIDEO_DIR), { recursive: true });
@@ -200,13 +202,15 @@ export class AttemptGuestSessions {
     const pending: Opening = { onTimeout };
     if (this.closing) opening.abort();
     else this.opening.set(opening, pending);
-    const report: SessionReport = {
-      steps: (own) => {
+    const report = {
+      steps: (own: Pick<StepRecorderOptions, 'redact' | 'signal'>) => {
         const recorder = this.steps.forContext(made.name, own);
         this.recorders.push(recorder);
         return recorder;
       },
-      artifacts: (own) => this.artifactsOf(made, own),
+      output: ({ steps, ledger }: SessionOutputOptions) => ({
+        sink: this.artifactsOf(made, { currentStepId: () => steps.currentStepId, ledger }),
+      }),
     };
     return {
       signal: opening.signal,
@@ -250,7 +254,7 @@ export class AttemptGuestSessions {
    * recording `screen.startRecording` made is kept whatever the test's
    * `video` says, as the test asked for that one by name.
    */
-  private artifactsOf({ name: actor, key, screenshots }: GuestName, own: Parameters<SessionReport['artifacts']>[0]): AttemptArtifacts {
+  private artifactsOf({ name: actor, key, screenshots }: GuestName, own: Pick<ContextArtifacts, 'currentStepId' | 'ledger'>): TestArtifacts {
     const filed = this.artifacts.forContext({ actor, segments: [CONTEXT_DIR, `${this.options.videoPrefix}${key}`], ...own });
     this.dirs.push(filed.dir);
     /** A context the attempt settled without may still be closing: what it produces from then on is in no record. */
@@ -259,21 +263,18 @@ export class AttemptGuestSessions {
     };
     return {
       ...filed,
-      sink: {
-        ...filed.sink,
-        ...(screenshots && { screenshots: { ...screenshots, context: key } }),
-        register: (kind, relativePath, registration) => {
-          refuseLate();
-          if (kind !== 'video' || registration?.recording === true) return filed.sink.register(kind, relativePath, registration);
-          this.videos.push({ actor, key, file: artifactFile(filed.dir, relativePath), startedAt: registration?.startedAt });
-          return '';
-        },
-        link: (url, link) => {
-          refuseLate();
-          if (link.recording === true) return filed.sink.link(url, link);
-          this.videos.push({ actor, url, mediaType: link.mediaType, startedAt: link.startedAt });
-          return '';
-        },
+      ...(screenshots && { screenshots: { ...screenshots, context: key } }),
+      register: (kind, relativePath, registration) => {
+        refuseLate();
+        if (kind !== 'video' || registration?.recording === true) return filed.register(kind, relativePath, registration);
+        this.videos.push({ actor, key, file: artifactFile(filed.dir, relativePath), startedAt: registration?.startedAt });
+        return '';
+      },
+      link: (url, link) => {
+        refuseLate();
+        if (link.recording === true) return filed.link(url, link);
+        this.videos.push({ actor, url, mediaType: link.mediaType, startedAt: link.startedAt });
+        return '';
       },
     };
   }

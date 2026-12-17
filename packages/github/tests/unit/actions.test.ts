@@ -24,6 +24,7 @@ describe('detectActions', () => {
       workflow: 'e2e',
       job: 'test',
       sha: 'head-sha',
+      pullRequestHeadSha: 'head-sha',
       pullRequest: 41,
       token: 't',
       stepSummaryPath: '/summary.md',
@@ -35,14 +36,19 @@ describe('detectActions', () => {
     expect(comment?.pullRequest).toBe(7);
     // GITHUB_SHA is the default branch on this event, not the pull request's head.
     expect(comment?.sha).toBeUndefined();
+    expect(comment?.pullRequestHeadSha).toBeUndefined();
     const issue = await detect({ ...actionsEnv, GITHUB_EVENT_NAME: 'issue_comment', GITHUB_EVENT_PATH: '/event/issue.json' });
     expect(issue?.pullRequest).toBeUndefined();
     expect(issue?.sha).toBe('merge-sha');
+    expect(issue?.pullRequestHeadSha).toBeUndefined();
   });
 
   it('falls back to the ref when the payload is missing, broken, or not about a pull request', async () => {
     const ref = { GITHUB_REF: 'refs/pull/12/merge', GITHUB_EVENT_PATH: '/event/push.json' };
-    expect((await detect({ ...actionsEnv, ...ref }))?.pullRequest).toBe(12);
+    const fromRef = await detect({ ...actionsEnv, ...ref });
+    expect(fromRef?.pullRequest).toBe(12);
+    // GITHUB_SHA on refs/pull/12/merge is the synthetic merge commit, never the PR head.
+    expect(fromRef?.pullRequestHeadSha).toBeUndefined();
     expect((await detect({ ...actionsEnv, ...ref, GITHUB_EVENT_PATH: '/event/broken.json' }))?.pullRequest).toBe(12);
     expect((await detect({ ...actionsEnv, ...ref, GITHUB_EVENT_PATH: '/event/missing.json' }))?.pullRequest).toBe(12);
     expect((await detect({ ...actionsEnv, ...ref, GITHUB_REF: 'refs/pull/0/merge' }))?.pullRequest).toBeUndefined();

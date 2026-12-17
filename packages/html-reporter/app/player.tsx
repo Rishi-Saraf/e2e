@@ -77,7 +77,7 @@ export function VideoPlayer({
   const toggle = () => {
     const element = videoRef.current;
     if (element === null) return;
-    if (element.paused) void element.play();
+    if (element.paused) void element.play().catch(() => {});
     else element.pause();
   };
 
@@ -177,18 +177,20 @@ export function VideoPlayer({
           >
             {speed}×
           </button>
-          <button
-            type="button"
-            className="e2e-action"
-            aria-label="Full screen"
-            onClick={(event) => {
-              const player = event.currentTarget.closest('section');
-              if (document.fullscreenElement !== null) void document.exitFullscreen();
-              else void player?.requestFullscreen();
-            }}
-          >
-            <Icon name="expand" />
-          </button>
+          {typeof document !== 'undefined' && document.fullscreenEnabled ? (
+            <button
+              type="button"
+              className="e2e-action"
+              aria-label="Full screen"
+              onClick={(event) => {
+                const player = event.currentTarget.closest('section');
+                if (document.fullscreenElement !== null) void document.exitFullscreen().catch(() => {});
+                else void player?.requestFullscreen().catch(() => {});
+              }}
+            >
+              <Icon name="expand" />
+            </button>
+          ) : null}
         </div>
         {/* Its own line, kept when empty, so the controls above never move as steps change. */}
         <p className="type-code-s min-h-[1lh] truncate text-shade-400">

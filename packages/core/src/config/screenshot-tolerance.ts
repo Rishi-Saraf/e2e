@@ -1,19 +1,30 @@
-/** The `expect.toHaveScreenshot` config key: the tolerance every call starts from. */
+/** The `expect.toHaveScreenshot` config key: the tolerance and scale every call starts from. */
 
 import { ConfigurationError } from '../internal/errors.ts';
 import type { ImageTolerance } from '../internal/image.ts';
 import { isPlainObject, rejectUnknownKeys } from '../internal/options.ts';
+import type { ScreenshotScale } from '../types.ts';
 import { describeValue } from './validate.ts';
 
-const DEFAULT_TOLERANCE: ImageTolerance = Object.freeze({ threshold: 0.2, maxDiffPixels: undefined, maxDiffPixelRatio: undefined });
+/** Resolved `expect.toHaveScreenshot` defaults: the tolerance and pixel scale every call starts from. */
+export interface ScreenshotDefaults extends ImageTolerance {
+  readonly scale: ScreenshotScale;
+}
+
+const DEFAULT_SCREENSHOT: ScreenshotDefaults = Object.freeze({
+  threshold: 0.2,
+  maxDiffPixels: undefined,
+  maxDiffPixelRatio: undefined,
+  scale: 'css',
+});
 
 /** Validates the `expect.toHaveScreenshot` config and resolves its defaults before any test runs. */
-export function resolveScreenshotTolerance(value: unknown): ImageTolerance {
-  if (value === undefined) return DEFAULT_TOLERANCE;
+export function resolveScreenshotTolerance(value: unknown): ScreenshotDefaults {
+  if (value === undefined) return DEFAULT_SCREENSHOT;
   if (!isPlainObject(value)) {
     throw new ConfigurationError('INVALID_CONFIG', `expect.toHaveScreenshot must be an object, got ${describeValue(value)}`);
   }
-  rejectUnknownKeys('expect.toHaveScreenshot', value, ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio']);
+  rejectUnknownKeys('expect.toHaveScreenshot', value, ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio', 'scale']);
   const maxDiffPixels: unknown = value['maxDiffPixels'];
   if (maxDiffPixels !== undefined && !isPixelCount(maxDiffPixels)) {
     throw new ConfigurationError(
@@ -21,11 +32,24 @@ export function resolveScreenshotTolerance(value: unknown): ImageTolerance {
       `expect.toHaveScreenshot.maxDiffPixels must be a whole number of pixels, 0 or more, got ${describeValue(maxDiffPixels)}`,
     );
   }
+  const scale: unknown = value['scale'];
+  if (scale !== undefined && !isScreenshotScale(scale)) {
+    throw new ConfigurationError(
+      'INVALID_CONFIG',
+      `expect.toHaveScreenshot.scale must be "css" or "device", got ${describeValue(scale)}`,
+    );
+  }
   return {
-    threshold: fraction('threshold', value['threshold']) ?? DEFAULT_TOLERANCE.threshold,
+    threshold: fraction('threshold', value['threshold']) ?? DEFAULT_SCREENSHOT.threshold,
     maxDiffPixels,
     maxDiffPixelRatio: fraction('maxDiffPixelRatio', value['maxDiffPixelRatio']),
+    scale: scale ?? DEFAULT_SCREENSHOT.scale,
   };
+}
+
+/** Whether `value` is a `ScreenshotScale`: `'css'` or `'device'`. */
+export function isScreenshotScale(value: unknown): value is ScreenshotScale {
+  return value === 'css' || value === 'device';
 }
 
 /** Whether `value` is a `maxDiffPixels`: a whole number of pixels, 0 or more. */

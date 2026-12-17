@@ -203,10 +203,12 @@ const STARTUP: readonly { readonly dir: string; readonly entry: string; readonly
   // None needs the image codec's native binding either: the first PNG decoded or encoded loads it, and a missing one fails only that call.
   // Only `init` parses the YAML of a CI pipeline and the TOML of a Codex config; its flags name their choices without the parsers.
   { dir: 'e2e', entry: 'cli/index.ts', lazy: ['@modelcontextprotocol/server', '@clack/prompts', 'zod', '@swc/anyfiles-image', 'yaml', 'toml-eslint-parser'] },
+  { dir: 'e2e', entry: 'cli/step-control.ts', lazy: ['zod'] },
   { dir: 'e2e', entry: 'runner.ts', lazy: ['@modelcontextprotocol/server', '@clack/prompts', 'zod', 'commander', '@swc/anyfiles-image'] },
   { dir: 'e2e', entry: 'run/worker/entry.ts', lazy: ['@modelcontextprotocol/server', '@clack/prompts', 'zod', 'commander', '@swc/anyfiles-image'] },
+  { dir: 'e2e', entry: 'run/worker/main.ts', lazy: ['@modelcontextprotocol/server', '@clack/prompts', 'zod', 'commander', '@swc/anyfiles-image'] },
   // Every test file imports this entry.
-  { dir: 'e2e', entry: 'index.ts', lazy: ['@swc/anyfiles-image'] },
+  { dir: 'e2e', entry: 'index.ts', lazy: ['@swc/anyfiles-image', '@vitest/expect'] },
   // A config imports these in every process, and only a worker that runs an ACP step or leases a Limrun or Argent Cloud device calls them.
   { dir: 'acp', entry: 'index.ts', lazy: ['@agentclientprotocol/sdk', '@modelcontextprotocol/server'] },
   { dir: 'limrun', entry: 'index.ts', lazy: ['@limrun/api'] },
@@ -220,6 +222,20 @@ const STARTUP: readonly { readonly dir: string; readonly entry: string; readonly
 it('imports the engine API without loading the step recorder', () => {
   const { modules } = startupGraph('core', 'engine/index.ts');
   expect(modules).not.toContain(path.join('core', 'run', 'steps.ts'));
+});
+
+it('keeps step recording and locator actions out of the CLI and runner startup paths', () => {
+  expect(startupGraph('e2e', 'cli/index.ts').modules).not.toContain(path.join('core', 'run', 'steps.ts'));
+  expect(startupGraph('e2e', 'runner.ts').modules).not.toContain(path.join('core', 'locator', 'screen.ts'));
+});
+
+it('imports the CLI, runner, and worker without loading the agent loop or held-test tools', () => {
+  for (const entry of ['cli/index.ts', 'runner.ts', 'run/worker/main.ts']) {
+    const { modules } = startupGraph('e2e', entry);
+    expect(modules, entry).not.toContain(path.join('e2e', 'cli', 'init', 'flags.ts'));
+    expect(modules, entry).not.toContain(path.join('core', 'agent', 'index.ts'));
+    expect(modules, entry).not.toContain(path.join('e2e', 'run', 'worker', 'held-test-tools.ts'));
+  }
 });
 
 describe.each(STARTUP)('importing packages/$dir/src/$entry', ({ dir, entry, lazy }) => {

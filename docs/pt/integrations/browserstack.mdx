@@ -67,7 +67,7 @@ os mostra: `13.0` no Android, `18` no iOS.
 vez por execução; ou um caminho local, resolvido em relação ao diretório do
 `e2e.config.ts` e enviado por upload. Use um `.apk` ou `.aab` no Android e um
 `.ipa` assinado no iOS. Deixe de fora o `app.appPath` do alvo e mantenha o
-`app.bundleId` para o `app.open()`.
+`app.bundleId` para que o teste saiba qual app iniciar.
 
 Defina `appiumVersion`: sem essa opção, o BrowserStack roda o Appium 1.x
 padrão do serviço, que não tem os comandos `mobile:` que deep links e botões
@@ -153,7 +153,7 @@ link dos vídeos umas das outras; com os valores padrão, isso nunca acontece.
   redirecionamento reverso de portas não estão disponíveis. Leia os logs no
   dashboard do BrowserStack e use o BrowserStack Local para acessar um
   servidor na sua rede.
-- No Android, `press('Backspace')` e `context.keyboard.press('Backspace')`
+- No Android, `press('Backspace')` e `screen.keyboard.press('Backspace')`
   falham com `UNSUPPORTED_CAPABILITY`: esses dispositivos recebem texto pelo
   WebDriver, e o agent-device não envia tecla de apagar ali. Use `clear()` ou
   `fill()`.

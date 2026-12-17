@@ -47,6 +47,8 @@ Tests start once every slot has a simulator.
   ID of the running job. In a workflow job, set the variable from
   `needs.<build job>.outputs.build_id`.
 - `device` picks the simulator.
+- `systemImage` picks the Android system image the emulator boots
+  (`system-images;android-36;google_apis;x86_64`). It's Android only.
 - `maxIdleTimeMinutes` (default 10) is how long Expo keeps a session no
   command reached, the backstop for a run that died.
 - `maxDurationMinutes` caps a session's life (40 minutes by default, 115 on

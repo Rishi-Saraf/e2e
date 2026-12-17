@@ -53,22 +53,22 @@ sebuah matcher terpenuhi.
 
 `request` tidak mengirim cookie browser. Untuk memanggil API sebagai pengguna
 yang sudah masuk lewat tes, kirim cookie yang disimpan browser untuk URL itu
-di dalam header. `browser` memerlukan target web:
+di dalam header. `context.cookies()` memerlukan target web:
 
 ```ts title="tests/orders-api.e2e.ts"
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/web';
 
-test('lists my orders', async ({ app, browser, request }) => {
-  await app.open('/sign-in');
+test('lists my orders', async ({ context, request, screen }) => {
+  await screen.navigate('/sign-in');
   // ...sign in through the UI...
-  const cookies = await browser.cookies('/api/orders');
+  const cookies = await context.cookies('/api/orders');
   const headers = { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; ') };
   expect(await request.get('/api/orders', { headers })).toBeOK();
 });
 ```
 
-[`browser.cookies(url)`](/reference/web#cookies) hanya mengembalikan cookie
+[`context.cookies(url)`](/reference/web#cookies) hanya mengembalikan cookie
 yang akan dikirim browser ke URL tersebut. Cookie dari situs lain, seperti
 penyedia sign-in, tidak disertakan di header. Jika URL tidak diberikan,
 fungsi ini mengembalikan semua cookie browser.
@@ -83,7 +83,7 @@ pun:
 import type { E2EConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
 
-const empty = defineEngine({ name: 'empty', version: '1.0.0', spiVersion: 1, platform: 'none' });
+const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' });
 
 export default {
   targets: [{ name: 'api', engine: empty }],
