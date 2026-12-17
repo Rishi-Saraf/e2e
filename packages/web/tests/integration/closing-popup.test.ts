@@ -9,7 +9,8 @@ import { web, type BrowserName } from '../../src/index.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 
 const ROUTES: Readonly<Record<string, string>> = {
-  '/opener': `<!doctype html><button onclick="window.open('/popup', '_blank')">Open</button><button onclick="window.open('/covered', '_blank')">Open covered</button><button onclick="window.open('/disabled', '_blank')">Open disabled</button>`,
+  '/opener': `<!doctype html><button onclick="window.open('/popup', '_blank')">Open</button><button onclick="window.open('/covered', '_blank')">Open covered</button><button onclick="window.open('/disabled', '_blank')">Open disabled</button><button onclick="window.open('/pointer', '_blank')">Open pointer</button>`,
+  '/pointer': `<!doctype html><style>body{margin:0}button{display:block;width:100px;height:40px}</style><button onclick="window.close()">Close</button><button onmousedown="window.close()">Close on press</button>`,
   // The box shows a cover once the pointer reaches it, so the click waits for the cover to go. Playwright's click
   // lands on the cover, which it blocks and retries, its log already naming the click as performed. The tab then
   // closes on its own while the click waits.
@@ -115,6 +116,17 @@ describe.each(BROWSERS)('a popup tab a checkbox closes, in $name', ({ name, inst
     await session.screen.navigate('/opener');
     const popup = await session.waitForScreen(() => session.screen.getByRole('button', 'Open').click());
     await expect(popup.getByText('Accept behind').check()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+  });
+
+  // FIXME: Playwright's Firefox fails a mouse click on a page that closes as an engine failure, and so does its WebKit
+  // on a page closed on mousedown.
+  it.skipIf(!installed || name !== 'chromium')('treats a mouse click at a point that closes its own popup tab, on the click or on the press, as done', async () => {
+    await using session = await launch(prepared);
+    await session.screen.navigate('/opener');
+    for (const point of [{ x: 50, y: 20 }, { x: 50, y: 60 }]) {
+      const popup = await session.waitForScreen(() => session.screen.getByRole('button', 'Open pointer').click());
+      await expect(popup.tapAt(point), `${point.y}`).resolves.toBeUndefined();
+    }
   });
 
   it.skipIf(!installed)('fails a check its box refuses, though its popup tab closes after a read found the box unchanged', async () => {
