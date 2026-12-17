@@ -2034,6 +2034,11 @@ way TypeScript resolves it:
 - A `require()` of any of the last two fails as Node.js reports it.
 - An import written in a JavaScript file resolves as Node.js resolves it.
 
+On Node.js, ESM imports keep their query parameters, including `e2e` and
+`e2e-graph`. For example, `./hooks.ts?e2e=app` registers its hooks for each
+test file that imports it. In watch mode, edits to a config dependency such
+as `./targets.mjs?e2e-graph=app` take effect on the next run.
+
 ### `tsconfig.json`
 
 - The `tsconfig.json` is the nearest one above the file. When that one has
