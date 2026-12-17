@@ -247,6 +247,7 @@ const ROUTES: Record<string, string> = {
   '/blocking-touch': `<!doctype html><style>body{margin:0}button{display:block;width:200px;height:100px;border:0}</style><script>window.heard = []</script><button ontouchstart="if (!window.blocked) { window.blocked = true; const end = Date.now() + 1500; while (Date.now() < end); }">Block</button><button onclick="heard.push('Other')" ontouchcancel="heard.push('cancelled')">Other</button>`,
   '/list-at-edge': `<!doctype html><style>body{margin:0}</style><div role="list" ontouchstart="window.touched = true" style="position:fixed;left:0;top:100%;width:200px;height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
   '/hidden-list-below': `<!doctype html><style>body{margin:0}</style><div style="height:2000px"></div><div role="list" aria-label="Hidden" style="visibility:hidden;height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
+  '/empty-list-below': `<!doctype html><style>body{margin:0}</style><div style="height:2000px"></div><div role="list" aria-label="Empty" style="height:0;overflow:hidden"><div style="height:2000px">Rows</div></div>`,
   '/drawer': `<!doctype html><style>body{margin:0}#drawer{position:fixed;left:0;top:0;width:300px;height:400px;transform:translateX(-300px);transition:transform 450ms linear}#drawer.open{transform:none}</style><div id="drawer"><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div></div>`,
   '/inner-list': `<!doctype html><style>body{margin:0}</style><div role="list" style="height:400px;overflow:auto"><div style="height:3000px">Rows</div></div><script>
     const list = document.querySelector('[role=list]');
@@ -1429,9 +1430,9 @@ describe('web({ touchscreen })', () => {
     expect(await session.screen.evaluate('window.touched ?? false')).toBe(false);
   });
 
-  it('refuses to swipe a hidden list below the fold without scrolling the page to it', async () => {
+  it.each(['/hidden-list-below', '/empty-list-below'])('refuses to swipe a list below the fold that shows nothing (%s) without scrolling the page to it', async (route) => {
     await using session = await launch(touchHost);
-    await session.screen.navigate('/hidden-list-below');
+    await session.screen.navigate(route);
     await expect(session.screen.locator('[role="list"]').swipe({ direction: 'down', timeout: 800 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     expect(await session.screen.evaluate('window.scrollY')).toBe(0);
   });

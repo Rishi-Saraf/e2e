@@ -1231,13 +1231,19 @@ async function touchSwipeNode(step: Step, action: ActionOf<'swipe'>): Promise<vo
       route = undefined;
       const align = covered ? RETRY_ALIGNS[retries++ % RETRY_ALIGNS.length] : undefined;
       covered = false;
-      // Checked before any scroll, as a tap's wait does: a hidden or inert node is not worth moving the page for.
+      // Checked before any scroll, as a tap's wait does: a hidden or inert node, or one with no area, is not worth moving
+      // the page for.
       const ready = await op(step, 'checkEnabled', false);
       if (!ready.ok) {
         if (ready.final === true) throw notActionable(`the element cannot take the swipe: ${ready.reason}`);
         reason = ready.reason;
         return false;
       }
+      if ((await op(step, 'box')) === null) {
+        reason = 'it has no box on screen to swipe';
+        return false;
+      }
+      step.budget.check();
       if (align === undefined) {
         // The browser's own scroll, as Playwright's: it leaves alone an element that shows, or one that fills the view.
         const frame = page.frame(step.frameId);
