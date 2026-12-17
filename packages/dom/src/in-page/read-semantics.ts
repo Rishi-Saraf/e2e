@@ -1706,9 +1706,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const transformMatrixOf = memoized((el: Element): readonly [number, number, number, number] => {
     const parent = isTopLayer(el) ? null : flatParentOf(el);
     const isSvg = namespaceOf(el) === 'http://www.w3.org/2000/svg';
-    // Inside an SVG viewport (everything except an outermost `<svg>`, whose own CSS border sits outside its `viewBox`),
-    // `getScreenCTM()` composes enclosing HTML transforms, `<svg>` `viewBox`/`preserveAspectRatio`, and SVG/CSS transforms.
-    if (isSvg && (localOf(el) !== 'svg' || (parent !== null && namespaceOf(parent) === 'http://www.w3.org/2000/svg'))) {
+    // Inside an SVG viewport (everything except an outermost `<svg>` — including one directly under `<foreignObject>` —
+    // whose own CSS border sits outside its `viewBox`), `getScreenCTM()` composes enclosing HTML transforms,
+    // `<svg>` `viewBox`/`preserveAspectRatio`, and SVG/CSS transforms.
+    const isOuterSvg = localOf(el) === 'svg' && (parent === null || namespaceOf(parent) !== 'http://www.w3.org/2000/svg' || localOf(parent) === 'foreignObject');
+    if (isSvg && !isOuterSvg) {
       const ctm = rawGetScreenCTM !== undefined && el instanceof SVGGraphicsElement ? rawGetScreenCTM.call(el) : null;
       if (ctm !== null && Number.isFinite(ctm.a) && Number.isFinite(ctm.b) && Number.isFinite(ctm.c) && Number.isFinite(ctm.d)) {
         const elZoom = (el as Element & { readonly currentCSSZoom?: number }).currentCSSZoom;
