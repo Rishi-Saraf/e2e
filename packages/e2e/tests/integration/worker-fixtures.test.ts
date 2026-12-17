@@ -235,10 +235,46 @@ test('retries with the same worker fixture', ({ value }) => {
     }
   }, 30_000);
 
+  it('preserves literal fragments on every evaluation and keeps their worker fixtures separate', () => {
+    const fragments = ['#x?a=1', '#x&a=1', '#primary', '#primary', '#x?a=1', '#x&a=1'];
+    const project = createProject({
+      'e2e.config.ts': workerFakeConfigSource(1),
+      'shared.ts': `
+import { test as base } from 'e2e';
+import { appendFileSync } from 'node:fs';
+export const fragment = new URL(import.meta.url).hash;
+export const test = base.extend({
+  value: [async ({}, use) => {
+    appendFileSync('events.txt', 'setup ' + fragment + '\\n');
+    await use(fragment);
+    appendFileSync('events.txt', 'teardown ' + fragment + '\\n');
+  }, { scope: 'worker' }],
+});
+test.beforeEach(() => {});
+`,
+      ...Object.fromEntries(fragments.map((fragment, index) => [`tests/${index}.e2e.ts`, `
+import { expect } from 'e2e';
+import { test, fragment } from '../shared.ts${fragment}';
+import '../shared.ts#x';
+test('reads ${fragment}', ({ value }) => {
+  expect(fragment).toBe('${fragment}');
+  expect(value).toBe(fragment);
+});
+`])),
+    });
+    try {
+      runFixtureCLI(project.dir);
+      const events = readFileSync(path.join(project.dir, 'events.txt'), 'utf8').trim().split('\n');
+      expect(events.toSorted()).toEqual([...new Set(fragments)].flatMap((hash) => [`setup ${hash}`, `teardown ${hash}`]).toSorted());
+    } finally {
+      project.cleanup();
+    }
+  }, 30_000);
+
   it.each([
     // The parameter lands before the fragment, in the middle of the URL the loader returned.
     ['sets a query parameter', "const url = new URL(result.url);\n  url.searchParams.set('instrumented', '1');\n  return { ...result, url: url.href };", ['?variant=one#one', '?variant=two#one']],
-    // A query appended as text lands inside the fragment. A reload must not change its separator.
+    // A later hook uses '?' on first load and '&' on reload. Only the fixture identity should match.
     ['appends to an import with only a fragment', "return { ...result, url: result.url + (result.url.includes('?') ? '&' : '?') + 'instrumented=1' };", ['#variant', '?variant=two']],
     ['sets a query parameter on an import with only a fragment', "const url = new URL(result.url);\n  url.searchParams.set('instrumented', '1');\n  return { ...result, url: url.href };", ['#variant', '?variant=two']],
     // The text lands after the loader's, and starts the query of an import that has none.
