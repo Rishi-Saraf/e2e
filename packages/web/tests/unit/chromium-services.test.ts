@@ -30,9 +30,30 @@ import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../hel
 async function listen() {
   const hits: string[] = [];
   const auth: (string | undefined)[] = [];
+  const preflights: { url: string; method?: string; headers?: string }[] = [];
   const server = createServer((req, res) => {
     hits.push(req.url ?? '');
     res.setHeader('Cache-Control', 'no-store');
+    if (req.url === '/cors-dynamic') {
+      const origin = req.headers.origin;
+      if (origin) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+      }
+      if (req.method === 'OPTIONS') {
+        const requested = req.headers['access-control-request-headers'];
+        const method = req.headers['access-control-request-method'];
+        preflights.push({ url: req.url, ...(method === undefined ? {} : { method }), ...(requested === undefined ? {} : { headers: requested }) });
+        res.setHeader('Access-Control-Allow-Methods', method ?? 'GET, POST');
+        if (requested) res.setHeader('Access-Control-Allow-Headers', requested);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ headers: req.headers, method: req.method }));
+      return;
+    }
     if (req.url === '/bearer' || req.url === '/unchallenged') {
       auth.push(req.headers.authorization);
       if (req.url === '/bearer') res.setHeader('WWW-Authenticate', 'Bearer realm="basic"');
@@ -108,7 +129,7 @@ async function listen() {
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits, auth, server };
+  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits, auth, preflights, server };
 }
 
 let chrome: RemoteChrome;
@@ -566,6 +587,55 @@ describe('direct Chromium services', () => {
     expect(methods).toEqual(['PUT']);
     expect(await response).toMatchObject({ status: 430, request: { method: 'PUT' } });
     expect(await (await response).text()).toBe('mocked');
+    expect(errors).toEqual([]);
+  });
+
+  it('forwards unmatched CORS preflights upstream when an unrelated route is registered', async () => {
+    const { manager, errors } = network();
+    await manager.attachSession(session);
+    await navigate(session);
+    await manager.addRoute('/unrelated-image.png', (route) => route.abort(), call());
+    other.preflights.length = 0;
+    const url = other.origin + '/cors-dynamic';
+    expect(await evaluate(`fetch('${url}', {method:'POST', headers:{'X-Custom':'1'}, body:'hi'}).then(r=>r.json())`)).toMatchObject({
+      method: 'POST',
+      headers: { 'x-custom': '1' },
+    });
+    expect(other.preflights).toEqual([{ url: '/cors-dynamic', method: 'POST', headers: 'x-custom' }]);
+    expect(errors).toEqual([]);
+  });
+
+  it('preserves Access-Control-Request-Headers on CORS preflights when scoped headers apply', async () => {
+    const errors: unknown[] = [];
+    const manager = new CdpNetworkManager({
+      projectPath: (file) => path.join(dir, file),
+      resolveUrl,
+      headers: { 'x-gate': 'allowed' },
+      credentialScope: new Set([app.origin, other.origin]),
+      handlers: new BackgroundHandlers((cause) => errors.push(cause)),
+      step: (_options, run) => (...args) => run(call(), ...args),
+    });
+    await manager.attachSession(session);
+    await navigate(session);
+    other.preflights.length = 0;
+    const url = other.origin + '/cors-dynamic';
+    expect(await evaluate(`fetch('${url}', {headers:{'X-Inventory':'available'}}).then(r=>r.json())`)).toMatchObject({
+      method: 'GET',
+      headers: { 'x-inventory': 'available', 'x-gate': 'allowed' },
+    });
+    expect(other.preflights).toEqual([{ url: '/cors-dynamic', method: 'GET', headers: 'x-inventory' }]);
+    expect(errors).toEqual([]);
+  });
+
+  it('retains configured request headers across a redirect fulfilled by a route', async () => {
+    const { manager, errors } = network(true);
+    await manager.attachSession(session);
+    await navigate(session);
+    await manager.addRoute('/redir', (route) => route.fulfill({ status: 307, headers: { location: '/echo' } }), call());
+    expect(await evaluate("fetch('/redir').then(r=>r.json())")).toMatchObject({
+      method: 'GET',
+      headers: { 'x-gate': 'open' },
+    });
     expect(errors).toEqual([]);
   });
 

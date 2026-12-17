@@ -1092,26 +1092,37 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const initial = read();
       if (initial === null) return { box: null, moving: false };
       // A transition can show its starting position twice while waiting for its first rendered frame.
+      const animationsOf = (el: Element): Animation[] =>
+        typeof el.getAnimations === 'function' ? el.getAnimations() : rawGetAnimations !== undefined ? rawGetAnimations.call(el) : [];
       const animated = (): boolean => {
         for (let at: Element | null = element; at !== null; at = flatParent(at)) {
-          if (rawGetAnimations !== undefined && rawGetAnimations.call(at).some((animation) => animation.pending || animation.playState === 'running')) return true;
+          if (animationsOf(at).some((animation) => animation.pending || animation.playState === 'running')) return true;
+        }
+        return false;
+      };
+      // A newly started animation reports identical geometry across frames until the compositor commits its startTime (`pending` clears).
+      // Animations on an inactive timeline (such as `animation-timeline: scroll()` with no scroll range) stay pending until the timeline activates.
+      const pendingAnimation = (): boolean => {
+        if (document.visibilityState === 'hidden') return false;
+        for (let at: Element | null = element; at !== null; at = flatParent(at)) {
+          if (animationsOf(at).some((animation) => animation.playState === 'running' && animation.pending && animation.timeline !== null && animation.timeline.currentTime !== null)) return true;
         }
         return false;
       };
       const needsTwoFrames = scrolled || initial.own === null || animated();
       // Background tabs and offscreen cross-origin frames may never render.
-      const frame = () => {
-        if (document.visibilityState === 'hidden') return Promise.resolve();
-        return new Promise<void>((resolve) => {
+      const frame = (): Promise<boolean> => {
+        if (document.visibilityState === 'hidden') return Promise.resolve(false);
+        return new Promise<boolean>((resolve) => {
           const clock: { builtins: Pick<Window, 'setTimeout' | 'clearTimeout' | 'requestAnimationFrame' | 'cancelAnimationFrame'> } | undefined = Reflect.get(window, '__pwClock');
           const native = clock?.builtins ?? window;
           const timer = native.setTimeout(() => {
             native.cancelAnimationFrame(request);
-            resolve();
+            resolve(false);
           }, 100);
           const request = native.requestAnimationFrame(() => {
             native.clearTimeout(timer);
-            resolve();
+            resolve(true);
           });
         });
       };
@@ -1133,9 +1144,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       let moving = false;
       if (needsTwoFrames || changed(initial, after) || animated()) {
         const before = after;
-        await frame();
+        const hadPending = pendingAnimation();
+        const rendered = await frame();
         after = read();
-        moving = changed(before, after);
+        moving = changed(before, after) || (rendered && (hadPending || pendingAnimation()));
       }
       if (after === null) return { box: null, moving: false };
       if (after.own !== null) return { box: after.own, moving };

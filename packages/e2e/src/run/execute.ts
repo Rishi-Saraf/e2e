@@ -27,7 +27,7 @@ import { createFixtures } from './fixtures.ts';
 import { routeDownloads } from '@e2e-dev/core/lib/run/downloads';
 import { createLaunch } from './test-launch.ts';
 import { testArtifacts, WrittenScreenshots } from './screenshots.ts';
-import { publishAttempt } from '../expect/attempt.ts';
+import { insideAttempt, publishAttempt } from '../expect/attempt.ts';
 import { PollScope, runInPollScope } from '../expect/poll-scope.ts';
 import { SoftFailures } from '../expect/soft.ts';
 import { preloadVitestExpectIfNeeded } from '../expect/vitest-expect.ts';
@@ -594,7 +594,8 @@ export class TargetExecutor implements SerialHost {
       },
       async () => {
         try {
-          return await inLoadOf(realm.registration, () => this.executeAttempt(pair, registered, realm, attemptIndex, context));
+          // The test sees the attempt published for it even where the suite was started by code `outsideAttempt` runs.
+          return await inLoadOf(realm.registration, () => insideAttempt(() => this.executeAttempt(pair, registered, realm, attemptIndex, context)));
         } finally {
           this.options.events?.onAttemptEnd?.();
         }

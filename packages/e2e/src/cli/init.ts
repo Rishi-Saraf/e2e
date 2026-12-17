@@ -81,7 +81,7 @@ import { isCiMode } from '@e2e-dev/core/lib/config/ci';
 import { isLoopbackHost } from '@e2e-dev/core/lib/internal/urls';
 import { planAgentInstructions } from './init/agent-instructions.ts';
 import { findRegisteredMcpFiles, linkOnPath, planMcpRegistration } from './init/mcp-config.ts';
-import { addDependencies, addScripts, declaresDependency, describeManifestError, readPackage, serializePackage } from './init/package.ts';
+import { addDependencies, addScripts, declaresDependency, describeManifestError, readPackage, serializePackage, type PackageManifest } from './init/package.ts';
 import { createScaffold, runnerDependency, TEST_FIXTURE_NAME, type NonEmpty, type ScaffoldModel } from './init/scaffold.ts';
 import { planGitignore, writeChanges, type PlannedFile } from './init/write.ts';
 import { MISSING_SKILL_MESSAGE, readSkillFiles } from './skill.ts';
@@ -385,39 +385,11 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
   // The typed test fixture and examples belong to a new config: beside an existing one, files that are gone were deleted on purpose.
   const fixturePath = path.join(cwd, 'tests', `${TEST_FIXTURE_NAME}.ts`);
   const fixtureRelative = posixRelative(cwd, fixturePath);
-  const testsDir = path.dirname(fixturePath);
   if (example === undefined && newEngines !== undefined) {
-    const pinnedRunner = incompatiblePinnedRunner(pkg.manifest);
-    if (pinnedRunner !== undefined) {
-      clack.log.error(
-        `package.json pins e2e@${pinnedRunner}, which predates createTest(); upgrade e2e to ^0.27.0 or run your project's own e2e init`,
-      );
+    const blocker = fixtureBlocker(cwd, pkg.manifest, fixturePath);
+    if (blocker !== undefined) {
+      clack.log.error(blocker);
       return done('invalid-project', 2);
-    }
-    const fixtureLink = linkOnPath(cwd, fixturePath);
-    if (fixtureLink !== undefined) {
-      clack.log.error(`Cannot write ${fixtureRelative}: symlink at ${fixtureLink.relative} -> ${fixtureLink.target}; remove or replace it before running e2e init`);
-      return done('invalid-project', 2);
-    }
-    if (existsSync(testsDir)) {
-      if (!statSync(testsDir).isDirectory()) {
-        clack.log.error(`Cannot write ${fixtureRelative}: tests is not a directory; move or remove it before running e2e init`);
-        return done('invalid-project', 2);
-      }
-      try {
-        accessSync(testsDir, process.platform === 'win32' ? constants.W_OK : constants.W_OK | constants.X_OK);
-      } catch {
-        clack.log.error(`Cannot write ${fixtureRelative}: tests directory is not writable; fix its permissions before running e2e init`);
-        return done('invalid-project', 2);
-      }
-    }
-    // A sibling with another extension can change which module the generated examples import.
-    for (const extension of ['ts', 'tsx', 'js', 'jsx', 'mts', 'mjs', 'cts', 'cjs']) {
-      const candidate = path.join(testsDir, `${TEST_FIXTURE_NAME}.${extension}`);
-      if (existsSync(candidate) || linkOnPath(cwd, candidate) !== undefined) {
-        clack.log.error(`${posixRelative(cwd, candidate)} already exists; move or remove it before running e2e init`);
-        return done('invalid-project', 2);
-      }
     }
   }
   // Only a new config has a scaffold: an existing config keeps its engines, its example tests, and where its app is.
@@ -822,6 +794,38 @@ function describeApp(app: FrameworkApp, manager: PackageManager): string {
 function servedBuild(manifest: FrameworkManifest, config: string): string | undefined {
   const scripts = productionScripts(manifest);
   return scripts !== undefined && configRunsScript(config, scripts.start) ? scripts.build : undefined;
+}
+
+/** Why init cannot write the typed test fixture at `fixturePath`, or undefined when nothing is in the way. */
+function fixtureBlocker(cwd: string, manifest: PackageManifest, fixturePath: string): string | undefined {
+  const pinnedRunner = incompatiblePinnedRunner(manifest);
+  if (pinnedRunner !== undefined) {
+    return `package.json pins e2e@${pinnedRunner}, which predates createTest(); upgrade e2e to ^0.27.0 or run your project's own e2e init`;
+  }
+  const fixtureRelative = posixRelative(cwd, fixturePath);
+  const fixtureLink = linkOnPath(cwd, fixturePath);
+  if (fixtureLink !== undefined) {
+    return `Cannot write ${fixtureRelative}: symlink at ${fixtureLink.relative} -> ${fixtureLink.target}; remove or replace it before running e2e init`;
+  }
+  const testsDir = path.dirname(fixturePath);
+  if (existsSync(testsDir)) {
+    if (!statSync(testsDir).isDirectory()) {
+      return `Cannot write ${fixtureRelative}: tests is not a directory; move or remove it before running e2e init`;
+    }
+    try {
+      accessSync(testsDir, process.platform === 'win32' ? constants.W_OK : constants.W_OK | constants.X_OK);
+    } catch {
+      return `Cannot write ${fixtureRelative}: tests directory is not writable; fix its permissions before running e2e init`;
+    }
+  }
+  // A sibling with another extension can change which module the generated examples import.
+  for (const extension of ['ts', 'tsx', 'js', 'jsx', 'mts', 'mjs', 'cts', 'cjs']) {
+    const candidate = path.join(testsDir, `${TEST_FIXTURE_NAME}.${extension}`);
+    if (existsSync(candidate) || linkOnPath(cwd, candidate) !== undefined) {
+      return `${posixRelative(cwd, candidate)} already exists; move or remove it before running e2e init`;
+    }
+  }
+  return undefined;
 }
 
 /** A file at the project root as text, or undefined when there is none or it cannot be read, so detection never stops init. */
