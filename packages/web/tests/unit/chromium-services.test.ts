@@ -5,13 +5,14 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { EngineError, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
+import { EngineError, TestError, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
 import { CLOSED_SHADOW_ROOTS_KEY, REGISTRY_KEY } from '@e2e-dev/dom';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CdpPageLogTracker, installCdpAppLog } from '../../src/chromium/app-log.ts';
 import type { Connection, Session } from '../../src/chromium/cdp/connection.ts';
 import { clearCookies, getCookies, setCookies } from '../../src/chromium/cookies.ts';
 import { CdpDownloadManager, onDownloadCancel } from '../../src/chromium/downloads.ts';
+import { isNavigationRaceError } from '../../src/chromium/errors.ts';
 import { Ffmpeg } from '../../src/chromium/ffmpeg.ts';
 import * as launch from '../../src/chromium/launch.ts';
 import { CdpNetworkManager } from '../../src/chromium/network.ts';
@@ -1172,6 +1173,11 @@ echo libvpx-vp9
     } finally {
       offUnrelated();
     }
+  });
+
+  it('does not treat an already-classified TestError as a raw navigation race', () => {
+    expect(isNavigationRaceError(new TestError('EVALUATE_FAILED', 'evaluate failed: Execution context was destroyed'))).toBe(false);
+    expect(isNavigationRaceError(new Error('Execution context was destroyed'))).toBe(true);
   });
 
   it('attributes early logs and page errors, filters favicon failures and tracks app navigation', async () => {

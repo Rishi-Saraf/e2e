@@ -6,6 +6,7 @@
 
 import {
   EngineError,
+  isE2EError,
   keyLabel,
   rejectUnknownOptions,
   TestError,
@@ -37,6 +38,7 @@ function raced(cause: unknown, page: CdpPage, generation: number): boolean {
 
 /** A tab that closes under test code is the browser's failure, not the test's, as it is under any other engine. */
 function evaluationFailure(cause: unknown, label: string): Error {
+  if (cause instanceof EngineError || isE2EError(cause)) return translateCdpError(cause, label);
   if (isDisconnectedError(cause)) return new EngineError('ENGINE_FAILURE', `${label} failed: ${cause instanceof Error ? cause.message : String(cause)}`, { retryable: false, cause });
   if (isNavigationRaceError(cause)) return new EngineError('ENGINE_FAILURE', `${label} failed: the page navigated during evaluation`, { retryable: false, cause });
   return translateCdpError(cause, label);

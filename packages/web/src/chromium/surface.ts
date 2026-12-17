@@ -718,7 +718,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     binding: Binding,
     targetId: string,
     sessionId: string,
-    options: { popupUrl?: string; runInitScriptsNow?: boolean } = {},
+    options: { popupUrl?: string; runInitScriptsNow?: boolean; childSettleDeadline?: number; childSettleSignal?: AbortSignal } = {},
   ): Promise<CdpPage> {
     const { settings } = this;
     const page = await CdpPage.attach({
@@ -728,6 +728,8 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       held: this.held,
       initScripts: this.documentSetup,
       runInitScriptsNow: options.runInitScriptsNow === true,
+      ...(options.childSettleDeadline === undefined ? {} : { childSettleDeadline: options.childSettleDeadline }),
+      ...(options.childSettleSignal === undefined ? {} : { childSettleSignal: options.childSettleSignal }),
       ...(binding.commandContextId === undefined ? {} : { browserContextId: binding.commandContextId }),
       ...(this.viewport === null && this.persistent ? {} : { viewport: this.viewport }),
       ...(settings.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: settings.deviceScaleFactor }),
@@ -810,7 +812,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     this.initial = undefined;
     if (first && initial !== undefined && binding.sessions.get(initial.targetId) === initial.sessionId && binding.browser.isConnected()) {
       try {
-        const page = await this.setUpPage(binding, initial.targetId, initial.sessionId);
+        const page = await this.setUpPage(binding, initial.targetId, initial.sessionId, { childSettleDeadline: 0 });
         await page.navigate('about:blank', { timeoutMs: ATTACH_TIMEOUT_MS });
         this.pageLogs.claimEarlier(initial.targetId);
         return page;
@@ -942,6 +944,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
   }
 
   private async recover(budget: ConnectionBudget): Promise<void> {
+    const recoverEndsAt = Date.now() + budget.timeoutMs;
     const persistent = this.persistentBinding;
     const previous = this.binding;
     if (persistent === undefined || previous === undefined) throw invalidState('the context this browser belongs to has closed');
@@ -969,6 +972,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       const opening = binding.opening ?? [];
       binding.opening = undefined;
       const found = new Map(opening.map((event) => [event.targetInfo.targetId, event.sessionId]));
+      const childSettleDeadline = Date.now() + Math.min(2_000, Math.floor(Math.max(0, recoverEndsAt - Date.now()) / 2));
       for (const tab of Array.from(this.tabs.open)) {
         budget.signal.throwIfAborted();
         const sessionId = found.get(tab.page.targetId);
@@ -977,7 +981,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
           continue;
         }
         found.delete(tab.page.targetId);
-        tab.page = await this.setUpPage(binding, tab.page.targetId, sessionId);
+        tab.page = await this.setUpPage(binding, tab.page.targetId, sessionId, { childSettleDeadline, childSettleSignal: budget.signal });
       }
       for (const [targetId, sessionId] of found) {
         this.pageLogs.markForeign(targetId);

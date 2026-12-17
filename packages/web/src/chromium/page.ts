@@ -328,6 +328,10 @@ export interface CdpPageOptions extends PageEmulation {
   readonly onDialog?: (dialog: CdpDialog) => void;
   /** A hook on every session of the page, the page's own included, run before its target starts (`onChildSession`). */
   readonly onSession?: ChildSessionHook;
+  /** Optional deadline (epoch ms) for draining existing OOPIF setups during `attach()`. Defaults to `Date.now() + 2_000`. */
+  readonly childSettleDeadline?: number;
+  /** Optional signal that stops waiting for existing OOPIF setups during `attach()` without failing attach. */
+  readonly childSettleSignal?: AbortSignal;
 }
 
 export interface NavigateOptions {
@@ -618,16 +622,26 @@ export class CdpPage {
     try {
       await page.setUpSession(page.session, { targetId: options.targetId, type: 'page', url: '' }, true);
       // Bound draining existing OOPIF child setups so a busy/hung iframe renderer never blocks attach indefinitely.
-      const settleDeadline = Date.now() + 2_000;
+      const settleDeadline = options.childSettleDeadline ?? (Date.now() + 2_000);
+      const settleSignal = options.childSettleSignal;
       while (page.pendingChildren.size > 0) {
+        if (settleSignal?.aborted === true) break;
         const remaining = settleDeadline - Date.now();
         if (remaining <= 0) break;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let onAbort: (() => void) | undefined;
         const settled = await Promise.race([
           Promise.all(Array.from(page.pendingChildren)).then(() => true),
-          new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), remaining); }),
+          new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), remaining);
+            if (settleSignal !== undefined) {
+              onAbort = () => resolve(false);
+              settleSignal.addEventListener('abort', onAbort, { once: true });
+            }
+          }),
         ]);
         clearTimeout(timer);
+        if (onAbort !== undefined) settleSignal?.removeEventListener('abort', onAbort);
         if (!settled) break;
       }
     } catch (cause) {
@@ -1256,9 +1270,10 @@ export class CdpPage {
     let started = false;
     let stopped = false;
     let beforeUnload = false;
+    const cancel = new AbortController();
+    const waitSignal = AbortSignal.any([signal, cancel.signal]);
     const offDownloadCancel = onDownloadCancel(() => {
-      stopped = true;
-      this.changed();
+      cancel.abort();
     });
     const offStarted = this.session.on('Page.frameStartedLoading', ({ frameId }) => {
       if (frameId === this.mainFrameId) started = true;
@@ -1284,11 +1299,13 @@ export class CdpPage {
     });
     try {
       const result = await action();
+      if (cancel.signal.aborted) throw callAborted(cancel.signal, 'navigation after action');
       const epilogueLeft = deadline - Date.now();
       if (!started && !stopped && !this.hasOpenDialog() && !this.closed && epilogueLeft > 0) {
         // Flush pending browser-side Page events so a navigation initiated by the input is observed before returning.
-        await this.raceWait(this.session.send('Page.enable').catch(() => undefined), epilogueLeft, signal, 'action epilogue');
+        await this.raceWait(this.session.send('Page.enable').catch(() => undefined), epilogueLeft, waitSignal, 'action epilogue');
       }
+      if (cancel.signal.aborted) throw callAborted(cancel.signal, 'navigation after action');
       const frame = this.frameStates.get(this.mainFrameId);
       const changedLoader = frame !== undefined && beforeLoader !== undefined && frame.loaderId !== beforeLoader;
       if (!started && !changedLoader) return result;
@@ -1302,7 +1319,7 @@ export class CdpPage {
         if (now === undefined) return true;
         if (beforeLoader !== undefined && now.loaderId === beforeLoader) return undefined;
         return now.lifecycle.has('DOMContentLoaded') ? true : undefined;
-      }, left, 'navigation after action', signal);
+      }, left, 'navigation after action', waitSignal);
       return result;
     } finally {
       offDownloadCancel();
@@ -1385,7 +1402,7 @@ export class CdpPage {
     const offClose = this.session.on('Page.javascriptDialogClosed', ({ result }) => {
       if (!beforeUnload) return;
       beforeUnload = false;
-      if (result) return;
+      if (result || hasCommitted()) return;
       triggerAbort();
     });
     const offStart = this.session.on('Page.frameStartedLoading', ({ frameId }) => {
@@ -2050,9 +2067,10 @@ export class CdpPage {
     return offs;
   }
 
-  /** Tracks an async child-session setup so initial `attach()` settles existing OOPIFs before returning. */
+  /** Tracks an async iframe-session setup so initial `attach()` settles existing OOPIFs before returning. */
   private trackChildAttached(event: Protocol.Target.AttachedToTargetEvent): void {
     const work = this.childAttached(event).catch(() => undefined);
+    if (event.targetInfo.type !== 'iframe') return;
     this.pendingChildren.add(work);
     void work.finally(() => this.pendingChildren.delete(work));
   }

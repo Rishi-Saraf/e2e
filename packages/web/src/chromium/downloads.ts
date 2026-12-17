@@ -155,8 +155,10 @@ export class CdpDownloadManager {
       try {
         await runTrigger;
       } catch (cause) {
-        triggerFailure = { cause };
-        wait.triggerFailure = triggerFailure;
+        if (!scope.signal.aborted) {
+          triggerFailure = { cause };
+          wait.triggerFailure = triggerFailure;
+        }
         throw cause;
       }
       triggerMs = Date.now() - start;

@@ -59,6 +59,10 @@ function startCountingServer(hits: Map<string, number>): Promise<{ server: Serve
       response.write(Buffer.alloc(1024, 'x'));
       return;
     }
+    if (pathname === '/stalled-nav') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      return;
+    }
     if (pathname === '/echo') {
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString(); });
@@ -337,6 +341,30 @@ describe('browser route and waitForResponse decisions', () => {
     }
   });
 
+  it('waitForDownload rejects an unfinished action navigation on timeout without running later trigger steps', async () => {
+    await browser.shown.navigate('/');
+    await page.evaluate(() => {
+      const link = document.createElement('a');
+      link.href = '/stalled-nav';
+      link.textContent = 'Stalled navigation';
+      document.body.append(link);
+    });
+    const [link] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'link', exact: true }, name: { kind: 'string', value: 'Stalled navigation', exact: true } } }, call({ timeoutMs: 5_000 }));
+    let continued = false;
+    try {
+      await expect(browser.waitForDownload(async () => {
+        await surface.perform(link!.ref, { kind: 'tap' }, call({ timeoutMs: 5_000 }));
+        continued = true;
+      }, { timeout: 250 })).rejects.toMatchObject({
+        code: 'ACTION_FAILED',
+        message: expect.stringContaining('exceeded its timeout'),
+      });
+      expect(continued).toBe(false);
+    } finally {
+      server.closeAllConnections();
+    }
+  });
+
   it('saves each server-chosen name as one plain, numbered file inside the handle\'s folder, and reports a copy', async () => {
     const hostile = ['../../escape.txt', '..', '/etc/cron.d/job', 'C:\\Windows\\win.ini', 'report.pdf:hidden-stream'];
     await page.evaluate((count) => {
@@ -483,6 +511,51 @@ describe('browser route and waitForResponse decisions', () => {
       expect(seen.every((type) => type === 'beforeunload')).toBe(true);
       expect(await browser.shown.url()).toBe(`${origin}/draft-nav`);
     } finally {
+      await off();
+    }
+  });
+
+  it('does not abort reload when a second navigation triggers a dismissed beforeunload after commit', async () => {
+    let releaseImage!: () => void;
+    const imageReady = new Promise<void>((resolve) => { releaseImage = resolve; });
+    await browser.route('/reload-commit-then-beforeunload', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html>
+        <title>Reload Committed</title>
+        <input id="note" type="text">
+        <img src="/slow-reload-pixel.png">
+        <script>
+          window.addEventListener('beforeunload', (event) => {
+            event.preventDefault();
+            event.returnValue = '';
+          });
+        </script>`,
+    }));
+    let slowCount = 0;
+    await browser.route('**/slow-reload-pixel.png', async (route) => {
+      slowCount += 1;
+      if (slowCount === 2) await imageReady;
+      await route.fulfill({ status: 200, contentType: 'image/png', body: '' });
+    });
+    await browser.shown.navigate('/reload-commit-then-beforeunload');
+    const seen: string[] = [];
+    const off = await browser.onDialog(async (dialog) => {
+      seen.push(dialog.type);
+      await dialog.dismiss();
+    });
+    try {
+      const reloading = browser.shown.reload();
+      await vi.waitFor(() => expect(slowCount).toBe(2));
+      // Trigger a user gesture and a second navigation while the committed reload is still waiting for load.
+      const [input] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true } } }, call({ timeoutMs: 5_000 }));
+      await surface.perform(input!.ref, { kind: 'fill', value: 'dirty', sensitive: false }, call({ timeoutMs: 5_000 }));
+      await page.evaluate(() => { setTimeout(() => { location.href = '/other'; }, 0); });
+      await vi.waitFor(() => expect(seen).toEqual(['beforeunload']));
+      releaseImage();
+      await reloading;
+      expect(await browser.shown.title()).toBe('Reload Committed');
+    } finally {
+      releaseImage();
       await off();
     }
   });

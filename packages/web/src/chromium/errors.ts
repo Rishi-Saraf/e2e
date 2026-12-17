@@ -61,7 +61,7 @@ export function isStaleProtocolError(cause: unknown): boolean {
 
 /** Whether a page call failed because its document went away under it, as a navigation does. */
 export function isNavigationRaceError(cause: unknown): boolean {
-  return !(cause instanceof EngineError) && NAVIGATION_RACE.test(textOf(cause));
+  return !(cause instanceof EngineError) && !isE2EError(cause) && NAVIGATION_RACE.test(textOf(cause));
 }
 
 /** Whether a failure means the tab's session, or the connection to the browser, is gone. */
