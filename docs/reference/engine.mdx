@@ -1758,10 +1758,11 @@ async locate(expression) {
 - With `offTree`, a `role` query leaves out each node the option answers
   `true` for in addition to nodes with `states.hidden === true`. Other query
   kinds keep such a node.
-- With `roleHidden`, a `role` query reads hidden from the option alone rather
-  than from `states.hidden`: on the web that is a node out of the accessibility
-  tree, under `aria-hidden` or hidden by style, while a node with no box stays
-  in. Other query kinds keep such a node, and `visible` reads `states.hidden`.
+- With `roleHidden`, a `role` query reads hidden from the option instead of
+  from `states.hidden` (`offTree` stays additive when both are given): on the
+  web that is a node out of the accessibility tree, under `aria-hidden` or
+  hidden by style, while a node with no box stays in. Other query kinds keep
+  such a node, and `visible` reads `states.hidden`.
 - With `mixed`, a `role` query that asks for `checked` or `pressed` skips
   each node the option answers `true` for, whichever value it asks for. On
   the web that's an indeterminate checkbox, or `aria-checked` or

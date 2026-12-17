@@ -1945,11 +1945,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   };
 
   /**
-   * The selector used to re-enter one iframe. Unanchored is fine here: it is
-   * resolved against the document it was just read from, within this
-   * observation, and never stored. This is the one place a selector is
-   * derived: each `namedSelectorOf` probe is a document-wide query, and no
-   * runner consumes a per-node selector, so neither read mode pays for one.
+   * The selector of one iframe. It can be positional or local to a shadow
+   * root, so a recorder must verify it against the observed frame before
+   * using it in a test. Only frames pay for the document-wide queries.
    *
    * A selector stops at a shadow root, so an iframe inside one is found
    * through its host when the engine asked for a registry: the host's path in the document, then, for each shadow

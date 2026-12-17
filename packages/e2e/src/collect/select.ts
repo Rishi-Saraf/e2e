@@ -164,7 +164,7 @@ export function resolveOptions(test: CollectedTest, config: ResolvedConfig): Res
     if (layer.sessions !== undefined) sessions = layer.sessions;
     if (layer.agent !== undefined) pin = typeof layer.agent === 'string' ? [layer.agent] : layer.agent;
     if (layer.agentContext !== undefined) agentContextParts.push(layer.agentContext);
-    if (layer.skip !== undefined && layer.skip !== false) {
+    if (layer.skip) {
       skipReason = typeof layer.skip === 'string' ? layer.skip : 'skipped';
     }
     // A mark without a reason (`true` or a blank string) keeps an outer layer's reason.

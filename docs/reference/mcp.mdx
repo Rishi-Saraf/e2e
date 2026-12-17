@@ -384,7 +384,18 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 - The locator comes from the target as the newest observation listed it,
   before the action runs. It is the first of role and name, label,
   placeholder, text, and test id that matches the target and nothing else
-  on the live screen, as [`locate`](#locate) would report it.
+  in the target's document. [`locate`](#locate) searches the main document.
+- For a control inside an observed web iframe, the line starts with
+  [`screen.frameLocator(...)`](/reference/web#framelocator), once per frame.
+  Import `test` from `@e2e-dev/web` for the typed web screen.
+  A comment flags a frame selected by position. If a selector is redacted,
+  an iframe sits in a shadow root, or the engine can't verify the path,
+  the action still runs. MCP reports `No test line` and leaves a comment
+  in the draft.
+- Inside a frame, `type_secret`, `upload`, and typing a configured username
+  with `type` or `type_at` leave only a comment in the draft. The action
+  still runs. On replay, the same frame selector could send credentials,
+  secrets, or files to a different site.
 - A locator that also matches other nodes is narrowed: to nodes that render
   (`{ visible: true }`), then under a container
   (`getByRole("listitem").filter({ hasText: "Offer B" })`), then by position
@@ -401,11 +412,12 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | --- | --- |
 | Opening the session, without [`test`](#running-a-test) | `screen.navigate(path)` for an explicit path or the configured web URL. A `file:` app uses a path relative to its configured file. A pinned app starts with `app.open()`. |
 | `tap`, `double_tap`, `long_press`, `right_click`, `hover` | `tap()`, `doubleTap()`, `longPress()`, `secondaryTap()`, `hover()`, with any `modifiers` |
-| `type` into a node | `fill(value)`; a credential's username as `credentials.user(name).username` |
-| `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))`, never the value |
+| `type` into a node | `fill(value)` for ordinary text. A configured username uses `credentials.user(name).username` outside frames only. |
+| `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))` outside frames, never the value |
 | `press` on a node, once | `press(key)` |
 | `select`, `check` | `selectOption(label)`, `check()` or `uncheck()` |
-| `drag`, `upload` | `dragTo(locator)`, `setInputFiles(files)` |
+| `drag` | `dragTo(locator)` |
+| `upload` | `setInputFiles(files)` outside frames |
 | `scroll_to` a node | `scrollIntoView()` |
 | `navigate`, `back` | `screen.navigate(url)`, with a URL on the app's origin as its path. The draft includes `screen.back()` when the engine supports it in tests. |
 | `tap_at` where the engine takes a bare point | `screen.tapAt({ x, y })` in the viewport's CSS pixels, with a comment that a point holds only while the layout does |
@@ -753,7 +765,9 @@ the attempt, `start_recording` returns an error with the run's video
 directory.
 
 Use `close_session` to detach and leave the test held. The reply includes
-the path of any recording saved on detach.
+the path of any recording saved on detach. If the run does not acknowledge
+the detach within 60 seconds, `close_session` fails with `NO_SESSION` and
+the session still closes.
 
 Press Enter or run `npx e2e run --step next` to resume the test and end the
 attachment right away. Any recording still running saves in the background.
@@ -906,9 +920,10 @@ and passes its id to every `tools`, `call`, and `close_session`.
 
 | Code | When |
 | --- | --- |
-| `0` | The client disconnects, with or without a session open, or a signal ends it. |
+| `0` | The client disconnects, with or without a session open, or a first signal shuts it down cleanly. |
 | `1` | An uncaught error shuts the server down. |
 | `2` | The command line is invalid. |
+| `130` | A second `SIGINT` or `SIGTERM` interrupts shutdown after killing managed app process groups. |
 | The error's [category code](/reference/cli#exit-codes) | A startup failure. |
 
 Config and engine failures come back as tool errors with the same codes the
