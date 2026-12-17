@@ -453,11 +453,16 @@ describe('DesktopSurface: screens', () => {
       app.open = [replacement, PANEL];
       expect((await screens.list(operation())).primaryId).toBe('303');
       await screens.focus({ id: '102' }, operation());
-      app.open = [replacement, PANEL];
-      expect((await screens.list(operation())).activeId).toBe('102');
+      // A window with a lower id opens last. Relearning the order by id would move it ahead of the panel.
+      app.open = [replacement, PANEL, { ...PANEL, id: '99' }];
+      const before = await screens.list(operation());
+      expect(before.activeId).toBe('102');
+      expect(before.screens.map((screen) => screen.id)).toEqual(['303', '102', '99']);
       release();
       expect((await cleanup).screens.map((screen) => screen.id)).toEqual(['101']);
-      expect(await screens.list(operation())).toMatchObject({ primaryId: '303', activeId: '102' });
+      const after = await screens.list(operation());
+      expect(after).toMatchObject({ primaryId: '303', activeId: '102' });
+      expect(after.screens.map((screen) => screen.id)).toEqual(['303', '102', '99']);
     } finally {
       release();
       await worker.dispose({ signal });

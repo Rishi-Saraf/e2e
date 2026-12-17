@@ -15,6 +15,8 @@ import { launch, prepare } from '@e2e-dev/core';
 import { missingBrowserLibraries } from '../../src/install.ts';
 import { ChromiumWorker } from '../../src/chromium/worker.ts';
 import { surfaceOf, web } from '../../src/engine.ts';
+import { WebWorker } from '../../src/worker.ts';
+import { call } from '../helpers/harness.ts';
 
 let hasWebKit = existsSync(webkit.executablePath());
 if (hasWebKit && process.platform === 'linux') {
@@ -150,13 +152,35 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
         if (closed === 'browser') {
           await expect(context.screens()).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
         } else {
-          const listed = await context.screens();
-          expect(listed).toHaveLength(1);
-          expect(listed[0]).toBe(primary);
+          const listed = context.screens();
+          await expect(listed).resolves.toHaveLength(1);
+          expect((await listed)[0]).toBe(primary);
         }
       });
     });
   }
+
+  it.runIf(hasWebKit)('lists the opener as active when the shown WebKit tab closes during listing', async () => {
+    using launched = vi.spyOn(WebWorker.prototype, 'launch');
+    await using context = await open(TIMEOUT_MS, 'webkit');
+    await context.app.open();
+    const popup = await context.newScreen();
+    await popup.activate();
+    const handle = await launched.mock.results.at(-1)!.value;
+    const before = await handle.screens.list(call());
+    expect(before.activeId).toBe(before.screens[1]!.id);
+    const [opener, shown] = surfaceOf(context)!.context().pages();
+    // Finish the other title before the close event. WebKit classifies the close on the next turn.
+    vi.spyOn(opener!, 'title').mockResolvedValueOnce('Ready');
+    vi.spyOn(shown!, 'title').mockImplementationOnce(async () => {
+      await new Promise<void>((resolve, reject) => {
+        shown!.once('close', () => { resolve(); });
+        void shown!.close().catch(reject);
+      });
+      throw new Error('tab closed during title read');
+    });
+    await expect(handle.screens.list(call())).resolves.toMatchObject({ activeId: before.screens[0]!.id });
+  });
 
   it('shares a browser while keeping viewport, locale and time zone local to each launch', async () => {
     const defaults = { locale: 'en-US', timezoneId: 'UTC', viewport: { width: 1024, height: 768 } };

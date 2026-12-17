@@ -500,7 +500,8 @@ describe('CDP session recovery', () => {
     using launched = vi.spyOn(ChromiumWorker.prototype, 'launch');
     await using context = await launch(engine, { app: { url: `${app.url}/login` } });
     await context.app.open();
-    const connection = connectionOf(await launched.mock.results.at(-1)!.value);
+    const handle = await launched.mock.results.at(-1)!.value;
+    const connection = connectionOf(handle);
     const state = new WeakMap<object, number>();
     await context.newScreen().then((screen) => { state.set(screen, 42); });
     await context.screen.activate();
@@ -516,12 +517,16 @@ describe('CDP session recovery', () => {
       connection.close();
       const recovery = context.screen.title();
       await vi.waitFor(() => expect(reconnectEndpoint).toHaveBeenCalledOnce());
+      // A listing must not read a partially rebuilt set of tabs while recovery owns them.
+      using tabs = vi.spyOn(handle, 'openTabs');
       release();
       await activation;
       await setImmediate();
+      expect(tabs).not.toHaveBeenCalled();
       resume();
       await recovery;
       expect(await listing).toBe(2);
+      expect(tabs).toHaveBeenCalled();
     } finally {
       video.mockRestore();
       release();
