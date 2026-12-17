@@ -262,6 +262,64 @@ describe('AttemptSession', () => {
     await owner.close(cleanup());
   });
 
+  it('leaves out a popup whose opener closed while the connection was down unless that opener was the attempt\'s', async () => {
+    const original = remote('current');
+    const first = closable('first');
+    // A reconnect finds the shown page again and checks its frames still track closed shadow roots.
+    Object.assign(first.page, { frames: () => [] });
+    original.pages.push(first.page);
+    vi.mocked(connectCdp).mockResolvedValueOnce(original.browser);
+    const owner = session();
+    await owner.start(new AbortController().signal);
+    await owner.ensurePage();
+    const app = closable('app', 'first');
+    original.popup(app.page);
+    await expect.poll(() => owner.openTabs().length).toBe(2);
+    // The app's tab and another client's tab each opened a popup and closed while the connection was down.
+    const recovered = remote('current');
+    const owned = closable('owned', 'app');
+    const foreign = closable('foreign', 'gone');
+    recovered.pages.push(first.page, owned.page, foreign.page);
+    vi.mocked(connectCdp).mockResolvedValue(recovered.browser);
+    original.disconnect();
+    await owner.run(operation(), 'read', async () => undefined);
+    expect(owner.isLeftOut(owned.page)).toBe(false);
+    expect(owner.isLeftOut(foreign.page)).toBe(true);
+    await owner.close(cleanup());
+  });
+
+  it('forgets each closed page it looked up, and still sorts a popup by an opener that closed', async () => {
+    const current = remote('current');
+    const first = closable('first');
+    current.pages.push(first.page);
+    vi.mocked(connectCdp).mockResolvedValue(current.browser);
+    const owner = session();
+    await owner.start(new AbortController().signal);
+    await owner.ensurePage();
+    const targetPages = (owner as unknown as { targetPages: Map<string, Page> }).targetPages;
+    const app = closable('app', 'first');
+    const other = closable('other');
+    current.popup(app.page);
+    current.popup(other.page);
+    await expect.poll(() => owner.openTabs().length).toBe(2);
+    await expect.poll(() => owner.isLeftOut(other.page)).toBe(true);
+    expect(targetPages.has('app')).toBe(true);
+    expect(targetPages.has('other')).toBe(true);
+    app.close();
+    other.close();
+    await expect.poll(() => targetPages.size).toBe(0);
+    const ownPopup = closable('own-popup', 'app');
+    const otherPopup = closable('other-popup', 'other');
+    current.popup(ownPopup.page);
+    current.popup(otherPopup.page);
+    await expect.poll(() => owner.isLeftOut(otherPopup.page)).toBe(true);
+    await expect.poll(() => owner.openTabs().some((tab) => tab.page === ownPopup.page)).toBe(true);
+    ownPopup.close();
+    otherPopup.close();
+    await expect.poll(() => targetPages.size).toBe(0);
+    await owner.close(cleanup());
+  });
+
   it('sorts a popup whose lookup finishes before its opener\'s by that opener, another client\'s or the app\'s', async () => {
     for (const opener of ['another client', 'the app'] as const) {
       const current = remote('current');

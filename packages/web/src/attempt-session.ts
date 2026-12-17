@@ -118,7 +118,7 @@ export class AttemptSession {
   private readonly lookups = new WeakMap<Page, Promise<TargetIdentity>>();
   /** Those reads still running. */
   private readonly looking = new Set<Promise<TargetIdentity>>();
-  /** The page of each target a read found. */
+  /** The page of each target a read found, until the page closes and its sorting settles (`forget`). */
   private readonly targetPages = new Map<string, Page>();
   /** The targets of the attempt's tabs, kept after they close, which a tab opened as its opener closed joins by. */
   private readonly ownTargets = new Set<string>();
@@ -679,8 +679,24 @@ export class AttemptSession {
     const lookup = targetIdentity(page);
     this.lookups.set(page, lookup);
     this.looking.add(lookup);
-    lookup.then(({ targetId }) => { this.targetPages.set(targetId, page); }, () => undefined).finally(() => { this.looking.delete(lookup); });
+    lookup.then(({ targetId }) => {
+      this.targetPages.set(targetId, page);
+      const forget = (): void => { void this.forget(page, targetId); };
+      if (page.isClosed()) forget();
+      else page.once('close', forget);
+    }, () => undefined).finally(() => { this.looking.delete(lookup); });
     return lookup;
+  }
+
+  /**
+   * Drops a closed page from `targetPages` once its sorting settles, so a
+   * long-lived browser does not keep every page it closed. A page of the
+   * attempt or the app is kept by its target, which `ownerOf` still reads.
+   */
+  private async forget(page: Page, targetId: string): Promise<void> {
+    await this.deciding.get(page);
+    if (this.ownPages.has(page) || this.claimed.has(page)) this.ownTargets.add(targetId);
+    if (this.targetPages.get(targetId) === page) this.targetPages.delete(targetId);
   }
 
   /**
@@ -856,12 +872,13 @@ export class AttemptSession {
 
     // A page that is no tab, and that no tab of the attempt opened, is a tab another client of a persistent browser
     // opened while the connection was down, or one such a tab opened. Chromium may list a popup before its opener,
-    // so each page's openers are followed up to one already known.
+    // so each page's openers are followed up to one already known. An opener that closed meanwhile and was no tab
+    // of the attempt cannot be told the app's, so its popups are left out, as a live page's are.
     const isUnowned = (targetId: string): boolean => {
       if (this.pageLogs.isForeignTarget(targetId)) return true;
-      const found = byTarget.get(targetId);
-      if (tabTargets.has(targetId) || this.pageLogs.isEarlierTarget(targetId) || found === undefined) return false;
-      return found.openerId === undefined || isUnowned(found.openerId);
+      if (tabTargets.has(targetId) || this.ownTargets.has(targetId) || this.pageLogs.isEarlierTarget(targetId)) return false;
+      const openerId = byTarget.get(targetId)?.openerId;
+      return openerId === undefined || isUnowned(openerId);
     };
     for (const [targetId, { page }] of byTarget) {
       this.pageLogs.reconnected(page, targetId, this.options.persistent !== undefined && isUnowned(targetId));
