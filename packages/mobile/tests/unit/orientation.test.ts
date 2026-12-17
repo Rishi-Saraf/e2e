@@ -103,7 +103,7 @@ describe('Android sensor-driven setOrientation', () => {
     ]);
     expect(adb.calls.every((call) => call.serial === SERIAL)).toBe(true);
 
-    // Second qualifying orientation call in the same handle checks dumpsys again without re-enabling wm.
+    // Second qualifying orientation call in the same handle restores to unmask mLastOrientation=-1, re-probes, and re-enables.
     const secondOrientation: DeviceOrientation = lastOrientation === 6 ? 'landscape-right' : 'portrait';
     await contextFor(h).setOrientation(secondOrientation);
     expect(timeline).toEqual([
@@ -112,6 +112,10 @@ describe('Android sensor-driven setOrientation', () => {
       'adb:wm fixed-to-user-rotation enabled',
       'client:command.orientation',
       'adb:dumpsys window displays',
+      `adb:wm fixed-to-user-rotation ${priorMode}`,
+      'adb:dumpsys window displays',
+      'adb:wm fixed-to-user-rotation',
+      'adb:wm fixed-to-user-rotation enabled',
       'client:command.orientation',
     ]);
 
@@ -386,7 +390,7 @@ describe('Android sensor-driven setOrientation', () => {
     await openHandle(h);
 
     await contextFor(h).setOrientation('landscape-left');
-    // Requesting portrait on a sensorLandscape (6) activity restores prior mode before rotating even when dumpsys reports mLastOrientation=-1.
+    // Requesting portrait on a sensorLandscape (6) activity restores to unmask mLastOrientation=-1, re-probes (seeing 6), and keeps prior mode restored.
     await contextFor(h).setOrientation('portrait');
     expect(timeline).toEqual([
       'adb:dumpsys window displays',
@@ -395,6 +399,7 @@ describe('Android sensor-driven setOrientation', () => {
       'client:command.orientation',
       'adb:dumpsys window displays',
       'adb:wm fixed-to-user-rotation default',
+      'adb:dumpsys window displays',
       'client:command.orientation',
     ]);
 
@@ -402,7 +407,7 @@ describe('Android sensor-driven setOrientation', () => {
     currentOrientation = 10;
     await contextFor(h).setOrientation('landscape-left');
     await h.handle.dispose(cleanup());
-    expect(timeline.slice(7)).toEqual([
+    expect(timeline.slice(8)).toEqual([
       'adb:dumpsys window displays',
       'adb:wm fixed-to-user-rotation',
       'adb:wm fixed-to-user-rotation enabled',
@@ -587,9 +592,9 @@ describe('Android sensor-driven setOrientation', () => {
     ]);
   });
 
-  it('restores and re-probes when the focused activity changes while fixed-to-user-rotation masks mLastOrientation=-1', async () => {
+  it('restores and re-probes when a fullSensor activity locks orientation at runtime without changing focus', async () => {
     let fixed = false;
-    let activity = 'com.example.app/.FullSensorActivity';
+    const activity = 'com.example.app/.MainActivity';
     let activityOrientation = 10;
     const timeline: string[] = [];
     const adb = scriptedAdb((_serial, args) => {
@@ -612,8 +617,7 @@ describe('Android sensor-driven setOrientation', () => {
     await contextFor(h).setOrientation('landscape-left');
     expect(fixed).toBe(true);
 
-    // Activity switches to a portrait-locked screen while mLastOrientation is still masked as -1.
-    activity = 'com.example.app/.LockedPortraitActivity';
+    // Same activity calls setRequestedOrientation(SCREEN_ORIENTATION_PORTRAIT) at runtime without changing focus.
     activityOrientation = 1;
     await contextFor(h).setOrientation('landscape-right');
     expect(fixed).toBe(false);

@@ -79,7 +79,6 @@ import {
   restoreFixedToUserRotation,
   type AdbShellRunner,
   type FixedToUserRotationMode,
-  type SensorOrientationName,
 } from './orientation.ts';
 import { ambientDaemonIsLocal, isLocal, type DevicePool } from './pool.ts';
 import { bootRequest, untilAborted } from './warm.ts';
@@ -569,12 +568,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * `'enabled'`. Kept until a restore succeeds, so a failed one is tried again
    * before the next attempt starts.
    */
-  private fixedToUserRotationToRestore: {
-    readonly serial: string;
-    readonly mode: FixedToUserRotationMode;
-    readonly sensorOrientation?: SensorOrientationName;
-    readonly focusedApp?: string;
-  } | undefined;
+  private fixedToUserRotationToRestore: { readonly serial: string; readonly mode: FixedToUserRotationMode } | undefined;
   /** Serializes orientation preparation, restoration, and command dispatch so concurrent calls cannot race over `fixedToUserRotationToRestore`. */
   private orientationQueue: Promise<void> = Promise.resolve();
   private orientationInFlight = 0;
@@ -942,17 +936,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (canProbeLocalAdb) {
         const probe = () =>
           prepareAndroidOrientation(serial, orientation, this.adbShell!, signal, {
-            managedSensorOrientation: this.fixedToUserRotationToRestore?.sensorOrientation,
-            managedFocusedApp: this.fixedToUserRotationToRestore?.focusedApp,
-            beforeEnable: (previousMode, detectedSensor, focusedApp) => {
+            alreadyManaged: this.fixedToUserRotationToRestore !== undefined,
+            beforeEnable: (previousMode) => {
               // Do not mutate device settings or saved state if teardown cleared the surface binding while the probe ran.
               if (this.bound !== bound) return false;
-              this.fixedToUserRotationToRestore = {
-                serial,
-                mode: this.fixedToUserRotationToRestore?.mode ?? previousMode,
-                sensorOrientation: detectedSensor,
-                ...(focusedApp === undefined ? {} : { focusedApp }),
-              };
+              this.fixedToUserRotationToRestore ??= { serial, mode: previousMode };
               return true;
             },
           });
@@ -960,14 +948,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         sensorOrientation = prepared.sensorOrientation;
         fixedToUserRotationActive = prepared.fixedToUserRotationActive;
         if (prepared.previousMode !== undefined && this.bound === bound) {
-          this.fixedToUserRotationToRestore = {
-            serial,
-            mode: this.fixedToUserRotationToRestore?.mode ?? prepared.previousMode,
-            ...(prepared.sensorOrientation === undefined ? {} : { sensorOrientation: prepared.sensorOrientation }),
-            ...(prepared.focusedApp === undefined ? {} : { focusedApp: prepared.focusedApp }),
-          };
+          this.fixedToUserRotationToRestore ??= { serial, mode: prepared.previousMode };
         } else if ((prepared.ineligibleActivity || prepared.probeFailed === true) && this.fixedToUserRotationToRestore !== undefined) {
-          // The foreground activity changed, no longer follows the sensor, or could not be verified: restore strictly before rotating.
+          // The foreground activity no longer follows the sensor, masked mLastOrientation under our override, or could not be verified: restore strictly before rotating (and re-probe once when masked).
           await this.restoreFixedToUserRotationUnlocked(signal, true);
           fixedToUserRotationActive = this.fixedToUserRotationToRestore !== undefined;
           if (prepared.reprobeAfterRestore === true && this.bound === bound && !signal.aborted) {
@@ -975,12 +958,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             sensorOrientation = prepared.sensorOrientation;
             fixedToUserRotationActive = prepared.fixedToUserRotationActive;
             if (prepared.previousMode !== undefined && this.bound === bound) {
-              this.fixedToUserRotationToRestore = {
-                serial,
-                mode: this.fixedToUserRotationToRestore?.mode ?? prepared.previousMode,
-                ...(prepared.sensorOrientation === undefined ? {} : { sensorOrientation: prepared.sensorOrientation }),
-                ...(prepared.focusedApp === undefined ? {} : { focusedApp: prepared.focusedApp }),
-              };
+              this.fixedToUserRotationToRestore ??= { serial, mode: prepared.previousMode };
             }
           }
         }
