@@ -5,11 +5,11 @@ description: "API reference for @e2e-dev/web: web() options, the context members
 "twitter:image": "https://e2e.com/docs/images/og/reference/web.png?v=66fee465a4"
 ---
 
-`@e2e-dev/web` is the browser engine. It drives Chromium, Firefox, and WebKit
-through Playwright. A web target names it as its engine with `web()`, and it
-adds browser-only members to `context`, such as `context.route()` and
-`context.cookies()`, the page's own members to every screen, such as
-`screen.evaluate()`, and `app.baseUrl`.
+`@e2e-dev/web` is the browser engine. It drives Chromium directly over CDP,
+and Firefox and WebKit through Playwright. A web target names it as its
+engine with `web()`, and it adds browser-only members to `context`, such as
+`context.route()` and `context.cookies()`, the page's own members to every
+screen, such as `screen.evaluate()`, and `app.baseUrl`.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -219,11 +219,19 @@ web({ screencast: { size: { width: 800, height: 450 }, quality: 60 } });
   viewport's size, or the window's under `viewport: null`. A smaller size
   makes a smaller file.
 - `quality` is the JPEG quality of each frame, an integer from 0 through
-  100. Unset, it is Playwright's default.
+  100. Unset, it is 90 on Chromium and Playwright's default on Firefox and
+  WebKit.
 - A provider that [records](#recording-on-the-provider) records in the
   screencast's place and ignores these options.
 - Which attempts record is the config's [`video`](/reference/config#video)
   mode.
+- On Chromium, encoding `.webm` needs ffmpeg with VP9 (`libvpx-vp9`): the binary
+  `E2E_FFMPEG_PATH` names, else the pinned build cached by e2e, else `ffmpeg` on
+  `PATH`, else Playwright's installed ffmpeg build, else a pinned build
+  downloaded from GitHub Releases on the first recording (verified by SHA-256).
+  A failed download fails the recording with `BROWSER_INSTALL_FAILED`; on
+  offline machines without Playwright's ffmpeg or on platforms without a pinned
+  build, set `E2E_FFMPEG_PATH` or put a VP9-capable `ffmpeg` on `PATH`.
 
 ```ts
 export interface WebScreencastOptions {
@@ -307,8 +315,6 @@ What survives:
 - `screen.mouse` and `screen.keyboard` stay available without an agent
   observation. Read current geometry and focus with `screen.evaluate`
   before acting.
-- Code that uses [`surfaceOf(context)`](#surfaceof) must read its accessors
-  again after recovery.
 - [`app.logs`](/reference/app#logs), [`app.errors`](/reference/app#errors),
   and each screen's `logs` and `errors` keep entries recorded before the
   reconnect without duplicating them. New entries from a tab continue to
@@ -590,6 +596,14 @@ const conditions = screen.locator(
 - `locator` stops at a closed shadow root, which `screen` queries reach into.
   See [Shadow DOM](#shadow-dom).
 
+In Chromium, an unnarrowed locator read that collects more than 50,000
+candidate elements (or an unfiltered scoped `:scope`/relative-XPath read on a
+document with more than 50,000 elements) fails immediately with a non-retryable
+`ENGINE_FAILURE` instead of returning partial matches. Main-frame selector
+chains narrowed with `.first()`, `.last()`, `.nth()`, or
+`.filter({ hasText / hasNotText })` narrow in-page before the limit applies. On
+large pages, narrow other queries to at most 50,000 matching candidates.
+
 Pass `within` to run the selector inside another locator, as Playwright's
 `within.locator(selector)` does:
 
@@ -766,7 +780,7 @@ const title = await screen.evaluate<string>('document.title');
 | --- | --- |
 | `INVALID_ARGUMENT` | `arg` or the return value is not a [`JsonValue`](#jsonvalue). A class instance, such as a `DOMRect` or an element, is not: return `rect.toJSON()` or the fields you need. |
 | `EVALUATE_FAILED` | The evaluated code threw, or the page replaced a JavaScript built-in such as `Map` that the engine needs. The error carries the message. |
-| `ACTION_FAILED` | A Playwright timeout. |
+| `ACTION_FAILED` | The evaluation timed out. |
 | `ENGINE_FAILURE` | The page closed or the context was lost. |
 
 <a id="reload-back-forward" />
@@ -1298,7 +1312,7 @@ await context.setCookies([{ url: 'http://localhost:3000', name: 'tz', value: 'UT
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | Not an array, or a cookie the `Cookie` type does not allow (a wrong field type, neither or both of `url` and `domain`/`path`, a `domain` that is not a bare host, an `expires` that is not in seconds, an unknown key). Nothing is set. |
+| `INVALID_ARGUMENT` | Not an array, a cookie the `Cookie` type does not allow (a wrong field type, neither or both of `url` and `domain`/`path`, a `domain` that is not a bare host, an `expires` that is not in seconds, an unknown key), or on Chromium `sameSite: 'None'` without an effective `secure: true` (explicit `secure: true`, or an `https:` `url` with `secure` omitted). Nothing is set. |
 | `POLICY_DENIED` | An unparseable target or a forbidden scheme. Nothing is set. |
 
 ```ts
@@ -1468,10 +1482,11 @@ recently active tab if the opener is gone.
 - A tab joins the list when its first page loads. A link to a download,
   a `mailto:` address, or a response with no content never adds a tab.
 - On Chromium, a tab whose opener closed before it loaded still joins the
-  list. A page opened through `surfaceOf(context)` stays out of the list.
+  list.
 - The screencast records the active tab, one video segment per change.
-  A tab that closes itself keeps no segment. A provider's recording covers
-  every tab.
+  On Chromium, frames already captured from a self-closing tab are kept as a
+  segment; on Firefox and WebKit, a tab that closes itself keeps no segment.
+  A provider's recording covers every tab.
 
 #### `waitForDownload`
 
@@ -1909,11 +1924,6 @@ only in `app.logs`. Its uncaught errors aren't collected.
 - When code throws a value that isn't an `Error`, such as a string,
   `message` holds its whole text. In Chromium, `name` and `stack` are
   empty.
-- In Chromium, a value that a cross-site frame in its own process throws
-  arrives split at its first colon. `name` holds the text before the colon,
-  and `message` the text after it, minus the first character. For
-  `'token:hunter2'`, `name` is `token` and `message` is `unter2`, so
-  redaction can't find a secret split this way.
 - When an unhandled promise rejection happens in WebKit, WebKit sets `name`
   to `Unhandled Promise Rejection`, puts the rejected value as text in
   `message` (such as `Error: rejected`), and leaves `stack` empty.
@@ -1992,8 +2002,9 @@ fresh viewport screenshot.
 
 ## surfaceOf
 
-Returns the live Playwright surface bound to a `web()` context, whether
-it's the test's own `context` or one opened with `launch()`.
+Returns the live Playwright surface bound to a Firefox or WebKit `web()`
+context, whether it's the test's own `context` or one opened with
+`launch()`.
 
 ```ts
 import { surfaceOf } from '@e2e-dev/web';
@@ -2003,12 +2014,12 @@ live!.page();                      // the active Page of this context
 live!.context();                   // its BrowserContext
 ```
 
-- It returns `undefined` for contexts from other engines and unbound values.
+- It returns `undefined` for a Chromium context, since `web()` drives
+  Chromium without Playwright, and for contexts from other engines and
+  unbound values.
 - Each surface stays bound to its own client. Closing that context never
   switches `live.page()` or `live.context()` to another open client.
 - Direct Playwright calls are not recorded as steps, redacted, or masked.
-- After [CDP recovery](#recovering-a-cdp-transport), read the accessors
-  again.
 
 | Throws | When |
 | --- | --- |

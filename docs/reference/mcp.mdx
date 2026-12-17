@@ -753,7 +753,9 @@ the attempt, `start_recording` returns an error with the run's video
 directory.
 
 Use `close_session` to detach and leave the test held. The reply includes
-the path of any recording saved on detach.
+the path of any recording saved on detach. If the run does not acknowledge
+the detach within 60 seconds, `close_session` fails with `NO_SESSION` and
+the session still closes.
 
 Press Enter or run `npx e2e run --step next` to resume the test and end the
 attachment right away. Any recording still running saves in the background.
@@ -906,9 +908,10 @@ and passes its id to every `tools`, `call`, and `close_session`.
 
 | Code | When |
 | --- | --- |
-| `0` | The client disconnects, with or without a session open, or a signal ends it. |
+| `0` | The client disconnects, with or without a session open, or a first signal shuts it down cleanly. |
 | `1` | An uncaught error shuts the server down. |
 | `2` | The command line is invalid. |
+| `130` | A second `SIGINT` or `SIGTERM` interrupts shutdown after killing managed app process groups. |
 | The error's [category code](/reference/cli#exit-codes) | A startup failure. |
 
 Config and engine failures come back as tool errors with the same codes the

@@ -12,9 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { EngineError, type NodeRef, type ScrollEdge } from '@e2e-dev/core/engine';
 import { CLOSED_SHADOW_ROOTS_INIT_SCRIPT } from '../../src/closed-shadow.ts';
 import { scrollToEdge } from '../../src/scroll-to.ts';
-import type { PlaywrightSurface } from '../../src/surface.ts';
-import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
-import type { WebWorker } from '../../src/worker.ts';
+import { appAt, call, openHandle, startWorker, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 
 let browser: Browser;
 let page: Page;
@@ -255,9 +253,9 @@ describe('scrollTo out of budget', () => {
 describe('scrollTo through the engine', () => {
   let server: Server;
   let origin: string;
-  let worker: WebWorker | undefined;
+  let worker: AnyWorker | undefined;
   let opened: OpenedHandle | undefined;
-  let handle: PlaywrightSurface;
+  let handle: AnySurface;
   const ENDLESS = `<!doctype html><div data-testid="feed">${ROWS}</div>
     <script>addEventListener('scroll', () => document.body.insertAdjacentHTML('beforeend', '<p style="height: 400px">More</p>'));</script>`;
   const operation = (timeoutMs = 1_000) => call({ timeoutMs });

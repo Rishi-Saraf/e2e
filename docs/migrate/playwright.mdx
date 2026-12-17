@@ -415,7 +415,8 @@ purpose. Use the workaround, or keep the test in Playwright.
   so there is no `.auth/user.json` to reuse.
 - Tests do not receive a raw `Page` directly, because Playwright calls on one
   are not recorded, redacted, or masked. Use [`surfaceOf(context)`](/reference/web#surfaceof)
-  only as an explicit escape hatch bound to a specific web `context`.
+  only as an explicit escape hatch bound to a specific Firefox or WebKit
+  `context` (returns `undefined` on Chromium).
 
 ## Defaults that differ
 

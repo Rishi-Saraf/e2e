@@ -679,6 +679,32 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(report).not.toContain('Missing');
   });
 
+  it("gives attached run_code the held test's toPass and assertion timeout", async () => {
+    const dir = project(`await screen.pause(); ${STEP}`, CONFIG.replace('  workers: 1,', '  workers: 1,\n  expect: { timeout: 300 },'));
+    const held = await pause(dir);
+    const { client } = await mcp(dir);
+    await openSession(client, { attach: held.id });
+
+    // toPass() without a timeout waits on the test's deadline, and a poll without one takes the config's 300 ms, not 5 s.
+    const ran = await invoke(client, 'call', {
+      tool: 'run_code',
+      args: {
+        code: [
+          'let tries = 0;',
+          "await expect(() => { tries += 1; if (tries < 3) throw new Error('not yet'); }).toPass();",
+          'const started = Date.now();',
+          'const polled = await expect.poll(() => false).toBe(true).then(() => "passed", (error) => error.code);',
+          'return { tries, polled, quick: Date.now() - started < 2_000 };',
+        ].join('\n'),
+      },
+    });
+    expect(ran.isError, ran.text).toBe(false);
+    expect(ran.text).toContain('Returned: {"tries":3,"polled":"ASSERTION_FAILED","quick":true}');
+
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
+    expect(await held.exited).toBe(0);
+  });
+
   it("opens the app from attached run_code on the first screen, as its screen reads, while a popup has focus", async () => {
     const config = CONFIG.replace('const { engine } = createFakeEngine({', 'const fake = createFakeEngine({\n  screens: {},')
       .replace('});\n\nexport default {', '});\nconst { engine } = fake;\n\nexport default {')
