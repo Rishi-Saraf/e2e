@@ -18,6 +18,7 @@ import {
 } from '@e2e-dev/core/engine';
 import type { AllCandidateFilter } from '@e2e-dev/dom';
 import { REGISTRY_KEY } from '@e2e-dev/dom';
+import { frameProbe } from '../frame-probe.ts';
 import { stale, unsupported } from './errors.ts';
 import { querySelectorAllDeep, queryXPath } from './in-page/node-ops.ts';
 import type { CdpPage } from './page.ts';
@@ -554,8 +555,14 @@ export interface LocateOptions {
  * a document under starts over; a read cut short is stale, since its matches
  * may not be all the page holds.
  */
-export async function locate(page: CdpPage, expression: LocatorExpression, options: LocateOptions): Promise<Located> {
+export async function locate(page: CdpPage, requested: LocatorExpression, options: LocateOptions): Promise<Located> {
   const { registry, settings, deadline, signal } = options;
+  const probe = frameProbe(requested);
+  const observedFrames = probe === undefined ? undefined : registry.observedFrames(probe.id, probe.path);
+  if (probe !== undefined && observedFrames === undefined) return { nodes: [] };
+  const expression = probe === undefined ? requested : probe.selectors.reduceRight<LocatorExpression>(
+    (source, value) => ({ kind: 'custom', type: 'frame', value, source }), probe.source,
+  );
   validateWebExpression(expression);
   const framed = hasFrame(expression);
   if (framed) framesAlong(expression);
@@ -587,6 +594,7 @@ export async function locate(page: CdpPage, expression: LocatorExpression, optio
         ...(labelPatternEntries.length === 0 ? {} : { labelPatterns: labelPatternEntries.map(([, pattern]) => pattern) }),
         ...(displayValueQueried ? { valued: true } : {}),
         ...(steps === undefined ? {} : { steps }),
+        ...(observedFrames === undefined ? {} : { observedFrames }),
         ...(narrowPlan === undefined ? {} : { narrow: narrowPlan.steps }),
         deadline,
         signal,
@@ -595,6 +603,14 @@ export async function locate(page: CdpPage, expression: LocatorExpression, optio
       [],
       MAX_LOCATE_NODES,
     );
+    if (observedFrames !== undefined) {
+      if (read.frameDocuments.size !== observedFrames.length) return { nodes: [] };
+      // A child can navigate during the walk without changing the main page's generation.
+      for (const { frameId, loaderId, mainWorldId } of observedFrames) {
+        const current = page.frame(frameId);
+        if (current?.loaderId !== loaderId || current.mainWorldId !== mainWorldId) return { nodes: [] };
+      }
+    }
     const order = new Map<string, number>();
     const byId = new Map<string, SemanticNode>();
     const index = (node: SemanticNode): void => {
@@ -1220,12 +1236,14 @@ export async function locate(page: CdpPage, expression: LocatorExpression, optio
     if (read.truncated) {
       throw stale(`the page was read only in part (a frame changed under the read), so its matches may not be all of them`);
     }
+    // The reader's ids are stable per element until we mint fresh located refs below.
+    if (probe !== undefined && !matched.some((node) => node.ref.id === probe.id)) return { nodes: [] };
     if (options.store === false) {
       return { nodes: [], homes: matched.map((node) => (node.ref.id === ROOT_NODE_ID ? registry.lookup(node.ref) : read.homes.get(node.ref.id))) };
     }
     // Each match gets an id of its own, apart from the ids the reader stamped: an observation that reads the same
     // element later lists it under its stamp, and a ref one locate returned never names a node another read lists.
-    const unique = matched.length === 1 ? { expression, settings } : undefined;
+    const unique = matched.length === 1 ? { expression: requested, settings } : undefined;
     const nodes = matched.map((node) => {
       const { children: _children, ...rest } = node;
       if (node.ref.id === ROOT_NODE_ID) return rest;

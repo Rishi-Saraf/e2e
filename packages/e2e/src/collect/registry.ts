@@ -914,11 +914,11 @@ function createTestAPI(
     const options = typeof skip === 'string'
       ? { ...given, skip: skip === 'fixme' ? fixmeReason() : 'todo' }
       : skip === true
-        ? { ...given, skip: typeof given.skip === 'string' ? given.skip : true }
+        ? { ...given, skip: typeof given.skip === 'string' && given.skip !== '' ? given.skip : true }
         : given;
     const mode: TestMode = typeof skip === 'string'
       ? skip
-      : options.skip !== undefined && options.skip !== false ? 'skip' : 'normal';
+      : options.skip ? 'skip' : 'normal';
     return collector.registerTest('test', mode, title, options, [], fn, chain, namedBy, frames);
   };
   /** The `test()` call forms. */

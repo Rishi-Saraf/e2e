@@ -37,14 +37,25 @@ export async function setCookies(
 ): Promise<void> {
   validateCookies(cookies);
   const scheme = new URL(baseHref()).protocol === 'https:' ? 'https' : 'http';
-  const batch = cookies.map((cookie): Protocol.Network.CookieParam => {
+  const batch = cookies.map((cookie, index): Protocol.Network.CookieParam => {
     if (cookie.url === undefined) {
       resolveCookieUrl(`${scheme}://${cookie.domain.replace(/^\./, '')}`, resolveUrl);
+      if (cookie.sameSite === 'None' && cookie.secure !== true) {
+        throw new TestError('INVALID_ARGUMENT', `context.setCookies cookies[${index}] sameSite "None" requires secure: true`);
+      }
       return { ...cookie, path: cookie.path ?? '/' };
     }
-    const url = new URL(resolveCookieUrl(cookie.url, resolveUrl));
+    const { url: rawUrl, ...rest } = cookie;
+    const url = new URL(resolveCookieUrl(rawUrl, resolveUrl));
+    const effectiveSecure = cookie.secure ?? url.protocol === 'https:';
+    if (cookie.sameSite === 'None' && !effectiveSecure) {
+      throw new TestError('INVALID_ARGUMENT', `context.setCookies cookies[${index}] sameSite "None" requires secure: true`);
+    }
     return {
-      ...cookie, url: url.href, domain: url.hostname, secure: url.protocol === 'https:',
+      ...rest,
+      ...(cookie.secure === false && url.protocol === 'https:' ? {} : { url: url.href }),
+      domain: url.hostname,
+      secure: effectiveSecure,
       path: url.pathname.slice(0, url.pathname.lastIndexOf('/') + 1),
     };
   });

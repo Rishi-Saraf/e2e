@@ -334,7 +334,10 @@ function continueHeaders(request: WebRequest, overrides: HeadersMap): Protocol.F
     }
   }
   for (const [name, value] of Object.entries(request.headers)) {
-    if (name === 'origin' || name === 'referer' || name.startsWith('sec-')) headers[name] = value;
+    if (name === 'origin' || name === 'referer' || name.startsWith('sec-') ||
+      name === 'access-control-request-headers' || name === 'access-control-request-method') {
+      headers[name] = value;
+    }
   }
   return headerEntries(headers);
 }
@@ -542,9 +545,12 @@ export class CdpNetworkManager {
       session.on('Network.loadingFailed', ({ requestId, errorText }) => finish(requestId, errorText)),
       session.on('Fetch.requestPaused', (event) => {
         const paused: Interception = { request: requestView(event.request) };
-        const preflight = this.routes.length > 0 && paused.request.method === 'OPTIONS' && !!paused.request.headers['access-control-request-method'];
+        const preflightMethod = paused.request.method === 'OPTIONS' ? paused.request.headers['access-control-request-method'] : undefined;
+        const isPreflight = preflightMethod !== undefined && preflightMethod !== '';
+        const preflightMatched = isPreflight && this.routes.some((route) =>
+          route.matches(paused.request.url) && routeMethodMatches(route.pattern, preflightMethod));
         let redirected = event.redirectedRequestId !== undefined;
-        if (event.networkId && !preflight) {
+        if (event.networkId && !preflightMatched) {
           const sent = ownerOf(event.networkId).requests.get(event.networkId);
           // A cross-origin redirect can start a fresh Fetch job with only the Network id in common.
           redirected ||= sent?.redirected === true;
@@ -554,7 +560,8 @@ export class CdpNetworkManager {
           if (earlier !== undefined && earlier !== event.requestId) state.authAttempts.delete(earlier);
           state.fetchIds.set(event.networkId, event.requestId);
         }
-        const work = (preflight ? this.preflight(session, event.requestId, paused.request.headers)
+        const work = (preflightMatched ? this.preflight(session, event.requestId, paused.request.headers)
+          : isPreflight ? this.continuePreflight(session, event.requestId, paused.request)
           : redirected ? this.continueRedirect(session, event.networkId ? ownerOf(event.networkId, 'redirects') : state, event, paused.request)
           : this.route(session, state, event, paused)).catch(() => {
           // A target can close before an automatic continuation reaches Chromium.
@@ -841,6 +848,15 @@ export class CdpNetworkManager {
     });
   }
 
+  /** Forward an unmatched CORS preflight upstream while keeping configured headers and Chromium's preflight control headers. */
+  private continuePreflight(session: Session, requestId: string, request: WebRequest): Promise<void> {
+    const configured = this.configured(request.url);
+    return session.send('Fetch.continueRequest', {
+      requestId,
+      ...(configured === undefined ? {} : { headers: continueHeaders(request, { ...request.headers, ...configured }) }),
+    });
+  }
+
   /** Retain the first hop's overrides without entering a test route twice. */
   private continueRedirect(session: Session, state: SessionState, { networkId, requestId }: Protocol.Fetch.RequestPausedEvent, request: WebRequest): Promise<void> {
     const original = networkId === undefined ? undefined : state.redirects.get(networkId);
@@ -921,8 +937,14 @@ export class CdpNetworkManager {
           requireNoArguments('route.fetch', args);
           return this.upstream(session, request, event.request, route.timeoutMs);
         },
-        fulfill: (response) => decide('fulfill', () =>
-          fulfill(session, requestId, interception, parseFulfill(response, this.settings.projectPath))),
+        fulfill: (response) => decide('fulfill', () => {
+          const parsed = parseFulfill(response, this.settings.projectPath);
+          if (networkId && parsed.status >= 300 && parsed.status < 400) {
+            const configured = this.configured(request.url);
+            if (configured !== undefined) state.redirects.set(networkId, { headers: { ...configured }, replace: false });
+          }
+          return fulfill(session, requestId, interception, parsed);
+        }),
         continue: (overrides) => decide('continue', () => {
           const result = parseContinue(overrides, request.url, this.settings.resolveUrl);
           return resume(result, true);
