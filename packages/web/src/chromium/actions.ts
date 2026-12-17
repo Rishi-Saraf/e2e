@@ -639,8 +639,9 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
       // If the drop target is clipped by a scroll container or offscreen, resolving it will scroll
       // the source away before any pointer move runs, preventing Chromium from starting an HTML5 drag.
       // Move past Chromium's drag threshold along the target's dominant axis while the source is still under the pointer.
-      const view = await op(other, 'viewportIntersection').catch(() => undefined);
-      const destBox = await op(other, 'box').catch(() => null);
+      const preview = await op(other, 'dragTargetPreview').catch(() => undefined);
+      const view = preview?.view;
+      const destBox = preview?.box ?? null;
       const localCenter = destBox === null ? undefined : { x: destBox.x + destBox.width / 2, y: destBox.y + destBox.height / 2 };
       const offset = localCenter === undefined
         ? undefined

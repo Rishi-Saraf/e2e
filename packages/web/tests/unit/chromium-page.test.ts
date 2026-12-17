@@ -1165,6 +1165,22 @@ describe('CdpPage regressions on real Chromium', () => {
         code: 'NOT_ACTIONABLE',
         message: expect.stringContaining('another element (div) would receive the click'),
       });
+
+      // A display:contents shadow host with a bare <slot> and direct light-DOM text must not bounce out to its wrapper.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<div id="wrap" style="padding:20px"><x-a id="bare" style="display:contents">Click me</x-a></div>';
+          window.bareHits = 0;
+          const bare = document.querySelector('#bare');
+          bare.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>';
+          bare.addEventListener('click', () => { window.bareHits += 1; });
+        })()`,
+      );
+      const bareRef = (await locate(own, selectorNode('#bare'), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await performOnNode(own, reg, bareRef, { kind: 'hover' }, call());
+      await performOnNode(own, reg, bareRef, { kind: 'tap' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, 'window.bareHits')).toBe(1);
     } finally {
       await own.close();
     }
@@ -1197,6 +1213,35 @@ describe('CdpPage regressions on real Chromium', () => {
       await performOnNode(own, reg, ceRef, { kind: 'fill', value: '', sensitive: false }, call());
       await performOnNode(own, reg, ceRef, { kind: 'fill', value: 'Again', sensitive: false }, call());
       expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#ce').innerHTML`)).toBe('<p>Again</p>');
+
+      // Synthetic beforeinput populates targetRanges so contenteditable handlers can veto deleting protected ranges.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<div id="protected" contenteditable="true">Keep me</div>';
+          window.seenRanges = 0;
+          document.querySelector('#protected').addEventListener('beforeinput', (e) => {
+            window.seenRanges = e.getTargetRanges().length;
+            if (window.seenRanges > 0) e.preventDefault();
+          });
+        })()`,
+      );
+      await performOnNode(own, reg, await findRef('#protected'), { kind: 'fill', value: '', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `[window.seenRanges, document.querySelector('#protected').textContent]`)).toEqual([1, 'Keep me']);
+
+      // Clearing fails as NOT_ACTIONABLE when beforeinput makes the field read-only or collapses the caret, and bypasses <form name="execCommand">.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<form name="execCommand"><input id="shadowed-exec" value="abc"></form><input id="lock-ro" value="locked"><input id="collapse" value="stay">';
+          document.querySelector('#lock-ro').addEventListener('beforeinput', (e) => { e.target.readOnly = true; });
+          document.querySelector('#collapse').addEventListener('beforeinput', (e) => { e.target.setSelectionRange(0, 0); });
+        })()`,
+      );
+      await performOnNode(own, reg, await findRef('#shadowed-exec'), { kind: 'fill', value: '', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#shadowed-exec').value`)).toBe('');
+      await expect(performOnNode(own, reg, await findRef('#lock-ro'), { kind: 'fill', value: '', sensitive: false }, call(300))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      await expect(performOnNode(own, reg, await findRef('#collapse'), { kind: 'fill', value: '', sensitive: false }, call(300))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
     } finally {
       await own.close();
     }
@@ -1277,6 +1322,24 @@ describe('CdpPage regressions on real Chromium', () => {
       const cfDst = (await locate(own, frameNode('#cf-frame', selectorNode('#cf-dst')), { registry: reg, settings, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
       await performOnNode(own, reg, cfSrc, { kind: 'dragTo', target: cfDst }, call());
       expect(await own.evaluateMainWorld(own.mainFrame, `window.cfAxis`)).toBe('y');
+
+      // A visible display:contents drop target directly below the source must preserve the vertical axis.
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `(() => {
+          document.body.innerHTML = '<div id="dc-src" style="position:fixed;left:8px;top:8px;width:100px;height:40px">Src</div><div id="dc-dst" style="display:contents"><div style="position:fixed;left:8px;top:248px;width:100px;height:40px">Dst</div></div>';
+          window.dcAxis = null;
+          let down = null;
+          document.querySelector('#dc-src').addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+          window.addEventListener('pointermove', (e) => {
+            if (!down || window.dcAxis) return;
+            const dx = Math.abs(e.clientX - down.x), dy = Math.abs(e.clientY - down.y);
+            if (dx >= 5 || dy >= 5) window.dcAxis = dx >= dy ? 'x' : 'y';
+          });
+        })()`,
+      );
+      await performOnNode(own, reg, await findRef('#dc-src'), { kind: 'dragTo', target: await findRef('#dc-dst') }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `window.dcAxis`)).toBe('y');
     } finally {
       await own.close();
     }
