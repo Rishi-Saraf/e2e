@@ -1243,10 +1243,14 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
    * Concurrent calls await the in-flight cleanup.
    */
   dispose(options: EngineDisposeOptions): Promise<void> {
-    if (this.disposing !== undefined) return raceAbort(this.disposing, options.signal, 'disposing the handle');
+    if (this.disposing !== undefined) return raceAbort(this.disposing.catch(() => undefined), options.signal, 'disposing the handle');
+    if (this.disposed) return Promise.resolve();
     this.disposed = true;
-    this.disposing = this.closeHandle(options);
-    return this.disposing;
+    const cleanup = this.closeHandle(options);
+    this.disposing = cleanup;
+    return cleanup.finally(() => {
+      if (this.disposing === cleanup) this.disposing = undefined;
+    });
   }
 
   /** Performs one-time handle teardown for `dispose()`. */
