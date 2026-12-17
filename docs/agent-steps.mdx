@@ -72,9 +72,10 @@ burns its budget or hits the deadline.
   looks without a change to the listing, location, or tabs (verdict at 10),
   or 12 total consecutive looks even when the screen changes (verdict at 20).
 - **Same-turn verdicts:** when a step only asks for actions, the agent can
-  send its verdict in the same turn as its last action to save a model call.
-  The runner refuses that verdict if an earlier action failed or the last
-  action changed nothing.
+  send its verdict with the last action to save a model call. Even a model
+  that sends one tool call at a time can do this on a final tap. The runner
+  refuses the verdict if an action failed or the last action changed nothing.
+  If the step asks for an outcome, the agent needs to check the result first.
 </Accordion>
 
 ## Assertion exploration

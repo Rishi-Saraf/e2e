@@ -18,7 +18,7 @@ import { testTitleLine } from './prompts.ts';
 import { grammarTools } from './primitives.ts';
 import { ScreenPresenter } from './screen-update.ts';
 import { compactScreenHistory, compactScreenshotHistory } from './transcript-compaction.ts';
-import { createToolLoopExecutor, type ToolLoopHelpers } from './tool-loop.ts';
+import { createToolLoopExecutor, toolLoopExecutor, type ToolLoopHelpers } from './tool-loop.ts';
 import { executeProjectTool, replayCheck, toolAppliesTo } from './tool.ts';
 import { runProjectTool } from './step-execution.ts';
 import { RECORDED_BY_HARNESS } from './action-names.ts';
@@ -43,7 +43,7 @@ Rules:
 - Pixel tools, when offered: screenshot attaches the viewport's pixels when the tree lacks what you need (a shape on a canvas, a pin on a map, a region of an image, a control inside a system sheet) or contradicts what you expect; once you have one, every action result carries a fresh screenshot so you can see what the action did. tap_at, hover_at, drag_at, swipe_at, type_at, press_at, and select_at act at a point in the latest screenshot's pixel coordinates. tap_at, hover_at, and drag_at act on the bare points where the engine can, and on the listed controls under them by id where it cannot; swipe_at moves a finger between two bare points; type_at, press_at, and select_at act on a listed control under the point by its id. Prefer ids: tap, hover, drag, type, press, and select by id whenever the screen lists the target, use the point tools only for a target the screen does not list, and take a screenshot before guessing a point rather than aiming from memory or from what you expect to be drawn.
 - When type and press accept no target: a field the screen does not list still takes text. tap_at it to give it focus, then type without a target (and press Enter without a target to submit). A field the screen lists is typed by id, and a listed node that is not an input (a canvas, a widget with its own key handling) is focused and typed into through the keyboard by the same call: never spell a value out with one press per character. dismiss_keyboard, when offered, hides an on-screen keyboard covering the target.
 - On a touch screen, a tap made while the keyboard is up may only close the keyboard; the result says so when the keyboard went away. Then act on the control again rather than concluding.
-- Conclude "passed" only when the latest result shows the outcome the step asked for. Never describe an unchanged screen as the outcome. A result that reports only the keyboard closing means the tap was spent closing the keyboard: act on the control again. A result that says only that no listed node changed has not ruled out a drawn change: take a screenshot, when offered, before deciding.
+- If the step requires an outcome, conclude "passed" only when the latest result shows it. Never describe an unchanged screen as the outcome. A result that reports only the keyboard closing means the tap was spent closing the keyboard: act on the control again. A result that says only that no listed node changed has not ruled out a drawn change: take a screenshot, when offered, before deciding.
 - A control that commits something (save, submit, update, create, delete, send, pay, confirm) can commit even when its result shows no change, or shows the commit still in progress (a "Saving" label, a disabled button, a spinner): the app can finish after the wait. Never repeat a commit, by any route (the same control, Enter in a field, another submit button), before you check whether the first press committed. Check on the screen the step is on: observe, or take a screenshot, and look for a confirmation message, an error, a new location, or the changed record or list; while the check still shows the commit in progress, observe again instead of pressing. Press it again only when the check shows that the first press did not commit, such as an error you corrected, or when the result reports only the keyboard closing: then the tap was spent closing the keyboard, so press again without that check. When the check shows neither and nothing in progress, do not press it again: do any check the step itself asks for, then conclude. A step that asks for several commits (add two items, send two messages) presses once for each. Do not leave the screen (navigate, go back, open another page) to confirm a commit unless the step asks for that.
 - Any other action whose result reports no change did not land: act again, try another way, or conclude "failed".`;
 
@@ -88,11 +88,11 @@ export function createBuiltInAgent(options: BuiltInAgentOptions = {}): StepExecu
 
 /** The act loop: the whole grammar, the prior-step ledger, and a compacted history. */
 function createActLoop(options: BuiltInAgentOptions): StepExecutor {
-  return createToolLoopExecutor({
+  return toolLoopExecutor({
     ...BUILT_IN_AGENT,
     system: rules(BASE_RULES, options.system),
     prepareMessages: (messages) => compactScreenshotHistory(compactScreenHistory(messages)),
-    tools: (context, helpers) => loopTools(context, helpers, options.tools),
+    actTools: (context, helpers, finishTap) => loopTools(context, helpers, options.tools, finishTap),
     buildPrompt: async (context) => {
       // The opening look is tree-only, unless no listed interactive node
       // exists at all: then the opening prompt carries a screenshot, because the tree describes a canvas, a game,
@@ -158,10 +158,11 @@ function loopTools(
   context: StepExecutorContext,
   helpers: ToolLoopHelpers,
   tools: Readonly<Record<string, AgentTool>> = {},
+  finishTap?: (summary: string) => void,
 ): ToolSet {
   return {
     ...guardedTools(helpers, createProjectTools(context, { ...tools, ...context.step.tools })),
-    ...grammarTools(context, { guard: helpers.guard, screen: presenterFor(context), secretsListedByCaller: true }),
+    ...grammarTools(context, { guard: helpers.guard, screen: presenterFor(context), secretsListedByCaller: true, finishTap }),
   };
 }
 

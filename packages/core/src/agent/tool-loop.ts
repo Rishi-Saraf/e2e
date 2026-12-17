@@ -47,7 +47,7 @@ import {
   type StepExecutorContext,
   type StepVerdict,
 } from './executor.ts';
-import { createVerdictTool, trackModelCalls, VERDICT_RULES, type ModelCallTracker } from './primitives.ts';
+import { createVerdictTool, trackModelCalls, TAP_VERDICT_RULES, VERDICT_RULES, type ModelCallTracker } from './primitives.ts';
 import {
   checkFailureStreak,
   checkLoopGuards,
@@ -221,6 +221,16 @@ export interface PreparedTurn {
  * Its model turns per step are the agent's `maxModelCalls`.
  */
 export function createToolLoopExecutor(options: ToolLoopExecutorOptions): StepExecutor {
+  return toolLoopExecutor(options);
+}
+
+/** The built-in grammar can attach a conditional verdict to a single tap. */
+type LoopOptions = ToolLoopExecutorOptions | (Omit<ToolLoopExecutorOptions, 'tools'> & {
+  readonly actTools: (context: StepExecutorContext, helpers: ToolLoopHelpers, finishTap: (summary: string) => void) => ToolSet;
+});
+
+/** Builds the shared loop with the private callback used by the built-in act agent. */
+export function toolLoopExecutor(options: LoopOptions): StepExecutor {
   if ('maxTurns' in options) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
@@ -306,12 +316,14 @@ class LoopRun {
    * is wrong). A call the SDK refused before dispatch never gets here.
    */
   private readonly ranCalls = new Map<string, Promise<string | undefined>>();
+  /** A single tap requested a verdict and its resulting screen showed a change. */
+  private tapSummary: string | undefined;
   /** The executor's own tools, before the loop wraps them: the loop guard reads their handlers' marks. */
   private executorTools: ToolSet = {};
 
   constructor(
     private readonly ai: AiSdk,
-    private readonly options: ToolLoopExecutorOptions,
+    private readonly options: LoopOptions,
     private readonly context: StepExecutorContext,
     private readonly model: SdkLanguageModel,
   ) {
@@ -368,7 +380,9 @@ class LoopRun {
 
   async run(): Promise<StepVerdict> {
     const helpers = this.helpers();
-    this.executorTools = this.options.tools(this.context, helpers);
+    this.executorTools = 'tools' in this.options
+      ? this.options.tools(this.context, helpers)
+      : this.options.actTools(this.context, helpers, (summary) => { this.tapSummary = summary; });
     const tools: ToolSet = {
       ...this.inTurnOrder(this.executorTools),
       complete_step: this.sameTurnConclusion(),
@@ -502,6 +516,15 @@ class LoopRun {
           }
           const tracked = trackOutcome(name, result);
           this.ranCalls.set(options.toolCallId, tracked.problem);
+          // A batch must use complete_step so every earlier result is checked.
+          if ('actTools' in this.options && name === 'tap' && this.sentCalls.length === 1) {
+            return tracked.problem.then(async (problem) => {
+              if (this.tapSummary !== undefined && problem === undefined && this.hardStop === undefined && !this.context.signal.aborted) {
+                await this.conclusion.tool.execute!({ status: 'passed', summary: this.tapSummary }, options);
+              }
+              return result;
+            });
+          }
           return tracked.result;
         },
       } as ToolSet[string];
@@ -776,6 +799,7 @@ class LoopRun {
     // Every call of the previous turn has finished by now: the SDK runs a
     // turn's calls before it prepares the next.
     this.sentCalls = [];
+    this.tapSummary = undefined;
     this.ranCalls.clear();
     let prepared = messages;
     if (this.options.prepareMessages !== undefined) {
@@ -946,7 +970,8 @@ class LoopRun {
     if (project !== undefined && project.trim() !== '') {
       parts.push(`Project context:\n${project}`);
     }
-    parts.push(`${VERDICT_RULES}\n- ${SAME_TURN_VERDICT_RULE}\n- ${TOOL_CALLS_ONLY_RULE}`);
+    const finishTap = 'actTools' in this.options && this.executorTools['tap'] !== undefined;
+    parts.push(finishTap ? TAP_VERDICT_RULES : `${VERDICT_RULES}\n- ${SAME_TURN_VERDICT_RULE}\n- ${TOOL_CALLS_ONLY_RULE}`);
     return parts.join('\n\n');
   }
 

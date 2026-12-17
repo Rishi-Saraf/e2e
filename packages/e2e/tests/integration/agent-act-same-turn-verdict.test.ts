@@ -77,6 +77,70 @@ describe('a verdict sent in the same turn as the last action', () => {
     await app?.close();
   });
 
+  it('accepts an explicit verdict on a lone final tap without another model call', async () => {
+    const model = installFakeLoopModel((call) => call.turn === 1
+      ? [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Increment"/), finish: 'Tapped Increment.' } }]
+      : [{ toolName: 'complete_step', input: { status: 'failed', summary: 'unexpected extra call' } }]);
+    const { outcome, project } = await runProject(
+      { 'tests/counter.e2e.ts': COUNTER_SUITE },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
+    );
+    try {
+      const result = resultByTitle(outcome, 'increments the counter');
+      const step = result.attempts.at(-1)!.steps.find((candidate) => candidate.api === 'agent.act')!;
+      expect(loopCalls).toHaveLength(1);
+      expect(result.status).toBe('passed');
+      expect(step.metrics).toMatchObject({ actionSteps: 1, modelCalls: 1 });
+      expect(loopCalls[0]!.system).toContain('only asks for actions');
+      expect(loopCalls[0]!.system).toContain('omit finish');
+    } finally {
+      project.cleanup();
+    }
+  }, 120_000);
+
+  it('keeps the tap but ignores its conditional verdict in a batch', async () => {
+    const model = installFakeLoopModel((call) => call.turn === 1
+      ? [
+          { toolName: 'tap', input: { target: 'n99999' } },
+          { toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Increment"/), finish: 'Tapped it.' } },
+        ]
+      : [{ toolName: 'complete_step', input: PASSED }]);
+    const { outcome, project } = await runProject(
+      { 'tests/counter.e2e.ts': COUNTER_SUITE },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
+    );
+    try {
+      expect(loopCalls).toHaveLength(2);
+      expect(loopCalls[1]!.toolResults[0]).toMatch(/^tap #?n99999 failed/);
+      expect(loopCalls[1]!.lastToolResult).toContain('Tapped');
+      expect(resultByTitle(outcome, 'increments the counter').status).toBe('passed');
+    } finally {
+      project.cleanup();
+    }
+  }, 120_000);
+
+  it.each([
+    { name: 'changed nothing', target: /button "Dead end"/, result: /No listed node changed/ },
+    { name: 'failed', target: undefined, result: /tap #?n99999 failed/ },
+  ])('returns the result to the model when a tap with a verdict $name', async ({ target, result }) => {
+    const model = installFakeLoopModel((call) => call.turn === 1
+      ? [{ toolName: 'tap', input: { target: target === undefined ? 'n99999' : nodeIdFor(call.prompt, target), finish: 'Tapped it.' } }]
+      : [{ toolName: 'complete_step', input: { status: 'failed', summary: 'could not tap it' } }]);
+    const { outcome, project } = await runProject(
+      { 'tests/dead-end.e2e.ts': DEAD_END_SUITE },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
+    );
+    try {
+      const test = resultByTitle(outcome, 'taps the dead end button');
+      expect(test.status).toBe('failed');
+      expect(test.attempts.at(-1)!.error?.message).toContain('could not tap it');
+      expect(loopCalls).toHaveLength(2);
+      expect(loopCalls[1]!.lastToolResult).toMatch(result);
+    } finally {
+      project.cleanup();
+    }
+  }, 120_000);
+
   it('runs the action first and ends the step in one model call', async () => {
     const model = installFakeLoopModel((call) => {
       if (call.turn > 1) throw new Error(`unexpected turn ${String(call.turn)}: ${call.lastToolResult}`);

@@ -204,6 +204,19 @@ describe('a description the model reads', () => {
 
 // What masking must never take away. Every case below runs the same without this rule.
 describe('the rest of a definition', () => {
+  it('offers an optional action-only verdict on the built-in tap and keeps the standalone grammar unchanged', async () => {
+    const run = await act({ secret: VALUE, fullGrammar: true });
+    expect(offered(run, 'tap')).toMatchObject({
+      inputSchema: {
+        additionalProperties: false,
+        required: ['target'],
+        properties: { finish: { type: 'string', minLength: 1, description: expect.stringContaining('outcome') } },
+      },
+    });
+    const standalone = await act({ secret: VALUE, fullGrammar: true, executorTools: (context) => grammarTools(context) });
+    expect(offered(standalone, 'tap')!['inputSchema']).not.toHaveProperty('properties.finish');
+  });
+
   it.each([
     { where: 'a field name', definition: { inputSchema: z.object({ item: z.string(), [VALUE]: z.string().optional() }) } },
     { where: 'an allowed value', definition: { inputSchema: z.object({ item: z.string(), size: z.enum([VALUE, 'other']).optional() }) } },

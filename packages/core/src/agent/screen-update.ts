@@ -75,6 +75,8 @@ export interface ScreenUpdateOptions {
    * visible effect, which is what the model needs to stop repeating it.
    */
   readonly expectChange?: boolean | undefined;
+  /** Called only for a visible change between complete listings that did not dismiss a keyboard. */
+  readonly onChange?: (() => void) | undefined;
   /**
    * Whether an on-screen keyboard leaving with the action is pointed out,
    * since on a touch screen the tap that closes it may have done nothing
@@ -271,6 +273,7 @@ export class ScreenPresenter {
     if (tabs?.moved === true) return `${lead}${tabs.note} ${this.full(observation)}${closed}`;
     const diff = diffScreens(previous, next);
     const changes = diff.length;
+    if (changes > 0 && !previous.truncated && !next.truncated && closed === '') options.onChange?.();
     // A new location with nothing listed changed (a save that only moved the URL) is said, not hidden.
     const moved = changes === 0 && located;
     // A tab opened or a new location is the action's effect, so an unchanged screen blames no control.

@@ -75,11 +75,22 @@ function movesFocusOnly(key: string): boolean {
 /** The model-pickable codes a blocked verdict accepts; derived, never restated. */
 const MODEL_BLOCKABLE_CODES = MODEL_ERROR_CODES.filter((code) => BLOCKABLE_CODES.has(code));
 
-/** The verdict rules the built-in agent appends to its instructions. */
+/** What counts as evidence for a verdict, shared by both ways to send it. */
+const VERDICT_EVIDENCE = `- Conclude from the newest screen and changes already in this conversation; never guess success. Observe again before concluding only when the newest result shows work still in progress (a spinner, "Saving…", a pending state), or when a press that commits something (a save, a submit, a delete) showed no confirmation.
+- "passed" means the application behaved as the step required. "failed" means it did not. "blocked" means credentials, the environment, or test setup prevented a product verdict — blocked says nothing about the product and requires an errorCode.`;
+
+/** The verdict rules for a loop that ends through complete_step. */
 export const VERDICT_RULES = `Verdict rules:
 - When the step's goal is achieved, or you are certain it cannot be, call complete_step exactly once.
-- Conclude from the newest screen and changes already in this conversation; never guess success. Observe again before concluding only when the newest result shows work still in progress (a spinner, "Saving…", a pending state), or when a press that commits something (a save, a submit, a delete) showed no confirmation.
-- "passed" means the application behaved as the step required. "failed" means it did not. "blocked" means credentials, the environment, or test setup prevented a product verdict — blocked says nothing about the product and requires an errorCode.`;
+${VERDICT_EVIDENCE}` as const;
+
+/** Built-in act can also take an explicit verdict on the final tap itself. */
+export const TAP_VERDICT_RULES = `Verdict rules:
+- Reply with tool calls only. A reply without a tool call spends a turn and does nothing.
+- When the step only asks for actions, finish with the final action. For a tap sent alone, put your action summary in tap's finish field instead of calling complete_step. For any other final action, send that action and then complete_step with status "passed" in one reply. Do not claim an outcome you have not seen.
+- The runner checks the actions before accepting either verdict. If a call failed or the last action had no visible effect, read the results and continue. Calls after complete_step do not run.
+- If the step asks for an outcome (sign in, find, confirm, check), omit finish and read the result before concluding. Call complete_step exactly once when you have verified the goal or are certain you cannot achieve it.
+${VERDICT_EVIDENCE}`;
 
 /**
  * A plain AI SDK function tool with its input typed from the schema; a tool
@@ -223,6 +234,8 @@ export interface GrammarToolOptions {
 
 /** The package's own callers: the options, the presenter they share with what they show the model themselves, and failure causes. */
 interface GrammarToolSetup extends GrammarToolOptions {
+  /** Only the built-in act loop can accept a verdict on a tap. */
+  readonly finishTap?: ((summary: string) => void) | undefined;
   /**
    * Told the cause of every action that failed into a result rather than a
    * throw, before it becomes the result's text: the one place its runner
@@ -338,6 +351,46 @@ const POINT_TOOLS: readonly {
   },
 ];
 
+/** Gestures on a listed node. Only a plain tap in the built-in act loop can carry a verdict. */
+function createNodeTools(
+  context: ActionContext,
+  target: z.ZodString,
+  acting: ReturnType<typeof verbKit>['acting'],
+  onFinalTap: GrammarToolSetup['finishTap'],
+): ToolSet {
+  const tools: ToolSet = {};
+  const modifiers = z
+    .array(z.enum(KEY_MODIFIERS))
+    .optional()
+    .describe(
+      'Keys held while the pointer clicks: "Shift", "Control", "Alt", "Meta", or "ControlOrMeta". A Shift-click extends a selection, a Control-click (Meta on macOS) toggles one item.',
+    );
+  for (const { verb, tool, lead, description, expectChange } of NODE_VERBS) {
+    if (!context.target.verbs.has(verb)) continue;
+    const holdable = context.target.tapModifiers && isTapActionName(verb);
+    const finishTap = verb === 'tap' ? onFinalTap : undefined;
+    const schema = holdable ? z.object({ target, modifiers }) : z.object({ target });
+    tools[tool] = screenTool({
+      description: holdable ? `${description} Pass modifiers to hold keys for the click.` : description,
+      inputSchema: finishTap === undefined ? schema : schema.extend({
+        finish: z.string().min(1).max(MAX_VERDICT_SUMMARY_CHARS).optional().describe(
+          'Pass the step with this summary if the tap changes the screen. Only for a final tap sent alone when the step only asks for actions. Omit for an outcome to reach or verify.',
+        ),
+      }),
+      execute: (input: { readonly target: string; readonly modifiers?: readonly KeyModifier[] | undefined; readonly finish?: string | undefined }) => {
+        const { target: id, modifiers: held, finish } = input;
+        const run = (): Promise<void> =>
+          isTapActionName(verb) && held !== undefined ? context.actions[verb]({ id }, { modifiers: held }) : context.actions[verb]({ id });
+        return acting({ done: `${lead} #${id}.`, attempt: `${tool} #${id}` }, run, {
+          expectChange,
+          onChange: finish === undefined || finishTap === undefined ? undefined : () => finishTap(finish),
+        });
+      },
+    });
+  }
+  return tools;
+}
+
 /**
  * AI SDK tools over the harness action grammar, limited to the verbs the
  * target's engine declared. A verb the surface cannot honor is not offered
@@ -370,26 +423,7 @@ export function grammarTools(
       execute: () => inOrder(() => guard(() => present('Observed.', { expectChange: false, keyboardNote: false }))),
     })),
   };
-  const modifiers = z
-    .array(z.enum(KEY_MODIFIERS))
-    .optional()
-    .describe(
-      'Keys held while the pointer clicks: "Shift", "Control", "Alt", "Meta", or "ControlOrMeta". A Shift-click extends a selection, a Control-click (Meta on macOS) toggles one item.',
-    );
-  for (const { verb, tool, lead, description, expectChange } of NODE_VERBS) {
-    if (!verbs.has(verb)) continue;
-    const holdable = context.target.tapModifiers && isTapActionName(verb);
-    tools[tool] = screenTool({
-      description: holdable ? `${description} Pass modifiers to hold keys for the click.` : description,
-      inputSchema: holdable ? z.object({ target, modifiers }) : z.object({ target }),
-      execute: (input: { readonly target: string; readonly modifiers?: readonly KeyModifier[] | undefined }) => {
-        const { target: id, modifiers: held } = input;
-        const run = (): Promise<void> =>
-          isTapActionName(verb) && held !== undefined ? context.actions[verb]({ id }, { modifiers: held }) : context.actions[verb]({ id });
-        return acting({ done: `${lead} #${id}.`, attempt: `${tool} #${id}` }, run, expectChange === undefined ? {} : { expectChange });
-      },
-    });
-  }
+  Object.assign(tools, createNodeTools(context, target, acting, options.finishTap));
   // scroll_to reaches a node the screen lists (by id, through the engine's
   // scrollIntoView) or one it does not list yet (by text, paging a list
   // screen by screen). One tool, since the model's question is the same:
