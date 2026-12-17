@@ -284,14 +284,17 @@ describe('whole observation capture ownership', () => {
     expect(fixture.screenshot).toHaveBeenCalledTimes(4);
   });
 
-  it('returns no image when frames change until the screenshot deadline', async () => {
+  it('reports a changing child frame when the screenshot deadline expires', async () => {
     const fixture = await setup();
+    const child = { parentFrame: () => fixture.page.mainFrame() };
     fixture.screenshot.mockImplementation(async () => {
-      fixture.page.emit('framenavigated', fixture.page.mainFrame());
+      fixture.page.emit('framenavigated', child);
       return Buffer.from([99]);
     });
     const failure = expect(fixture.surface.artifacts.screenshot({}, fixture.operation)).rejects.toMatchObject({
-      code: 'OPERATION_TIMEOUT', retryable: false,
+      code: 'OPERATION_TIMEOUT',
+      retryable: false,
+      message: expect.stringContaining('while frames kept changing'),
     });
     await vi.advanceTimersByTimeAsync(fixture.operation.timeoutMs);
     await failure;

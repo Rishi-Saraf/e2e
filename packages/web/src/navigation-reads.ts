@@ -69,7 +69,8 @@ export async function readThroughNavigation<T>(
       }
       if (operation.signal.aborted) throw cause;
       if (load === 'timed-out' || deadline.expired()) {
-        throw new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs}ms while the page replaced its document`, { retryable: false, cause });
+        const reason = frames === 'tree' ? 'frames kept changing' : 'the page replaced its document';
+        throw new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs}ms while ${reason}`, { retryable: false, cause });
       }
     } finally {
       documents.stop();
