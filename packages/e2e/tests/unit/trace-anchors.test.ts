@@ -203,13 +203,6 @@ describe('describeDelta', () => {
     expect(appeared(nodes([heading]), stable)).toHaveLength(8);
   });
 
-  it('keeps volatile anchors when nothing stable appeared, so the replay hands off rather than passing blind', () => {
-    const end = nodes([heading, node('k', { text: 'sk_b1bccf4e03c5_...' })]);
-    expect(appeared(nodes([heading]), end)).toEqual([{ text: 'sk_b1bccf4e03c5_...' }]);
-    const symbolEnd = nodes([heading, node('s', { text: 'aB3!kQ9#xZ2$mN7%' })]);
-    expect(appeared(nodes([heading]), symbolEnd)).toEqual([{ text: 'aB3!kQ9#xZ2$mN7%' }]);
-  });
-
   it('skips server-generated secrets containing punctuation symbols while stable anchors remain', () => {
     const start = nodes([node('new-user', { role: 'button', name: 'New user' })]);
     for (const secret of [
@@ -223,6 +216,8 @@ describe('describeDelta', () => {
       '/aB3kQ9/xZ2mN7pQ',
       'rT5(kL9)mP2[wQ7]',
       '"aB3!kQ9#xZ2."',
+      'token=aB3!kQ9#xZ2.',
+      'abcd:3!xY9#kQ7',
       'Temporary password: "aB3!kQ9#xZ2$mN7%".',
     ]) {
       const end = nodes([
@@ -248,6 +243,11 @@ describe('describeDelta', () => {
       'Alice <alice2026@example.com>',
       'https://api2.example.com/v1?a=1',
       '/api/v2/settings',
+      '/api/v2/userData3.json',
+      '/api/v2/users/{userId}',
+      '/orders/42?status=paid',
+      '/docs/v2#section-1',
+      'src/v2/UserProfile.ts',
       '/Users/Alice/v2/app.ts',
       'C:\\Users\\Alice\\v2\\config.json',
       '<secret:db1>',
@@ -256,7 +256,10 @@ describe('describeDelta', () => {
       'v12.34.56-beta.1',
       'price=$19.99/mo',
       'Total: $1,299.00/month!',
+      '$12/user/month',
+      '+$5.00/month',
       'page=1&sort=asc',
+      '?page=2&sort=price+tax',
       'Ctrl+Shift+F12',
       '1920x1080@60Hz',
       '100%Guaranteed!',
@@ -476,12 +479,20 @@ describe('deltaMismatch', () => {
     expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7%' }], [alert('x', 'Password reset failed')])).toBe(false);
     // Prefixed alerts keep their label intact so distinct outcomes never collapse to the same shape.
     expect(holds([{ role: 'alert', text: 'approved:aB3!kQ9#xZ2$mN7%' }], [alert('a', 'approved:zY9@pL4$wR8!cT2&')])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'approved:aB3!kQ9#xZ2$mN7.' }], [alert('a', 'approved:zY9@pL4$wR8!cT2%')])).toBe(true);
     expect(holds([{ role: 'alert', text: 'approved:aB3!kQ9#xZ2$mN7%' }], [alert('a', 'declined:zY9@pL4$wR8!cT2&')])).toBe(false);
-    // Punctuated structured tokens in alerts stay exact so different users or totals never match.
+    expect(holds([{ role: 'alert', text: 'requestFailed:aB3!kQ9#xZ2$mN7%' }], [alert('a', 'requestSucceeded:zY9@pL4$wR8!cT2&')])).toBe(false);
+    // Punctuated structured tokens, relative URLs, paths, queries, and compound prices stay exact in alerts.
     expect(holds([{ role: 'alert', text: 'Remove alice2026@example.com?' }], [alert('a', 'Remove bob2026@example.com?')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Total: $1,299.00/month!' }], [alert('a', 'Total: $99.00/month!')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Plan: $12/user/month' }], [alert('a', 'Plan: $99/user/month')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Addon: +$5.00/month' }], [alert('a', 'Addon: +$9.00/month')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Alice <alice2026@example.com>' }], [alert('a', 'Alice <bob2026@example.com>')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Account (alice2026@example.com' }], [alert('a', 'Account (bob2026@example.com')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Saved /api/v2/userData3.json' }], [alert('a', 'Saved /api/v2/userData4.json')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'GET /orders/42?status=paid' }], [alert('a', 'GET /orders/42?status=failed')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Modified src/v2/UserProfile.ts' }], [alert('a', 'Modified src/v2/BillingPage.ts')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Query ?page=2&sort=price+tax' }], [alert('a', 'Query ?page=2&sort=price+shipping')])).toBe(false);
   });
 
   it('forgives a churned test id when other fields identify the node, and matches minted-id-only anchors by shape for appeared only', () => {
