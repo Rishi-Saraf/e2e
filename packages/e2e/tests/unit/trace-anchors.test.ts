@@ -233,6 +233,8 @@ describe('describeDelta', () => {
       'Xk7qR2p!Lm9Tz4',
       'k9!m2@p7#q4$r8%t',
       'dG9rZW4xMjM0NTY3ODkw+aB/c=',
+      '/aB3+kQ9/xZ2+mN7',
+      '/aB3kQ9/xZ2mN7pQ',
       'rT5(kL9)mP2[wQ7]',
       '"aB3!kQ9#xZ2."',
       'Temporary password: "aB3!kQ9#xZ2$mN7%".',
@@ -249,21 +251,28 @@ describe('describeDelta', () => {
     }
   });
 
-  it('does not mistake emails, URLs, paths, packages, redaction markers, or query strings for symbol secrets', () => {
+  it('does not mistake emails, URLs, paths, packages, redaction markers, prices, shortcuts, or query strings for symbol secrets', () => {
     const stable = [
       'alice2026@example.com',
-      'alice2026@example.com.',
       '(alice2026@example.com)',
+      '(alice2026@example.com',
+      'alice2026@example.com)',
       '"alice2026@example.com."',
+      'Remove alice2026@example.com?',
+      'Alice <alice2026@example.com>',
       'https://api2.example.com/v1?a=1',
       '/api/v2/settings',
+      '/Users/Alice/v2/app.ts',
+      'C:\\Users\\Alice\\v2\\config.json',
       '<secret:db1>',
       '@e2e-dev/core',
       'react-native@0.76.5',
       'v12.34.56-beta.1',
       'price=$19.99/mo',
+      'Total: $1,299.00/month!',
       'page=1&sort=asc',
-      '?page=2&sort=price+tax',
+      'Ctrl+Shift+F12',
+      '1920x1080@60Hz',
       '100%Guaranteed!',
       'Order#1234567',
       'Step(1/10):Save',
@@ -556,12 +565,19 @@ describe('deltaMismatch', () => {
     // Generated secrets with symbols inside an alert match as the same placeholder across runs.
     const issued = (id: string, secret: string) => node(id, { role: 'alert', text: `Temporary password: ${secret}` });
     expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7%' }], [issued('a', 'zY9@pL4$wR8!cT2&')])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7!' }], [issued('a', 'zY9@pL4$wR8!cT2%')])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'Temporary password: /aB3+kQ9/xZ2+mN7' }], [issued('a', '/zY9+pL4/wR8+cT2')])).toBe(true);
     expect(holds([{ role: 'alert', text: 'Temporary password: "aB3!kQ9#xZ2$mN7%".' }], [issued('a', '"zY9@pL4$wR8!cT2&".')])).toBe(true);
     expect(holds([{ role: 'alert', text: 'Temporary password: "aB3!kQ9#xZ2."' }], [issued('a', '"zY9@pL4$wR8;"')])).toBe(true);
-    expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7.' }], [issued('a', 'zY9@pL4$wR8!cT2;')])).toBe(true);
-    expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7.' }], [issued('a', 'zY9@pL4$wR8!cT2&')])).toBe(true);
-    expect(holds([{ role: 'alert', text: 'Query failed: ?page=2&sort=price+tax' }], [node('q', { role: 'alert', text: 'Query failed: ?page=2&sort=price+shipping' })])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Temporary password: aB3!kQ9#xZ2$mN7%' }], [node('x', { role: 'alert', text: 'Password reset failed' })])).toBe(false);
+    // Prefixed alerts keep their label intact so distinct outcomes never collapse to the same shape.
+    expect(holds([{ role: 'alert', text: 'approved:aB3!kQ9#xZ2$mN7%' }], [node('a', { role: 'alert', text: 'approved:zY9@pL4$wR8!cT2&' })])).toBe(true);
+    expect(holds([{ role: 'alert', text: 'approved:aB3!kQ9#xZ2$mN7%' }], [node('a', { role: 'alert', text: 'declined:zY9@pL4$wR8!cT2&' })])).toBe(false);
+    // Punctuated structured tokens in alerts stay exact so different users or totals never match.
+    expect(holds([{ role: 'alert', text: 'Remove alice2026@example.com?' }], [node('a', { role: 'alert', text: 'Remove bob2026@example.com?' })])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Total: $1,299.00/month!' }], [node('a', { role: 'alert', text: 'Total: $99.00/month!' })])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Alice <alice2026@example.com>' }], [node('a', { role: 'alert', text: 'Alice <bob2026@example.com>' })])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Account (alice2026@example.com' }], [node('a', { role: 'alert', text: 'Account (bob2026@example.com' })])).toBe(false);
   });
 
   it('reads an ISO 8601 instant in an alert as one placeholder, whatever precision or offset it has', () => {

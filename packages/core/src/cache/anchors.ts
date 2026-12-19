@@ -221,20 +221,26 @@ const VOLATILE_TEXT: readonly RegExp[] = [
   CLOCK_TIME,
 ];
 
+const PATH_SEGMENT = '(?:[A-Za-z._-]+|[a-z0-9._-]+|[A-Z0-9._-]+|[A-Z][a-z0-9._-]*)';
+
 /**
  * Structured tokens that combine letters, digits, and punctuation by syntax
  * rather than randomness: redaction markers (`<secret:name>`), URLs, emails,
- * paths, scoped or versioned packages, query strings, and currency rates.
+ * paths, scoped or versioned packages, query strings, prices, shortcuts, and
+ * display modes.
  */
 const STRUCTURED_TOKEN: readonly RegExp[] = [
   /^<secret:[^>]+>$/,
-  /^[A-Za-z][A-Za-z0-9+.-]*:(?:\/\/|[^\s@]+@)/,
+  /^[A-Za-z][A-Za-z0-9+.-]*:(?:\/\/\S+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$/,
   /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/,
-  /^(?:\.\.?\/|\/|~\/|[A-Za-z]:\\)/,
+  new RegExp(`^(?:\\.\\.?\\/|~\\/|\\/)${PATH_SEGMENT}(?:\\/${PATH_SEGMENT})*\\/?$`),
+  new RegExp(`^[A-Za-z]:\\\\(?:${PATH_SEGMENT}\\\\)*${PATH_SEGMENT}?$`),
   /^@[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+(?:@\S+)?$/,
   /^[A-Za-z0-9][A-Za-z0-9._-]*@v?\d+(?:\.\d+){1,2}(?:[-+][A-Za-z0-9.-]+)?$/,
-  /^\??[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.+-]+(?:&[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.+-]+)*$/,
-  /^(?:[A-Za-z_]+=)?(?:[A-Z]{2,3})?[$€£¥]\d[\d,]*(?:\.\d+)?(?:\/[A-Za-z0-9]+)?$/,
+  /^\??[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+(?:&[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+)*$/,
+  /^(?:[A-Za-z_]+=)?(?:[A-Z]{2,3})?\$\d[\d,]*(?:\.\d+)?(?:\/[A-Za-z0-9]+)?$/,
+  /^(?:Ctrl|Cmd|Alt|Opt|Shift|Meta)(?:\+[A-Za-z0-9]+)+$/i,
+  /^\d+x\d+@\d+[A-Za-z]+$/,
 ];
 
 const SECRET_SYMBOL = /[!@#$%^&*+=?~|\\]/;
@@ -243,10 +249,13 @@ const MATCHING_DELIMITERS: Readonly<Record<string, string>> = {
   '(': ')',
   '[': ']',
   '{': '}',
+  '<': '>',
   '"': '"',
   "'": "'",
   '`': '`',
 };
+
+const LABEL_PREFIX = /^((?:[A-Za-z][a-z_-]+|[A-Z][A-Z_-]+)[:=])(.+)$/;
 
 /** Splits trailing sentence punctuation and balanced outer quotes or brackets off one token. */
 function unwrapToken(raw: string): { readonly lead: string; readonly body: string; readonly trail: string } {
@@ -254,16 +263,21 @@ function unwrapToken(raw: string): { readonly lead: string; readonly body: strin
   let body = raw;
   let trail = '';
   while (body.length > 1 && '.,;:'.includes(body[body.length - 1]!)) {
-    const last = body[body.length - 1]!;
-    trail = `${last}${trail}`;
+    trail = `${body[body.length - 1]!}${trail}`;
     body = body.slice(0, -1);
   }
-  while (body.length > 2 && MATCHING_DELIMITERS[body[0]!] === body[body.length - 1]) {
+  while (body.length > 2 && MATCHING_DELIMITERS[body[0]!] === body[body.length - 1] && !/^<secret:[^>]+>$/.test(body)) {
     lead += body[0]!;
     trail = `${body[body.length - 1]!}${trail}`;
     body = body.slice(1, -1);
   }
   return { lead, body, trail };
+}
+
+function isStructuredToken(token: string): boolean {
+  if (STRUCTURED_TOKEN.some((pattern) => pattern.test(token))) return true;
+  const stripped = token.replace(/^['"`(<[{]+/, '').replace(/['"`>)\]}.,;:!?]+$/, '');
+  return stripped !== token && stripped.length > 0 && STRUCTURED_TOKEN.some((pattern) => pattern.test(stripped));
 }
 
 /** Counts transitions between letters, digits, symbols, and camelCase `a`->`A` jumps. */
@@ -289,28 +303,44 @@ function tokenTransitions(token: string): number {
 function isSymbolSecret(token: string): boolean {
   if (token.length < 12 || !/^[!-~]+$/.test(token)) return false;
   if (!/[A-Za-z]/.test(token) || !/\d/.test(token)) return false;
-  const normalized = token.replace(/[.,;:]+$/, '');
-  if (STRUCTURED_TOKEN.some((pattern) => pattern.test(token) || pattern.test(normalized))) return false;
+  if (isStructuredToken(token)) return false;
   if (SECRET_SYMBOL.test(token)) return tokenTransitions(token) >= 4;
   return /[^A-Za-z0-9._-]/.test(token) && /[a-z]/.test(token) && /[A-Z]/.test(token) && tokenTransitions(token) >= 8;
 }
 
+/** Splits one whitespace-delimited token into stable prefix/suffix and a secret body, if present. */
+function matchSymbolSecretToken(raw: string): { readonly prefix: string; readonly suffix: string } | undefined {
+  if (isStructuredToken(raw)) return undefined;
+  const { lead, body, trail } = unwrapToken(raw);
+  if (isStructuredToken(body)) return undefined;
+  const labeled = LABEL_PREFIX.exec(body);
+  if (labeled) {
+    const [, label, rest] = labeled;
+    const inner = unwrapToken(rest!);
+    if (isSymbolSecret(inner.body)) {
+      return { prefix: `${lead}${label!}${inner.lead}`, suffix: `${inner.trail}${trail}` };
+    }
+    if (inner.lead === '' && inner.body.length < 12 && inner.body !== rest && isSymbolSecret(rest!)) {
+      return { prefix: `${lead}${label!}`, suffix: trail };
+    }
+    return undefined;
+  }
+  if (isSymbolSecret(body)) return { prefix: lead, suffix: trail };
+  if (lead === '' && body.length < 12 && body !== raw && isSymbolSecret(raw)) return { prefix: '', suffix: '' };
+  return undefined;
+}
+
 function hasSymbolSecret(text: string): boolean {
   for (const match of text.matchAll(/\S+/g)) {
-    const raw = match[0];
-    const { lead, body } = unwrapToken(raw);
-    if (lead === '' && body !== raw && isSymbolSecret(raw)) return true;
-    if (isSymbolSecret(body)) return true;
+    if (matchSymbolSecretToken(match[0]) !== undefined) return true;
   }
   return false;
 }
 
 function maskSymbolSecrets(text: string): string {
   return text.replace(/\S+/g, (raw) => {
-    const { lead, body, trail } = unwrapToken(raw);
-    if (lead === '' && body !== raw && isSymbolSecret(raw)) return '#';
-    if (isSymbolSecret(body)) return `${lead}#${trail}`;
-    return raw;
+    const matched = matchSymbolSecretToken(raw);
+    return matched ? `${matched.prefix}#${matched.suffix}` : raw;
   });
 }
 
