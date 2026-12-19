@@ -395,7 +395,8 @@ function withinOf(
   point: ViewportPoint,
 ): TracePointEnd['within'] {
   const box = under?.rect;
-  if (target === undefined || !isRelocatableDescriptor(target) || box === undefined || box.width <= 0 || box.height <= 0) return undefined;
+  if (target === undefined || !isRelocatableDescriptor(target)) return undefined;
+  if (box === undefined || box.width <= 0 || box.height <= 0) return undefined;
   return { target, fx: fraction((point.x - box.x) / box.width), fy: fraction((point.y - box.y) / box.height) };
 }
 

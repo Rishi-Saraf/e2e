@@ -232,6 +232,15 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
       });
     });
 
+    it.skipIf(!installed)('back to an entry whose popstate handler pushes a new entry passes and ends on the pushed entry', async () => {
+      await attempt(async (browser) => {
+        await browser.shown.navigate('/');
+        await inPage(browser, "history.pushState({}, '', '/next'); addEventListener('popstate', () => history.pushState({}, '', '#redirect'))");
+        await browser.shown.back({ timeout: 5_000 });
+        await expect.poll(() => browser.shown.url()).toBe(`${app.url}/#redirect`);
+      });
+    });
+
     it.skipIf(!installed)('back and forward between entries of one document pass every time while the page keeps calling replaceState', async () => {
       await attempt(async (browser) => {
         await browser.shown.navigate('/');
@@ -290,6 +299,27 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
         // left lands after the timeout, as before, and no public call holds
         // Chromium's history read until the budget is spent.
         await expect(browser.shown.back({ timeout: 1 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      });
+    });
+
+    it.skipIf(!installed)('back reaches a pushState entry after an iframe navigation shifted joint history', async () => {
+      await attempt(async (browser) => {
+        await browser.shown.navigate('/');
+        await inPage(
+          browser,
+          `return new Promise((resolve) => {
+            const frame = document.createElement('iframe');
+            frame.src = '/form';
+            frame.addEventListener('load', () => {
+              frame.addEventListener('load', () => resolve(true), { once: true });
+              setTimeout(() => frame.contentWindow.location.assign('/login'), 0);
+            }, { once: true });
+            document.body.append(frame);
+          })`,
+        );
+        await inPage(browser, "history.pushState(null, '', '#step-1'); history.pushState(null, '', '#step-2');");
+        await browser.shown.back();
+        expect(await browser.shown.url()).toBe(`${app.url}/#step-1`);
       });
     });
   });

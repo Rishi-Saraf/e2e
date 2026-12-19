@@ -201,10 +201,14 @@ export class Windows {
 
   /** Where a call goes, by its `EngineCall.screenId`. Never throws: every caller maps `none` and `closed` to its own failure. */
   resolve(screen: string | undefined): CallWindow {
+    if (screen === undefined) {
+      const window = this.current();
+      return window === undefined ? { kind: 'none' } : { kind: 'window', window };
+    }
     const open = this.open();
-    const window = screen === undefined ? this.current() : screen === FIRST_SCREEN ? this.first() : open.find((each) => screenId(each) === screen);
-    if (window !== undefined) return { kind: 'window', window };
-    return screen === undefined || (screen === FIRST_SCREEN && open.length === 0) ? { kind: 'none' } : { kind: 'closed', screen };
+    if (screen === FIRST_SCREEN && open.length === 0) return { kind: 'none' };
+    const window = open.find((each) => screen === FIRST_SCREEN ? this.isFirst(each) : screenId(each) === screen);
+    return window === undefined ? { kind: 'closed', screen } : { kind: 'window', window };
   }
 
   /**

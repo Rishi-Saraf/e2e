@@ -41,7 +41,7 @@ test('void an invoice', async ({ app, screen }) => {
 
 #### `getByRole`
 
-按[角色](#types)匹配节点，还可以通过无障碍名称和状态缩小范围。
+按角色匹配节点，还可以通过无障碍名称和状态缩小范围。
 
 ```ts
 getByRole(role: Role | RoleAlias, options?: RoleOptions): Locator;
@@ -55,7 +55,7 @@ screen.getByRole('button', { name: 'Save', disabled: true }); // the object form
 screen.getByRole('heading', /welcome/i, { level: 1 });
 ```
 
-无障碍名称放在第二个参数，可以是字符串或 `RegExp`，其他选项放在它后面。对象形式 `{ name: 'Save' }` 表示相同查询。选项见 [`RoleOptions`](#types)：`pressed` 表示切换按钮的按下状态，`level` 表示标题级别（1 到 6），或列表项、行、树节点的 `aria-level`。`expanded: false` 匹配处于折叠状态的节点，例如收起的菜单按钮；没有报告展开状态的节点（因为它无法展开，或其平台未报告，例如移动端引擎上的 Android 下拉框）既不匹配 `expanded: true` 也不匹配 `expanded: false`，但 [`.not.toBeExpanded()`](/reference/expect#tobechecked-tobeselected-and-tobeexpanded) 会对其通过。缺失的 `checked`、`disabled`、`selected` 或 `pressed` 状态按 `false` 处理（在网页端引擎上，Playwright 会拒绝在不支持这些状态的角色上使用 `checked`、`selected` 或 `pressed`）。对于未命名列表项或状态内的可见内容，请按文本过滤，例如 `screen.getByRole('listitem').filter({ hasText: 'Invoice 42' })`。
+无障碍名称放在第二个参数，可以是字符串或 `RegExp`，其他选项放在它后面。对象形式 `{ name: 'Save' }` 表示相同查询。选项见 `RoleOptions`：`pressed` 表示切换按钮的按下状态，`level` 表示标题级别（1 到 6），或列表项、行、树节点的 `aria-level`。`expanded: false` 匹配处于折叠状态的节点，例如收起的菜单按钮；没有报告展开状态的节点（因为它无法展开，或其平台未报告，例如移动端引擎上的 Android 下拉框）既不匹配 `expanded: true` 也不匹配 `expanded: false`，但 [`.not.toBeExpanded()`](/reference/expect#tobechecked-tobeselected-and-tobeexpanded) 会对其通过。缺失的 `checked`、`disabled`、`selected` 或 `pressed` 状态按 `false` 处理（在网页端引擎上，Playwright 会拒绝在不支持这些状态的角色上使用 `checked`、`selected` 或 `pressed`）。对于未命名列表项或状态内的可见内容，请按文本过滤，例如 `screen.getByRole('listitem').filter({ hasText: 'Invoice 42' })`。
 
 <Note>
 角色查询从不匹配无障碍树中隐藏的节点：未渲染的节点，或位于 `aria-hidden` 下的节点。其他查询类型的 `visible: true` 只保留会渲染的节点，与 `toBeVisible()` 的检查相同，因此带有 `aria-hidden` 但仍绘制的节点算作可见。参阅[隐藏的重复元素](#hidden-duplicates)。在设备或桌面端应用中，角色查询会跳过引擎标记为隐藏的所有节点，其中可能包括已滚出视口的节点：具体标记规则参阅[移动端](/reference/mobile#visibility)和[桌面端](/reference/desktop#visibility)。
@@ -63,7 +63,7 @@ screen.getByRole('heading', /welcome/i, { level: 1 });
 
 ##### `img` 别名
 
-`img` 是别名，而非角色（[`RoleAlias`](#types)）。`getByRole('img', { name })` 构建的查询与 `getByRole('image', { name })` 相同。在网页端，`image` 涵盖带有替代文本的 `<img>` 和任何带有 `role="img"` 的元素。`<img alt="">` 属于装饰元素，不会被匹配；但如果它带有 `title`、`tabindex` 或全局 ARIA 属性，则属于 `image`。
+`img` 是别名，而非角色（`RoleAlias`）。`getByRole('img', { name })` 构建的查询与 `getByRole('image', { name })` 相同。在网页端，`image` 涵盖带有替代文本的 `<img>` 和任何带有 `role="img"` 的元素。`<img alt="">` 属于装饰元素，不会被匹配；但如果它带有 `title`、`tabindex` 或全局 ARIA 属性，则属于 `image`。
 
 ##### 网页端的角色
 
@@ -321,7 +321,7 @@ await screen.tapAt({ x: '50%', y: '50%' });
 ```
 
 - 每个坐标是以视口左上角为原点的 CSS 像素值（与 `boundingBox()` 报告的坐标空间相同），或从 `'0%'` 到 `'100%'` 的视口百分比，四舍五入到最近的像素（`'100%'` 是最后一个像素）。两者可以混用：`{ x: '50%', y: 120 }`。
-- 不会解析或等待任何元素；点击落在何处由页面决定。
+- 不会解析任何元素；点击落在何处由页面决定。在移动端目标上，以数值给出的点如果在上一次操作之后没有读取过屏幕，会先在 `actionTimeout` 内等待剩余的 `transition` 预算耗尽（[移动端参考](/reference/mobile)）。
 - 使用 `config.actionTimeout`。
 - 如果语义树列出了控件，优先使用定位器，因为坐标会随布局变化。对于节点内部的点，`tap({ position })` 会为你读取节点的边界框。
 
@@ -672,7 +672,7 @@ await row.click({ modifiers: ['Shift'] });
 await screen.getByText('Shipping address').tap({ count: 3 });
 ```
 
-`click` 是 `tap` 的别名。选项为 [`TapOptions`](#types)：
+`click` 是 `tap` 的别名。选项为 `TapOptions`：
 
 - `count`：连续点击的次数，取值为正的安全整数（safe integer），默认为 1。在浏览器中，这些点击作为一次多击送达，因此三击会选中一个段落。在设备上，它们是以 `doubleTap` 的节奏按下的 `count` 次。`count: 2` 与 [`doubleTap()`](#doubletap) 是同一个操作。3 次及以上需要引擎列出 `multiTap` 操作；浏览器引擎和移动端引擎都支持。
 - `modifiers`：指针点击时按住的修饰键：`Shift`、`Control`、`Alt`、`Meta` 或 `ControlOrMeta`（Windows 和 Linux 上为 Control，macOS 上为 Meta）。浏览器引擎会按住这些修饰键。
@@ -739,6 +739,8 @@ await screen.getByLabel('Password').fill(credentials.user('member').password);
 ```
 
 `Secret` 绝不会写入日志、报告或发送给模型。
+
+在网页端，对复选框调用 `fill()` 或 `clear()`，或向数字输入框填入非数字文本时，会报 `ACTION_FAILED`。
 
 <Note>
 `fill` 直接设置值，不触发按键事件。绑定到 `keydown` 或 `keyup` 的自动补全、即时搜索框或输入掩码控件不会对它作出响应。这些情况请使用 [`pressSequentially`](#presssequentially)。
@@ -889,7 +891,7 @@ await screen.getByLabel('Receipt').setInputFiles([]);
 
 | 抛出的错误 | 触发条件 |
 | --- | --- |
-| `INVALID_ARGUMENT` | 路径为空或缺失、路径位于运行器无法搜索的目录下、无效的 payload、混用路径和 payload，或 payload 总大小达到或超过 50 MiB。 |
+| `INVALID_ARGUMENT` | 路径为空或缺失、路径位于运行器无法搜索的目录下、无效的 payload、混用路径和 payload，或 payload 总大小达到或超过 50 MiB。向没有 `multiple` 属性的文件输入框传入多个文件时也会报此错误。 |
 | `UNSUPPORTED_CAPABILITY` | 在设备上调用，或在未声明 `setInputFilePayloads` 的引擎上使用 payload。 |
 | `ACTION_FAILED` | 按钮没有打开文件选择器。 |
 
@@ -1131,7 +1133,7 @@ const card = await screen.getByTestId('order-summary').screenshot('summary');
 | `LOCATOR_AMBIGUOUS` | 有多个匹配项。 |
 | `ACTION_FAILED`、`ENGINE_FAILURE` | 滚动或截图失败或超时，例如网页端持续播放动画的匹配项。 |
 | `UNSUPPORTED_CAPABILITY` | 引擎不支持截图，或写入的图片不是 PNG 格式。 |
-| `POLICY_DENIED` | 在 iOS 和 Android 上，屏幕上的安全字段没有可遮盖的边界。 |
+| `POLICY_DENIED` | 在 iOS 和 Android 上，屏幕上的安全字段没有可遮盖的边界。在 Chromium 中，页面上的某个框架无法遮盖（例如持续繁忙的第三方小组件），或页面在截图过程中发生了变化。整张截图都会被扣留。 |
 
 #### `count`
 
@@ -1215,145 +1217,6 @@ await screen.getByTestId('spinner').waitFor({ state: 'hidden' }); // default sta
 | `isVisible()`, `isHidden()` | `false`、`true` | `LOCATOR_AMBIGUOUS` |
 | 断言 | 轮询直到超时，然后抛出 `ASSERTION_FAILED` | `LOCATOR_AMBIGUOUS` |
 | 在不属于文档的框架下执行上述任一操作 | 对于 `count()`、`all()`、`allTextContents()`、`isVisible()` 和 `isHidden()`，按没有匹配项处理；操作和读取会轮询等待框架，直到超时后抛出 `LOCATOR_NOT_FOUND`；断言则抛出 `ASSERTION_FAILED` | 匹配多个框架时为 `LOCATOR_AMBIGUOUS` |
-
-## 类型
-
-```ts
-export type Role =
-  | 'button'
-  | 'link'
-  | 'textbox'
-  | 'searchbox'
-  | 'combobox'
-  | 'listbox'
-  | 'option'
-  | 'checkbox'
-  | 'radio'
-  | 'radiogroup'
-  | 'switch'
-  | 'slider'
-  | 'spinbutton'
-  | 'progressbar'
-  | 'meter'
-  | 'image'
-  | 'heading'
-  | 'tab'
-  | 'tablist'
-  | 'tabpanel'
-  | 'menu'
-  | 'menubar'
-  | 'menuitem'
-  | 'menuitemcheckbox'
-  | 'menuitemradio'
-  | 'toolbar'
-  | 'tooltip'
-  | 'tree'
-  | 'treeitem'
-  | 'list'
-  | 'listitem'
-  | 'table'
-  | 'grid'
-  | 'row'
-  | 'rowgroup'
-  | 'rowheader'
-  | 'cell'
-  | 'gridcell'
-  | 'columnheader'
-  | 'separator'
-  | 'group'
-  | 'article'
-  | 'figure'
-  | 'form'
-  | 'status'
-  | 'alert'
-  | 'dialog'
-  | 'alertdialog'
-  | 'main'
-  | 'navigation'
-  | 'banner'
-  | 'contentinfo'
-  | 'complementary'
-  | 'region';
-
-export type RoleAlias = 'img';
-
-export type TextMatch = string | RegExp;
-
-export interface TextMatchOptions {
-  exact?: boolean;
-  visible?: boolean;
-}
-
-export interface RoleOptions extends TextMatchOptions {
-  name?: TextMatch;
-  checked?: boolean;
-  disabled?: boolean;
-  selected?: boolean;
-  expanded?: boolean;
-  pressed?: boolean;
-  level?: number;
-}
-
-export interface ActionOptions {
-  timeout?: number;
-}
-
-export interface LongPressOptions extends ActionOptions {
-  duration?: number;
-}
-
-export interface PressSequentiallyOptions extends ActionOptions {
-  delay?: number;
-}
-
-export interface SwipeOptions {
-  direction: ScrollDirection;
-  momentum?: Momentum;
-  from?: never;
-  to?: never;
-  duration?: never;
-}
-
-export interface SwipePathOptions {
-  from: ScreenPoint;
-  to: ScreenPoint;
-  duration?: number;
-  direction?: never;
-  momentum?: never;
-}
-
-export type Point = ViewportPoint; // { x: number; y: number }
-
-export type ScreenCoordinate = number | `${number}%`;
-
-export interface ScreenPoint {
-  readonly x: ScreenCoordinate;
-  readonly y: ScreenCoordinate;
-}
-
-export interface ClickOptions extends ActionOptions {
-  modifiers?: readonly KeyModifier[];
-}
-
-export type KeyModifier = 'Shift' | 'Control' | 'Alt' | 'Meta' | 'ControlOrMeta';
-
-export interface TapOptions extends ClickOptions {
-  position?: Point;
-  count?: number;
-}
-
-export type SelectOption =
-  | string
-  | { label: string; value?: never; index?: never }
-  | { value: string; label?: never; index?: never }
-  | { index: number; label?: never; value?: never };
-
-export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
-
-export type ScrollEdge = 'top' | 'bottom' | 'left' | 'right';
-
-export type Momentum = 'none' | 'slow' | 'fast';
-```
 
 ## 相关内容
 

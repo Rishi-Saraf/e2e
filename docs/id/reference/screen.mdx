@@ -49,7 +49,7 @@ Setiap query menerima `visible: true`; lihat
 
 #### `getByRole`
 
-Mencocokkan node berdasarkan [role](#types), opsional dipersempit ke accessible
+Mencocokkan node berdasarkan role, opsional dipersempit ke accessible
 name dan state.
 
 ```ts
@@ -66,7 +66,7 @@ screen.getByRole('heading', /welcome/i, { level: 1 });
 
 Accessible name berada di posisi kedua, string atau `RegExp`, dengan opsi lain
 setelahnya. Bentuk objek, `{ name: 'Save' }`, adalah query yang sama. Opsinya
-adalah [`RoleOptions`](#types): `pressed` adalah state ditekan pada tombol
+adalah `RoleOptions`: `pressed` adalah state ditekan pada tombol
 toggle, dan `level` adalah level heading, 1 sampai 6. Untuk konten terlihat di
 dalam item daftar atau status tanpa label, filter berdasarkan teks, misalnya
 `screen.getByRole('listitem').filter({ hasText: 'Invoice 42' })`.
@@ -86,7 +86,7 @@ engine, yang dapat mencakup node yang tergulir keluar dari pandangan: lihat
 
 ##### Alias `img`
 
-`img` adalah alias, bukan role ([`RoleAlias`](#types)).
+`img` adalah alias, bukan role (`RoleAlias`).
 `getByRole('img', { name })` membangun query yang sama dengan
 `getByRole('image', { name })`. Di web, `image` mencakup `<img>` dengan teks
 alt dan elemen apa pun dengan `role="img"`. `<img alt="">` adalah dekorasi dan
@@ -812,7 +812,7 @@ await row.click({ modifiers: ['Shift'] });
 await screen.getByText('Shipping address').tap({ count: 3 });
 ```
 
-`click` adalah alias `tap`. Opsinya adalah [`TapOptions`](#types):
+`click` adalah alias `tap`. Opsinya adalah `TapOptions`:
 
 - `count`: berapa banyak ketukan berturut-turut, bilangan bulat aman yang
   positif, bawaan 1. Di browser, klik tiba sebagai satu rangkaian klik (multi-klik), sehingga
@@ -1450,145 +1450,6 @@ digantikan aplikasi selagi dibaca.
 | `isVisible()`, `isHidden()` | `false`, `true` | `LOCATOR_AMBIGUOUS` |
 | Assertion | Polling sampai batas waktu, lalu `ASSERTION_FAILED` | `LOCATOR_AMBIGUOUS` |
 | Salah satu di atas di bawah frame yang tidak ada di dokumen | Sebagai nol kecocokan untuk `count()`, `all()`, `allTextContents()`, `isVisible()`, dan `isHidden()`; tindakan dan pembacaan melakukan polling untuk frame sampai batas waktu, lalu `LOCATOR_NOT_FOUND`; assertion, lalu `ASSERTION_FAILED` | `LOCATOR_AMBIGUOUS` bila beberapa frame cocok |
-
-## Tipe
-
-```ts
-export type Role =
-  | 'button'
-  | 'link'
-  | 'textbox'
-  | 'searchbox'
-  | 'combobox'
-  | 'listbox'
-  | 'option'
-  | 'checkbox'
-  | 'radio'
-  | 'radiogroup'
-  | 'switch'
-  | 'slider'
-  | 'spinbutton'
-  | 'progressbar'
-  | 'meter'
-  | 'image'
-  | 'heading'
-  | 'tab'
-  | 'tablist'
-  | 'tabpanel'
-  | 'menu'
-  | 'menubar'
-  | 'menuitem'
-  | 'menuitemcheckbox'
-  | 'menuitemradio'
-  | 'toolbar'
-  | 'tooltip'
-  | 'tree'
-  | 'treeitem'
-  | 'list'
-  | 'listitem'
-  | 'table'
-  | 'grid'
-  | 'row'
-  | 'rowgroup'
-  | 'rowheader'
-  | 'cell'
-  | 'gridcell'
-  | 'columnheader'
-  | 'separator'
-  | 'group'
-  | 'article'
-  | 'figure'
-  | 'form'
-  | 'status'
-  | 'alert'
-  | 'dialog'
-  | 'alertdialog'
-  | 'main'
-  | 'navigation'
-  | 'banner'
-  | 'contentinfo'
-  | 'complementary'
-  | 'region';
-
-export type RoleAlias = 'img';
-
-export type TextMatch = string | RegExp;
-
-export interface TextMatchOptions {
-  exact?: boolean;
-  visible?: boolean;
-}
-
-export interface RoleOptions extends TextMatchOptions {
-  name?: TextMatch;
-  checked?: boolean;
-  disabled?: boolean;
-  selected?: boolean;
-  expanded?: boolean;
-  pressed?: boolean;
-  level?: number;
-}
-
-export interface ActionOptions {
-  timeout?: number;
-}
-
-export interface LongPressOptions extends ActionOptions {
-  duration?: number;
-}
-
-export interface PressSequentiallyOptions extends ActionOptions {
-  delay?: number;
-}
-
-export interface SwipeOptions {
-  direction: ScrollDirection;
-  momentum?: Momentum;
-  from?: never;
-  to?: never;
-  duration?: never;
-}
-
-export interface SwipePathOptions {
-  from: ScreenPoint;
-  to: ScreenPoint;
-  duration?: number;
-  direction?: never;
-  momentum?: never;
-}
-
-export type Point = ViewportPoint; // { x: number; y: number }
-
-export type ScreenCoordinate = number | `${number}%`;
-
-export interface ScreenPoint {
-  readonly x: ScreenCoordinate;
-  readonly y: ScreenCoordinate;
-}
-
-export interface ClickOptions extends ActionOptions {
-  modifiers?: readonly KeyModifier[];
-}
-
-export type KeyModifier = 'Shift' | 'Control' | 'Alt' | 'Meta' | 'ControlOrMeta';
-
-export interface TapOptions extends ClickOptions {
-  position?: Point;
-  count?: number;
-}
-
-export type SelectOption =
-  | string
-  | { label: string; value?: never; index?: never }
-  | { value: string; label?: never; index?: never }
-  | { index: number; label?: never; value?: never };
-
-export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
-
-export type ScrollEdge = 'top' | 'bottom' | 'left' | 'right';
-
-export type Momentum = 'none' | 'slow' | 'fast';
-```
 
 ## Terkait
 

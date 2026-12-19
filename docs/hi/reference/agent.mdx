@@ -34,7 +34,7 @@ test('invite a teammate', async ({ agent }) => {
 | [`agent.waitFor`](#agent-waitfor) | `Promise<void>` |
 | [`agent.extract`](#agent-extract) | `Promise<InferOutput<Schema>>` |
 
-सिग्नेचर [टाइप](#types) में हैं। [बजट](#budgets) में हर मेथड का डिफ़ॉल्ट
+[बजट](#budgets) में हर मेथड का डिफ़ॉल्ट
 टाइमआउट, मॉडल कॉल, एक्शन स्टेप, और उन्हें कम करने के नियम दिए हैं। हर मेथड
 `agent` ऑप्शन लेता है: यह किसी कॉन्फ़िगर किए गए एजेंट (`agents.<name>`) का नाम
 है, जो टेस्ट के एजेंट की जगह सिर्फ़ उस एक कॉल को चलाता है।
@@ -56,7 +56,7 @@ const { summary, cache } = await agent.act('Sign in', {
 ```
 
 - NFC नॉर्मलाइज़ेशन के बाद `instruction` 1 से 8192 UTF-8 बाइट का होता है।
-- [`ActResult`](#types) में स्टेप की `summary`, खर्च हुए `modelCalls` और
+- `ActResult` में स्टेप की `summary`, खर्च हुए `modelCalls` और
   `actions`, और `cache` होता है: यानी [रीप्ले कैश](/cache) ने इसमें कैसे हिस्सा
   लिया।
 - एजेंट [एक्शन टूल](#action-tools) से काम करता है और
@@ -70,8 +70,8 @@ const { summary, cache } = await agent.act('Sign in', {
 | `maxSteps` | `number` | `agents.<name>.maxSteps`, 25 |
 | `maxModelCalls` | `number` | `agents.<name>.maxModelCalls`, 25 |
 | `agent` | `string` | टेस्ट का एजेंट |
-| `onAction` | [`ActionHook`](#types) | कोई नहीं |
-| `onBeforeAction` | [`BeforeActionHook`](#types) | कोई नहीं |
+| `onAction` | `ActionHook` | कोई नहीं |
+| `onBeforeAction` | `BeforeActionHook` | कोई नहीं |
 
 `params` की वैल्यू आपके कोड से आती हैं, मॉडल से नहीं। जो वैल्यू हर रन में
 बदलती है, उसे [`unique()`](#unique) में रैप करें। मॉडल को `Secret` का सिर्फ़
@@ -546,252 +546,6 @@ await agent.assert('no overlay covers the checkout form', { vision: 'only' }); /
 है और उसे एक रिपेयर राउंड मिलता है। अगर रिपेयर किया हुआ जवाब भी रिजेक्ट हो जाए,
 तो स्टेप `MODEL_OUTPUT_INVALID` से फ़ेल होता है, और उसका `explanation` वही
 रिजेक्शन होता है।
-
-## टाइप
-
-```ts
-export interface Agent {
-  /** Plans and executes a bounded multi-action flow; resolves with what the step did. */
-  act(instruction: string, options?: ActOptions): Promise<ActResult>;
-  /** Polls a natural-language condition until true or timed out. */
-  waitFor(condition: string, options?: WaitForOptions): Promise<void>;
-  /** Extracts and validates structured screen data. */
-  extract<Schema extends StandardSchemaV1>(
-    instruction: string,
-    options: ExtractOptions<Schema>,
-  ): Promise<StandardSchemaV1.InferOutput<Schema>>;
-  /** Judges a natural-language assertion against a fresh observation. */
-  assert(assertion: string, options?: AssertOptions): Promise<void>;
-}
-
-/**
- * Parameters and budgets for one `act` call.
- */
-export interface ActOptions extends AgentOption {
-  /**
-   * JSON-safe values the instruction refers to, at most 64 KiB and 32 levels
-   * deep. A `Secret` reaches the model by name only; the runner fills it. A
-   * value wrapped in `unique()` is different on every run, and the replay
-   * cache records a slot for it instead of the value.
-   */
-  params?: AgentParams;
-  /** Step deadline in milliseconds; defaults to `config.timeout`. */
-  timeout?: number;
-  /** Action budget; defaults to `agents.<name>.maxSteps` and can only lower it. */
-  maxSteps?: number;
-  /** Model-call budget; defaults to `agents.<name>.maxModelCalls` and can only lower it. */
-  maxModelCalls?: number;
-  /**
-   * Runs after each action the step completes, once the screen settles, and
-   * before the next one. Awaited, and its time counts toward `timeout`.
-   * Observe only: drive nothing from it. A throw fails the step.
-   */
-  onAction?: ActionHook;
-  /**
-   * Runs before each action, replayed ones included, and the step waits for
-   * it. Observe only: drive nothing from it. A throw fails the step before
-   * the action runs.
-   */
-  onBeforeAction?: BeforeActionHook;
-}
-
-/** The `onBeforeAction` hook of an `act` call. */
-export type BeforeActionHook = (event: BeforeActionEvent) => void | Promise<void>;
-
-/** The `onAction` hook of an `act` call. */
-export type ActionHook = (event: ActionEvent) => void | Promise<void>;
-
-/** The configured agent (`agents.<name>`) one call runs with, in place of the test's. */
-export interface AgentOption {
-  agent?: string;
-}
-
-/** `assert` options: one judgment, or opt-in bounded viewport exploration. */
-export interface AssertOptions extends VisionOption, AgentOption {
-  /** Look around by scrolling before judging; defaults to false. */
-  explore?: boolean;
-  /** Scroll budget; requires explore, defaults to min(10, configured maxSteps). */
-  maxSteps?: number;
-  /** Model-call budget; requires explore, defaults to min(6, configured maxModelCalls). */
-  maxModelCalls?: number;
-  /**
-   * Values the assertion refers to as `{name}`, with the same rules as `act`
-   * params. A `Secret` reaches the judge by name only, never its value.
-   */
-  params?: AgentParams;
-  /** Deadline in milliseconds; defaults to the agent's `judgmentTimeout`, 30000. */
-  timeout?: number;
-  /** Attach a redacted screenshot to the step; on by default. */
-  screenshot?: boolean;
-}
-
-/** `waitFor` options: a judgment on each screen change, at most once per `interval` while it keeps changing, until `timeout`. */
-export interface WaitForOptions extends VisionOption, AgentOption {
-  /**
-   * Values the condition refers to as `{name}`, with the same rules as `act`
-   * params. A `Secret` reaches the judge by name only, never its value.
-   */
-  params?: AgentParams;
-  /** Deadline in milliseconds; defaults to the agent's `judgmentTimeout`, 30000. */
-  timeout?: number;
-  /** Least time between two judgments of a screen that keeps changing, in milliseconds; 100 through 60000, default 3000. */
-  interval?: number;
-  /** Judgment budget; defaults to `agents.<name>.maxModelCalls` and can only lower it. */
-  maxModelCalls?: number;
-}
-
-/** `extract` options: one extraction plus one repair round, validated against `schema`. */
-export interface ExtractOptions<Schema extends StandardSchemaV1> extends VisionOption, AgentOption {
-  /** Any Standard Schema v1 validator; the output is validated against it, with one repair round. */
-  schema: Schema;
-  /** Deadline in milliseconds; defaults to the agent's `judgmentTimeout`, 30000. */
-  timeout?: number;
-}
-
-export interface VisionOption {
-  /** What the judge is shown; `false` by default. */
-  vision?: VisionMode;
-}
-
-/**
- * Evidence for `assert`, `waitFor`, and `extract`.
- *
- * - `false`: the tree.
- * - `true`: the tree and a screenshot, on every call.
- * - `'only'`: the screenshot, and not the tree.
- *
- * When pixels cannot be safely captured, `true` falls back to the tree;
- * `'only'` fails with `POLICY_DENIED`.
- */
-export type VisionMode = boolean | 'only';
-
-/** What one passing `act` step did, as the report records it. */
-export interface ActResult {
-  /** The executor's one-line account of the step, or the replay's when the cache finished it. */
-  readonly summary: string;
-  /** How the replay cache took part; absent when caching is off for the step. */
-  readonly cache?: StepCacheInfo;
-  /** Model calls the step spent; 0 when a cached replay finished it. */
-  readonly modelCalls: number;
-  /** Grammar actions and mutating tool calls the step performed. */
-  readonly actions: number;
-}
-
-/** The name `onAction` reports a committed grammar action under, e.g. `tap`, `navigate`, or `dragAt`. */
-export type ActionName =
-  | 'tap' | 'doubleTap' | 'longPress' | 'secondaryTap' | 'hover' | 'scrollTo'
-  | 'type' | 'typeSecret' | 'press' | 'select' | 'check' | 'upload' | 'drag'
-  | 'scroll' | 'scrollUntil' | 'navigate' | 'back' | 'resize' | 'typeText'
-  | 'pressKey' | 'dismissKeyboard' | 'tapAt' | 'hoverAt' | 'dragAt';
-
-/**
- * The fields `onAction` adds for an action, by action name; other actions add
- * none. Points are in the same space as `screen.tapAt` and `boundingBox()`,
- * rounded and clamped to the viewport.
- */
-export interface ActionDetails {
-  /** The dispatched point. */
-  readonly tapAt: { readonly point: Point };
-  /** The dispatched point. Mobile engines have no `hoverAt`. */
-  readonly hoverAt: { readonly point: Point };
-  /** The dispatched start and end. Mobile engines have no `dragAt`. */
-  readonly dragAt: { readonly from: Point; readonly to: Point };
-}
-
-/** What every `onAction` event carries. */
-interface ActionEventBase {
-  /** 1-based position in the step's action budget; a failed attempt uses a number too. */
-  readonly index: number;
-  /** What the action did, secrets redacted. */
-  readonly summary: string;
-  /** `model` when the executor chose the action, `replay` when the cache replayed it. */
-  readonly source: 'model' | 'replay';
-}
-
-/**
- * One completed action of an `act` step, as `onAction` receives it. Narrow on
- * `action` to read its {@link ActionDetails}; a mutating project tool reads
- * `tool:<name>`.
- */
-export type ActionEvent = ActionEventBase &
-  (
-    | { readonly action: 'tapAt' | 'hoverAt'; readonly point: Point }
-    | { readonly action: 'dragAt'; readonly from: Point; readonly to: Point }
-    | { readonly action: Exclude<ActionName, keyof ActionDetails> | `tool:${string}` }
-  );
-
-/** One action of an `act` step about to run, as `onBeforeAction` receives it. */
-export interface BeforeActionEvent {
-  /** The same `index` the action's `onAction` event carries. */
-  readonly index: number;
-  /** `model` when the executor chose the action, `replay` when the cache replays it. */
-  readonly source: 'model' | 'replay';
-}
-
-/**
- * How the replay cache took part in one agent step. `self-finalized` means
- * the full trace replayed and the step passed with zero model calls;
- * `agent-concluded` means a replayed prefix handed the step to the executor;
- * `missed` means the executor ran the step from the top.
- */
-export interface StepCacheInfo {
-  mode: 'self-finalized' | 'agent-concluded' | 'missed';
-  /** The miss or hand-off reason token; absent on `self-finalized`. */
-  reason?: TraceReplayMissReason | ReplayHandOffReason;
-  /**
-   * On a `gap` at a typed value: the rule that made the value this run's
-   * data rather than the flow's. Absent for a gap at a project tool.
-   */
-  derived?: DerivedReason;
-  /**
-   * Why a passing step that ran live was still not recorded, when the cause
-   * is the call itself: `param-collision` when a `unique()` value equals, is
-   * spelled inside, or is the encoded form of another param's value, so the
-   * recording could not tell which param a recorded input came from.
-   */
-  notRecorded?: 'param-collision';
-  replayedActions: number;
-  totalActions: number;
-  /** The step's cache key, which names its entry file (`<cache.dir>/<entry>.json` in the file store). */
-  entry?: string;
-  /**
-   * Why the replay missed or handed off, past what the reason token says:
-   * the recorded action it stopped at and what went wrong there, or the
-   * screen the recording started on against the one the step did.
-   */
-  detail?: string;
-  /** Configured model when the consulted entry was recorded; absent on older entries. */
-  recordedBy?: { readonly provider: string; readonly model: string };
-}
-
-type TraceReplayMissReason = 'retry' | 'no-entry' | 'invalid-entry' | 'truncated' | 'wrong-context';
-export type ReplayHandOffReason =
-  | 'gap'
-  | 'target-not-found'
-  | 'target-ambiguous'
-  | 'viewport-changed'
-  | 'action-failed'
-  | 'action-uncertain'
-  | 'end-mismatch';
-export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'date';
-
-/** Values an `act` instruction refers to. */
-export type AgentParams = Readonly<Record<string, AgentParam>>;
-
-/** A JSON-safe value, a `Secret`, or a `Unique` string. */
-export type AgentParam =
-  | JsonPrimitive
-  | Secret
-  | Unique
-  | readonly AgentParam[]
-  | { readonly [key: string]: AgentParam };
-```
-
-हर `StepCacheInfo.reason` का मतलब
-[स्टेप रीप्ले क्यों नहीं हुआ](/cache#why-a-step-was-not-replayed) में बताया गया
-है।
-
-`Unique` वह है जो [`unique()`](#unique) लौटाता है।
 
 ## unique
 

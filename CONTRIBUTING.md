@@ -124,11 +124,12 @@ with what is missing, when all of these hold:
   or reply with why it does not apply, then resolve it. A thread someone else
   opened does not count if you resolved it without replying.
 
-The label vouches for one commit. A push, a merge conflict, a maintainer's
-review that requests changes, a move back to draft, or the
-`needs:maintainer-decision` label removes it; comment `/ready` again
-once the PR is back in shape. Do not ask for the label while review feedback
-is still open.
+A merge conflict, a failing CI check, a maintainer's review that requests
+changes, a move back to draft, or the `needs:compliance` or
+`needs:maintainer-decision` label removes it; plain comments and pushes do not
+remove it unless CI fails or a conflict appears. Comment `/ready` again once
+the PR is back in shape. Do not ask for the label while review feedback is
+still open.
 
 ## The contract
 
@@ -365,9 +366,11 @@ rerun `pnpm check:peer-ranges` before retrying the release.
   `@next`.
 - `nightly`: a snapshot of `main` published by the release workflow every
   night at 03:00 UTC, and on demand by running the workflow by hand from the
-  Actions tab. A night with nothing new on `main` publishes nothing, and a
-  commit whose `spec gate` is not green fails the run instead of shipping.
-  Install with `@nightly`.
+  Actions tab. It ships the newest commit on `main` whose `spec.yml` push run
+  passed (waiting briefly if `HEAD` is still running, and falling back to an
+  earlier passing commit when `HEAD` failed). A night with nothing new on
+  `main` publishes nothing, and a night where no commit since the last nightly
+  passed fails the run instead of shipping. Install with `@nightly`.
 - `canary`: a build of `main` cut by hand ahead of the next versioned release.
   Install with `@canary`. The quickstart installs `latest`.
 

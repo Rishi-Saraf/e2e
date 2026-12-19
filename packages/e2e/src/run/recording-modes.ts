@@ -97,8 +97,8 @@ export function isRecordingMode(value: unknown): value is RecordingMode {
 export function legacyTraceSpelling(value: unknown): { readonly was: string; readonly mode: RecordingMode } | undefined {
   const block = typeof value === 'object' && value !== null && !Array.isArray(value);
   const record = block ? (value as { record?: unknown }).record : value;
-  const mode = record === 'retries' ? 'on-all-retries' : record === 'all' ? 'on' : undefined;
-  if (mode === undefined) return undefined;
+  if (record !== 'retries' && record !== 'all') return undefined;
+  const mode = record === 'retries' ? 'on-all-retries' : 'on';
   return { was: block ? `{ record: '${record}' }` : `'${record}'`, mode };
 }
 

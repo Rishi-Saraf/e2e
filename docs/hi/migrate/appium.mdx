@@ -50,7 +50,7 @@ e2e Appium सर्वर, उसके ड्राइवर और क्ल�
 | `appium:app` | `app: { appPath }`। बिल्ड खुद इंस्टॉल करें, [अपने ऐप को टारगेट करें](/mobile#point-at-your-app) देखें |
 | `appium:bundleId`, `appium:appPackage` | `app: { bundleId }`, वह ऐप जिसे `app.open()` लॉन्च करता है |
 | `appium:processArguments`, `appium:optionalIntentArguments` | `app.launchArguments`, स्ट्रिंग की लिस्ट या आर्ग्युमेंट नाम से वैल्यू का ऑब्जेक्ट |
-| `appium:permissions` | `app.permissions: { camera: 'grant' }`। हर [`DevicePermission`](/reference/mobile#device-fixture) नाम `grant`, `deny` या `reset` लेता है |
+| `appium:permissions` | `app.permissions: { camera: 'grant' }`। हर [`DevicePermission`](/reference/mobile#launch-arguments-and-permissions) नाम `grant`, `deny` या `reset` लेता है |
 | `appium:noReset` | `true` डिफ़ॉल्ट है, इसलिए ऐप का डेटा साफ़ नहीं होता। `false` के लिए टेस्ट की शुरुआत में `app.clearState()` कॉल करें |
 | `appium:fullReset` | `device.installApp(path, { reinstall: true })` |
 | `appium:newCommandTimeout`, WebDriverAgent टाइमआउट | ज़रूरत नहीं। एक्शन `actionTimeout`, असर्शन `assertionTimeout` और टेस्ट `timeout` इस्तेमाल करते हैं |

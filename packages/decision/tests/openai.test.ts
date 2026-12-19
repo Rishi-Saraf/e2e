@@ -51,9 +51,10 @@ describe('OpenAI Decisions API', () => {
     const { model, requests } = openaiDecision((request, call) =>
       request.questions.map((question) => {
         if (question.name === 'operation') {
-          return call === 0
-            ? { type: 'choice', name: 'operation', choice: 'tap', confidence: 0.93, probabilities: (question.choices ?? []).map(({ value }) => ({ value, probability: value === 'tap' ? 0.95 : value === 'done' ? 0.05 : 0 })) }
-            : unanimous(question, 'done', 0.9);
+          if (call !== 0) return unanimous(question, 'done', 0.9);
+          const weights = new Map([['tap', 0.95], ['done', 0.05]]);
+          const probabilities = (question.choices ?? []).map(({ value }) => ({ value, probability: weights.get(value) ?? 0 }));
+          return { type: 'choice', name: 'operation', choice: 'tap', confidence: 0.93, probabilities };
         }
         if (question.name === 'verdict') return unanimous(question, 'holds', 0.9);
         return unanimous(question, question.choices?.[0]?.value ?? '', 0.6);

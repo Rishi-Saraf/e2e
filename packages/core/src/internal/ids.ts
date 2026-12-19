@@ -10,15 +10,12 @@ export function encodeTitle(title: string): string {
   let out = '';
   for (const byte of bytes) {
     const ch = String.fromCharCode(byte);
-    if (
+    const isAsciiAlphaNum =
       (byte >= 0x41 && byte <= 0x5a) ||
       (byte >= 0x61 && byte <= 0x7a) ||
-      (byte >= 0x30 && byte <= 0x39) ||
-      ch === '-' ||
-      ch === '.' ||
-      ch === '_' ||
-      ch === '~'
-    ) {
+      (byte >= 0x30 && byte <= 0x39);
+    const isUnreservedPunct = ch === '-' || ch === '.' || ch === '_' || ch === '~';
+    if (isAsciiAlphaNum || isUnreservedPunct) {
       out += ch;
     } else {
       out += `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
@@ -95,7 +92,7 @@ export function canonicalJson(value: unknown): string {
  * collation must never be used here: it is environment-dependent, and a digest
  * that depends on the host locale is not canonical.
  */
-function compareStrings(a: string, b: string): number {
+export function compareStrings(a: string, b: string): number {
   if (a === b) return 0;
   return a < b ? -1 : 1;
 }

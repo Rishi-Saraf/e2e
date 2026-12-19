@@ -4,8 +4,8 @@
  * and its keyboard and mouse.
  */
 
-import type { Deadline } from '@e2e-dev/core/engine';
-import type { Session } from './cdp/connection.ts';
+import { EngineError, sleep, type Deadline } from '@e2e-dev/core/engine';
+import { ProtocolError, type Session } from './cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, type InputTarget } from './cdp/input.ts';
 import { callForPlainData } from './evaluate.ts';
 
@@ -21,7 +21,46 @@ const SKIP_FRAMES = 2 ** 31 - 1;
 /** The isolated world the engine's own page-side reads run in, apart from the app's globals. */
 export const WORLD_NAME = '__e2e_electron__';
 
-type PageEvent = 'close' | 'crash' | 'load' | 'document';
+/** Chromium rejects top-level Page commands while a new RenderFrameHost has committed in the renderer but not yet in the browser process. */
+const COMMITTING_PAGE = /Not attached to an active page/;
+const COMMIT_RETRY_MS = 10;
+
+/**
+ * Retries a CDP `Page.*` command across Chromium's brief RenderDocument commit
+ * gap until it succeeds or `deadline` expires. Calls `onRefused` on a
+ * committing-page refusal so a caller can withdraw an optimistic commit mark
+ * before waiting.
+ */
+export async function retryWhileCommitting<T>(
+  send: () => Promise<T>,
+  deadline: Deadline,
+  signal?: AbortSignal,
+  onRefused?: () => void,
+): Promise<T> {
+  let lastCause: unknown;
+  for (let attempt = 0; ; attempt += 1) {
+    if (attempt > 0 && deadline.remaining() <= 0) {
+      throw new EngineError('OPERATION_TIMEOUT', 'timed out waiting for the page to finish committing', {
+        retryable: false,
+        cause: lastCause,
+      });
+    }
+    try {
+      return await send();
+    } catch (cause) {
+      if (!(cause instanceof ProtocolError) || cause.code !== -32000 || !COMMITTING_PAGE.test(cause.message)) throw cause;
+      lastCause = cause;
+      onRefused?.();
+      const remaining = deadline.remaining();
+      if (remaining <= 0) {
+        throw new EngineError('OPERATION_TIMEOUT', 'timed out waiting for the page to finish committing', { retryable: false, cause });
+      }
+      await sleep(Math.min(COMMIT_RETRY_MS, remaining), signal);
+    }
+  }
+}
+
+type PageEvent = 'close' | 'crash' | 'load' | 'document' | 'navigate';
 
 /** What a page function threw, as the protocol reports it. */
 export function thrown(details: { readonly text: string; readonly exception?: { readonly description?: string } }): string {
@@ -34,9 +73,12 @@ export class PageTarget implements InputTarget {
   readonly held: HeldInput;
   private address: string;
   private closed = false;
+  private staysOpen: (() => Promise<boolean>) | undefined;
   private isolated: Promise<number> | undefined;
+  private readonly bindings = new Map<string, Promise<void>>();
   private readonly scripts = new Map<string, { contextId: number | undefined; handle: Promise<string> }>();
   private documents = 0;
+  private toDocument = 0;
   private withinDocument = 0;
   private inChildFrames = 0;
   /** Whether the current document fired its load event. */
@@ -68,6 +110,22 @@ export class PageTarget implements InputTarget {
 
   isClosed(): boolean {
     return this.closed;
+  }
+
+  /**
+   * The browser destroyed the page's own target, as it does when the window
+   * closes and when the app quits: `staysOpen` tells the two apart. A
+   * connection that drops closes the page without this.
+   */
+  destroyed(staysOpen: () => Promise<boolean>): void {
+    if (this.closed) return;
+    this.staysOpen = staysOpen;
+    this.emit('close');
+  }
+
+  /** Whether the window closed while its app stays open: the browser destroyed the page's own target, and the app is not quitting. */
+  async closedAlone(): Promise<boolean> {
+    return this.staysOpen !== undefined && (await this.staysOpen());
   }
 
   on(event: PageEvent, handler: () => void): () => void {
@@ -127,6 +185,17 @@ export class PageTarget implements InputTarget {
     return first;
   }
 
+  /** How many times the page's main frame went to another document: a window that closes tears its document down without one. */
+  get documentNavigations(): number {
+    return this.toDocument;
+  }
+
+  /** The page's main frame went to another document. */
+  navigatedToDocument(): void {
+    this.toDocument += 1;
+    this.emit('navigate');
+  }
+
   /** How many times the page went to another history entry of the same document (a fragment, pushState, back to one). */
   get sameDocumentNavigations(): number {
     return this.withinDocument;
@@ -174,6 +243,7 @@ export class PageTarget implements InputTarget {
    */
   crashed(): void {
     this.documentChanged();
+    this.bindings.clear();
     this.gestures = Promise.resolve();
     this.keyboard.reset();
     this.mouse.reset();
@@ -264,6 +334,24 @@ export class PageTarget implements InputTarget {
     return this.isolated;
   }
 
+  /** The execution context of the current document's isolated world if it has already been created. */
+  currentWorld(): Promise<number> | undefined {
+    return this.isolated;
+  }
+
+  /** Registers a DevTools runtime binding in the engine's isolated world once per session. */
+  ensureBinding(name: string): Promise<void> {
+    let pending = this.bindings.get(name);
+    if (pending === undefined) {
+      pending = this.session.send('Runtime.addBinding', { name, executionContextName: WORLD_NAME }).then(() => undefined);
+      this.bindings.set(name, pending);
+      pending.catch(() => {
+        if (this.bindings.get(name) === pending) this.bindings.delete(name);
+      });
+    }
+    return pending;
+  }
+
   /**
    * Keeps a function as a private DevTools handle until Chromium destroys
    * its context. Only constant engine sources belong here, never call data.
@@ -308,21 +396,40 @@ export class PageTarget implements InputTarget {
    * load the document before it was still finishing does not count. Rejects
    * when the window closes or its renderer crashes instead.
    */
-  async reload(): Promise<void> {
-    const before = this.documents;
+  async reload(
+    budget: { readonly send: <T>(input: () => Promise<T>) => Promise<T>; readonly withdraw: () => void; readonly waits: Deadline },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let before = this.documents;
+    const stopRetry = new AbortController();
+    const onSignalAbort = (): void => stopRetry.abort(signal?.reason);
+    if (signal?.aborted) stopRetry.abort(signal.reason);
+    else signal?.addEventListener('abort', onSignalAbort, { once: true });
     let stop: () => void = () => undefined;
     const ended = new Promise<never>((_resolve, reject) => {
-      const gone = (): void => reject(new Error('the window closed or its renderer crashed while it reloaded (Target closed)'));
+      const gone = (): void => {
+        stopRetry.abort();
+        reject(new Error('the window closed or its renderer crashed while it reloaded (Target closed)'));
+      };
       const stops = [this.on('close', gone), this.on('crash', gone)];
       stop = () => stops.forEach((off) => off());
     });
     ended.catch(() => undefined);
     try {
-      await this.session.send('Page.reload');
+      const sendReload = (): Promise<unknown> => {
+        // Re-read before each attempt so an earlier navigation that finished during a commit-gap retry cannot satisfy this reload.
+        before = this.documents;
+        return this.session.send('Page.reload');
+      };
+      const reload = retryWhileCommitting(() => budget.send(sendReload), budget.waits, stopRetry.signal, () => budget.withdraw());
+      reload.catch(() => undefined);
+      await Promise.race([reload, ended]);
       while (this.documents === before) await Promise.race([this.next('document'), ended]);
       if (!this.loaded) await Promise.race([this.next('load'), ended]);
     } finally {
       stop();
+      stopRetry.abort();
+      signal?.removeEventListener('abort', onSignalAbort);
     }
   }
 

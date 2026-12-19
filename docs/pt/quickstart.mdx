@@ -1,6 +1,6 @@
 ---
 title: Início rápido
-description: "Instale o e2e e rode seu primeiro teste end-to-end em minutos, com um prompt para um agente de código como o Claude Code ou o Cursor, ou passo a passo com npx e2e init."
+description: "Configure o e2e com um agente de código ou com npx e2e init. Escolha uma assinatura existente, outro provedor ou só localizadores antes de escrever seu primeiro teste."
 "og:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
 "twitter:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
 ---
@@ -12,11 +12,8 @@ import { VideoCard } from '../snippets/video-card.jsx';
 
 export const setupPrompt = `Configure testes end-to-end com o e2e neste projeto. Documentação: \`https://e2e.com/docs/quickstart.md\`
 
-1. Se eu escolhi só localizadores, pule a configuração do agente. Caso contrário, mantenha meu provedor ou pergunte sobre Claude Code, Codex, GitHub Copilot ou outra assinatura antes de oferecer um modelo local, acesso por API ou só localizadores.
-2. Para uma configuração nova, rode \`npx e2e init --yes\` (ou o equivalente em
-   pnpm ou bun). Escolha um \`--gateway <id>\` entre os listados em
-   \`e2e init --help\`, ou \`--gateway none\` para usar só localizadores.
-   Adicione \`--engine mobile\` para iOS ou Android.
+1. Mantenha o provedor que eu escolhi ou que já está configurado. Se eu não escolhi, pergunte qual login usar (Claude Code, Codex, GitHub Copilot ou outra assinatura) antes de oferecer um modelo local ou acesso por API. Pare e espere minha resposta antes de configurar ou de escrever testes. Use só localizadores quando eu pedir explicitamente, mesmo sem uma chave de API.
+2. Para uma configuração nova, rode \`npx e2e init --yes --gateway <id>\` (ou o equivalente em pnpm ou bun). Escolha o \`<id>\` entre os listados em \`e2e init --help\`, ou \`--gateway none\` para usar só localizadores. Adicione \`--engine mobile\` para iOS ou Android.
 3. Siga a skill do e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` ou \`node_modules/e2e/skills/e2e/SKILL.md\`). Configure o provedor, se necessário, e instale as dependências que faltarem. Se eu precisar fazer login, mostre o comando e espere por mim.
 4. Aponte o alvo para este app. Para web, defina a URL e o comando do servidor de desenvolvimento. Para mobile, adapte o exemplo do app Settings para este app.
 5. Rode o exemplo e corrija os erros de configuração até ele passar.

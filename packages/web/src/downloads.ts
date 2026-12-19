@@ -11,10 +11,21 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser, BrowserContext, CDPSession, Download, Page } from 'playwright-core';
-import { EngineError } from '@e2e-dev/core/engine';
+import { EngineError, TestError } from '@e2e-dev/core/engine';
 import type { LeaseDownloads } from './provider.ts';
 import { invalidState, message } from './support.ts';
 import { NO_PAGE_OPEN } from './tab-target.ts';
+
+/** Distinguish a trigger that stalled from downloads that never started or never finished. */
+export function downloadTimeout(api: string, waitMs: number, triggerMs: number | undefined, started: number, count: number): TestError {
+  if (triggerMs === undefined) return new TestError('ACTION_FAILED', `${api} exceeded its timeout of ${waitMs}ms`);
+  if (started < count) {
+    const progress = count === 1 ? 'no download' : `${started} of ${count} downloads`;
+    return new TestError('ACTION_FAILED', `${progress} started within ${waitMs}ms; the trigger resolved after ${triggerMs}ms`);
+  }
+  const subject = count === 1 ? 'the download' : `${count} downloads`;
+  return new TestError('ACTION_FAILED', `${subject} did not finish within ${waitMs}ms`);
+}
 
 /** One browser-level CDP session per connection: a download behavior lives as long as the session that set it. */
 const browserSessions = new WeakMap<Browser, Promise<CDPSession>>();

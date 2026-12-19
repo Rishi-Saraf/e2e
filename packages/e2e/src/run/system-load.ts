@@ -255,7 +255,8 @@ function cgroupV1MemoryPercent(readText: SystemLoadProbe['readText'], dirs: read
   for (const dir of dirs) {
     const limit = readInteger(readText, path.posix.join(dir, 'memory.limit_in_bytes'), WHOLE_NUMBER);
     const usage = readInteger(readText, path.posix.join(dir, 'memory.usage_in_bytes'), WHOLE_NUMBER);
-    if (limit === undefined || usage === undefined || limit <= 0 || limit >= UNLIMITED_BYTES || limit >= totalBytes) continue;
+    if (limit === undefined || usage === undefined) continue;
+    if (limit <= 0 || limit >= UNLIMITED_BYTES || limit >= totalBytes) continue;
     const inactiveFile = readInteger(readText, path.posix.join(dir, 'memory.stat'), /^total_inactive_file\s+(\d+)\s*$/mu);
     fullest = peak(fullest, (Math.max(0, usage - (inactiveFile ?? 0)) / limit) * 100);
   }

@@ -34,6 +34,8 @@ console.log(await context.screen.getByTestId('sale-price').textContent());
 
 ### Launching
 
+<Fold>
+
 | Function | Returns |
 | --- | --- |
 | [`launch`](#launch) | `Promise<Context>` |
@@ -247,6 +249,8 @@ import { secrets } from '@e2e-dev/core';
 await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
 ```
 
+</Fold>
+
 ### Context
 
 `launch()` returns a `Context<Engine>`. TypeScript infers
@@ -255,7 +259,7 @@ the engine, so `launch(web())` gives you `context.cookies()` and
 from `@e2e-dev/core` for a helper that works with every engine, or use
 `Context<WebEngine>` for one that needs browser methods.
 
-The [test fixture](/reference/context#types) uses `Context` from `e2e`.
+The [test fixture](/reference/context) uses `Context` from `e2e`.
 It adds `name` and `target` to each context.
 
 | Member | Returns |
@@ -280,6 +284,8 @@ It adds `name` and `target` to each context.
   Await every call. One that nothing awaits rejects unhandled when its
   context is closed, and Node.js ends the program there.
 </Note>
+
+<Fold>
 
 #### `agent`
 
@@ -312,7 +318,7 @@ and set `cache` on `launch`. Replace `act`'s `cacheKey` with a context `name`.
 #### `storage`
 
 The context's persisted storage as one `Blob`: cookies and local storage on
-a browser.
+a browser, or app data on [supported mobile devices](/mobile#what-differs-from-the-web).
 
 | Method | Returns |
 | --- | --- |
@@ -320,9 +326,12 @@ a browser.
 | `set(storage)` | `Promise<void>` |
 | `clear()` | `Promise<void>` |
 
-`set` closes the app if it runs and replaces the whole storage with what
-`get()` returned, and `clear` closes it and empties it. The app stays
-closed: open it again with `app.open()`. The blob holds credentials in the clear: keep it out of logs
+`set` closes the app if it's running and replaces the whole storage with what
+`get()` returned. `clear` clears browser storage or resets the mobile app.
+On iOS, it leaves keychain items in place, so the app may stay signed in.
+Both leave the app closed. Open it again with `app.open()`.
+
+The blob holds credentials in the clear: keep it out of logs
 and version control. Restored in the same process, the same `Blob` object
 `get()` returned has the secret values of the context that read it redacted,
 and is refused with `SESSION_MISMATCH` by a context of another engine, engine
@@ -331,8 +340,8 @@ and with `SESSION_EXPIRED` once the storage it holds has expired. A copy
 (`blob.slice()`, `new Blob([blob])`) or bytes loaded from disk carry none of
 these, so configure the secrets on the restoring context. A blob that holds
 no storage the engine wrote is refused with `SESSION_INVALID`. On `web()`,
-that error leaves open tabs and their storage intact. An engine with no storage to read, such as `mobile()`,
-throws `UNSUPPORTED_CAPABILITY` from `get` and `set`.
+that error leaves open tabs and their storage intact. An engine with no storage to read, including a mobile
+provider without `storage`, throws `UNSUPPORTED_CAPABILITY` from `get` and `set`.
 
 ```ts
 const storage = await context.storage.get();
@@ -367,6 +376,8 @@ disable replay. Every context uses the launch settings.
 
 [Replay recorded steps](/core#replay-recorded-steps) says how a recording is
 keyed and when it is saved.
+
+</Fold>
 
 ## Related
 

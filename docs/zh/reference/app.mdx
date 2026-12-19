@@ -139,7 +139,7 @@ const header = await app.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 8
 | --- | --- |
 | `INVALID_ARGUMENT` | 未知选项、`clip` 不是尺寸为正数的矩形，或 `clip` 与视口或页面没有交集。 |
 | `UNSUPPORTED_CAPABILITY` | 引擎不支持截图、在未声明 `fullPageScreenshots` 的引擎上使用 `fullPage`、在不支持 `observe` 或截图格式不是 PNG 的引擎上使用 `clip`，或在 Electron 上整页截图单边超过 16384 个图像像素（请改用 `clip` 裁剪）。 |
-| `POLICY_DENIED` | 在 iOS 和 Android 上，屏幕上的安全字段没有可供遮蔽的边界。 |
+| `POLICY_DENIED` | 在 iOS 和 Android 上，屏幕上的安全字段没有可供遮蔽的边界。在 Chromium 中，页面上的某个框架无法遮盖（例如持续繁忙的第三方小组件），或页面在截图过程中发生了变化。整张截图都会被扣留。 |
 | `ENGINE_FAILURE` | 截图失败。 |
 
 <Note>
@@ -188,51 +188,6 @@ if ('path' in video) console.log(video.path);
 | --- | --- |
 | `INVALID_ARGUMENT` | 当前没有正在进行的录制。 |
 | `ENGINE_FAILURE` | 引擎未写入任何视频。 |
-
-## 类型
-
-```ts
-export interface App {
-  readonly baseUrl: string | undefined;
-  open(path?: string): Promise<void>;
-  restart(): Promise<void>;
-  clearState(): Promise<void>;
-  back(): Promise<void>;
-  screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
-  screenshot(options: AppScreenshotOptions): Promise<string>;
-  startRecording(options?: RecordingOptions): Promise<void>;
-  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
-}
-
-export interface ScreenshotClip {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface AppScreenshotOptions {
-  fullPage?: boolean;
-  clip?: ScreenshotClip;
-}
-
-export interface RecordingOptions {
-  readonly name?: string;
-}
-
-export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
-
-export interface RecordedVideoFile {
-  readonly path: string;
-  readonly startedAt: string;
-}
-
-export interface RecordedVideoLink {
-  readonly url: string;
-  readonly mediaType: string;
-  readonly startedAt: string;
-}
-```
 
 ## 相关内容
 

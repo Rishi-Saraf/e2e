@@ -700,7 +700,9 @@ export function mapTraceText(trace: ActionTrace, map: TraceTextMap): ActionTrace
   const summary = map(trace.summary);
   const startPath = trace.startPath === undefined ? undefined : map(trace.startPath);
   const endPath = trace.endPath === undefined ? undefined : map(trace.endPath);
-  if (summary === undefined || (trace.startPath !== undefined && startPath === undefined) || (trace.endPath !== undefined && endPath === undefined)) {
+  const startMissing = trace.startPath !== undefined && startPath === undefined;
+  const endMissing = trace.endPath !== undefined && endPath === undefined;
+  if (summary === undefined || startMissing || endMissing) {
     return undefined;
   }
   const endAnchors = trace.endAnchors === undefined ? undefined : mapDescriptors(trace.endAnchors, map);

@@ -8,13 +8,9 @@ import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
 export const migrationPrompt = `Migre os testes do Appium deste projeto para o e2e, um teste por vez. Documentação: \`https://e2e.com/docs/migrate/appium.md\` e \`https://e2e.com/docs/mobile.md\`
 
 1. Leia o guia de migração e o guia mobile.
-2. Os testes do e2e rodam no Node, em TypeScript por padrão ou em JavaScript. Se a suíte do Appium for em Java, Python ou outra linguagem, ou se o projeto não tiver \`package.json\`, crie o projeto de testes em uma pasta \`e2e/\` ao lado do app.
-3. Se eu escolhi só localizadores, pule a configuração do agente. Caso contrário, mantenha meu provedor ou pergunte sobre Claude Code, Codex, GitHub Copilot ou outra assinatura antes de oferecer um modelo local, acesso por API ou só localizadores.
-4. Para uma configuração nova, rode \`npx e2e init --yes --engine mobile\` no
-   projeto de testes (ou o equivalente em pnpm ou bun). Escolha um
-   \`--gateway <id>\` entre os listados em \`e2e init --help\`, ou
-   \`--gateway none\` para usar só localizadores. Adapte ou remova o exemplo
-   gerado.
+2. Mantenha o provedor que eu escolhi ou que já está configurado. Se eu não escolhi, pergunte qual login usar (Claude Code, Codex, GitHub Copilot ou outra assinatura) antes de oferecer um modelo local ou acesso por API. Pare e espere minha resposta antes de configurar ou de escrever testes. Use só localizadores quando eu pedir explicitamente, mesmo sem uma chave de API.
+3. Os testes do e2e rodam no Node, em TypeScript por padrão ou em JavaScript. Se a suíte do Appium for em Java, Python ou outra linguagem, ou se o projeto não tiver \`package.json\`, crie o projeto de testes em uma pasta \`e2e/\` ao lado do app.
+4. Para uma configuração nova, rode \`npx e2e init --yes --gateway <id> --engine mobile\` no projeto de testes (ou o equivalente em pnpm ou bun). Escolha o \`<id>\` entre os listados em \`e2e init --help\`, ou \`--gateway none\` para usar só localizadores. Adapte ou remova o exemplo gerado.
 5. Siga a skill do e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` ou \`node_modules/e2e/skills/e2e/SKILL.md\`). Para um provedor novo, configure-o e mostre o comando de login, se algum for necessário. Espere eu fazer login se isso for pedido.
 6. Porte as capabilities para a configuração do e2e com a tabela do guia: um alvo por plataforma com \`mobile({ platform, device })\`, e \`app: { bundleId, appPath, launchArguments, permissions }\` em cada alvo. Mova senhas e tokens para \`credentials\` ou \`secrets\`.
 7. Instale as dependências, depois rode \`npx e2e doctor\` (e2e 0.23.0 ou mais recente) e corrija o que ele apontar.
@@ -54,7 +50,7 @@ Para uma migração que se estende por várias sessões, instale a [skill `e2e`]
 | `appium:app` | `app: { appPath }`. Instale o build você mesmo, veja [Aponte para o seu app](/mobile#point-at-your-app) |
 | `appium:bundleId`, `appium:appPackage` | `app: { bundleId }`, o app que `app.open()` inicia |
 | `appium:processArguments`, `appium:optionalIntentArguments` | `app.launchArguments`, uma lista de strings ou um objeto que mapeia o nome de cada argumento para o valor dele |
-| `appium:permissions` | `app.permissions: { camera: 'grant' }`. Cada nome de [`DevicePermission`](/reference/mobile#device-fixture) aceita `grant`, `deny` ou `reset` |
+| `appium:permissions` | `app.permissions: { camera: 'grant' }`. Cada nome de [`DevicePermission`](/reference/mobile#launch-arguments-and-permissions) aceita `grant`, `deny` ou `reset` |
 | `appium:autoGrantPermissions` (Android) | `app.permissions: 'all'`, que concede todas as permissões de tempo de execução que o app declara |
 | `appium:noReset` | `true` é o padrão, então nada apaga os dados do app. Para `false`, chame `context.storage.clear()` no início do teste e depois `app.open()`. Em um iPhone físico, que não tem como apagar os dados, reinstale com `app.install(path, { reinstall: true })` |
 | `appium:fullReset` | `app.install(path, { reinstall: true })` |

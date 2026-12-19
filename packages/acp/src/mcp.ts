@@ -161,7 +161,7 @@ async function forward(
       new Request(`http://127.0.0.1${incoming.url ?? '/'}`, { method, headers, ...(body === undefined ? {} : { body }) }),
     );
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
-    if (response.body === null) outgoing.end();
+    if (response.body === null) {outgoing.end();}
     else {
       const source = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream);
       // pipeline destroys both ends on failure; remember whether the source
@@ -175,7 +175,7 @@ async function forward(
     if (!outgoing.headersSent) {
       outgoing.writeHead(500);
       outgoing.end('Internal server error');
-    } else outgoing.destroy();
+    } else {outgoing.destroy();}
     const detail = cause instanceof Error ? cause.message : String(cause);
     reportFailure(new Error(`step-tool request forwarding failed: ${detail}`, { cause }));
   }

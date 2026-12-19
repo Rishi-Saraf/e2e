@@ -120,4 +120,16 @@ describe('an exact label query composed as a has filter', () => {
     expect(await testIds(byLabel('Fallback', false))).toEqual(['missing-ref']);
     expect(await testIds({ kind: 'query', query: { kind: 'label', value: { kind: 'regexp', source: 'Fallback', flags: '' } } })).toEqual(['missing-ref']);
   });
+
+  it('reads no labels from a labels property an app keeps on another element', async () => {
+    const page = await testPage(handle);
+    await page.setContent(`
+      <issue-card id="card">Fix login</issue-card>
+      <script>document.getElementById('card').labels = ['urgent'];</script>
+      <input aria-label="Assignee" data-testid="assignee">
+    `);
+    expect(await testIds(byLabel('Assignee', true))).toEqual(['assignee']);
+    const observed = await handle.observe({}, op);
+    expect(JSON.stringify(observed.root)).toContain('Fix login');
+  });
 });

@@ -519,8 +519,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, device, screen 
 हर async मेथड `device.<method>` नाम का रिकॉर्ड किया हुआ स्टेप है, जो
 `config.actionTimeout` से बँधा होता है। `back`, `home`, `pressRemote`, `pressButton`,
 `shake`, `lock`, `unlock`, `alert`, `dismissKeyboard`, `setOrientation`, और `fold` [`transition`](#transition)
-बजट के लिए एक्शन गिने जाते हैं। नीचे हर एंट्री में उस मेंबर का डिक्लेरेशन है; ये जो
-टाइप इस्तेमाल करते हैं वे [टाइप](#device-fixture) में हैं।
+बजट के लिए एक्शन गिने जाते हैं।
 
 | थ्रो करता है | कब |
 | --- | --- |
@@ -644,7 +643,7 @@ await device.setPermission('location', 'deny');
 await app.open();
 ```
 
-- `permission` एक [`DevicePermission`](#device-fixture) है; `state` `grant`, `deny`,
+- `permission` एक [`DevicePermission`](#launch-arguments-and-permissions) है; `state` `grant`, `deny`,
   या `reset` होता है।
 
 | थ्रो करता है | कब |
@@ -1545,157 +1544,6 @@ await agent.act('Open About and read the iOS version');
 - स्टेप के अंदर ऐप बदलने के बजाय स्टेप्स के बीच `device` फ़िक्स्चर से ऐप बदलें।
 - [`device.openLink`](#openlink) के बाद रिकॉर्ड हुआ स्टेप तब रीप्ले होता है जब लिंक फिर
   से उसी स्क्रीन पर खुले।
-
-## टाइप
-
-### इंजन ऑप्शन
-
-हर `MobileOptions` मेंबर को उसके JSDoc के साथ ऊपर [इंजन](#engine) एंट्री में डिक्लेयर
-किया गया है।
-
-```ts
-/** A permission's state: held, refused, or not asked for yet, so the OS asks again. */
-export type PermissionState = 'grant' | 'deny' | 'reset';
-
-/**
- * Permissions an app holds when it launches, by name, or `'all'` to grant
- * every one the platform can. On Android that is each runtime permission the
- * app declares; the rest are skipped. On an iOS simulator it is each privacy
- * service the runtime can set, location `always` included. The simulator
- * refuses to set notifications.
- */
-export type LaunchPermissions = Readonly<Partial<Record<DevicePermission, PermissionState>>> | 'all';
-```
-
-### डिवाइस फ़िक्स्चर
-
-हर `Device` मेंबर को उसके JSDoc के साथ ऊपर [डिवाइस](#device) एंट्री में डिक्लेयर किया
-गया है।
-
-```ts
-/** How `device.openApp` launches an app. */
-export interface OpenAppOptions {
-  /** Terminate the app first, so it starts fresh; without it a running app is brought forward as it is. */
-  readonly relaunch?: boolean;
-  /**
-   * Arguments this launch hands the app, a list or an object like
-   * `app.launchArguments`: its process arguments on iOS, `am start`
-   * arguments on Android. Replaces the target's `app.launchArguments` for a
-   * relaunch of the pinned app.
-   */
-  readonly launchArguments?: LaunchArguments;
-  /**
-   * Permissions the app holds before this launch, each granted, denied, or
-   * reset, or `'all'` to grant every one the platform can. Replaces the
-   * target's `app.permissions` for a relaunch of the pinned app.
-   */
-  readonly permissions?: LaunchPermissions;
-}
-
-/** Permissions agent-device can grant, deny, or reset on an app. */
-export type DevicePermission =
-  | 'camera'
-  | 'microphone'
-  | 'photos'
-  | 'contacts'
-  | 'notifications'
-  | 'calendar'
-  | 'location'
-  | 'reminders'
-  | 'motion'
-  | 'siri'
-  | 'media-library';
-
-/** A TV remote key `device.pressRemote` takes. */
-export type RemoteKey =
-  | 'up'
-  | 'down'
-  | 'left'
-  | 'right'
-  | 'select'
-  | 'back'
-  | 'menu'
-  | 'home'
-  | 'play'
-  | 'pause'
-  | 'play-pause'
-  | 'stop'
-  | 'rewind'
-  | 'fast-forward'
-  | 'next'
-  | 'previous';
-
-/** A hardware button `device.pressButton` takes. */
-export type HardwareButton = 'volume-up' | 'volume-down' | 'power';
-
-/** Orientations `setOrientation` accepts. */
-export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
-
-/** Hinge poses `device.fold` accepts: `closed` lights the outer display, `half-open` and `open` the inner one. */
-export type FoldPose = 'closed' | 'half-open' | 'open';
-
-/** How `device.installApp` installs a build. */
-export interface InstallAppOptions {
-  /**
-   * Bundle id or package of the build. `reinstall` needs one: agent-device
-   * removes that app before installing. Defaults to the pinned app.
-   */
-  readonly app?: string;
-  /** Remove the installed app first so the build starts with no data. */
-  readonly reinstall?: boolean;
-}
-
-/** What an install put on the device, as agent-device identified it. */
-export interface InstalledApp {
-  /** The bundle id or package to open the app by. */
-  readonly app: string;
-  readonly bundleId?: string;
-}
-
-/** The app in the foreground, as `foregroundApp` reports it. */
-export interface ForegroundApp {
-  readonly name: string;
-  readonly bundleId?: string;
-}
-
-/** Sensors `setBiometrics` simulates. */
-export type BiometricSensor = 'faceid' | 'touchid' | 'fingerprint';
-
-/** The raw driver session behind `device`; see `Device.unstable_raw`. */
-export interface DeviceSession {
-  readonly platform: MobilePlatform;
-  /** The raw driver session name: `e2e-<target>-<worker slot>` (`e2e-<target>-<hostId>-<worker slot>` for a `launch()` host), or `<session>-<worker slot>` with the `session` option. */
-  readonly session: string;
-  /** The device id: a simulator UDID or an Android serial. */
-  readonly deviceId: string;
-  readonly deviceName: string;
-  /** The device selection the engine passes commands; spread it into a call that can run before `app.open()`. */
-  readonly selection: DeviceSelection;
-  /** The raw driver client, bound to this session. */
-  readonly client: DeviceSessionClient;
-}
-
-/** The fields agent-device commands select a device by: the platform, then one of a name, a simulator UDID, or an Android serial. */
-export interface DeviceSelection {
-  readonly platform: MobilePlatform;
-  readonly device?: string;
-  readonly udid?: string;
-  readonly serial?: string;
-}
-```
-
-### एक्सपोर्टेड टाइप
-
-`MobileEngine`, `MobileOptions`, `MobilePlatform`, `DevicePermission`, `LaunchPermissions`,
-`PermissionState`, `DeviceClientConfig`, `DeviceConnection`, `DeviceDaemon`,
-`DeviceProvider`, `DeviceLease`, `DeviceReleaseContext`, `DeviceRequest`,
-`Device`, `DeviceSession`, `DeviceSessionClient`, `DeviceSelection`, `DeviceOrientation`, `BiometricSensor`, `ForegroundApp`,
-`FoldPose`, `InstallAppOptions`, `InstalledApp`, और `OpenAppOptions` `@e2e-dev/mobile`
-से एक्सपोर्ट होते हैं। रनटाइम एक्सपोर्ट्स हैं `mobile`, और `device` फ़िक्स्चर के साथ टाइप
-किए गए `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, और `afterAll`।
-डिवाइस टेस्ट्स के बीच अपना स्टेट बनाए रखता है, इसलिए `device`, `app`, और `screen`
-[वर्कर फ़िक्स्चर](/reference/test#worker-fixtures) हैं, और `beforeAll` और `afterAll` को
-मिलते हैं। `mobileTools`, `tvTools`, और `foldTools` `@e2e-dev/mobile/tools` से आते हैं।
 
 ## संबंधित
 

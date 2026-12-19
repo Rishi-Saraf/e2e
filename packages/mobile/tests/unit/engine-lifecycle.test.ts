@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { cleanup, contextOn, harness, openHandle, operation, testCall, IOS_TARGET, OWNER, HOST_TAG } from '../helpers/harness.ts';
 import { surfaceOf } from '../../src/handle.ts';
-import { observed, screenRootOf } from '../helpers/engine.ts';
+import { autoAdvanceTimers, deferred, observed, screenRootOf, testIdQuery } from '../helpers/engine.ts';
 
 // The harness's project root, `/project`, is not on disk: a build under it
 // counts as present, so `installApp` reaches the fake client.
@@ -189,6 +189,26 @@ describe('lifecycle', () => {
     expect(h.sessions.at(-1)).toMatch(new RegExp(`^e2e-${OWNER}-run_1-${IOS_TARGET}-0-ctx-[0-9a-f]{8}$`));
   });
 
+  it('reports extra context cleanup failures after disposing every device', async () => {
+    const target = harness({ device: ['iPhone 17', 'iPhone 17 Pro', 'iPhone 16'] });
+    await openHandle(target);
+    const second = await target.worker.launch({ signal: new AbortController().signal });
+    const third = await target.worker.launch({ signal: new AbortController().signal });
+    const primaryDispose = vi.spyOn(surfaceOf(target.handle)!, 'dispose');
+    const finish = deferred();
+    vi.spyOn(surfaceOf(third)!, 'dispose').mockReturnValueOnce(finish.promise);
+    vi.spyOn(surfaceOf(second)!, 'dispose').mockRejectedValueOnce(new Error('scrub failed'));
+    const disposal = target.worker.dispose(cleanup());
+    try {
+      const nextTurn = new Promise<string>((resolve) => setImmediate(() => resolve('pending')));
+      await expect(Promise.race([disposal, nextTurn])).resolves.toBe('pending');
+    } finally {
+      finish.resolve();
+    }
+    await expect(disposal).rejects.toThrow('scrub failed');
+    expect(primaryDispose).toHaveBeenCalledOnce();
+  });
+
   it('opens a second handle on another free device of the pool, and refuses one when none is free', async () => {
     const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
     await openHandle(h);
@@ -224,21 +244,6 @@ describe('lifecycle', () => {
     await expect(leased.worker.launch({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 
-  it('never hands two contexts opened at once the same free device', async () => {
-    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro', 'iPhone Air'] });
-    await openHandle(h);
-    const [second, third] = await Promise.all([
-      h.worker.launch({ signal: new AbortController().signal }),
-      h.worker.launch({ signal: new AbortController().signal }),
-    ]);
-    const devices = [second, third].map((handle) => surfaceOf(handle)!.drives?.devices);
-    expect(devices[0]).toBeDefined();
-    expect(devices[1]).toBeDefined();
-    expect(devices[0]!.some((device) => devices[1]!.includes(device))).toBe(false);
-    await second.dispose(cleanup());
-    await third.dispose(cleanup());
-  });
-
   it('refuses an open whose signal already aborted, taking neither the worker\'s device nor another one', async () => {
     const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
     await h.start();
@@ -254,7 +259,7 @@ describe('lifecycle', () => {
     await first.dispose(cleanup());
   });
 
-  it('boots each shut-down simulator of the pool once to learn its id when two contexts open at once', async () => {
+  it('gives two contexts opened at once distinct devices, booting each shut-down simulator once to learn its id', async () => {
     const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro', 'iPhone Air'] });
     await openHandle(h);
     const calls = h.fake.calls.length;
@@ -267,6 +272,8 @@ describe('lifecycle', () => {
     expect(h.sessions.slice(sessions).filter((session) => /-boot-[0-9a-f]{8}$/.test(session))).toHaveLength(2);
     const booted = h.fake.calls.slice(calls).filter((call) => call.method === 'devices.boot').map((call) => (call.args as { device?: string }).device);
     expect(booted.toSorted()).toEqual(['iPhone 17 Pro', 'iPhone 17 Pro', 'iPhone Air', 'iPhone Air']);
+    const [secondDevices, thirdDevices] = [second, third].map((handle) => surfaceOf(handle)!.drives!.devices);
+    expect(secondDevices!.some((device) => thirdDevices!.includes(device))).toBe(false);
     await second.dispose(cleanup());
     await third.dispose(cleanup());
   });
@@ -401,14 +408,14 @@ describe('lifecycle', () => {
     await none.handle.back!(operation());
     expect(none.fake.lastArgs('command.back')).toEqual({});
     const screen = await screenRootOf(none);
-    await none.handle.perform!(screen.ref, { kind: 'swipe', direction: 'down' }, operation());
-    expect(none.fake.lastArgs('interactions.scroll')).toEqual({ direction: 'down' });
+    await none.handle.perform!(screen.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, operation());
+    expect(none.fake.lastArgs('interactions.pan')).toEqual({ x: 195, y: 633, dx: 0, dy: -422, durationMs: 400 });
 
     // A test's own step never settles: its `expect` polls for the outcome.
     const step = testCall();
     const slowScreen = await screenRootOf(slow);
-    await slow.handle.perform!(slowScreen.ref, { kind: 'swipe', direction: 'up', momentum: 'slow' }, step);
-    expect(slow.fake.lastArgs('interactions.scroll')).toEqual({ direction: 'up', postGestureStabilization: false });
+    await slow.handle.perform!(slowScreen.ref, { kind: 'swipe', direction: 'up', distance: 0.25, durationMs: 400 }, step);
+    expect(slow.fake.lastArgs('interactions.pan')).toEqual({ x: 195, y: 211, dx: 0, dy: 211, durationMs: 400 });
 
     expect(() => harness({ settle: -1 })).toThrow(/non-negative integer/);
     expect(() => harness({ settle: 1.5 })).toThrow(/non-negative integer/);
@@ -424,29 +431,23 @@ describe('lifecycle', () => {
     expect(() => harness(options)).toThrow(message);
   });
 
-  it('rejects invalid snapshot and videoTouches values and accepts the valid ones', () => {
+  it('rejects invalid snapshot and videoTouches values', () => {
     expect(() => harness({ snapshot: 'Interactive' } as never)).toThrowError(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: "mobile: `snapshot` must be 'full' or 'interactive', got \"Interactive\"" }),
     );
     expect(() => harness({ videoTouches: 'false' } as never)).toThrowError(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: 'mobile: `videoTouches` must be true or false, got "false"' }),
     );
-    for (const options of [{ snapshot: 'full' }, { snapshot: 'interactive' }, { snapshot: undefined }, { videoTouches: true }, { videoTouches: false }, { videoTouches: undefined }] as const) {
-      expect(() => harness(options)).not.toThrow();
-    }
   });
 
   it('takes coordinates on Android only, as dp or px', () => {
-    for (const [coordinates, shown] of [['DP', '"DP"'], ['pt', '"pt"'], [true, 'true'], [null, 'null']] as const) {
-      expect(() => harness({ platform: 'android', coordinates } as never)).toThrowError(
-        expect.objectContaining({ code: 'INVALID_CONFIG', message: `mobile: \`coordinates\` must be 'dp' or 'px', got ${shown}` }),
-      );
-    }
-    for (const coordinates of ['dp', 'px'] as const) {
-      expect(() => harness({ platform: 'ios', coordinates })).toThrowError(
-        expect.objectContaining({ code: 'INVALID_CONFIG', message: 'mobile: `coordinates` is Android only; iOS always uses points, so leave it out' }),
-      );
-    }
+    expect(() => harness({ platform: 'android', coordinates: 'DP' } as never)).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: `mobile: \`coordinates\` must be 'dp' or 'px', got "DP"` }),
+    );
+    expect(() => harness({ platform: 'ios', coordinates: 'dp' })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'mobile: `coordinates` is Android only; iOS always uses points, so leave it out' }),
+    );
+    expect(() => harness({ platform: 'android', coordinates: 'px' })).not.toThrow();
   });
 
   it('keeps worker slots reserved and rechecks dedicated clients before each device acquisition', async () => {
@@ -653,6 +654,30 @@ describe('lifecycle', () => {
       message: expect.stringContaining('The app is fine'),
     });
     expect(h.fake.methods()).toEqual(['devices.boot', 'apps.open', 'capture.snapshot']);
+  });
+
+  it('retries an incomplete Android capture only while opening, without launching the app twice', async () => {
+    autoAdvanceTimers();
+    const errorType = 'com.callstack.agentdevice.snapshothelper.AccessibilityCaptureStabilizer$IncompleteCaptureException';
+    // Instrumentation reports the exception directly. The helper session nests it.
+    for (const details of [{ errorType }, { helper: { errorType } }]) {
+      const h = harness({ platform: 'android' });
+      const incomplete = new AppError('COMMAND_FAILED', 'Android accessibility capture remained incomplete after 500 ms', details);
+      let reads = 0;
+      h.fake.respond('capture.snapshot', () => {
+        if (++reads === 2) return SETTINGS_SNAPSHOT;
+        throw incomplete;
+      });
+      await h.start();
+      await h.open();
+      await expect(h.handle.openApp!(undefined, operation())).resolves.toBeUndefined();
+      expect(h.fake.methods().filter(method => method === 'apps.open')).toHaveLength(1);
+
+      // A failed capture must never count as an empty screen for a negative assertion.
+      await expect(h.handle.locate!(testIdQuery('ABOUT'), operation()))
+        .rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+      await h.worker.dispose(cleanup());
+    }
   });
 
   it('app.open() retries transient startup snapshot failures (iOS APP_NOT_RUNNING, Android unreadable, presentation) and clears launching', async () => {

@@ -177,6 +177,12 @@ describe('screen.webMcp', () => {
   let origin: string;
 
   beforeAll(async () => {
+    const pages = new Map([
+      ['/plain', PLAIN_PAGE],
+      ['/second', SECOND_TAB_PAGE],
+      ['/acting', ACTING_PAGE],
+      ['/odd', ODD_PAGE],
+    ]);
     server = createServer((request, response) => {
       if (request.url === '/reloading.js') {
         setTimeout(() => response.writeHead(200, { 'content-type': 'text/javascript' }).end(RELOADING_SCRIPT), SLOW_RELOAD_MS);
@@ -187,13 +193,7 @@ describe('screen.webMcp', () => {
         return;
       }
       response.writeHead(200, { 'content-type': 'text/html' });
-      response.end(
-        request.url === '/plain' ? PLAIN_PAGE
-        : request.url === '/second' ? SECOND_TAB_PAGE
-        : request.url === '/acting' ? ACTING_PAGE
-        : request.url === '/odd' ? ODD_PAGE
-        : TOOLS_PAGE,
-      );
+      response.end(pages.get(request.url ?? '') ?? TOOLS_PAGE);
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     // `localhost`, not the address: WebMCP needs a secure context, which localhost is.
@@ -396,6 +396,17 @@ describe('screen.webMcp', () => {
       await screens.close({ id: tab.id }, operation());
       await expect(secondScreen.webMcp.listTools()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       expect((await firstScreen.webMcp.listTools()).length).toBeGreaterThan(0);
+
+      if (name === 'chromium') {
+        // Closing a tab while a WebMCP call is in flight reports ACTION_FAILED, not INVALID_STATE/APP_NOT_OPEN.
+        const third = await screens.open!(operation());
+        const thirdScreen = fixtureOf(engine, 30_000, third.id).shown;
+        await thirdScreen.navigate(`${origin}/acting`);
+        const pending = thirdScreen.webMcp.callTool('stall', {}).catch((cause: unknown) => cause);
+        await expect.poll(() => thirdScreen.title()).toBe('stalled');
+        await screens.close({ id: third.id }, operation());
+        expect(await pending).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('the tab closed') });
+      }
     });
 
     it.skipIf(!installed)('says the page is not a secure context when it is served over plain http', async () => {

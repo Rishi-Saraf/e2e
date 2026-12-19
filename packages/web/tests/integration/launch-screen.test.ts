@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { webkit } from 'playwright-core';
+import { firefox, webkit } from 'playwright-core';
 import { launch, prepare } from '@e2e-dev/core';
 import { missingBrowserLibraries } from '../../src/install.ts';
 import { ChromiumWorker } from '../../src/chromium/worker.ts';
@@ -35,6 +35,8 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     // A server that never answers `/hangs`, so a navigation that waits for `load` waits until its budget ends.
     let loaded = false;
     server = createServer((request, response) => {
+      if (request.url === '/empty') return void response.writeHead(204).end();
+      if (request.url === '/download') return void response.writeHead(200, { 'Content-Disposition': 'attachment; filename="report.csv"' }).end('a,b');
       if (request.url === '/hangs') return;
       if (request.url === '/hangs-on-reload') {
         if (loaded) return;
@@ -131,6 +133,16 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     await expect(popup.title()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(popup.url()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
   });
+
+  for (const browser of ['chromium', 'firefox', 'webkit'] as const) {
+    const available = browser === 'chromium' || (browser === 'webkit' ? hasWebKit : existsSync(firefox.executablePath()));
+    it.runIf(available)(`reports navigations without a document as test failures in ${browser}`, async () => {
+      await using context = await launch(web({ browser }), { app: { url } });
+      await context.app.open();
+      await expect(context.screen.navigate('/empty')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      await expect(context.screen.navigate('/download')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    });
+  }
 
   it('retries the app URL after a failed first navigation and respects an explicit blank page', async () => {
     const context = await open();

@@ -320,8 +320,7 @@ test('quits and reopens', async ({ app, desktop, screen }) => {
 
 हर असिंक मेंबर `desktop.<method>` नाम का रिकॉर्ड किया गया स्टेप होता है और
 [`actionTimeout`](/reference/config#actiontimeout) की सीमा में चलता है। `waitForWindow`
-और `window` मिलीसेकंड में एक `timeout` ऑप्शन लेते हैं जो इसकी जगह लेता है। इन एंट्रीज़ में
-इस्तेमाल हुए टाइप [टाइप](#types) के नीचे हैं।
+और `window` मिलीसेकंड में एक `timeout` ऑप्शन लेते हैं जो इसकी जगह लेता है।
 
 | थ्रो करता है | कब |
 | --- | --- |
@@ -512,7 +511,6 @@ expect(await main.isActive()).toBe(true);
   एक्टिव बनाए।
 - किसी दूसरे macOS Space पर मौजूद विंडो फिर भी पढ़ी जा सकती हैं। Windows पर किसी दूसरे
   वर्चुअल डेस्कटॉप की विंडो लिस्ट में नहीं आती।
-- डिक्लेरेशन [`DesktopWindow`](#types) में है।
 
 | थ्रो करता है | कब |
 | --- | --- |
@@ -742,39 +740,6 @@ Windows पर रोल UI Automation के कंट्रोल टाइप
   है।
 - रन खत्म होने पर टेम्परेरी स्टेट साफ़ कर दिया जाता है। अगर कोई ऐप या वर्कर रन के बीच में
   किल हो जाए, तो अगला डेस्कटॉप रन बचे हुए ऐप प्रोसेस को अपने आप साफ़ कर देता है।
-
-## टाइप
-
-`@e2e-dev/desktop` से `DesktopEngine`, `DesktopOptions`, `DesktopPlatform`, `Desktop`,
-`DesktopFixtures`, `DesktopContext`, `DesktopWindow`, और `WindowMatcher` एक्सपोर्ट होते
-हैं। रनटाइम एक्सपोर्ट हैं `desktop` (जो डिफ़ॉल्ट एक्सपोर्ट भी है), और `test`, `describe`,
-`beforeEach`, `afterEach`, `beforeAll`, और `afterAll`, जो `desktop` फ़िक्स्चर और
-[`WindowContext` और `WindowScreen`](/reference/context#types) के रूप में `context` और
-`screen` के साथ टाइप किए गए हैं।
-
-`@e2e-dev/desktop/engine` बिना `test` के `desktop` और टाइप एक्सपोर्ट करता है, ऐसे प्रोग्राम
-के लिए जो [`@e2e-dev/core`](/reference/core) के साथ डेस्कटॉप ऐप चलाता है। `e2e` इंस्टॉल
-न होने पर भी `desktop()` लोड हो जाता है, और मेन एंट्री से लिया गया `test` इस्तेमाल करने पर
-`RUNNER_NOT_INSTALLED` थ्रो करता है।
-
-हर `DesktopOptions` मेंबर अपनी [ऑप्शन](#options) एंट्री में डिक्लेयर है, और हर `Desktop`
-मेंबर अपनी [फ़िक्स्चर](#context-members) एंट्री में।
-
-```ts
-export type DesktopPlatform = 'macos' | 'windows';
-
-export interface DesktopWindow {
-  title(): Promise<string>;
-  isActive(): Promise<boolean>;
-  isClosed(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface WindowMatcher {
-  readonly title: string | RegExp;
-}
-```
 
 ## संबंधित
 

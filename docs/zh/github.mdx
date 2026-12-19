@@ -138,6 +138,38 @@ Evidence: [screenshot](https://github.com/acme/shop/actions/runs/123#artifacts)
 
 如果重新运行遗漏了本应处理的内容，评论会保持红色：失败的测试、因 `--max-failures` 或 `--max-duration` 而尚未运行就被停止的测试，或失败的 `beforeAll` 或 `afterAll`，而其对应测试被其他过滤器排除了。如果重新运行遗漏了首次运行从未完成的测试，会显示 ⏹️。重新运行自身的退出码只统计它实际运行的内容。每次尝试的证据都链接到各自的文件。
 
+## 拉取请求产物
+
+将 `artifact` 传给 `github()`，即可把报告发布到拉取请求（PR）的 **Artifacts** 标签页。它使用与发布评论相同的 `pull-requests: write` 权限和 `GITHUB_TOKEN`。用 [`@e2e-dev/html-reporter`](/html-report) 的 `htmlReport()` 可发布交互式 HTML 报告（`type: 'embedded_html'`）：
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { htmlReport } from '@e2e-dev/html-reporter';
+import { github } from '@e2e-dev/github';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  reporters: ['list', github({ artifact: htmlReport() })],
+} satisfies E2EConfig;
+```
+
+`htmlReport()` 在内存中生成报告，无需写入文件。默认使用 `media: 'screenshots'`，只嵌入截图文件，不附带视频、下载和日志产物；报告中已脱敏的 `appLog` 条目仍会显示在 App log 面板中。如果还想把 `.e2e/report.html` 和视频上传为工作流产物，可以在 `reporters` 中保留 `htmlReporter()`，沿用默认的媒体链接模式。
+
+- **内置 Markdown 产物**：传入 `artifact: 'markdown'`，将相同的 Markdown 摘要作为 `generic` 类型的拉取请求产物发布。
+- **自定义 HTML 或 Markdown 产物**：传入函数 `(run, signal) => ({ format: 'html' | 'markdown', body, name? })`，返回 `undefined` 则不发布。使用 `--last-failed` 重跑时，`run` 已包含合并后的结果，因此产物会与评论一致。
+- **自定义名称**：传入 `artifact: { report: htmlReport(), name: 'Checkout E2E' }` 或 `htmlReport({ name: 'Checkout E2E' })`。未指定名称时，HTML 产物默认名为 `e2e report`，Markdown 产物默认名为 `e2e summary`。报告器会在名称后附加 `key` 或 GitHub Actions 作业名，以区分矩阵作业和多作业工作流。使用同一 `key` 的作业也会共用产物名称；要分别发布报告，请为各作业设置不同的 `artifact.name`。
+- **只发布产物，不发评论**：设置 `artifact` 时同时设置 `comment: false`。
+- **互不影响**：评论和产物独立发布，一项失败不会隐藏另一项的摘要行。
+
+<Warning>
+拉取请求的 HTML 产物包含完整报告、已脱敏的测试代码片段，以及在使用 `media: 'screenshots'` 或 `'embed'` 时未经脱敏的截图或视频画面。每次推送都会在拉取请求中新增一个版本。发布到公开仓库前，请检查测试画面是否包含敏感内容；只需文字时，请用 `htmlReport({ media: 'none' })`。
+</Warning>
+
+<Note>
+GitHub 的拉取请求产物功能目前在 github.com 公开预览。评审者在 GitHub Feature Preview 中启用 “Pull Request Artifacts” 后，就能看到 **Artifacts** 标签页。除非设置 `comment: false`，报告器在发布产物的同时也会发布评论。
+</Note>
+
 ## 矩阵作业
 
 报告器通过项目、工作流和作业查找自己的评论，而矩阵作业共享这些标识。为每个矩阵条目提供独立的 `key`：
@@ -163,6 +195,7 @@ reporters: ['list', github({ key: process.env.MATRIX_BROWSER })],
 | 情况 | 结果 |
 | --- | --- |
 | 不在 GitHub Actions 上 | 不写入任何内容。提示行会说明这一点。 |
+| 运行中断（Ctrl-C 或 CI 取消） | 写入作业摘要，但不更新拉取请求评论，以免已取消的运行覆盖原评论。只有所有分片都中断时，才会跳过合并报告。 |
 | `push`、`schedule` 或 `workflow_dispatch` 运行 | 写入作业摘要。没有可评论的拉取请求（PR）。 |
 | 步骤的 `env` 中没有 `GITHUB_TOKEN` | 写入作业摘要。提示行会显示需要添加的行。报告器也会读取 `GH_TOKEN`。 |
 | 来自 fork 的 `pull_request` 事件 | 令牌为只读，因此发布失败。提示行会说明原因。 |

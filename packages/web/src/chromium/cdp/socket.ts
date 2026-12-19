@@ -85,7 +85,8 @@ function handshake(url: URL, headers: CdpTarget['headers'], signal: AbortSignal)
       const transport: Transport = {
         send: (message) => socket.send(message),
         onMessage: (handler) => socket.on('message', (data) => {
-          const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
+          const message = Array.isArray(data) ? Buffer.concat(data) : data;
+          const bytes = Buffer.isBuffer(message) ? message : Buffer.from(message);
           handler(bytes.toString('utf8'));
         }),
         onClose: (handler) => socket.once('close', handler),
@@ -94,6 +95,20 @@ function handshake(url: URL, headers: CdpTarget['headers'], signal: AbortSignal)
       resolve(new Connection(transport));
     });
   });
+}
+
+/** Unwraps undici's `TypeError: fetch failed` wrapper without returning an empty-message `AggregateError`. */
+function unwrapFetchFailure(cause: unknown): unknown {
+  if (!(cause instanceof TypeError) || cause.message !== 'fetch failed' || !(cause.cause instanceof Error)) return cause;
+  const inner = cause.cause;
+  if (inner.message !== '') return inner;
+  if (inner instanceof AggregateError) {
+    const nested = inner.errors.filter((entry): entry is Error => entry instanceof Error && entry.message !== '');
+    const messages = [...new Set(nested.map((entry) => entry.message))];
+    if (messages.length === 1) return nested[0];
+    if (messages.length > 1) return new Error(messages.join('; '));
+  }
+  return cause;
 }
 
 /** Opens one flat CDP connection. Closing it leaves the remote browser running. */
@@ -106,6 +121,6 @@ export async function openCdpSocket(target: CdpTarget, options: ConnectOptions):
     const connection = await handshake(url, target.headers, signal);
     return { connection, close: () => connection.close() };
   } catch (cause) {
-    throw connectionFailure(target, cause);
+    throw connectionFailure(target, unwrapFetchFailure(cause));
   }
 }

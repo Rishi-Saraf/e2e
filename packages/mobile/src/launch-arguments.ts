@@ -192,7 +192,8 @@ function describe(value: unknown): string {
   if (Array.isArray(value)) return 'an array';
   if (typeof value === 'object') {
     const name: unknown = (value as { constructor?: { name?: unknown } }).constructor?.name;
-    return isPlainObject(value) ? 'an object' : typeof name === 'string' && name !== '' ? `a ${name}` : 'an object';
+    if (isPlainObject(value) || typeof name !== 'string' || name === '') return 'an object';
+    return `a ${name}`;
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) return String(value);

@@ -47,6 +47,13 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+/** Drop permissions a config explicitly leaves undefined. */
+function launchPermissions(raw: unknown): LaunchPermissions | undefined {
+  if (raw === 'all') return raw;
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  return Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, PermissionState] => entry[1] !== undefined));
+}
+
 /** A field `validate` requires to be a non-blank string when declared. */
 function nonBlank(declared: EngineAppDeclaration, field: keyof MobileAppDeclaration): void {
   const value = declared[field];
@@ -62,18 +69,12 @@ function nonBlank(declared: EngineAppDeclaration, field: keyof MobileAppDeclarat
  * is dropped.
  */
 export function mobileApp(declared: EngineAppDeclaration): MobileAppDeclaration {
-  const { permissions } = declared;
   return {
     bundleId: optionalString(declared['bundleId']),
     appPath: optionalString(declared['appPath']),
     linkBase: optionalString(declared['linkBase']),
     launchArguments: checkLaunchArguments('app.launchArguments', declared['launchArguments']),
-    permissions:
-      permissions === 'all'
-        ? 'all'
-        : typeof permissions === 'object' && permissions !== null
-          ? Object.fromEntries(Object.entries(permissions).filter((entry): entry is [string, PermissionState] => entry[1] !== undefined))
-          : undefined,
+    permissions: launchPermissions(declared['permissions']),
   };
 }
 

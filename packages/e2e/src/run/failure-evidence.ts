@@ -128,6 +128,13 @@ function finish(evidence: FailureEvidence): FailureEvidence | undefined {
   return Object.keys(evidence).length === 0 ? undefined : evidence;
 }
 
+/** An exact test id outranks a partial match in either direction. */
+function testIdScore(actual: string | undefined, requested: string | undefined): number {
+  if (actual === undefined || requested === undefined) return 0;
+  if (actual === requested) return 6;
+  return actual.includes(requested) || requested.includes(actual) ? 3 : 0;
+}
+
 /**
  * For a locator that matched nothing or too much, the nodes on screen closest
  * to what it asked for: the same role, a name sharing words (or near misses
@@ -151,7 +158,7 @@ function locatorCandidates(
   const scored: { score: number; node: RedactedNode }[] = [];
   for (const node of observation.nodes.values()) {
     const roleMatched = role !== undefined && node.role?.toLowerCase() === role.toLowerCase();
-    const testIdMatched = testId !== undefined && node.testId !== undefined && (node.testId === testId || node.testId.includes(testId) || testId.includes(node.testId));
+    const idScore = testIdScore(node.testId, testId);
     const own = new Set(tokens(`${node.name ?? ''} ${node.text ?? ''} ${node.attributes?.['placeholder'] ?? ''}`));
     const exact = words.filter((word) => own.has(word)).length;
     const roleEligible = role === undefined || roleMatched;
@@ -162,10 +169,10 @@ function locatorCandidates(
     // with the name; a role alone is enough only when no name was asked for;
     // a test id stands on its own either way.
     const nameMatched = shared > 0 && roleEligible;
-    if (!(nameMatched || testIdMatched || (roleMatched && words.length === 0))) continue;
+    if (!(nameMatched || idScore > 0 || (roleMatched && words.length === 0))) continue;
     const score =
       (roleMatched ? 3 : 0) +
-      (testIdMatched ? (node.testId === testId ? 6 : 3) : 0) +
+      idScore +
       exact * 2 +
       near +
       (words.length > 0 && exact === words.length ? 2 : 0);

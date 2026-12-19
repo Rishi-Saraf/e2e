@@ -95,7 +95,7 @@ conjunto de parâmetros e um agente. Um cache miss acontece se você:
   teste,
 - mudar o texto da instrução ou um parâmetro comum,
 - trocar para outro agente ou mudar o `context` / `agentContext` dele,
-- trocar de engine, ou mudar `projectId` ou `app.identity`.
+- trocar de engine, ou mudar `projectId`, `app.identity` ou `app.environment`.
 
 Trocar de modelo ou atualizar a engine **não** invalida o seu cache.
 Use `--no-cache` quando quiser testar como um modelo novo se sai.
@@ -119,10 +119,16 @@ pula a gravação desse passo. Para saber como `unique()` corresponde na saída
 de uma ferramenta do projeto somente leitura, veja
 [Execuções em cache](/tools#cached-runs).
 
-Para URLs de preview que mudam a cada deploy, defina
-[`app.identity`](/reference/config#the-app-under-test) para que as gravações
-continuem válidas entre previews. Em dispositivos mobile, o replay identifica
-as telas pelo [título da tela](/reference/mobile#replay-cache-on-a-device).
+Para URLs de preview que mudam a cada deploy, defina um
+[`app.identity`](/reference/config#identity) estável. Para reusar gravações
+feitas em `localhost`, use a mesma identidade localmente e defina
+[`app.environment`](/reference/config#environment) como `'test'` no preview.
+Se as duas execuções compartilham um cache, use
+[`cache: 'read-only'`](#modes) no preview para que ele não possa sobrescrever
+nem apagar as gravações locais.
+
+Em dispositivos mobile, o replay identifica as telas pelo
+[título da tela](/reference/mobile#replay-cache-on-a-device).
 
 ## Rode um teste de novo enquanto o corrige
 
@@ -176,7 +182,8 @@ rota, enquanto `?tab=notes` e `?tab=billing`, ou `/products/a` e
 `/products/b`, são tratadas como rotas diferentes.
 
 Páginas na própria origem do seu app são comparadas só pelo caminho, então as
-gravações funcionam entre URLs de preview que compartilham um `app.identity`.
+gravações funcionam entre URLs de preview que compartilham um `app.identity` e
+um `app.environment`.
 </Accordion>
 
 <Accordion title="Como a verificação final confere a tela">

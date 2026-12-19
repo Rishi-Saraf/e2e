@@ -65,7 +65,8 @@ async function evaluatedConfig(projectRoot: string, env: Readonly<Record<string,
     }));
   } catch (cause) {
     const stderr = (cause as { stderr?: unknown }).stderr;
-    const detail = typeof stderr === 'string' && stderr.trim() !== '' ? stderr.trim() : cause instanceof Error ? cause.message : String(cause);
+    const output = typeof stderr === 'string' ? stderr.trim() : '';
+    const detail = output || (cause instanceof Error ? cause.message : String(cause));
     throw new Error(`\`expo config\` failed in ${projectRoot}: ${detail}`, { cause });
   }
   try {

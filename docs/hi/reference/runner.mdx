@@ -317,17 +317,3 @@ if (isE2EError(error) && error.code === 'NO_TESTS') process.exitCode = 0;
 पैकेज की दो कॉपियों के बीच `instanceof` e2e एरर को चूक सकता है, इसलिए
 `isE2EError` इस्तेमाल करें। `ConfigurationError` और `isE2EError` दोनों
 `e2e/runner` से एक्सपोर्ट होते हैं।
-
-## टाइप
-
-फ़ंक्शन के साथ `e2e/runner` ये टाइप एक्सपोर्ट करता है।
-
-| टाइप | क्या बताता है |
-| --- | --- |
-| `RunOptions`, `RunResult` | [`run`](#run) के ऑप्शन और नतीजा |
-| `ExploreOptions`, `ExploreResult` | [`explore`](#explore) के ऑप्शन और नतीजा |
-| `RunEventSink` | `onEvent` कॉलबैक |
-| `ListOptions`, `ListResult`, `ListedPair` | [`list`](#list) के ऑप्शन, नतीजा, और एक जोड़ा |
-| `StepProgress`, `StepRecord` | एक `onStep` प्रोग्रेस इवेंट, और `steps()` का लौटाया एक स्टेप |
-| `SerializedError` | `close()` का लौटाया एक फ़ेलियर |
-

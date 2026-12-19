@@ -194,13 +194,8 @@ function rejectUnsupportedSyntax(file: string, source: string, kind: CompiledExt
     // `export {} from './x'` has no export entries, so oxc-parser omits it from `staticExports`.
     if (parsed.module.hasModuleSyntax) {
       for (const statement of parsed.program.body) {
-        if (
-          statement.type === 'ExportNamedDeclaration' &&
-          statement.exportKind !== 'type' &&
-          statement.declaration === null &&
-          statement.specifiers.length === 0 &&
-          statement.source !== null
-        ) {
+        if (statement.type !== 'ExportNamedDeclaration' || statement.exportKind === 'type') continue;
+        if (statement.declaration === null && statement.specifiers.length === 0 && statement.source !== null) {
           problems.push({ start: statement.start, message: 'a .cts file is CommonJS, and e2e does not turn an export declaration into module.exports: write `export = ...`' });
         }
       }
@@ -295,9 +290,8 @@ function withOwnEsmHelpers(file: string, code: string, mappings: string, helpers
   const edits: TextEdit[] = [];
   for (const statement of program.body) {
     if (needed.size === 0) break;
+    if (statement.type !== 'ImportDeclaration' || !needed.has(statement.source.value)) continue;
     if (
-      statement.type === 'ImportDeclaration' &&
-      needed.has(statement.source.value) &&
       statement.specifiers.length === 1 &&
       statement.specifiers[0]?.type === 'ImportDefaultSpecifier' &&
       (mappedLines[lineIndexAt(code, statement.start)] ?? '') === ''
@@ -429,16 +423,10 @@ function inlineSourceMap(base64: string): EncodedSourceMap | undefined {
   const sourceRoot = parsed['sourceRoot'] ?? undefined;
   const sourcesContent = parsed['sourcesContent'] ?? undefined;
   const ignoreList = parsed['ignoreList'] ?? parsed['x_google_ignoreList'] ?? undefined;
-  if (
-    typeof mappings !== 'string' ||
-    !isArrayOf(sources, isStringOrNull) ||
-    !isArrayOf(names, isString) ||
-    (sourceRoot !== undefined && typeof sourceRoot !== 'string') ||
-    (sourcesContent !== undefined && !isArrayOf(sourcesContent, isStringOrNull)) ||
-    (ignoreList !== undefined && !isArrayOf(ignoreList, isInteger))
-  ) {
-    return undefined;
-  }
+  if (typeof mappings !== 'string' || !isArrayOf(sources, isStringOrNull) || !isArrayOf(names, isString)) return undefined;
+  if (sourceRoot !== undefined && typeof sourceRoot !== 'string') return undefined;
+  if (sourcesContent !== undefined && !isArrayOf(sourcesContent, isStringOrNull)) return undefined;
+  if (ignoreList !== undefined && !isArrayOf(ignoreList, isInteger)) return undefined;
   return { version: 3, mappings, sources, names, ...obj({ sourceRoot, sourcesContent, ignoreList }) };
 }
 

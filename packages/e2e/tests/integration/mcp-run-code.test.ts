@@ -8,13 +8,17 @@
  * comes back. The lines that pass join `test_lines`.
  */
 
+import { execFile } from 'node:child_process';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
+import { startServer } from '../helpers/recording-server.ts';
 import { createProject, type FixtureProject } from '../helpers/run-project.ts';
+import { runRequest } from '../helpers/run-request.ts';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CLI = path.join(PACKAGE_ROOT, 'dist', 'cli', 'bin.js');
@@ -554,15 +558,209 @@ return { status: created.status, ok: created.ok, statusText: created.statusText,
     const username = "credentials.user('admin').username";
     expect(entries.text).toContain(`headers: [['admin', ${username}]], json: { headers: [[${username}, ${username}]] }`);
 
-    // A read of the response by itself shows its value, and stays out of the draft.
+    // A read of the response by itself shows its value.
     const read = await runCode("const found = await request.get('/api/flags');\nawait found.json();");
     expect(read.text).toMatch(/2\. await get\d+\.json\(\); -> \{"betaBoard":false\}\n/);
 
+    // The request line ends at headers, so the draft keeps each body read: without it a broken transfer would pass.
     const drafted = (await call('test_lines')).text;
-    expect(drafted).toContain(`const ${names![1]!} = await request.post('/api/todos', { body: 'from run_code' });`);
-    expect(drafted).not.toMatch(/\.json\(\)/);
+    expect(drafted).toContain(`const ${names![1]!} = await request.post('/api/todos', { body: 'from run_code' });\nconst ${names![2]!} = await request.get(`);
+    expect(drafted).toContain(`await ${names![1]!}.json();\nawait ${names![2]!}.json();`);
+    expect(drafted).toMatch(/const (get\d+) = await request\.get\('\/api\/flags'\);\nawait \1\.json\(\);/);
     // The draft's test body asks for the fixture its lines start from.
     expect(drafted).toMatch(/Each test body is async \(\{ screen, [^}]*\brequest\b[^}]* \}\) =>/);
+  });
+
+  it('exposes native response readers and clones in run_code', async () => {
+    const result = await runCode(`const response = await request.get('/api/flags');
+const copy = response.clone();
+await response.text();
+return [response.bodyUsed, copy.bodyUsed, await copy.json()];`);
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain('Returned: [true,false,{"betaBoard":false}]');
+    const clone = /const clone\d+ = get\d+\.clone\(\);/.exec(result.text);
+    expect(clone, result.text).not.toBeNull();
+    expect((await call('test_lines')).text).toContain(clone![0]);
+
+    // A split locks the body, so the draft names the pair once: a second `tee()` on replay throws.
+    // One branch's cancel ends only once the other is cancelled too, so the draft cancels both in one line.
+    const split = await runCode(`const response = await request.get('/api/flags');
+const [first, second] = response.body.tee();
+await Promise.all([first.cancel(), second.cancel()]);
+return response.bodyUsed;`);
+    expect(split.isError, split.text).toBe(false);
+    expect(split.text).toContain('Returned: true');
+    const pair = /const (tee\d+) = (get\d+)\.body\.tee\(\);/.exec(split.text);
+    expect(pair, split.text).not.toBeNull();
+    // A response types its body as possibly null, so the draft checks it before the first call on it, in a line JavaScript runs too.
+    const present = (name: string): string => `if (${name}.body === null) throw new Error('the response has no body');\n`;
+    let drafted = (await call('test_lines')).text;
+    expect(drafted).toContain(`${present(pair![2]!)}${pair![0]}\nawait Promise.all([${pair![1]!}[0].cancel(), ${pair![1]!}[1].cancel()]);\n`);
+    expect(drafted).not.toContain('.tee()[');
+
+    // The body is checked once for each response, and a read that ran alongside another says so in the draft.
+    const overlap = await runCode(`const response = await request.get('/api/flags');
+const copy = response.clone();
+await Promise.all([response.text(), copy.text()]);
+const unread = await request.get('/api/flags');
+await unread.body.cancel();
+await unread.body.cancel();`);
+    expect(overlap.isError, overlap.text).toBe(false);
+    const copy = /const (clone\d+) = (get\d+)\.clone\(\);/.exec(overlap.text);
+    const unread = /const (get\d+) = await request\.get\('\/api\/flags'\);\n\d+\. if /.exec(overlap.text);
+    expect(copy && unread, overlap.text).not.toBeNull();
+    drafted = (await call('test_lines')).text;
+    expect(drafted).toContain(
+      `await ${copy![2]!}.text();\nawait ${copy![1]!}.text(); // ran while the line above was still running; a test needs them in one Promise.all\n`,
+    );
+    expect(drafted).toContain(`${present(unread![1]!)}await ${unread![1]!}.body.cancel();\nawait ${unread![1]!}.body.cancel();\n`);
+
+    // A line between the two cancels stays between them. The first cancel only starts where the code made it, and the second awaits both: no line needs another Promise.all.
+    const between = await runCode(`const response = await request.get('/api/flags');
+const [first, second] = response.body.tee();
+const pending = first.cancel();
+const reason = await request.get('/api/flags');
+await second.cancel(reason);
+await pending;`);
+    expect(between.isError, between.text).toBe(false);
+    const later = /const (cancel\d+) = (tee\d+)\[0\]\.cancel\(\);\n\d+\. const (get\d+) = await request\.get\('\/api\/flags'\);\n/.exec(between.text);
+    expect(later, between.text).not.toBeNull();
+    const [, started, branches, reason] = later!;
+    drafted = (await call('test_lines')).text;
+    expect(drafted).toContain(
+      `const ${started!} = ${branches!}[0].cancel();\nconst ${reason!} = await request.get('/api/flags');\nawait Promise.all([${started!}, ${branches!}[1].cancel(${reason!})]);\n`,
+    );
+
+    // A cancel the stream refuses, as on a branch a reader holds, fails in a line of its own and leaves the pair's line as it ran.
+    const refused = await runCode(`const response = await request.get('/api/flags');
+const [first, second] = response.body.tee();
+const pair = Promise.all([first.cancel(), second.cancel()]);
+const reader = first.getReader();
+const [again] = await Promise.allSettled([first.cancel('again'), pair]);
+reader.releaseLock();
+return again.status;`);
+    expect(refused.text).toContain('Returned: "rejected"');
+    const kept = /\d+\. (await Promise\.all\(\[(tee\d+)\[0\]\.cancel\(\), \2\[1\]\.cancel\(\)\]\);)\n\d+\. failed: await \2\[0\]\.cancel\('again'\);\n/.exec(refused.text);
+    expect(kept, refused.text).not.toBeNull();
+    expect((await call('test_lines')).text).toContain(`${kept![1]!}\n`);
+
+    // A second cancel of one branch ends at once, and the first still waits for the other branch: made together, or with the second awaited before the other branch is cancelled.
+    const repeated = await runCode(`const one = await request.get('/api/flags');
+const [first, second] = one.body.tee();
+await Promise.all([first.cancel(), first.cancel(), second.cancel()]);
+const two = await request.get('/api/flags');
+const [third, fourth] = two.body.tee();
+const pending = third.cancel();
+await third.cancel();
+await fourth.cancel();
+await pending;`);
+    expect(repeated.isError, repeated.text).toBe(false);
+    const twice = [...repeated.text.matchAll(/await Promise\.all\(\[(tee\d+)\[0\]\.cancel\(\), \1\[0\]\.cancel\(\), \1\[1\]\.cancel\(\)\]\);\n/g)];
+    expect(twice.map(([, name]) => name), repeated.text).toHaveLength(2);
+    drafted = (await call('test_lines')).text;
+    for (const [line] of twice) expect(drafted).toContain(line);
+
+    // A read in chunks has no line, whichever way the code made it, and a test without it passes on a body that stops early.
+    // The draft says so once for each stream, where its reads began: through a reader, in a loop over the stream, and from an iterator the code took, stepped by hand or in a loop.
+    // An iterator the code took and gave back unread is no read.
+    const chunks = await runCode(`const read = await request.get('/api/flags');
+const reader = read.body.getReader();
+while (!(await reader.read()).done) {}
+const looped = await request.get('/api/flags');
+for await (const chunk of looped.body) void chunk;
+const split = await request.get('/api/flags');
+const [branch, other] = split.body.tee();
+const iterator = branch.values();
+while (!(await iterator.next()).done) {}
+for await (const chunk of other.values()) void chunk;
+const whole = await request.get('/api/flags');
+await whole.body.values({ preventCancel: true }).return();
+await whole.text();
+return 'read';`);
+    expect(chunks.isError, chunks.text).toBe(false);
+    const [read, looped, parted, whole] = [...chunks.text.matchAll(/const (get\d+) = await request\.get\('\/api\/flags'\);\n/g)].map(([, name]) => name!);
+    const parts = /const (tee\d+) = get\d+\.body\.tee\(\);\n/.exec(chunks.text)?.[1];
+    expect(whole !== undefined && parts !== undefined, chunks.text).toBe(true);
+    const unwritten = (stream: string, how: string): string => `// run_code: no test line: the code read ${stream} in chunks with ${how}; restore that loop in the test`;
+    drafted = (await call('test_lines')).text;
+    expect(drafted).toContain(`${present(read!)}${unwritten(`${read!}.body`, 'getReader()')}`);
+    expect(drafted.split(unwritten(`${read!}.body`, 'getReader()'))).toHaveLength(2);
+    expect(drafted).toContain(`const ${looped!} = await request.get('/api/flags');\n${unwritten(`${looped!}.body`, 'for await')}`);
+    expect(drafted).toContain(`const ${parts!} = ${parted!}.body.tee();\n${unwritten(`${parts!}[0]`, 'values()')}`);
+    expect(drafted).toContain(`\n${unwritten(`${parts!}[1]`, 'for await')}`);
+    expect(drafted).toContain(`${present(whole!)}await ${whole!}.text();\n`);
+  });
+
+  /** Only replay the lines from this request in the shared session. */
+  async function requestDraft(url: string): Promise<string> {
+    const lines = (await call('test_lines')).text.split('\n');
+    const start = lines.findIndex((line) => line.includes(`request.get('${url}')`));
+    expect(start).toBeGreaterThan(0);
+    return lines.slice(start, lines.indexOf('', start)).join('\n');
+  }
+
+  it.each([
+    ['clones', 'const a = response.clone(); const b = response.clone(); await Promise.all([response.body.cancel(), a.body.cancel(), b.body.cancel()]);', 3],
+    ['iterator', 'const [a, b] = response.body.tee(); await Promise.all([a.values().return(), b.cancel()]);', 2],
+    ['clone', 'const copy = response.clone(); await Promise.all([response.body.cancel(), copy.body.cancel()]);', 2],
+    ['reader', 'const [a, b] = response.body.tee(); await Promise.all([a.getReader().cancel(), b.cancel()]);', 2],
+    ['readers', 'const [a, b] = response.body.tee(); const r = a.getReader(); await Promise.all([r.cancel(), r.cancel(), b.getReader().cancel()]);', 3],
+  ] as const)('replays %s cancellations before an open response ends', async (kind, cancel, count) => {
+    const server = await startServer((_request, response) => { response.write('first'); });
+    try {
+      const url = `${server.url}/${kind}`;
+      const live = await runCode(`const response = await request.get('${url}'); ${cancel}`);
+      expect(live.isError, live.text).toBe(false);
+      const draft = await requestDraft(url);
+      expect(draft.match(/\.(?:cancel|return\?\.)\(/g), draft).toHaveLength(count);
+      await runRequest(`test.setTimeout(3000);\n${draft}`);
+      expect(server.requests.map((request) => request.url)).toEqual([`/${kind}`, `/${kind}`]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('replays a clone cancellation while the original reads the whole response', async () => {
+    const server = await startServer((_request, response) => {
+      response.write('first');
+      response.end('x'.repeat(256 * 1024));
+    });
+    try {
+      const url = `${server.url}/body`;
+      const live = await runCode(`const response = await request.get('${url}');
+const copy = response.clone();
+await response.body.values({ preventCancel: true }).return();
+const [, text] = await Promise.all([copy.body.cancel(), response.text()]);
+return text === 'first' + 'x'.repeat(256 * 1024);`);
+      expect(live.isError, live.text).toBe(false);
+      expect(live.text).toContain('Returned: true');
+      const draft = await requestDraft(url);
+      expect(draft).not.toContain('.return');
+      expect(draft).toContain('.body.cancel()');
+      const text = /const (\w+) = await \w+\.text\(\);/.exec(draft)?.[1];
+      expect(text, draft).toBeDefined();
+      await runRequest(`test.setTimeout(3000);\n${draft}\nassert.equal(${text!}, 'first' + 'x'.repeat(256 * 1024));`);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('replays a clone cancellation when the original caught a JSON parse error', async () => {
+    const server = await startServer((_request, response) => { response.end('x'.repeat(512 * 1024)); });
+    try {
+      const url = `${server.url}/invalid-json`;
+      const live = await runCode(`const response = await request.get('${url}');
+const copy = response.clone();
+await Promise.all([copy.body.cancel(), response.json().catch(() => null)]);`);
+      expect(live.isError, live.text).toBe(false);
+      expect(live.text).toMatch(/failed: await get\d+\.json\(\);/);
+      const draft = await requestDraft(url);
+      expect(draft).toContain('.body.cancel()');
+      expect(draft).not.toContain('.json()');
+      await runRequest(`test.setTimeout(3000);\n${draft}`);
+    } finally {
+      await server.close();
+    }
   });
 
   it('keeps undefined header values and refuses to replay an opaque iterable as empty headers', async () => {
@@ -582,6 +780,57 @@ return reads;`);
     const draft = (await call('test_lines')).text;
     expect(draft).toContain("throw new Error('run_code passed custom headers here: build them in the test')");
     expect(draft).toContain('headers: { "x-n": undefined }');
+  });
+
+  it.each([
+    ['clone', `const copy = source.clone();
+await request.post(url, { body: source.body, duplex: 'half' });
+await request.post(url, { body: copy.body, duplex: 'half' });`, ['POST', 'POST']],
+    ['tee', `const [a, b] = source.body.tee();
+await Promise.all([a.cancel(), request.put(url, { body: b, duplex: 'half' })]);`, ['PUT']],
+  ] as const)('replays forwarded %s bodies as JavaScript and typechecks the draft', async (kind, forward, methods) => {
+    const payload = 'chunk'.repeat(64 * 1024);
+    const server = await startServer((incoming, response) => { response.end(incoming.method === 'GET' ? payload : 'ok'); });
+    try {
+      const url = `${server.url}/${kind}-upload`;
+      const live = await runCode(`const url = '${url}'; const source = await request.get(url); ${forward}`);
+      expect(live.isError, live.text).toBe(false);
+      const received = () => server.requests.map(({ method, body }) => [method, body]);
+      const expected = [['GET', ''], ...methods.map((method) => [method, payload])];
+      expect(received()).toEqual(expected);
+      const draft = await requestDraft(url);
+      if (kind === 'tee') expect(draft).toContain('.cancel()');
+      const replay = await runCode(draft, 3000);
+      expect(replay.isError, draft + replay.text).toBe(false);
+      expect(received()).toEqual([...expected, ...expected]);
+
+      const probe = createProject({ 'draft.ts': `import { test } from 'e2e';
+test('replay', async ({ request }) => {
+${draft}
+});` });
+      try {
+        const tsc = path.join(PACKAGE_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+        await promisify(execFile)(process.execPath, [tsc, '--ignoreConfig', '--strict', '--noEmit', '--module', 'NodeNext',
+          '--noUncheckedIndexedAccess', '--types', 'node', '--skipLibCheck', 'draft.ts'], { cwd: probe.dir });
+      } finally {
+        probe.cleanup();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('sends a streamed upload once and asks for the stream in the saved test', async () => {
+    const result = await runCode(`const body = {
+  label: 'not the upload',
+  async *[Symbol.asyncIterator]() { yield 'one'; yield 'two'; }
+};
+const response = await request.post('/api/todos', { body, duplex: 'half' });
+return (await response.text()).includes('onetwo');`);
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain('Returned: true');
+    expect(result.text).toContain("throw new Error('run_code passed a custom body here: build it in the test')");
+    expect(result.text).not.toContain('not the upload');
   });
 
   it('fails a refused request with the code a test gets, and drafts an argument it cannot write as one that throws', async () => {
@@ -648,6 +897,36 @@ return sent.status;`);
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(next.text).toMatch(/^Returned: "CANCELLED"\n/);
     await runCode('delete globalThis.__cancelled;');
+  });
+
+  it('closes an unfinished response when run_code is cancelled after headers arrive', async () => {
+    let closed = false;
+    const server = await startServer((incoming, response) => {
+      if (incoming.url === '/ack') {
+        response.end();
+        return;
+      }
+      response.on('close', () => { closed = true; });
+      response.write('first');
+    });
+    const stop = new AbortController();
+    try {
+      const code = `const stream = await request.get('${server.url}/stream');
+await request.get('${server.url}/ack');
+return await stream.text();`;
+      const pending = client.callTool(
+        { name: 'call', arguments: { tool: 'run_code', args: { code } } },
+        { signal: stop.signal, timeout: 15_000 },
+      ).catch(() => undefined);
+      await vi.waitFor(() => expect(server.requests.map(entry => entry.url)).toEqual(['/stream', '/ack']), { timeout: 5_000 });
+      expect(closed).toBe(false);
+      stop.abort();
+      await pending;
+      await vi.waitFor(() => expect(closed).toBe(true), { timeout: 5_000 });
+    } finally {
+      stop.abort();
+      await server.close();
+    }
   });
 
   it('ends a request the code started after it returned when the call is cancelled', async () => {

@@ -36,3 +36,23 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
   });
   expect(process.env.AGENT_DEVICE_DAEMON_BASE_URL).toBe('http://127.0.0.1:1');
 });
+
+it('omits storage on opened handles when AGENT_DEVICE_DAEMON_BASE_URL points at a remote daemon', async () => {
+  vi.stubEnv('AGENT_DEVICE_DAEMON_BASE_URL', 'https://ambient.example');
+  const engine = mobile({ platform: 'android', device: 'R5CT1234ABC' });
+  const worker = await engine.start!({
+    app: { declared: { bundleId: 'com.example.app' } },
+    projectRoot: '/project',
+    resource: { binding: { device: 'R5CT1234ABC' }, session: 'e2e-android-0', runId: 'run', targetName: 'android' },
+    headed: false,
+    onEvent() {},
+    signal: new AbortController().signal,
+  });
+  try {
+    const handle = await worker.launch({ signal: new AbortController().signal });
+    expect(handle.storage).toBeUndefined();
+    await handle.dispose({ signal: new AbortController().signal });
+  } finally {
+    await worker.dispose({ signal: new AbortController().signal });
+  }
+});

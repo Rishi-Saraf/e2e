@@ -244,7 +244,8 @@ function renderLog(tag) {
     notes.push(`lines matching /${a.grep}/`);
   }
   // Without a selector the end of a long log is shown, where the result usually is.
-  const tail = a.tail ? Number(a.tail) : a.lines || a.grep ? null : MAX_LOG_LINES;
+  const defaultTail = a.lines || a.grep ? null : MAX_LOG_LINES;
+  const tail = a.tail ? Number(a.tail) : defaultTail;
   if (tail !== null && picked.length > tail) {
     notes.push(`last ${tail} of ${picked.length}`);
     picked = picked.slice(-tail);

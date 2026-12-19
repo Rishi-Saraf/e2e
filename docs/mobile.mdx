@@ -89,7 +89,8 @@ app: {
   `-e2e YES` on iOS and `--ez e2e true` on Android. See
   [the reference](/reference/mobile#launch-arguments-and-permissions).
 - Permissions are set before the launch, so no system prompt appears.
-  `context.storage.clear()` resets them with the data, then sets them again.
+  After `context.storage.clear()`, the next `app.open()` applies the
+  configured permissions again.
 - `deny` on iOS tells the app no without a prompt. On Android it revokes
   the permission, so the OS asks again.
 - `permissions: 'all'` grants every permission the platform can set: each
@@ -196,8 +197,8 @@ test('shows the version in dark mode', async ({ app, agent, screen, context }) =
 ```
 
 Between tests, the app stays where the last test left it. Devices don't
-support `selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`,
-or `modifiers` on `tap` and `doubleTap`. Use taps and swipes on native
+support `selectOption`, `setInputFiles`, `secondaryTap`, or `modifiers` on
+`tap` and `doubleTap`. Use taps and swipes on native
 controls.
 
 ### Test ids by framework
@@ -248,10 +249,18 @@ network, permissions, appearance, and more. Each call, such as
 `screen.locator` takes an agent-device selector, as in the test above, for
 controls that `screen` queries can't name.
 
-`app.install` also tests upgrades and fresh installs:
+To repeat onboarding with the same Android build, set `app.bundleId` to
+the installed package. Clearing its data leaves the app installed and closed.
 
 ```ts
-await app.install('./build/MyApp.app', { reinstall: true });
+await context.storage.clear();
+await app.open();
+```
+
+Use `app.install` for upgrades and fresh installs.
+
+```ts
+await app.install('./build/app-debug.apk', { reinstall: true });
 await app.open();
 ```
 
@@ -488,14 +497,30 @@ Tests run on both targets. Set `platforms: ['ios']` or
 `platforms: ['android']` on a test with platform-specific labels or
 behavior.
 
-To run files in parallel, give a device pool and set `workers` to at least
-its size. Each device gets one worker:
+To run two test files at once on iOS, give the target two simulators.
+Each worker gets its own device. Boot both before the run to save startup
+time. The worker limit applies across all targets.
 
-```ts
-mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] })
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+
+export default {
+  targets: [{
+    name: 'iphone',
+    engine: mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] }),
+    app: { bundleId: 'com.example.app' },
+  }],
+  workers: 2,
+} satisfies E2EConfig;
 ```
 
-Without `device`, the engine uses booted devices, up to the worker limit.
+Without `device`, local runs use booted devices up to this run's slots
+(`min(workers, runnable work units)`). In CI (`CI=true`), when more free booted
+devices match than this run needs (fewer runnable work units — such as a
+single-unit run, small shard, or `--last-failed` retry — reduce slots below
+`workers`), provisioning fails with `INVALID_CONFIG` unless `device` or
+`--device` (`E2E_DEVICE`) is set.
 A paired iPhone or iPad that is reachable (USB or network) counts as booted.
 If none are booted, it boots a shut-down one: on iOS an iPhone before an iPad
 before an Apple TV, on Android a phone or tablet before a TV, then the newest
@@ -507,6 +532,36 @@ when the config has several mobile targets:
 `e2e run --target iphone --device 'iPad Pro 13-inch (M5)'`.
 The run drives that one device, in place of the target's `device`.
 `--device` sets `E2E_DEVICE`, which you can also set yourself.
+
+## Run in an open agent-device session
+
+A run never takes a device another agent-device session holds. So when a
+coding agent already has your app open in a session of its own, name that
+session in `AGENT_DEVICE_SESSION` and the run works inside it:
+
+<CodeGroup>
+```bash npm
+npx agent-device session list                   # find the session's name
+AGENT_DEVICE_SESSION=qa npx e2e run --target ios
+```
+
+```bash pnpm
+pnpm exec agent-device session list             # find the session's name
+AGENT_DEVICE_SESSION=qa pnpm exec e2e run --target ios
+```
+
+```bash bun
+bunx agent-device session list                  # find the session's name
+AGENT_DEVICE_SESSION=qa bunx e2e run --target ios
+```
+</CodeGroup>
+
+The target runs on one worker, on the session's device, and leaves the
+session open when the run ends. `app.close()` isn't available there,
+because it would end the session: use `app.open({ restart: true })` for a
+fresh process. You can also name an open session in
+`mobile({ platform: 'ios', session: 'qa' })`; see
+[`session`](/reference/mobile#session).
 
 ## Agent tools
 
@@ -663,6 +718,7 @@ export interface DeviceProvider {
   acquire(request: DeviceRequest): Promise<DeviceLease>;
   release(lease: DeviceLease, context: DeviceReleaseContext): Promise<void>;
   record?(lease: DeviceLease, context: ProviderRecordContext): Promise<ProviderRecording>;
+  readonly storage?: DeviceProviderStorage;
 }
 
 export interface DeviceLease {
@@ -708,6 +764,10 @@ fails the run as a configuration error with the provider's code, such as
 `INVALID_CONFIG` (exit code 2); any other error is
 `ENGINE_FAILURE` (exit code 3).
 
+For providers with `storage`, `release` must revoke the old lease's access
+before wiping app data. A worker may have failed to clear credentials or
+still have a write in flight. Don't reuse the device until the wipe succeeds.
+
 **`client`** is agent-device client configuration, as JSON data, applied on
 top of the session name and the `daemon` address. A lease that sets
 `session`, `daemonBaseUrl`, `daemonAuthToken`, `daemonTransport`,
@@ -737,6 +797,23 @@ service keeps, which the report links. A `record` that fails fails the
 attempt's launch. A `stop` that fails is tried one more time when the
 attempt ends. Import `ProviderRecording` and `ProviderRecordContext` from
 `@e2e-dev/mobile`.
+
+**`storage`** is optional (`DeviceProviderStorage`: `{ get, set, clear }`).
+When present, handles opened on the provider's leased devices declare
+`storage` (`EngineStorageData`: `{ data: Blob, expiresAt?: string }`),
+enabling `test.setup`, `session.save()`, `{ session }`, and `@e2e-dev/core`
+`context.storage.get()` / `launch(engine, { app, storage })`. Like `record`, these hooks run in the
+worker process with only the travelled `DeviceLease` fields, plus a
+`DeviceStorageContext` carrying `platform`, `appId`, `runId`, `targetName`,
+`env`, `timeoutMs`, `signal`, and `onMutate`. Once the engine calls a provider's
+`get()` or `set()`, it calls `clear()` when the handle closes, even if the hook
+failed. If cleanup fails, the engine retries on the next launch or worker
+disposal. Call `context.onMutate?.()` before changing app data so the engine
+invalidates stale screen references immediately. `set()` must replace
+the app's persisted storage wholesale and leave the app closed. Providers must treat
+`EngineStorageData` as credentials. Never persist, cache, log, or
+echo storage bytes in error messages. Leaving `storage` out omits `storage` on
+that provider's leases.
 </Accordion>
 
 <Accordion title="Example: a provider for a session API">
@@ -852,7 +929,7 @@ export function cloudDevices(options: { provider: string; plugin: string; device
 | On the web | On a device |
 | --- | --- |
 | `screen.navigate('/path')` and the agent's `navigate` verb | No app URL. `app.open()` launches `app.bundleId` fresh, and `screen.navigate(url)` opens a deep link or web link into it. With [`app.linkBase`](/reference/config#linkbase), `screen.navigate('/path')` opens the path as a link |
-| `test.setup` saves a session, `session:` restores it | Not available. A simulator has no portable session snapshot; sign in per test or seed the app |
+| `test.setup` saves a session, `session:` restores it | Local iOS simulators (app container, App Groups, preferences, simulator-wide keychain) and local Android emulators or devices (`/data/data/<package>` via `run-as` for debuggable builds, or root on Google APIs emulators), plus any `DeviceProvider` that implements `storage`. Requires a reverse-DNS `app.bundleId` installed beforehand. The built-in local backend does not support physical iOS devices (a `DeviceProvider` with `storage` determines its own device support); hosted providers without `storage` cannot save sessions. |
 | Secret input | `type_secret` and `screen.getByLabel(...).fill(secret)` fill declared secrets into secure fields |
 | `--video` writes a WebM screencast | `--video` writes an MP4 of the device screen (`videoTouches: true` shows taps), or keeps a device provider's own recording |
 | The cache anchors on the page path | The cache anchors on the location `<bundle id> / <screen title>`, the title read off the navigation bar on iOS and the toolbar on Android |
@@ -890,6 +967,39 @@ export function cloudDevices(options: { provider: string; plugin: string; device
   Android 16 emulator is one), `context.clipboard()` and
   `context.setClipboard()` throw `UNSUPPORTED_CAPABILITY`. To check a copy,
   paste into a field and read the field back.
+- On iOS simulators, `test.setup` / `session` snapshots the simulator's
+  keychain database alongside the app container. Use dedicated test simulators,
+  not simulators with personal accounts.
+- Mobile session restore runs when an attempt launches, before
+  fixtures that call `app.install()`. Set `app.bundleId` to your bundle id
+  or package name (not a display name) and install the app on each worker
+  device beforehand (do not pass `{ reinstall: true }` in a fixture after
+  restore).
+- Both saving (`session.save()`) and restoring (`{ session }`) clear the
+  app's persisted state when the attempt ends (on local iOS simulators, this
+  also resets the simulator keychain; on local Android devices, capture and
+  cleanup cover `/data/data/<package>` only, not app-specific external
+  storage, `/data/user_de/0/<package>`, or Android `AccountManager` accounts,
+  so clear those separately if your app stores credentials there; a
+  `DeviceProvider` with `storage` defines its own cleanup through `clear`), so
+  signed-in credentials do not carry into a later sessionless test on that
+  worker.
+- On Android, user 0 must be active. Keystore keys are device-bound and cannot be exported:
+  apps using `expo-secure-store`, `EncryptedSharedPreferences`, or
+  `react-native-keychain` only decrypt restored sessions on the same emulator.
+  Use `workers: 1` for the primary device and sign in separately on any second
+  device opened by [`launch`](/reference/context#launch). Unencrypted storage (`SharedPreferences`,
+  `AsyncStorage`, SQLite, MMKV, WebView) transfers across emulators. Android
+  capture stops the app (`am force-stop --user 0`) before archiving
+  `/data/data/<package>` so SQLite databases and their WAL files form a
+  crash-consistent snapshot. This leaves the device on the launcher. Call
+  `session.save()` at the end of `test.setup` (or call `app.open()` again
+  before making further screen assertions).
+- When `AGENT_DEVICE_DAEMON_BASE_URL` points a non-provider target at a remote
+  agent-device daemon, opened handles omit `storage` so the local backend
+  cannot touch devices on the wrong host (causing `session.save()` and
+  `{ session }` to fail with `UNSUPPORTED_CAPABILITY`); use a `DeviceProvider`
+  with `storage` for remote daemons.
 - On an iPhone Duo, `--video` records the display that was lit when the
   recording started. After `context.fold` moves the app to the other display,
   the rest of the video is black.

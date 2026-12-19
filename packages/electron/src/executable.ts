@@ -307,7 +307,8 @@ export function appPathProblem(projectRoot: string, appPath: string): string | u
     try {
       // A byte order mark at the start, which an editor on Windows may write, Electron reads past, as Node does.
       const parsed: unknown = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, ''));
-      if (typeof parsed === 'object' && parsed !== null && 'main' in parsed && typeof parsed.main === 'string' && parsed.main !== '') main = parsed.main;
+      const entry = typeof parsed === 'object' && parsed !== null && 'main' in parsed ? parsed.main : undefined;
+      if (typeof entry === 'string' && entry !== '') main = entry;
     } catch {
       return `app.appPath names ${resolved}, whose package.json is not valid JSON`;
     }

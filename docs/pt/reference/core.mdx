@@ -131,7 +131,7 @@ próprio handler de `SIGINT` e feche cada contexto com `await using` ou em um
 
 | Lança | Quando |
 | --- | --- |
-| `INVALID_ARGUMENT` | Uma engine ou um nome inválido, uma opção desconhecida, `overrides` inválido ou que não é JSON, `storage` ou `signal` inválido, ou `app` com `command`, `readyUrl` ou `environment`. Uma inicialização em uma engine preparada também recusa configurações que pertencem a `prepare()`. |
+| `INVALID_ARGUMENT` | Uma engine ou um nome inválido, uma opção desconhecida, `overrides` inválido ou que não é JSON, `storage` ou `signal` inválido, ou `app` com `command` ou `readyUrl`. Uma inicialização em uma engine preparada também recusa configurações que pertencem a `prepare()`. |
 | `POLICY_DENIED` | `overrides` contém um `Secret`. |
 | `CANCELLED` | O sinal abortou ou a engine preparada está fechada. |
 | `UNSUPPORTED_CAPABILITY` | A engine não consegue abrir outro contexto junto com os que estão abertos. |
@@ -139,7 +139,7 @@ próprio handler de `SIGINT` e feche cada contexto com `await using` ou em um
 | `SESSION_MISMATCH` | `storage` é um `Blob` que este processo leu em outra engine, outra versão de engine ou outro app. |
 | `SESSION_EXPIRED` | `storage` é um `Blob` que este processo leu e cujo armazenamento expirou. |
 | `SESSION_INVALID` | `storage` não contém nenhum armazenamento escrito pela engine. |
-| `INVALID_CONFIG` | A engine recusa o app, como `web()` sem `app.url`, `mobile()` ou `desktop()` sem `app.bundleId` ou `app.appPath`, `desktop()` com `app.url`, `app.permissions` ou um `app.appPath` que não é um `.app` do macOS ou um `.exe` do Windows, ou uma chave de `app` que a engine não aceita. |
+| `INVALID_CONFIG` | `app.environment` é inválido ou a engine recusa o app, como `web()` sem `app.url`, `mobile()` ou `desktop()` sem `app.bundleId` ou `app.appPath`, `desktop()` com `app.url`, `app.permissions` ou um `app.appPath` que não é um `.app` do macOS ou um `.exe` do Windows, ou uma chave de `app` que a engine não aceita. |
 
 <a id="app" />
 
@@ -156,6 +156,7 @@ dispositivo ou em um computador.
 | `appPath` | `mobile()`, `desktop()`, `electron()` | Um build mobile, um `.app` do macOS ou um `.exe` do Windows no desktop, ou o diretório ou arquivo de entrada de um app Electron. Veja a [configuração](/reference/config#apppath). |
 | `linkBase` | `mobile()` | A base à qual `screen.navigate(path)` junta o caminho, abrindo o resultado como link. Veja a [configuração](/reference/config#linkbase). |
 | `identity` | todos | O nome do app para gravações. Padrão: para uma `url` HTTP(S), a origem e o caminho base dela; para um valor `file:` em `url`, a URL do arquivo; sem `url`, `bundleId`, senão `appPath`. Veja a [configuração](/reference/config#identity). |
+| [`environment`](/reference/config#environment) | todos | Separa gravações e sessões por ambiente. Aceita `'test'`, `'staging'` ou `'production'`. O padrão é `'test'` para hosts locais, uma URL de arquivo ou nenhuma URL, e `'production'` nos outros casos. |
 | `launchArguments` | `mobile()`, `desktop()`, `electron()` | Os argumentos de inicialização do app. O Electron aceita uma lista de strings. Veja a [configuração](/reference/config#launcharguments). |
 | `permissions` | `web()`, `mobile()` | Permissões a conceder ou negar, ou `'all'` para conceder todas as que a engine consegue. Veja a [configuração](/reference/config#permissions). |
 
@@ -268,7 +269,7 @@ await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
 auxiliar que funcione com qualquer engine, ou use `Context<WebEngine>` para uma
 que precise de métodos do navegador.
 
-A [fixture de teste](/reference/context#types) usa `Context` de `e2e`. Ela
+A [fixture de teste](/reference/context) usa `Context` de `e2e`. Ela
 adiciona `name` e `target` a cada contexto.
 
 | Membro | Retorna |

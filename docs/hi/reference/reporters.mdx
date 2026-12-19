@@ -890,19 +890,6 @@ bunx e2e run --reporter list,junit
 - टोकन पढ़ना और रिक्वेस्ट शुरू करना हैंडलर के अंदर करें।
 - रिपोर्टर जोड़ने से [कैश्ड ट्रेस](/cache#what-must-match) इनवैलिड नहीं होते।
 
-## टाइप
-
-`Reporter`, `FinishedRun`, `ReportFile`, `ReporterSummary`, `Report`,
-`RunEvent`, `RunEventOf`, `CollectedTestInfo`, `PausedStep`, और `PausedKey` मेन
-एंट्रीपॉइंट से एक्सपोर्ट होते हैं, और `renderMarkdownReport(report, options)` भी।
-`e2e/reporters` से `list`, `dot`, `line`, `json`, `junit`, `markdown`, और `ctrf`
-एक्सपोर्ट होते हैं, साथ में `ListReporterOptions`, `DotReporterOptions`,
-`LineReporterOptions`, `JunitReporterOptions`, `MarkdownReporterOptions`, और
-`CtrfReporterOptions`।
-
-`foldLastRun(report, lastRun)` भी मेन एंट्रीपॉइंट से आता है और `--last-failed`
-रीरन को उससे पहले के रन में फ़ोल्ड करता है, जैसे `@e2e-dev/github` करता है।
-
 ## संबंधित
 
 [पुल रिक्वेस्ट कमेंट](/github) `@e2e-dev/github` का सेटअप बताता है।

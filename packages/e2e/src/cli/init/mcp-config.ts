@@ -54,7 +54,8 @@ function readDocument(absolute: string): McpConfigDocument | undefined {
   let parsed: unknown;
   const toml = absolute.endsWith('.toml');
   try {
-    parsed = toml ? readCodexConfig(text) : text.trim() === '' ? {} : JSON.parse(text);
+    if (toml) parsed = readCodexConfig(text);
+    else parsed = text.trim() === '' ? {} : JSON.parse(text);
   } catch (cause) {
     throw new Error(`${absolute} is not valid ${toml ? 'TOML' : 'JSON'}; fix it or remove it before registering the MCP server`, { cause });
   }

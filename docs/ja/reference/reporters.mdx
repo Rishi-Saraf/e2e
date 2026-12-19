@@ -543,7 +543,7 @@ type StepProgress = (
 
 `end` フェーズの `error` と `explanation` は秘匿済みです。`blocked` や `cancelled` を含め、`status` をそのまま扱ってください。成功以外のすべてのステップを、プロダクトの不具合と見なさないでください。
 
-`end` フェーズの `cache` は、ステップの [`StepCacheInfo`](/reference/agent#types) の `mode` と `reason` であり、`agent.act` ステップにおける[リプレイキャッシュの役割](/cache#why-a-step-was-not-replayed)を示します。キャッシュを参照しなかった場合は省略します。
+`end` フェーズの `cache` は、ステップの [`StepCacheInfo`](/reference/agent#agent-act) の `mode` と `reason` であり、`agent.act` ステップにおける[リプレイキャッシュの役割](/cache#why-a-step-was-not-replayed)を示します。キャッシュを参照しなかった場合は省略します。
 
 ランナーが発行するすべてのステップフェーズには、`progress.identity` を含めます。
 
@@ -679,12 +679,6 @@ bunx e2e run --reporter list,junit
 
 - トークンの読み取りやリクエストの開始は、ハンドラー内で行ってください。
 - レポーターを追加しても、[キャッシュしたトレース](/cache#what-must-match)は有効なままです。
-
-## 型
-
-`Reporter`、`FinishedRun`、`ReportFile`、`ReporterSummary`、`Report`、`RunEvent`、`RunEventOf`、`CollectedTestInfo`、`PausedStep`、`PausedKey` はメインエントリーポイントからエクスポートします。`renderMarkdownReport(report, options)` も同様です。`e2e/reporters` は `list`、`dot`、`line`、`json`、`junit`、`markdown`、`ctrf` を、`ListReporterOptions`、`DotReporterOptions`、`LineReporterOptions`、`JunitReporterOptions`、`MarkdownReporterOptions`、`CtrfReporterOptions` とともにエクスポートします。
-
-同じくメインエントリーポイントからエクスポートする `foldLastRun(report, lastRun)` は、`@e2e-dev/github` と同様に、`--last-failed` の再実行をそれ以前の実行に統合します。
 
 ## 関連情報
 

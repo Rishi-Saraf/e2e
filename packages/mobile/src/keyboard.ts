@@ -2,12 +2,12 @@
 
 import type { CaptureSnapshotResult } from 'agent-device';
 import { KEY_NAMES, parseKey, type SemanticNode, type ViewportSize } from '@e2e-dev/core/engine';
-import { keyboardOnScreen, SCREEN_KINDS, type ProjectedSnapshot } from './nodes.ts';
-import type { AgentDeviceClient } from './options.ts';
-import { unsupported, type Point, type Rect } from './support.ts';
+import { keyboardOnScreen, SCREEN_KINDS, scrollBoxOf, type ProjectedNode, type ProjectedSnapshot } from './nodes.ts';
+import type { AgentDeviceClient, MobilePlatform } from './options.ts';
+import { contains, unsupported, type Point, type Rect } from './support.ts';
 
 /**
- * Roles no drag starts on, whether or not their children are listed: the
+ * Roles to avoid even when their children are listed: the
  * ones a touch presses, toggles, or focuses, and the bars, where a drag
  * never reaches the content.
  */
@@ -46,9 +46,8 @@ const STATIC_ROLES: ReadonlySet<string> = new Set(['text', 'image', 'heading', '
 const CONTROL_CLEARANCE = 8;
 
 /**
- * The share of the screen a leaf covers past which it is content merged into
- * one element (a flattened tree), not a control: the tree shows nothing
- * inside it to steer clear of.
+ * Beyond this share of the screen, an untyped leaf represents merged content
+ * and a navigation bar or toolbar represents its enclosing view.
  */
 const MERGED_SHARE = 0.5;
 
@@ -57,6 +56,20 @@ const EDGE_SHARE = 0.1;
 
 /** How many candidate points the search lays across the screen's shorter side. */
 const GRID_STEPS = 40;
+
+/** Classify a visible frame before looking for drag points. Only a downward pan is safe on a row. */
+function dragRegion(entry: ProjectedNode, platform: MobilePlatform, oversized: boolean): 'scroll' | 'row' | 'control' | 'ignore' {
+  if (SCROLL_KINDS.has(entry.kind)) return 'scroll';
+  const { role, children } = entry.node;
+  if (platform === 'ios') {
+    // SwiftUI can report the entire NavigationStack as a bar. Its buttons still have their own frames.
+    if (oversized && (role === 'toolbar' || role === 'navigation')) return 'ignore';
+    if (role === 'listitem' && scrollBoxOf(entry.parent) !== undefined) return 'row';
+  }
+  if (role !== undefined && CONTROL_ROLES.has(role)) return 'control';
+  if (children !== undefined || oversized || STATIC_ROLES.has(role ?? '')) return 'ignore';
+  return 'control';
+}
 
 /**
  * Where a keyboard-dismissing drag starts: the point nearest the middle of
@@ -69,20 +82,26 @@ const GRID_STEPS = 40;
  * its own `onPress` reads as plain text and is one this misses; a control
  * inside a flattened tree, which shows as one leaf over most of the screen,
  * is the other.
- * Undefined when no point qualifies: a drag there would press a control or
- * do nothing.
+ * A downward scroll can also start in the padding of a list row. A short
+ * horizontal drag there could select the row or reveal its swipe actions.
  */
-export function keyboardDragStart(projected: ProjectedSnapshot, viewport: ViewportSize, keyboardTop: number): Point | undefined {
+export function keyboardDragStart(
+  projected: ProjectedSnapshot,
+  viewport: ViewportSize,
+  keyboardTop: number,
+  platform: MobilePlatform,
+): { point: Point; onRow: boolean; inScrollView: boolean } | undefined {
   const controls: Rect[] = [];
+  const rows: Rect[] = [];
   const scrollViews: Rect[] = [];
   const merged = viewport.width * viewport.height * MERGED_SHARE;
   for (const entry of projected.index) {
-    const { rect, role, children, states } = entry.node;
+    const { rect, states } = entry.node;
     if (rect === undefined || states?.hidden === true || SCREEN_KINDS.has(entry.kind)) continue;
-    if (SCROLL_KINDS.has(entry.kind)) scrollViews.push(rect);
-    else if ((role !== undefined && CONTROL_ROLES.has(role)) || (children === undefined && !STATIC_ROLES.has(role ?? '') && rect.width * rect.height <= merged)) {
-      controls.push(grow(rect, CONTROL_CLEARANCE));
-    }
+    const region = dragRegion(entry, platform, rect.width * rect.height > merged);
+    if (region === 'scroll') scrollViews.push(rect);
+    if (region === 'row') rows.push(grow(rect, CONTROL_CLEARANCE));
+    if (region === 'control') controls.push(grow(rect, CONTROL_CLEARANCE));
   }
   const left = viewport.width * EDGE_SHARE;
   const right = viewport.width * (1 - EDGE_SHARE);
@@ -91,27 +110,27 @@ export function keyboardDragStart(projected: ProjectedSnapshot, viewport: Viewpo
   const centre = { x: viewport.width / 2, y: viewport.height / 2 };
   // The grid is anchored on the centre, so a screen with nothing there starts where a user's thumb would.
   const step = Math.min(viewport.width, viewport.height) / GRID_STEPS;
-  let best: { point: Point; distance: number } | undefined;
+  let best: { point: Point; distance: number; onRow: boolean } | undefined;
   for (let y = centre.y - Math.floor((centre.y - top) / step) * step; y <= bottom; y += step) {
     for (let x = centre.x - Math.floor((centre.x - left) / step) * step; x <= right; x += step) {
       const point = { x, y };
       if (scrollViews.length > 0 && !scrollViews.some((view) => contains(view, point))) continue;
       if (controls.some((control) => contains(control, point))) continue;
       const distance = Math.hypot(x - centre.x, y - centre.y);
-      if (best === undefined || distance < best.distance) best = { point, distance };
+      const onRow = rows.some((row) => contains(row, point));
+      if (best !== undefined) {
+        if (onRow && !best.onRow) continue;
+        if (onRow === best.onRow && distance >= best.distance) continue;
+      }
+      best = { point, distance, onRow };
     }
   }
-  return best?.point;
+  return best && { point: best.point, onRow: best.onRow, inScrollView: scrollViews.length > 0 };
 }
 
 /** A rect grown by `margin` on every side. */
 function grow(rect: Rect, margin: number): Rect {
   return { x: rect.x - margin, y: rect.y - margin, width: rect.width + margin * 2, height: rect.height + margin * 2 };
-}
-
-/** Whether a point lies inside a rect, edges included. */
-function contains(rect: Rect, point: Point): boolean {
-  return point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
 }
 
 /** The parts of a capture the keyboard answer reads. */

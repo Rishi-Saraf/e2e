@@ -249,8 +249,6 @@ test('opens on saved settings', async ({ electron, screen }) => {
 - `userDataDir`、`windows`、`activeWindow`、`locator` はステップではありません。
 - すべての `timeout` オプションはミリ秒単位です。
 
-各エントリーで使用する型は [型定義](#types) にあります。
-
 | 送出エラー | 条件 |
 | --- | --- |
 | `APP_NOT_OPEN` | アプリが起動していない、開いているウィンドウがない、またはアプリが勝手に終了した。`app.open()` で起動してください。 |
@@ -520,7 +518,6 @@ await electron.keyboard.type('hello', { delay: 20 });
 - `press` は修飾キー付きの 1 キーを受け取ります。`down` は `up` で離すまで 1 キーを押し続けます。`down` と `up` は修飾キーなしの単一キーを取り、押下中の修飾キーはその後のキー・マウスイベントにウィンドウをまたいでも適用されます。`up` はアクティブウィンドウへ key-up イベントを送り、キーが押されたすべてのウィンドウが閉じるかクラッシュするとキーは解放されます。キーボードは全ウィンドウで 1 つを共有するため、押下中のキーに対して `press` するとどのウィンドウであってもそのキーは解放されます。`ShiftRight` が押されている間に `ShiftLeft` を離しても `Shift` は押下状態のままになり、無印の `Shift` を離すと両方が解放されます。押下中の `Shift` は `press` や `type` に渡した文字を自動で大文字・記号化しないため、`'a'` や `'1'` ではなく `'A'` や `'!'` を渡してください。
 - `type` はプレーンテキストを 1 キーずつ `delay` ミリ秒間隔（デフォルト `0`）で入力します。`insertText` は IME の確定と同様にキーイベントを送らず入力イベントのみを送ります。
 - ページ側で処理するショートカットは動作します。メニューアクセラレーターは動作せず、`before-input-event` にもキーは届きません。メニュー項目は [`evaluate`](#evaluate) で実行してください。
-- 型宣言は [`ElectronKeyboard`](#types) を参照してください。
 
 | 送出エラー | 条件 |
 | --- | --- |
@@ -550,7 +547,6 @@ await electron.mouse.up();
 
 - 座標はビューポートの CSS ピクセル単位です。`down`、`up`、`wheel` は現在のポインター位置で動作します。押下中のボタンは、`up` がアクティブウィンドウに解放イベントを送るか、ボタンを押したすべてのウィンドウが閉じるかクラッシュするまでウィンドウをまたいで維持されます。イベント送信前にウィンドウが閉じた `up` でもボタンは解放されます。マウスは全ウィンドウで 1 つを共有するため、タップ、長押し、ドラッグなどクリックを伴う操作は、そのボタンがどのウィンドウで押下中であっても解放します。
 - `button` は `'left'`、`'right'`、`'middle'` のいずれかです。デフォルトは `'left'` です。
-- 型宣言は [`ElectronMouse`](#types) を参照してください。
 
 | 送出エラー | 条件 |
 | --- | --- |
@@ -637,7 +633,6 @@ await window.reload();
 - アクティブウィンドウが閉じると、それを開いたウィンドウが再びアクティブになり、なければ直前にアクティブだった開いているウィンドウ、それもなければ最新のウィンドウがアクティブになります。
 - エージェントはウィンドウをタブとして認識し、自動で切り替えます。
 - 非同期メソッドは `window.<method>` という名前のステップとして記録され、`actionTimeout` で制限されます。
-- 型宣言は [`ElectronWindow`](#types) を参照してください。
 - `context.screens()` から取得したウィンドウの screen にもこれらのメソッドがあり、`screen` クエリを受け付けます。その `title`、`url`、`evaluate`、`reload` はウィンドウが閉じたあと、またはアプリに開いているウィンドウがない・起動していない状態の `screen` で呼ぶと `ACTION_FAILED` で失敗します。
 
 | 送出エラー | 条件 |
@@ -678,66 +673,6 @@ await window.reload();
 - **ローカルファイル境界:** ウィンドウがアプリのディレクトリ外の `file:` パスへ移動すると、エージェントには観測結果が渡されず、スクリーンショットと動画フレームも拒否され、`context.screens()` には空のタイトルで一覧されます。アプリのディレクトリはメインプロセスが報告するパス、なければ `app.appPath`、それもなければアプリが最初に表示したローカルページのディレクトリまたは `.asar` アーカイブです。`app.appPath` がメインスクリプトを指す場合はプロジェクト内のそのスクリプトのパッケージが基準になります。いずれも特定できない場合、すべての `file:` ページが範囲外扱いになります。
 - **インスペクターポート:** ウィンドウ自動化はプライベートパイプ上で行われますが、各テストの実行中、メインプロセスは [`electron.evaluate()`](#evaluate) のために認証なしのループバックポートで待ち受けます。
 - **シークレット:** `launch`、`evaluate`、`keyboard`、およびウィンドウの `evaluate` はシークレットを `POLICY_DENIED` で拒否します。フィールドへの入力には `locator.fill()` を使用してください。
-
-## 型定義
-
-`@e2e-dev/electron` からは `ElectronEngine`、`ElectronOptions`、`Electron`、`ElectronFixtures`、`ElectronWindow`、`ElectronContext`、`ElectronScreen`、`ElectronKeyboard`、`ElectronMouse`、`ElectronExpectation`、`ElectronLaunchOptions`、`ElectronMainModule`、`WindowMatcher`、`Dialog`、`DialogHandler` がエクスポートされます。ランタイムのエクスポートは `electron`（デフォルトエクスポートも兼ねる）と、`electron` フィクスチャおよび [`ElectronContext` と `ElectronScreen`](/reference/context#types) としての `context` と `screen` で型付けされた `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。
-
-`@e2e-dev/electron/engine` は [`@e2e-dev/core`](/reference/core) で Electron アプリを操作するプログラム向けに、`test` を除いた `electron` と型定義をエクスポートします。`e2e` がインストールされていなくても `electron()` は読み込め、メインエントリーの `test` は使用時に `RUNNER_NOT_INSTALLED` を投げます。
-
-`ElectronOptions` の各メンバーは [オプション](#options) に、`Electron` の各メンバーは [フィクスチャ](#context-members) にそれぞれ宣言があります。
-
-```ts
-export interface ElectronWindow {
-  title(): Promise<string>;
-  url(): Promise<string>;
-  isActive(): boolean;
-  isClosed(): boolean;
-  activate(): Promise<void>;
-  evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
-  evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A): Promise<R>;
-  reload(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface WindowMatcher {
-  readonly title?: string | RegExp;
-  readonly url?: string | RegExp;
-}
-
-export type ElectronMainModule = typeof import('electron');
-
-export interface ElectronLaunchOptions {
-  readonly launchArguments?: readonly string[] | undefined;
-  readonly env?: Readonly<Record<string, string>> | undefined;
-  readonly cwd?: string | undefined;
-  readonly timeout?: number | undefined;
-}
-
-export interface ElectronKeyboard {
-  press(key: string): Promise<void>;
-  down(key: string): Promise<void>;
-  up(key: string): Promise<void>;
-  type(text: string, options?: { readonly delay?: number }): Promise<void>;
-  insertText(text: string): Promise<void>;
-}
-
-export interface ElectronMouse {
-  move(x: number, y: number): Promise<void>;
-  down(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  up(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  wheel(deltaX: number, deltaY: number): Promise<void>;
-}
-
-export interface Dialog {
-  readonly type: 'alert' | 'confirm';
-  readonly message: string;
-  accept(): Promise<void>;
-  dismiss(): Promise<void>;
-}
-
-export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | Promise<void>);
-```
 
 ## 関連ページ
 

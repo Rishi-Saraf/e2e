@@ -316,16 +316,12 @@ export function formatPrompt(input: PromptInput): string {
       ? input.pendingChangesets.map((file) => `- \`${file}\``).join('\n')
       : '- (none)';
 
-  const unreleasedLines =
-    input.unreleasedCodeCommits.length > 0
-      ? input.unreleasedCodeCommits
-          .slice(0, 40)
-          .map((line) => `- ${line}`)
-          .join('\n') +
-        (input.unreleasedCodeCommits.length > 40
-          ? `\n- ... (${input.unreleasedCodeCommits.length - 40} more commits; inspect \`git log --oneline ${input.mergeBase}..${input.targetSha} -- packages/\`)`
-          : '')
-      : '- (none)';
+  const unreleased = input.unreleasedCodeCommits.slice(0, 40).map((line) => `- ${line}`);
+  const remaining = input.unreleasedCodeCommits.length - unreleased.length;
+  if (remaining > 0) {
+    unreleased.push(`- ... (${remaining} more commits; inspect \`git log --oneline ${input.mergeBase}..${input.targetSha} -- packages/\`)`);
+  }
+  const unreleasedLines = unreleased.length === 0 ? '- (none)' : unreleased.join('\n');
 
   return [
     `You are a read-only classifier for the \`${DOCS_BRANCH}\` branch, which serves production documentation for the currently released npm packages.`,

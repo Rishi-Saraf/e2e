@@ -14,17 +14,20 @@ const MIN_PROBABILITY = 0.2;
 const TOUCHED_RELEVANCE = 1;
 /** The relevance of a test, or of the setup it uses, that the model did not judge: neither likely nor unlikely. */
 const UNJUDGED_RELEVANCE = 0.5;
-/** Most UTF-8 bytes of state, the diff and the files, one call sends: Jev takes 32k tokens of state and a question, and English text runs about 3.4 bytes a token, other scripts more. */
-const MAX_STATE_BYTES = 80_000;
-/** A longer diff is not sent, and the filter leaves nothing out: each call keeps room for the files. */
-const MAX_DIFF_BYTES = 60_000;
+/** Jev's default 32k-token window. Reserve a quarter of the state bytes for files. */
+const LIMITS = { state: 80_000, diff: 60_000 };
+/**
+ * Budget 200k of Jev's 262k tokens at 3 UTF-8 bytes per token, leaving 62k
+ * for questions, JSON overhead and denser text. Keep the same 3:1 split.
+ */
+const LONG_CONTEXT_LIMITS = { state: 600_000, diff: 450_000 };
 /** Most questions one call asks. */
 const MAX_QUESTIONS = 200;
 /** Most calls in flight at once. */
 const CONCURRENCY = 8;
 /** Failed calls after which no more are made: the model or its key is likely down. */
 const MAX_FAILURES = 3;
-/** What `git diff` may print, far past MAX_DIFF_BYTES so a long diff is measured rather than lost. */
+/** What `git diff` may print, far past any diff limit so a long diff is measured rather than lost. */
 const MAX_DIFF_BUFFER = 64 * 1024 * 1024;
 /** Most characters of paths one `git diff` names, well within the 32,767 of a Windows command line. */
 const MAX_PATHSPEC_CHARS = 16_000;
@@ -161,11 +164,12 @@ async function judge(given: readonly TestFilterCandidate[], context: TestFilterC
   if (tests.length === 0) return result({}, relevance, unasked);
   const { modelId } = options.model;
   log(`asking ${modelId} about ${testsIn(tests)}`);
-  const raw = await changeDiff(changes, signal);
+  const limits = options.providerOptions?.['typesafe']?.['longContext'] === true ? LONG_CONTEXT_LIMITS : LIMITS;
+  const raw = await changeDiff(changes, limits.diff, signal);
   if (raw === '') return result({}, relevance, 'git printed no diff of the changed files, so the decision filter left nothing out');
-  if (Buffer.byteLength(raw) > MAX_DIFF_BYTES) return result({}, relevance, `the diff is over ${MAX_DIFF_BYTES / 1000} kB, so the decision filter left nothing out`);
+  if (Buffer.byteLength(raw) > limits.diff) return result({}, relevance, `the diff is over ${limits.diff / 1000} kB, so the decision filter left nothing out`);
   const diff = redact(raw);
-  const { batches, tooLarge } = pack(await subjects(tests, context), Buffer.byteLength(diff));
+  const { batches, tooLarge } = pack(await subjects(tests, context), Buffer.byteLength(diff), limits.state);
   const { answers, spend, failures } = await askAll(batches, diff, options, signal);
   if (spend.calls === 0 && failures.length > 0) throw new Error(firstLine(failures[0]), { cause: failures[0] });
   const verdict = verdicts(tests, answers);
@@ -290,19 +294,19 @@ async function subjects(tests: readonly TestFilterCandidate[], context: TestFilt
   return [...found.values()];
 }
 /**
- * Packs the subjects into calls that each stay within `MAX_STATE_BYTES`
- * with the diff and ask at most `MAX_QUESTIONS`, splitting a subject's
+ * Packs the subjects into calls that each stay within `maxState`
+ * bytes with the diff and ask at most `MAX_QUESTIONS`, splitting a subject's
  * questions across calls where they are more. Two subjects whose keys are
  * the same, as two paths that redact alike, go to separate calls, so
  * neither replaces the other. A subject too large to send with the diff is
  * set apart.
  */
-function pack(found: readonly Subject[], diffBytes: number): { readonly batches: Batch[]; readonly tooLarge: Subject[] } {
+function pack(found: readonly Subject[], diffBytes: number, maxState: number): { readonly batches: Batch[]; readonly tooLarge: Subject[] } {
   const batches: Batch[] = [];
   const tooLarge: Subject[] = [];
   let room = 0;
   for (const subject of found) {
-    if (diffBytes + subject.bytes > MAX_STATE_BYTES) {
+    if (diffBytes + subject.bytes > maxState) {
       tooLarge.push(subject);
       continue;
     }
@@ -311,7 +315,7 @@ function pack(found: readonly Subject[], diffBytes: number): { readonly batches:
       const last = batches.at(-1);
       if (last === undefined || Object.hasOwn(last.testFiles, subject.key) || subject.bytes > room || last.questions.length + chunk.length > MAX_QUESTIONS) {
         batches.push({ testFiles: { [subject.key]: subject.text }, questions: chunk });
-        room = MAX_STATE_BYTES - diffBytes - subject.bytes;
+        room = maxState - diffBytes - subject.bytes;
       } else {
         last.testFiles[subject.key] = subject.text;
         last.questions.push(...chunk);
@@ -424,19 +428,19 @@ function testsIn(tests: readonly TestFilterCandidate[]): string {
  * a deleted file's lines left out: what the commits since `changes.base`
  * change, never the working tree, then each file no commit changes by name
  * alone, since CI may have written it. Stops adding
- * files once the diff is past `MAX_DIFF_BYTES`.
+ * files once the diff is past `maxBytes`.
  */
-async function changeDiff({ base, root, files }: TestFilterChanges, signal: AbortSignal): Promise<string> {
+async function changeDiff({ base, root, files }: TestFilterChanges, maxBytes: number, signal: AbortSignal): Promise<string> {
   const committed = new Set((await git(root, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', base, 'HEAD', '--'], signal)).split('\0'));
   let diff = '';
   for (const paths of pathspecs(files.filter((file) => committed.has(file)))) {
     diff += await git(root, ['--literal-pathspecs', 'diff', ...DIFF_FLAGS, '-M', '--irreversible-delete', base, 'HEAD', '--', ...paths], signal);
-    if (Buffer.byteLength(diff) > MAX_DIFF_BYTES) return diff;
+    if (Buffer.byteLength(diff) > maxBytes) return diff;
   }
   for (const file of files) {
     if (committed.has(file)) continue;
     diff += `diff --git ${diffPath(`a/${file}`)} ${diffPath(`b/${file}`)}\nnot committed, contents not read\n`;
-    if (Buffer.byteLength(diff) > MAX_DIFF_BYTES) break;
+    if (Buffer.byteLength(diff) > maxBytes) break;
   }
   return diff;
 }
@@ -473,5 +477,6 @@ function counted(count: number, noun: string): string {
 function firstLine(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const line = text.split('\n').find((candidate) => candidate.trim().length > 0);
-  return line === undefined ? (error instanceof Error ? error.name : 'an unknown error') : line.trim();
+  if (line !== undefined) return line.trim();
+  return error instanceof Error ? error.name : 'an unknown error';
 }

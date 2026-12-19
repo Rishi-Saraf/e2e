@@ -16,6 +16,8 @@
  * answer with tool calls can still succeed, where a 5xx needs only time.
  */
 
+import { compareStrings } from '../../internal/ids.ts';
+
 const FORCED_CHOICE_PATTERNS: readonly RegExp[] = [
   /tool_choice.*not supported/i, // Anthropic
   /\bThinking may not be enabled when tool_choice forces tool use\b/i, // Anthropic manual thinking
@@ -186,6 +188,6 @@ function providerOptionsScope(value: unknown): string | undefined {
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys);
   if (typeof value !== 'object' || value === null) return value;
-  const entries = Object.entries(value as Record<string, unknown>).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const entries = Object.entries(value as Record<string, unknown>).toSorted(([a], [b]) => compareStrings(a, b));
   return Object.fromEntries(entries.map(([key, entry]) => [key, sortKeys(entry)]));
 }

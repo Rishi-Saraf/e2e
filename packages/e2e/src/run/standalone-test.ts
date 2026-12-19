@@ -423,8 +423,8 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     }
 
     const interrupted = env.signal.aborted;
-    const status: StandaloneTestOutcome['status'] =
-      failure === undefined ? (skipped === undefined ? 'passed' : 'skipped') : classifyAttemptStatus(failure, timedOut, interrupted);
+    const completedStatus = skipped === undefined ? 'passed' : 'skipped';
+    const status = failure === undefined ? completedStatus : classifyAttemptStatus(failure, timedOut, interrupted);
     // The verdict stands: what lands from here on is noted beside it.
     strayInTurn = (cause) => secondaryErrors.push(serialize(cause, 'body'));
     let evidence: FailureEvidence | undefined;

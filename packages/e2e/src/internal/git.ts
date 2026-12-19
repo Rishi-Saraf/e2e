@@ -127,7 +127,8 @@ export async function withGitBudget<T>(interrupt: AbortSignal, budgetMs: number,
   } catch (cause) {
     if (interrupt.aborted) throw failure({ kind: 'interrupted' });
     if (cause instanceof E2EError) throw cause;
-    const why = deadline.signal.aborted ? `git did not answer within ${budgetText(budgetMs)}` : cause instanceof GitFailure ? cause.message : String(cause);
+    if (deadline.signal.aborted) throw failure({ kind: 'failed', why: `git did not answer within ${budgetText(budgetMs)}`, cause });
+    const why = cause instanceof GitFailure ? cause.message : String(cause);
     throw failure({ kind: 'failed', why, cause });
   } finally {
     clearTimeout(timer);

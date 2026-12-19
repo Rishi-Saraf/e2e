@@ -543,7 +543,7 @@ type StepProgress = (
 
 `end` 阶段的 `error` 和 `explanation` 已脱敏。保留其 `status`，包括 `blocked` 和 `cancelled`。不要把所有未通过的步骤都视为产品缺陷。
 
-`end` 阶段的 `cache` 是该步骤 [`StepCacheInfo`](/reference/agent#types) 的 `mode` 和 `reason`，说明[回放缓存在 `agent.act` 步骤中的作用](/cache#why-a-step-was-not-replayed)。未查询缓存时省略此字段。
+`end` 阶段的 `cache` 是该步骤 [`StepCacheInfo`](/reference/agent#agent-act) 的 `mode` 和 `reason`，说明[回放缓存在 `agent.act` 步骤中的作用](/cache#why-a-step-was-not-replayed)。未查询缓存时省略此字段。
 
 运行器发送的每个步骤阶段都包含 `progress.identity`：
 
@@ -679,12 +679,6 @@ bunx e2e run --reporter list,junit
 
 - 在钩子内部读取令牌并发起请求。
 - 添加报告器不会使[缓存的追踪记录](/cache#what-must-match)失效。
-
-## 类型
-
-`Reporter`、`FinishedRun`、`ReportFile`、`ReporterSummary`、`Report`、`RunEvent`、`RunEventOf`、`CollectedTestInfo`、`PausedStep` 和 `PausedKey` 从主入口导出，`renderMarkdownReport(report, options)` 也一样。`e2e/reporters` 导出 `list`、`dot`、`line`、`json`、`junit`、`markdown` 和 `ctrf`，以及 `ListReporterOptions`、`DotReporterOptions`、`LineReporterOptions`、`JunitReporterOptions`、`MarkdownReporterOptions` 和 `CtrfReporterOptions`。
-
-`foldLastRun(report, lastRun)` 同样从主入口导出，按 `@e2e-dev/github` 的方式将 `--last-failed` 重跑合并到之前的运行中。
 
 ## 相关内容
 

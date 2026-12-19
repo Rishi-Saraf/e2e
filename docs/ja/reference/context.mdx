@@ -267,47 +267,6 @@ await agent.act('Pay with the saved card');
 
 モバイルターゲットのスクリーンは 1 つだけです。Electron とデスクトップエンジンはセッションを保存しません。
 
-## 型定義
-
-```ts
-export interface Context {
-  readonly name: string;
-  readonly target: string;
-  readonly app: App;
-  readonly agent: Agent;
-  readonly screen: Screen;
-  create(options: ContextOptions): Promise<this>;
-  close(): Promise<void>;
-}
-
-export interface ContextOptions {
-  name: string;
-  session?: string;
-}
-
-export interface WindowContext<S extends WindowScreen = WindowScreen> extends Context {
-  readonly screen: S;
-  screens(match?: ScreenMatcher): Promise<readonly S[]>;
-  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
-  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
-}
-
-export interface WindowScreen extends Screen {
-  title(): Promise<string>;
-  isClosed(): Promise<boolean>;
-  isActive(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface ScreenMatcher {
-  title?: string | RegExp;
-  url?: string | RegExp;
-}
-```
-
-`@e2e-dev/web` は `WebContext` と `WebScreen`、`@e2e-dev/electron` は `ElectronContext` と `ElectronScreen`、`@e2e-dev/desktop` は `DesktopContext`、`@e2e-dev/mobile` は `MobileContext`、`MobileScreen`、`MobileKeyboard` をエクスポートします。
-
 ## 関連ページ
 
 すべてのスクリーン共通のクエリとアクションは [`screen`](/reference/screen) を参照してください。`browser` フィクスチャのタブメソッドは [タブ](/reference/web#tabs)、2 人目のユーザーを使う例は [認証](/authentication#two-users-in-one-test) にあります。

@@ -101,8 +101,6 @@ export function defineConfig<
 | [`telemetry`](#telemetry) | `boolean` | `true` |
 | [`ignoreSnapshots`](#ignoresnapshots) | `boolean` | `false` |
 
-Deklarasi lengkap tersedia di [`E2EConfig`](#e2econfig).
-
 - Kunci yang tidak dikenal pada tingkat mana pun menghasilkan `INVALID_CONFIG`.
   Tidak ada kunci `app` tingkat teratas: setiap target mendeklarasikan
   [app yang diuji](#the-app-under-test).
@@ -507,8 +505,6 @@ targets: [
   harus dapat dijalankan di sana, jika tidak pemilihan gagal dengan
   `COLLECTION_ERROR`.
 
-Deklarasi lengkap tersedia di [`Target`](#target).
-
 #### `name`
 
 ID yang digunakan oleh `--target`, laporan, sesi, dan path artefak.
@@ -911,8 +907,6 @@ command: {
 direktori yang diabaikan Git.
 </Warning>
 
-Deklarasi lengkap tersedia di [`CommandConfig`](#commandconfig).
-
 #### `readyUrl`
 
 URL yang diperiksa hingga `command` siap, dengan status 200-499.
@@ -1081,8 +1075,6 @@ artifacts: {
 Format lama (daftar jenis, `artifacts.kinds`, `artifacts.trace`, dan
 `artifacts.video`) menghasilkan `INVALID_CONFIG` yang menyebut mode `trace`
 atau opsi `video` penggantinya.
-
-Deklarasinya ada di [`ArtifactsConfig`](#artifactsconfig).
 
 #### `put`
 
@@ -1356,8 +1348,7 @@ export default {
 | `COLLECTION_ERROR` | Nama agent tidak dikenal pada tes atau grup. |
 | `INVALID_ARGUMENT` | Nama agent tidak dikenal pada pemanggilan. |
 
-Lihat [Agent dan persona](/agents). Deklarasi tersedia di
-[`AgentConfig`](#agentconfig).
+Lihat [Agent dan persona](/agents).
 
 #### `model`
 
@@ -1387,7 +1378,7 @@ gunakan [model `e2e/oauth/*`](/subscriptions).
 - Agent tidak pernah menggunakan model `default` sebagai fallback. Lihat
   [Urutan resolusi](#resolution-order).
 
-Lihat [Model](/models) dan [`ModelInstance`](#modelinstance).
+Lihat [Model](/models) dan `ModelInstance`.
 
 #### `judge`
 
@@ -1602,8 +1593,6 @@ antara `filters`.
 | --- | --- |
 | `INVALID_CONFIG` | `name` tidak valid, item bukan `{ name, filter }`, atau fungsi polos seperti `decisionFilter` digunakan sebagai pengganti `decisionFilter({ model })`. |
 
-Deklarasinya tersedia di [`TestFilter`](#testfilter), yang diekspor dari `e2e`.
-
 ### services
 
 Dependensi app yang diuji, seperti API email atau database, yang diberi nama.
@@ -1634,7 +1623,7 @@ export default defineConfig({
 satu kali dengan nilai yang akan digunakan tes, lalu hentikan dependensi
 setelah `yield`. Kode setelah `yield` berjalan saat services tidak lagi
 diperlukan. `{ signal }` diteruskan ke `start`. Sinyal dibatalkan jika proses
-mulai atau berhenti terlalu lama (lihat [`ServiceStartContext`](#service)).
+mulai atau berhenti terlalu lama.
 
 Pada service, `startupTimeout` dan `shutdownTimeout` adalah batas waktu
 dalam milidetik untuk memulai (default 60000) dan menghentikan (default
@@ -1663,8 +1652,6 @@ pada argumen [fungsi `env`](#command) di `app.command`, dan pada fungsi
 | `SERVICE_START_FAILED` | `start` melempar error, selesai tanpa yield, bukan generator async, atau tidak melakukan yield dalam batas `startupTimeout`. |
 | `INVALID_SERVICE_VALUE` | Nilai hasil yield bukan objek biasa, memuat nilai yang tidak dapat disalin seperti instans kelas kustom, atau memuat fungsi di dalam map atau set. Lihat [Nilai yang dapat diberikan service](/services#what-a-service-can-yield). |
 | `SERVICE_STOP_FAILED` | Kode setelah `yield` melempar error, melakukan yield untuk kedua kalinya, atau tidak selesai dalam batas `shutdownTimeout` service. |
-
-Deklarasinya tersedia di [`Service`](#service), yang diekspor dari `e2e`.
 
 ### credentials
 
@@ -1696,8 +1683,7 @@ credentials: {
 | `INVALID_CONFIG` | Entri `secrets` bernama persis `admin.password` berada bersama kredensial `admin`. |
 | `INVALID_CONFIG` | Dua nama kredensial dipetakan ke satu override `E2E_USER_<NAME>_*`, seperti `svc-a` dan `svc_a` (lihat [Variabel environment](/reference/environment)). |
 
-Lihat [Autentikasi](/authentication). Deklarasinya tersedia di
-[`CredentialConfig`](#credentialconfig).
+Lihat [Autentikasi](/authentication).
 
 #### `username`
 
@@ -1768,7 +1754,7 @@ secrets: {
 - Dua entri yang namanya dipetakan ke satu variabel, seperti `api-key` dan
   `api_key`, menghasilkan `INVALID_CONFIG`.
 
-Deklarasinya tersedia di [`SecretConfig`](#secretconfig). Lihat
+Lihat
 [Secret selain password](/authentication#secrets-that-are-not-passwords).
 
 #### `secrets.get()`
@@ -1833,7 +1819,7 @@ cache: { mode: 'read-write', dir: '.e2e/cache', strict: true },
 | [`strict`](#strict) | `boolean` | `false` |
 
 String saja merupakan bentuk singkat dari `{ mode }`: `cache: 'read-only'`.
-Lihat [Caching](/cache). Deklarasinya tersedia di [`CacheConfig`](#cacheconfig).
+Lihat [Caching](/cache).
 
 #### `mode`
 
@@ -2098,356 +2084,3 @@ diselesaikan dengan cara yang sama seperti resolusi TypeScript:
   hasil parse sebagai ekspor default.
 - Stack trace dan lokasi kegagalan menunjuk sumber TypeScript, termasuk
   melalui source map loader lain (`NODE_OPTIONS=--import tsx`).
-
-## Tipe
-
-### `E2EConfig`
-
-`Services` adalah tipe `services` yang diteruskan ke fungsi `env` dan
-diinferensikan oleh `defineConfig`.
-
-```ts
-export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
-  projectId?: string;
-  targets: readonly Target<Services>[];
-  tests?: string | readonly string[];
-  timeout?: number;
-  launchTimeout?: number;
-  actionTimeout?: number;
-  expect?: {
-    timeout?: number;
-    toPass?: PassOptions;
-    toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
-  };
-  /** @deprecated Use `expect.timeout`. */
-  assertionTimeout?: number;
-  /** @deprecated Use `expect.toPass`. */
-  toPass?: PassOptions;
-  cleanupTimeout?: number;
-  retries?: number;
-  failOnSkippedFailure?: boolean;
-  maxDuration?: number;
-  workers?: number;
-  fullyParallel?: boolean;
-  artifacts?: ArtifactsConfig;
-  trace?: RecordingMode;
-  video?: RecordingMode;
-  output?: string;
-  snapshotPathTemplate?: string;
-  reporters?: readonly (BuiltinReporter | Reporter)[];
-  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
-  filters?: readonly TestFilter[];
-  services?: Readonly<Record<string, Service | undefined>>;
-  cache?: CacheMode | CacheConfig;
-  credentials?: Readonly<Record<string, CredentialConfig | undefined>>;
-  secrets?: Readonly<Record<string, SecretConfig | undefined>>;
-  telemetry?: boolean;
-  ignoreSnapshots?: boolean;
-}
-```
-
-### `Target`
-
-```ts
-export interface Target<Services = Readonly<Record<string, unknown>>> {
-  name?: string;
-  engine: Engine;
-  app?: TargetApp<Services>;
-  trace?: RecordingMode;
-  video?: RecordingMode;
-  fullyParallel?: boolean;
-}
-```
-
-### `CommandConfig`
-
-```ts
-export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
-  executable: string;
-  args?: readonly string[];
-  cwd?: string;
-  env?:
-    | Readonly<Record<string, string>>
-    | ((context: { readonly services: Services }) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);
-  inheritEnv?: readonly string[];
-  startupTimeout?: number;
-  shutdownTimeout?: number;
-  log?: string;
-  reuseExisting?: boolean;
-}
-```
-
-### `Service`
-
-```ts
-export type Service<Value extends object = object> = {
-  startupTimeout?: number;
-  shutdownTimeout?: number;
-  start(context: ServiceStartContext): AsyncGenerator<Value, void, undefined>;
-};
-
-export type ServiceStartContext = {
-  readonly signal: AbortSignal;
-};
-
-export function defineService<Value extends object>(
-  service: Service<Value> & { start(context: ServiceStartContext): AsyncGenerator<NoInfer<CopyableServiceValue<Value>>, void, undefined> },
-): Service<Value>;
-```
-
-| Field | Deskripsi |
-| --- | --- |
-| `ServiceStartContext.signal` | Dibatalkan jika startup dihentikan atau service tidak melakukan yield dalam `startupTimeout`, jika kode setelah `yield` tidak selesai dalam `shutdownTimeout`, serta saat Ctrl+C ditekan untuk kedua kalinya di `e2e run` atau `e2e explore` ketika tes berlangsung atau services sedang dihentikan. |
-
-`defineService` mengembalikan service tanpa perubahan. Setiap fungsi pada
-nilai hasil yield menjadi fungsi async dalam tes dan fungsi `env`
-(`ServiceValue<Value>`), sedangkan nilai lain disalin. Nilai hasil yield yang
-tidak dapat disalin ke tes menjadi error tipe.
-
-### `ArtifactsConfig`
-
-```ts
-export interface ArtifactsConfig {
-  store?: ArtifactStore;
-}
-
-export interface ArtifactStore {
-  put(artifact: StoredArtifact, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
-  putLink?(link: StoredArtifactLink, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
-}
-
-export interface ArtifactStoreCallOptions {
-  readonly signal: AbortSignal;
-}
-
-export interface StoredArtifact {
-  readonly kind: 'screenshot' | 'video' | 'download' | 'log';
-  readonly mediaType: string;
-  readonly file: string;
-  readonly bytes: Uint8Array;
-  readonly size: number;
-  readonly sha256: string;
-  readonly path: string;
-  readonly redaction: 'complete' | 'incomplete';
-  readonly runId: string;
-  readonly testId: string;
-  readonly attemptId: string;
-  readonly stepId?: string;
-  readonly startedAt?: string;
-}
-
-export interface StoredArtifactLink {
-  readonly kind: 'video';
-  readonly url: string;
-  readonly mediaType: string;
-  readonly redaction: 'incomplete';
-  readonly runId: string;
-  readonly testId: string;
-  readonly attemptId: string;
-  readonly startedAt: string;
-  readonly stepId?: string;
-}
-```
-
-| Field | Description |
-| --- | --- |
-| `ArtifactStoreCallOptions.signal` | Dibatalkan saat attempt berhenti menunggu pemanggilan, setelah 5 menit. |
-| `StoredArtifact.file` | Path absolut file, tersedia sampai pemanggilan selesai atau kehabisan waktu. |
-| `StoredArtifact.bytes` | Usang: seluruh file, dibaca secara sinkron pada akses pertama. Gunakan `file`. |
-| `StoredArtifact.path` | Relatif terhadap laporan, menggunakan pemisah `/`, dan stabil di antara run untuk tes yang sama. |
-| `StoredArtifact.redaction` | Tingkat penyamaran file oleh runner, sebagaimana dicatat dalam laporan. |
-| `StoredArtifact.stepId` | Langkah yang menghasilkan artefak, jika ada langkah yang berjalan. |
-| `StoredArtifact.startedAt` | Waktu mulai perekaman artefak berbasis waktu, seperti segmen video. |
-| `StoredArtifactLink.url` | URL `http(s)` tempat layanan menyajikan rekaman. |
-| `StoredArtifactLink.redaction` | Selalu `incomplete`: rekaman tidak menyamarkan apa pun. |
-| `StoredArtifactLink.startedAt` | Waktu mulai rekaman, sebagai stempel waktu ISO. |
-| `StoredArtifactLink.stepId` | Langkah yang sedang berjalan saat rekaman didaftarkan, jika ada. |
-
-### `AgentConfig`
-
-```ts
-export interface AgentTool {
-  readonly tool: object;
-  readonly annotations: { readonly mutates: boolean; readonly platforms?: readonly string[] };
-}
-
-export interface AgentOptions {
-  model?: ModelInstance;
-  judge?: ModelInstance;
-  context?: string;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  judgmentTimeout?: number;
-  maxObservationBytes?: number;
-  maxInputTokens?: number;
-  maxContextBytes?: number;
-  providerOptions?: Readonly<Record<string, ProviderOptions[string] | undefined>>;
-}
-
-export type AgentToolFactory<Services = Readonly<Record<string, unknown>>> = (
-  context: { readonly services: Services },
-) => AgentTool;
-
-export type AgentToolEntry<Services = Readonly<Record<string, unknown>>> =
-  | AgentTool
-  | AgentToolFactory<Services>;
-
-export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentOptions &
-  (
-    | {
-        system?: string;
-        tools?: Readonly<Record<string, AgentToolEntry<Services> | undefined>>;
-      }
-    | {
-        executor: StepExecutor;
-      }
-  );
-```
-
-### `ModelInstance`
-
-Instans AI SDK LanguageModelV2+. Provider-nya menangani transport dan
-kredensial.
-
-```ts
-export interface ModelInstance {
-  readonly specificationVersion: string;
-  readonly provider: string;
-  readonly modelId: string;
-  readonly doGenerate: (...args: never[]) => unknown;
-}
-```
-
-### `TestFilter`
-
-```ts
-interface TestFilter {
-  readonly name: string;
-  readonly filter: (tests: readonly TestFilterCandidate[], context: TestFilterContext) => TestFilterResult | Promise<TestFilterResult>;
-}
-
-interface TestFilterCandidate {
-  readonly id: string;
-  readonly file: string;
-  readonly titlePath: readonly string[];
-  readonly tags: readonly string[];
-  readonly setupFile?: string;
-  readonly setupFiles?: readonly string[];
-}
-
-interface TestFilterContext {
-  readonly projectRoot: string;
-  readonly changes: TestFilterChanges;
-  readonly configFile?: string | undefined;
-  readonly signal: AbortSignal;
-  log(line: string): void;
-  redact(text: string): string;
-}
-
-interface TestFilterChanges {
-  readonly base: string;
-  readonly root: string;
-  readonly files: readonly string[];
-}
-
-interface TestFilterResult {
-  readonly exclude: Readonly<Record<string, string>>;
-  readonly relevance?: Readonly<Record<string, number>>;
-  readonly note?: string;
-}
-```
-
-| Field | Description |
-| --- | --- |
-| `TestFilter.name` | Nama filter dalam laporan dan pesan error. |
-| `TestFilterCandidate.id` | `testId` dalam laporan dan kunci yang digunakan `exclude` serta `relevance`. |
-| `TestFilterCandidate.file` | Path file tes relatif terhadap proyek. |
-| `TestFilterCandidate.titlePath` | Judul describe, lalu judul tes. |
-| `TestFilterCandidate.tags` | Tag dalam rantai describe, lalu tag milik tes. |
-| `TestFilterCandidate.setupFile` | Path file tes setup relatif terhadap proyek yang menyimpan sesi tes. Tidak tersedia jika tidak ada. |
-| `TestFilterCandidate.setupFiles` | Path relatif terhadap proyek dari file tes setup yang menyimpan `session` tes dan setiap [`sessions`](/reference/test#sessions)-nya. Tidak tersedia jika tidak ada. |
-| `TestFilterContext.projectRoot` | Root proyek absolut, ditulis seperti di disk sama seperti `changes.root`. |
-| `TestFilterContext.configFile` | File konfigurasi yang dimuat run, relatif terhadap `changes.root` seperti `changes.files`. Bernilai `undefined` untuk objek konfigurasi atau file di luar repositori. |
-| `TestFilterContext.signal` | Dibatalkan saat run diinterupsi atau dengan `TimeoutError` setelah 5 menit. |
-| `TestFilterContext.log` | Mencetak satu baris progres. |
-| `TestFilterContext.redact` | Mengganti setiap secret bernilai tetap dan password kredensial dalam `text`, termasuk setiap rangkaian 8 karakter atau lebih yang berurutan dari salah satunya. |
-| `TestFilterChanges.base` | Merge base dari referensi `--changed-since` dan `HEAD`. |
-| `TestFilterChanges.root` | Path absolut root repositori, ditulis seperti di disk sama seperti `projectRoot`. |
-| `TestFilterChanges.files` | Path POSIX semua file yang berubah relatif terhadap repositori, termasuk file yang belum di-commit dan belum dilacak. Diurutkan dan tidak pernah kosong. |
-| `TestFilterResult.exclude` | Tes yang dikeluarkan berdasarkan `id`, masing-masing dengan alasan tidak kosong yang ditampilkan di laporan. `id` tes yang dikumpulkan tetapi tidak diberikan ke filter ini diabaikan; ID lain menggagalkan filter. |
-| `TestFilterResult.relevance` | Kemungkinan setiap tes gagal akibat perubahan ini, berdasarkan `id` seperti `exclude`, dengan nilai 0 hingga 1; skor lain menggagalkan filter. Setiap target memulai file dengan kemungkinan tertinggi lebih dahulu dalam kelompok 75%, 50%, dan 25%. Target diurutkan berdasarkan kelompok file terbaiknya; jika sama, urutan konfigurasi berlaku. Tes tanpa skor filter dihitung sebagai 0, sedangkan tes yang diberi skor beberapa filter menggunakan skor tertinggi. |
-| `TestFilterResult.note` | Satu baris tentang keseluruhan keputusan. |
-
-`TestFilter`, `TestFilterCandidate`, `TestFilterContext`,
-`TestFilterChanges`, dan `TestFilterResult` diekspor dari `e2e`.
-
-Filter yang melempar error, mengembalikan hasil tidak valid, atau berjalan
-lebih dari 5 menit tidak mengeluarkan tes apa pun dan akan menampilkan
-peringatan. Error yang dilempar dapat membawa `relevance` dengan format
-seperti `TestFilterResult`; run tetap memulai tes yang paling mungkin
-terdampak lebih dahulu. Lihat [Filter tes](/filters#write-your-own).
-
-### `CredentialConfig`
-
-```ts
-export interface CredentialConfig {
-  username: string;
-  password: string | SecretProvider;
-}
-
-type SecretProvider = () => string | Promise<string>;
-
-export interface Credential {
-  readonly name: string;
-  readonly username: string;
-  readonly password: Secret;
-  readonly [credentialBrand]: true;
-}
-```
-
-### `SecretConfig`
-
-```ts
-export type SecretConfig = string | SecretProvider;
-
-export type SecretPurpose = 'password' | 'generic-secret';
-
-export interface Secret {
-  readonly name: string;
-  readonly purpose: SecretPurpose;
-  readonly [secretBrand]: true;
-}
-```
-
-| Field | Description |
-| --- | --- |
-| `Secret.name` | Nama entri di `secrets`, atau `<credential>.password` untuk password kredensial. |
-| `Secret.purpose` | Lokasi agent boleh mengisi nilai: `password` hanya ke field password; `generic-secret` (kunci API, token, atau nilai environment apa pun) ke input yang dapat diedit. `locator.fill` tidak memeriksa tujuan ini. |
-
-### `CacheConfig`
-
-```ts
-export interface CacheConfig {
-  mode?: CacheMode;
-  store?: CacheStore;
-  dir?: string;
-  strict?: boolean;
-}
-
-export interface CacheStore {
-  readonly writable: boolean;
-  read(keyHash: string): Promise<CacheReadResult>;
-  write(keyHash: string, payload: ActionTrace): Promise<{ bytes: number } | undefined>;
-  delete?(keyHash: string): Promise<void>;
-}
-
-export type CacheReadResult =
-  | { readonly status: 'hit'; readonly entry: TraceEntry; readonly bytes: number }
-  | { readonly status: 'miss' }
-  | { readonly status: 'invalid'; readonly reason: string; readonly bytes?: number };
-```
-
-| Field | Description |
-| --- | --- |
-| `CacheStore.write` | Menyimpan satu trace dan mengembalikan ukurannya, atau `undefined` jika tidak ditulis. |
-| `CacheStore.delete` | Opsional. Sebisa mungkin menghapus satu entri. Dipanggil jika alur yang diputar ulang atau baru direkam terlibat dalam percobaan yang gagal agar entri direkam ulang pada percobaan berikutnya. Store tanpa fungsi ini tetap kedaluwarsa hingga penulisan berikutnya terkonfirmasi. |

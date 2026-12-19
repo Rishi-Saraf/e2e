@@ -18,15 +18,17 @@ const User = z.object({ id: z.number(), name: z.string() });
 test('GET /api/users returns the seeded users', async ({ request }) => {
   const response = await request.get('/api/users');
   expect(response).toBeOK();
-  expect(response.headers['content-type']).toContain('application/json');
+  expect(response.headers.get('content-type')).toContain('application/json');
   const users = expect(await response.json()).toMatchSchema(z.array(User));
   expect(users).toHaveLength(3);
   expect(users.map((user) => user.name)).toEqual(['Ada', 'Grace', expect.any(String)]);
 });
 ```
 
-Each call is a step in the report, such as `GET /api/users`, and fails the
-test when it runs past `actionTimeout`.
+Each call appears as a step in the report, such as `GET /api/users`, and ends when
+the response headers arrive. With `integrity`, the step and its timeout also cover
+reading and verifying the full response body. Read the body once, or call
+`response.clone()` before reading to get a second copy.
 
 [`toBeOK`](/reference/expect#tobeok) requires a 2xx status. When it fails, it
 names the status and the response's origin and path.
@@ -50,17 +52,22 @@ matcher passes.
 
 ## Query parameters, forms, and uploads
 
-`params` adds query parameters to the URL. `body` takes text, a multipart
-form, a form, a `Blob`, or bytes. Forms set their own content type.
-Node.js sets the content type for text. Bun 1.4.3 leaves it unset.
+`params` appends query parameters to the URL. `body` accepts text, multipart or
+URL-encoded forms, a `Blob`, bytes, or a stream. Set `duplex: 'half'` when
+passing a stream. Streamed uploads fail on 301, 302, 307, and 308 redirects.
+Only a 303 redirects the upload to a GET without a body.
+
+Form bodies set their own content type.
+Text uses `text/plain;charset=UTF-8` unless you set a content type.
 A `Blob` sends its `type`. Bytes have no content type unless you set one in `headers`.
 
 ```ts title="tests/reports-api.e2e.ts"
 import { test, expect } from 'e2e';
+import { z } from 'zod';
 
 test('attaches a report to an open order', async ({ request }) => {
   const orders = await request.get('/api/orders', { params: { status: 'open', page: 1 } });
-  const [order] = await orders.json<{ id: number }[]>();
+  const [order] = expect(await orders.json()).toMatchSchema(z.array(z.object({ id: z.number() })));
 
   const upload = new FormData();
   upload.append('report', new Blob(['id,total\n1,42\n'], { type: 'text/csv' }), 'report.csv');

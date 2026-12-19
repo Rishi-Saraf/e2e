@@ -235,8 +235,8 @@ export class ChromiumWorker implements EngineRuntime<WebExtension, WebLaunchOpti
     if (leases?.scope !== 'attempt') return undefined;
     const lease = await leases.leaseFor(attemptId, signal, log);
     return {
-      provision: (provisionSignal) => leases.cdpTarget(lease, provisionSignal, lease.cdpEndpoint, log),
-      reconnect: (reconnectSignal) => leases.cdpTarget(lease, reconnectSignal, lease.reconnectEndpoint ?? lease.cdpEndpoint, log),
+      provision: (provisionSignal) => leases.cdpTarget(lease, provisionSignal, lease.cdpEndpoint, log, attemptId),
+      reconnect: (reconnectSignal) => leases.cdpTarget(lease, reconnectSignal, lease.reconnectEndpoint ?? lease.cdpEndpoint, log, attemptId),
       lease,
     };
   }

@@ -1,0 +1,209 @@
+---
+title: Uji aplikasi iOS di Argent Cloud
+sidebarTitle: Argent Cloud
+description: "Jalankan tes aplikasi mobile e2e di simulator iOS cloud milik Argent Cloud dengan @e2e-dev/argent-cloud, yang menginstal aplikasi Anda dan melepas setiap mesin."
+---
+
+`@e2e-dev/argent-cloud` menjalankan tes iOS Anda di simulator [Argent Cloud](https://argent.swmansion.com).
+Setiap worker mendapat mesin cloud dan simulatornya sendiri, dengan aplikasi Anda sudah terinstal.
+Mesin dilepas saat eksekusi berakhir.
+
+## Kebutuhan
+
+- API key Argent Cloud.
+- Mac dengan Apple silicon, atau Linux x86_64 atau arm64 dengan glibc 2.35 atau
+  lebih baru, seperti Ubuntu 22.04. Tes dapat berjalan tanpa Xcode. Mac Intel
+  tidak didukung.
+- Aplikasi Anda, yang di-build untuk simulator iOS.
+
+## Penyiapan
+
+<Steps>
+  <Step title="Pasang paket">
+  <CodeGroup>
+  ```bash npm
+  npm install --save-dev e2e @e2e-dev/mobile @e2e-dev/argent-cloud
+  ```
+
+  ```bash pnpm
+  pnpm add -D e2e @e2e-dev/mobile @e2e-dev/argent-cloud
+  ```
+
+  ```bash bun
+  bun add -d e2e @e2e-dev/mobile @e2e-dev/argent-cloud
+  ```
+  </CodeGroup>
+  </Step>
+
+  <Step title="Atur API key">
+  Atur `ARGENT_CLOUD_API_KEY` di environment yang menjalankan e2e:
+
+  ```bash
+  export ARGENT_CLOUD_API_KEY=<your key>
+  ```
+
+  Di CI, simpan API key sebagai secret. Tanpanya, eksekusi gagal dengan
+  `INVALID_CONFIG`.
+  </Step>
+
+  <Step title="Build aplikasi Anda untuk simulator">
+  Build `.app` untuk simulator iOS, misalnya di Mac:
+
+  ```bash
+  xcodebuild build -scheme HelloApp -sdk iphonesimulator \
+    -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+  ```
+
+  Aplikasi ada di `build/Build/Products/Debug-iphonesimulator/HelloApp.app`.
+  </Step>
+
+  <Step title="Arahkan target ke Argent Cloud">
+  Atur `device: argent()` pada engine mobile dan `appPath` ke build Anda.
+  Konfigurasi ini menjalankan aplikasi dari
+  [contoh with-swiftui](https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui).
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+import { argent } from '@e2e-dev/argent-cloud';
+
+export default {
+  targets: [{
+    name: 'ios',
+    engine: mobile({ platform: 'ios', device: argent() }),
+    app: {
+      bundleId: 'dev.e2e.examples.swiftui',
+      appPath: 'build/Build/Products/Debug-iphonesimulator/HelloApp.app',
+    },
+  }],
+  workers: 2,
+} satisfies E2EConfig;
+```
+  </Step>
+
+  <Step title="Jalankan tes">
+  <CodeGroup>
+  ```bash npm
+  npx e2e run
+  ```
+
+  ```bash pnpm
+  pnpm exec e2e run
+  ```
+
+  ```bash bun
+  bunx e2e run
+  ```
+  </CodeGroup>
+
+  Eksekusi pertama di suatu mesin mengunduh runner iOS agent-device dari GitHub.
+  Eksekusi berikutnya langsung dimulai.
+  </Step>
+</Steps>
+
+## Uji alur aplikasi
+
+Gunakan ID tes yang stabil untuk mengisi form dan memeriksa hasilnya.
+Tes ini memperbaiki pengiriman kosong dan menyimpan screenshot sapaan.
+
+```ts title="tests/greeting.e2e.ts"
+import { expect } from 'e2e';
+import { test } from '@e2e-dev/mobile';
+
+test('greets the name you type', async ({ app, screen }) => {
+  await app.open();
+  await screen.getByTestId('greet').tap();
+  await expect(screen.getByTestId('error')).toHaveText('enter a name first.');
+
+  await screen.getByTestId('name').fill('Ada');
+  await screen.getByTestId('greet').tap();
+  await expect(screen.getByTestId('greeting')).toHaveText('hello, Ada!');
+  await screen.screenshot('greeting');
+});
+```
+
+## Pilih opsi perangkat
+
+| Opsi | Bawaan | Tujuan |
+| --- | --- | --- |
+| `device` | iPhone yang sudah boot, atau iPhone pertama di iOS terbaru | Simulator yang disewa berdasarkan nama, seperti `'iPhone 17 Pro'`. |
+| `acquireTimeout` | `600` | Detik menunggu mesin yang tersedia. |
+| `reversePorts` | Tidak ada | Port lokal yang dapat dijangkau simulator, seperti `8081` milik Metro. |
+| `argentCloud` | `ARGENT_CLOUD_BIN`, lalu klien yang terinstal | Jalur ke executable `argent-cloud`. |
+
+## Jalankan di CI
+
+- Simpan `ARGENT_CLOUD_API_KEY` sebagai secret.
+- Cache runner di antara job, agar setiap job melewati unduhan:
+  - macOS: `~/Library/Caches/e2e-argent/runner-*`
+  - Linux: `$XDG_CACHE_HOME/e2e-argent/runner-*`, secara bawaan
+    `~/.cache/e2e-argent/runner-*`
+
+  Cache hanya direktori `runner-*`. Direktori `logs` di sebelahnya menyimpan
+  log lease yang gagal, yang dapat memuat state perangkat dari tes Anda.
+
+## Pemecahan masalah
+
+<Accordion title="Eksekusi pertama tidak dapat mengunduh dari github.com">
+Eksekusi pertama di suatu mesin mengunduh runner iOS agent-device dari GitHub.
+Runner itu berasal dari [agent-device](https://github.com/callstack/agent-device),
+yang hanya menerbitkannya sebagai rilis GitHub, bukan bersama paket npm-nya;
+klien Argent Cloud berasal dari npm. Di balik firewall, eksekusi berhenti
+sebelum menyewa mesin, dengan error yang dimulai `argent() could not download`.
+
+Untuk memperbaikinya, lakukan salah satu hal berikut:
+
+- Izinkan `github.com` dan `release-assets.githubusercontent.com`.
+- Di balik proxy, atur `HTTPS_PROXY` dan `NODE_USE_ENV_PROXY=1`. Tanpa
+  `NODE_USE_ENV_PROXY`, Node tidak memakai proxy untuk unduhan itu.
+- Salin runner dari mesin yang sudah menjalankan tes:
+  - macOS: `~/Library/Caches/e2e-argent/runner-*`
+  - Linux: `$XDG_CACHE_HOME/e2e-argent/runner-*`, secara bawaan
+    `~/.cache/e2e-argent/runner-*`
+</Accordion>
+
+## Cara kerjanya
+
+<Accordion title="Klien Argent Cloud">
+Provider berkomunikasi dengan Argent Cloud melalui `argent-cloud`, klien Argent Cloud.
+
+- Klien berasal dari paket npm `argent-cloud`, yang terpasang bersama
+  `@e2e-dev/argent-cloud` pada versi yang telah diuji. Binarinya untuk
+  platform Anda adalah dependensi opsional, jadi jangan memasang dengan
+  `--omit=optional`.
+- `@e2e-dev/argent-cloud` berlisensi Apache-2.0, tetapi `argent-cloud` adalah
+  perangkat lunak berpemilik milik Software Mansion, yang dilisensikan hanya
+  untuk digunakan dengan Argent dan Argent Cloud. Lihat
+  [lisensinya](https://www.npmjs.com/package/argent-cloud?activeTab=code).
+- Runner iOS agent-device diunduh dari github.com saat pertama dipakai,
+  diperiksa terhadap sha256 yang dipatok `@e2e-dev/argent-cloud` untuk versi
+  agent-device-nya, dan disimpan di direktori cache di atas.
+- Untuk memakai build lain, atur `ARGENT_CLOUD_BIN` ke build itu. Provider tidak
+  mencari `argent-cloud` di `PATH`.
+</Accordion>
+
+<Accordion title="Mesin dan pembersihan">
+- Setiap worker yang menjalankan tes mendapat sesi `argent-cloud` sendiri, satu
+  mesin Argent Cloud, dan daemon agent-device sendiri di test runner.
+- Provider memakai versi agent-device yang sama dengan engine mobile, dan
+  memeriksanya sebelum menyewa mesin.
+- Setiap mesin dilepas saat eksekusi selesai atau terinterupsi. Jika proses
+  test runner mati lebih dulu, atau pelepasan tidak dapat logout, watchdog
+  melepaskannya.
+- Saat lease gagal, log-nya disimpan di direktori `logs` pada cache, yang hanya
+  dapat dibaca oleh Anda. Dua puluh log terbaru disimpan.
+- Biarkan `DEVELOPER_DIR` tidak disetel kecuali menunjuk ke Xcode lengkap. Tanpa
+  Xcode, provider memakai pengganti.
+</Accordion>
+
+## Selanjutnya
+
+<CardGroup cols={2}>
+  <Card title="Pengujian mobile" icon="mobile-screen" href="/mobile">
+    Konfigurasikan peluncuran aplikasi, izin, dan locator mobile.
+  </Card>
+  <Card title="API mobile" icon="code" href="/reference/mobile">
+    Cari fixture perangkat dan kontrak provider.
+  </Card>
+</CardGroup>

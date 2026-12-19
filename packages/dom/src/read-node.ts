@@ -87,9 +87,10 @@ export interface RawObservedNode extends RawNodeData {
   /** Out of the accessibility tree a role query reads: under `aria-hidden`, which may still paint, or hidden for ARIA as Playwright's role selector reads it; set only in an `all` read. */
   ariaHidden?: true;
   /**
-   * Its `checked` or `pressed` state is mixed (an indeterminate checkbox, or
-   * `aria-checked` or `aria-pressed` of `mixed`), which a role query reads as
-   * neither true nor false; set only in an `all` read.
+   * Its `checked` or `pressed` state is mixed (an indeterminate checkbox or
+   * radio under a checked role, or `aria-checked` or `aria-pressed` of
+   * `mixed`), which a role query reads as neither true nor false; set only in
+   * an `all` read.
    */
   mixed?: true;
 }
@@ -147,8 +148,6 @@ export type SemanticMode =
   | { kind: 'node' }
   /** The element's `states.hidden` alone, for the `visible` narrowing a selector engine applies. */
   | { kind: 'hidden' }
-  /** An iframe element's `FrameInset` alone, for an engine that reached the frame without reading the document around it. */
-  | { kind: 'frameInset' }
   | {
       kind: 'tree';
       maxNodes: number;
@@ -179,11 +178,9 @@ export type SemanticResult<Mode extends SemanticMode, Registry extends string | 
   ? RawNodeData
   : Mode extends { kind: 'hidden' }
     ? boolean
-    : Mode extends { kind: 'frameInset' }
-      ? FrameInset
-      : Registry extends string
-        ? RegistryObservation
-        : HandleObservation;
+    : Registry extends string
+      ? RegistryObservation
+      : HandleObservation;
 
 /** Options for one document's tree walk. */
 interface TreeReadOptions {

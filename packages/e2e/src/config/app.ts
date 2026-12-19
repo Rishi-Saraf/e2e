@@ -141,12 +141,16 @@ export function resolveTargetApp(targetName: string, app: TargetAppDeclaration, 
   }
 
   if (!command && !base) return { ...resolved, command, readyUrl: undefined };
-  const unreachableHint = command === undefined
-    ? "start the app there, point the target's app.url at where it runs, or give the target an app.command so the runner starts it"
-    : command.reuseExisting === true
-      ? "check that the process serving the target's app.url still runs. With reuseExisting the runner may use a process it did not start, and app.command.log captures only a command the runner started"
-      : "check the target's app.command output and app.url. Set app.command.log if output is not captured";
-  return { ...resolved, command, readyUrl: command === undefined ? undefined : readyUrl, unreachableHint };
+  return { ...resolved, command, readyUrl: command === undefined ? undefined : readyUrl, unreachableHint: unreachableHint(command) };
+}
+
+/** A reused process may have no output in the command log. */
+function unreachableHint(command: CommandConfig | undefined): string {
+  if (command === undefined) return "start the app there, point the target's app.url at where it runs, or give the target an app.command so the runner starts it";
+  if (command.reuseExisting === true) {
+    return "check that the process serving the target's app.url still runs. With reuseExisting the runner may use a process it did not start, and app.command.log captures only a command the runner started";
+  }
+  return "check the target's app.command output and app.url. Set app.command.log if output is not captured";
 }
 
 /**

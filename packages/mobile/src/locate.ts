@@ -64,9 +64,9 @@ export function resolveExpression(
     }
     case 'index': {
       const source = resolveExpression(expression.source, index, platform);
-      const position =
-        expression.index === 'first' ? 0 : expression.index === 'last' ? source.length - 1 : expression.index;
-      const picked = source[position];
+      const { index: position } = expression;
+      const edge = position === 'first' ? 0 : source.length - 1;
+      const picked = source[typeof position === 'number' ? position : edge];
       return picked === undefined ? [] : [picked];
     }
     case 'custom': {

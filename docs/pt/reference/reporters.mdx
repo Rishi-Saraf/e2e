@@ -870,7 +870,7 @@ Em uma fase `end`, `error` e `explanation` passam pela ocultação. Mantenha o
 não passou como uma falha do produto.
 
 Em uma fase `end`, o `cache` é o `mode` e o `reason` do
-[`StepCacheInfo`](/reference/agent#types) do passo: o
+[`StepCacheInfo`](/reference/agent#agent-act) do passo: o
 [papel do cache de replay](/cache#why-a-step-was-not-replayed) em um passo de
 `agent.act`. Ele fica ausente quando o cache não foi consultado.
 
@@ -1104,20 +1104,6 @@ uma começando pelo primeiro evento dela.
 - Leia tokens e inicie requisições dentro dos handlers.
 - Adicionar um reporter mantém válidos os
   [gravações em cache](/cache#what-must-match).
-
-## Tipos
-
-`Reporter`, `FinishedRun`, `ReportFile`, `ReporterSummary`, `Report`,
-`RunEvent`, `RunEventOf`, `CollectedTestInfo`, `PausedStep` e `PausedKey` são
-exportados pelo ponto de entrada principal, assim como
-`renderMarkdownReport(report, options)`. `e2e/reporters` exporta `list`,
-`dot`, `line`, `json`, `junit`, `markdown` e `ctrf`, com
-`ListReporterOptions`, `DotReporterOptions`, `LineReporterOptions`,
-`JunitReporterOptions`, `MarkdownReporterOptions` e `CtrfReporterOptions`.
-
-`foldLastRun(report, lastRun)`, também do ponto de entrada principal,
-incorpora uma reexecução com `--last-failed` às execuções anteriores a ela,
-como o `@e2e-dev/github` faz.
 
 ## Relacionados
 

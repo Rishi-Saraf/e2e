@@ -390,15 +390,7 @@ export async function replayTrace(
       summaries.push(action.summary);
       continue;
     }
-    // The look before this action: the start capture serves the first one;
-    // after that, the previous action's settle policy says how far a fresh
-    // capture settles.
-    const look: Look =
-      previous === undefined
-        ? initial === undefined
-          ? HELD_STILL
-          : { kind: 'in-hand', screen: initial }
-        : { kind: 'capture', settle: SETTLE_AFTER[previous.name].look };
+    const look = lookBeforeAction(previous, initial);
     const planned = planCall(action, host.actions);
     if (planned.kind === 'gap') {
       return { ...stop('gap'), ...(planned.derived === undefined ? {} : { derived: planned.derived }) };
@@ -429,14 +421,10 @@ export async function replayTrace(
           // waiting out the relocation backoff again on every repeat.
           let list = planned.list;
           for (let index = 0; index < planned.times; index += 1) {
-            if (list === undefined) {
-              if (index > 0) await host.observe('held-still');
-              await host.actions.scroll(planned.direction);
-            } else {
-              const scrolled = await scrollOnce(host, planned.direction, list, index === 0 ? look : HELD_STILL);
-              if (scrolled.kind === 'failed') return stop(scrolled.failure, partial());
-              if (scrolled.kind === 'viewport') list = undefined;
-            }
+            if (list === undefined && index > 0) await host.observe('held-still');
+            const scrolled = await scrollOnce(host, planned.direction, list, index === 0 ? look : HELD_STILL);
+            if (scrolled.kind === 'failed') return stop(scrolled.failure, partial());
+            if (scrolled.kind === 'viewport') list = undefined;
             repeated += 1;
           }
           break;
@@ -714,8 +702,9 @@ function pointGroupGuard(descriptor: TraceTargetDescriptor | undefined, places: 
       return containsPoint(box, clampToViewport(first, screen.viewport));
     };
     if (countGroup === undefined) {
+      if (!waiting || descriptor === undefined || descriptor.position !== undefined) return false;
       const picked = end?.kind === 'found' || (end?.kind === 'failed' && end.failure === 'target-ambiguous');
-      if (!waiting || descriptor === undefined || descriptor.position !== undefined || !picked || !places?.(end)) return false;
+      if (!picked || !places?.(end)) return false;
       countGroup = relocationGroupCounter(descriptor, screen.nodes);
       if (countGroup === undefined) return false;
       startedAlone = end?.kind === 'found';
@@ -861,7 +850,10 @@ async function placePoints(
     }
     const relocated = ends.ends[index];
     const at = place(end, relocated);
-    if (at === undefined) return { kind: 'failed', failure: ends.refused ? 'target-ambiguous' : relocated?.kind === 'failed' ? relocated.failure : 'target-not-found' };
+    if (at === undefined) {
+      if (ends.refused) return { kind: 'failed', failure: 'target-ambiguous' };
+      return { kind: 'failed', failure: relocated?.kind === 'failed' ? relocated.failure : 'target-not-found' };
+    }
     points.push(at);
   }
   const [start, finish] = points;
@@ -956,18 +948,20 @@ function usableBox(rect: SemanticNode['rect']): Box | undefined {
 async function scrollOnce(
   host: ReplayHost,
   direction: ScrollDirection,
-  list: ScrolledList,
+  list: ScrolledList | undefined,
   look: Look,
 ): Promise<{ readonly kind: 'list' | 'viewport' } | { readonly kind: 'failed'; readonly failure: RelocationFailure }> {
-  const relocated = await relocate(host, list.descriptor, look);
-  if (relocated.kind === 'found') {
-    await host.actions.scroll(direction, { id: relocated.id });
-    return { kind: 'list' };
+  if (list !== undefined) {
+    const relocated = await relocate(host, list.descriptor, look);
+    if (relocated.kind === 'found') {
+      await host.actions.scroll(direction, { id: relocated.id });
+      return { kind: 'list' };
+    }
+    // A list refused as the twin of the recorded one is not lost: scrolling
+    // the screen would scroll the twin.
+    const twinLeft = relocated.failure === 'target-ambiguous' && relocated.twinLeft === true;
+    if (twinLeft || (list.spans ?? 0) < MAIN_LIST_SHARE) return { kind: 'failed', failure: relocated.failure };
   }
-  // A list refused as the twin of the recorded one is not lost: scrolling
-  // the screen would scroll the twin.
-  const twinLeft = relocated.failure === 'target-ambiguous' && relocated.twinLeft === true;
-  if (twinLeft || (list.spans ?? 0) < MAIN_LIST_SHARE) return { kind: 'failed', failure: relocated.failure };
   await host.actions.scroll(direction);
   return { kind: 'viewport' };
 }
@@ -983,6 +977,12 @@ type Look =
 
 /** A fresh look that proves the screen holds still: the first look of a replay without a start capture, and the look after an action that moved the screen. */
 const HELD_STILL: Look = { kind: 'capture', settle: 'held-still' };
+
+/** A previous action determines how the next capture should settle. */
+function lookBeforeAction(previous: RecordedAction | undefined, initial: SemanticScreen | undefined): Look {
+  if (previous !== undefined) return { kind: 'capture', settle: SETTLE_AFTER[previous.name].look };
+  return initial === undefined ? HELD_STILL : { kind: 'in-hand', screen: initial };
+}
 
 function firstLook(host: ScreenHost, look: Look): Promise<ObservedScreen> {
   switch (look.kind) {
@@ -1041,7 +1041,8 @@ function isReplayFatal(cause: unknown, signal: AbortSignal): boolean {
 
 /** The first line of what a failed replayed action threw, for the report's cache detail. */
 function firstLine(cause: unknown): string | undefined {
-  const message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : undefined;
+  if (!(cause instanceof Error) && typeof cause !== 'string') return undefined;
+  const message = typeof cause === 'string' ? cause : cause.message;
   const line = message?.split('\n')[0]?.trim();
   return line === undefined || line === '' ? undefined : line;
 }

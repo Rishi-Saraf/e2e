@@ -1,10 +1,11 @@
 /** What `toThrow` compares: a thrown value or a rejection against the caller's expectation. */
 
 import { types } from 'node:util';
-import { TestError } from '@e2e-dev/core/lib/internal/errors';
+import { reportedCause, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import type { ThrowExpectation } from '../types/expect.ts';
 import { format, isError } from './format.ts';
+import { collectionEquality } from './collection-equality.ts';
 import { vitestExpect } from './vitest-expect.ts';
 
 /** A thrown value's message as Jest reads it: its `message` when that is a string, else the value as text. */
@@ -35,7 +36,7 @@ function sameError(wanted: Messaged, got: Messaged): boolean {
     if (wantedCause == null || gotCause == null) return wantedCause == null && gotCause == null;
     if (!isError(wantedCause) || !isError(gotCause)) {
       const { equals, iterableEquality } = vitestExpect();
-      return equals(wantedCause, gotCause, [iterableEquality]);
+      return equals(wantedCause, gotCause, [collectionEquality, iterableEquality]);
     }
     // Two chains that came back to a pair already compared are the same loop.
     const against = compared.get(wantedCause) ?? new Set();
@@ -85,7 +86,8 @@ export function describeExpected(expected: ThrowExpectation | undefined): string
   }
   if (vitestExpect().isAsymmetric(expected)) return ` a value matching ${format(expected)}`;
   if (hasMessage(expected)) {
-    const cause = expected.cause == null ? '' : ` and the cause ${format(expected.cause)}`;
+    const reason = reportedCause(expected);
+    const cause = reason == null ? '' : ` and the cause ${format(reason)}`;
     return ` an error with the message ${format(expected.message)}${cause}`;
   }
   throw new TestError(
@@ -105,6 +107,7 @@ export function matchesThrown(thrown: unknown, expected: ThrowExpectation | unde
   // A global or sticky RegExp keeps `lastIndex`, which `testPattern` resets: the same error matches the same way every time.
   if (types.isRegExp(expected)) return testPattern(expected.source, expected.flags, messageOf(thrown));
   if (typeof expected === 'function') return isInstance('toThrow', thrown, expected);
-  if (vitestExpect().isAsymmetric(expected)) return expected.asymmetricMatch(thrown);
+  const { isAsymmetric, iterableEquality } = vitestExpect();
+  if (isAsymmetric(expected)) return expected.asymmetricMatch(thrown, [collectionEquality, iterableEquality]);
   return hasMessage(expected) && sameError(expected, hasMessage(thrown) ? thrown : { message: messageOf(thrown) });
 }

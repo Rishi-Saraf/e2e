@@ -1,20 +1,23 @@
 /** The `request` fixture: HTTP calls from a test, each one a step bounded by the test's budget. */
 
 import { validateHeaderName, validateHeaderValue } from 'node:http';
-import { isArrayBuffer } from 'node:util/types';
-import { ConfigurationError, errorMessage, messageWithCauses, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { Readable } from 'node:stream';
+import { ReadableStream, type ReadableStreamDefaultReader } from 'node:stream/web';
+import { isArrayBuffer, isUint8Array } from 'node:util/types';
+import { ConfigurationError, errorMessage, messageWithCauses, TestError, withCallerCause } from '@e2e-dev/core/lib/internal/errors';
 import { validateJsonValue } from '@e2e-dev/core/lib/internal/json-value';
 import { isPlainObject, rejectUnknownOptions } from '@e2e-dev/core/lib/internal/options';
 import { MAX_TIMER_MS, stepTimeout, withAbort, withScopedBudget } from '@e2e-dev/core/lib/internal/time';
 import type { NormalizedBaseUrl } from '@e2e-dev/core/lib/internal/urls';
 import { isSecret } from '@e2e-dev/core/lib/secrets';
-import type { APIRequest, APIRequestFetchOptions, APIRequestOptions, WebResponse } from '@e2e-dev/core/lib/types';
+import type { APIRequest, APIRequestError, APIRequestFetchOptions, APIRequestOptions } from '@e2e-dev/core/lib/types';
 import type { ClientEnvironment } from '@e2e-dev/core/lib/run/client';
-import { isOkStatus } from './http-status.ts';
 
 /** What one call runs under, read when the call starts. */
 export interface RequestWiring {
   readonly environment: Pick<ClientEnvironment, 'steps' | 'budget'> & { readonly target: Pick<ClientEnvironment['target'], 'app'> };
+  /** Cancels unread bodies and clones at the end of the attempt or session. */
+  readonly lifetime: AbortSignal;
   /** The action timeout in milliseconds, read when each call starts. */
   readonly actionTimeout: () => number;
 }
@@ -41,8 +44,8 @@ type Prepared = { readonly label: string } & (
 );
 
 /**
- * Sends one request inside a `resource` step and returns its buffered
- * response. A refused call still opens the step and rejects inside it; its
+ * Sends one request inside a `resource` step that ends when Fetch resolves.
+ * A refused call still opens the step and rejects inside it. Its
  * label is `METHOD /path` once the method and URL passed, else empty, so
  * nothing a refused URL holds is shown.
  */
@@ -52,10 +55,10 @@ function send(
   readMethod: () => string,
   input: unknown,
   options: APIRequestOptions | undefined,
-): Promise<WebResponse> {
+): Promise<Response> {
   const { environment } = wiring;
   const prepared = prepare(api, readMethod, input, options, environment.target.app.base);
-  return environment.steps.run('resource', api, prepared.label, () => {
+  const step = environment.steps.run('resource', api, prepared.label, () => {
     if ('refused' in prepared) return Promise.reject(prepared.refused);
     const { url, init, label, signal: caller } = prepared;
     const timeoutMs = prepared.timeoutMs ?? wiring.actionTimeout();
@@ -64,13 +67,22 @@ function send(
       () => withScopedBudget(
         timeoutMs,
         signal,
-        () => new TestError('ACTION_FAILED', `${label} exceeded its timeout of ${timeoutMs}ms`),
-        (scoped) => exchange(url, init, label, scoped, caller),
+        () => new RequestFailure('timeout', `${label} exceeded its timeout of ${timeoutMs}ms`),
+        (scoped) => exchange(url, init, label, scoped, wiring.lifetime, caller),
       ),
       signal,
       () => new TestError('CANCELLED', `${label} cancelled`),
     );
   });
+  // The step can be refused before exchange starts, for example during teardown.
+  if ('init' in prepared && prepared.init.body instanceof GuardedUpload) {
+    const upload = prepared.init.body;
+    return step.catch((cause: unknown) => {
+      upload.cancel();
+      throw cause;
+    });
+  }
+  return step;
 }
 
 /** Checks the method and URL of one call, then its options. The label is the URL as written: `params` never reach it. */
@@ -81,17 +93,16 @@ function prepare(
   options: APIRequestOptions | undefined,
   base: NormalizedBaseUrl | undefined,
 ): Prepared {
-  let method: string;
-  let url: URL;
+  let label = '';
+  let upload: GuardedUpload | undefined;
   try {
-    method = readMethod();
-    url = requestUrl(input, base);
-  } catch (refused) {
-    return { label: '', refused };
-  }
-  const label = `${method} ${shownUrl(url, base)}`;
-  try {
-    const init = requestInit(api, method, options);
+    const raw = options?.body;
+    if (isUploadStream(raw)) upload = new GuardedUpload(raw);
+    const method = readMethod();
+    const url = requestUrl(input, base);
+    label = `${method} ${shownUrl(url, base)}`;
+    upload?.claim();
+    const init = requestInit(api, method, url, options, upload ?? raw);
     return {
       label,
       url: withParams(url, options?.params),
@@ -100,6 +111,7 @@ function prepare(
       signal: requestSignal(options?.signal),
     };
   } catch (refused) {
+    upload?.cancel();
     return { label, refused };
   }
 }
@@ -120,27 +132,96 @@ function requestSignal(signal: unknown): AbortSignal | undefined {
   return signal;
 }
 
-/**
- * The fetch and the body read, both under `scoped`, the timeout's and the
- * budget's signal, and under the caller's own when the call has one. A
- * network failure is `ACTION_FAILED` naming the call, and so is the caller's
- * abort, whose reason is the caller's own and is carried nowhere.
- */
-async function exchange(url: URL, init: RequestInit, label: string, scoped: AbortSignal, caller: AbortSignal | undefined): Promise<WebResponse> {
-  try {
-    // A call aborted before it starts is refused before a form is encoded for it.
-    const signal = caller === undefined ? scoped : AbortSignal.any([scoped, caller]);
-    signal.throwIfAborted();
-    const sent = init.body instanceof FormData ? await encodedForm(init, init.body, signal) : init;
-    const response = await fetch(url, { ...sent, signal });
-    const body = new Uint8Array(await response.arrayBuffer());
-    return webResponse(response, body, label);
-  } catch (cause) {
-    // An abort of the scope is the budget's or the timeout's: the wrappers above report it, also when the caller aborted too.
-    if (scoped.aborted) throw cause;
-    if (caller?.aborted === true) throw new TestError('ACTION_FAILED', `${label} was aborted by its signal`);
-    throw new TestError('ACTION_FAILED', `${label} failed: ${networkReason(cause)}`, { cause });
+/** Keep the existing step error code and let callers distinguish failures without parsing text. */
+class RequestFailure extends TestError implements APIRequestError {
+  declare readonly code: 'ACTION_FAILED';
+  readonly kind: APIRequestError['kind'];
+
+  constructor(kind: APIRequestError['kind'], message: string, cause?: unknown) {
+    super('ACTION_FAILED', message, { cause });
+    this.kind = kind;
   }
+}
+
+/** Fetch treats these statuses as redirects, even without a Location header. */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+// Share one abort listener across calls using the same signal.
+const bodySignals = new WeakMap<AbortSignal, AbortSignal>();
+
+/**
+ * Fetch forwards an arbitrary abort reason to every pending body read,
+ * including clones, after the step has ended. Keep the reason on a safe
+ * AbortError so a failed read cannot print the caller's private text.
+ */
+function bodySignal(caller: AbortSignal): AbortSignal {
+  const existing = bodySignals.get(caller);
+  if (existing !== undefined) return existing;
+  const controller = new AbortController();
+  const abort = (): void => controller.abort(withCallerCause(new DOMException('The operation was aborted', 'AbortError'), caller.reason));
+  // Listen on a dependent signal so another listener cannot stop propagation.
+  const source = AbortSignal.any([caller]);
+  if (source.aborted) abort();
+  else source.addEventListener('abort', abort, { once: true });
+  bodySignals.set(caller, controller.signal);
+  return controller.signal;
+}
+
+/**
+ * The action deadline ends when Fetch resolves. A body can still be read in a later
+ * hook, so only the caller and the lifetime of the attempt keep controlling it.
+ */
+async function exchange(
+  url: URL,
+  init: RequestInit,
+  label: string,
+  scoped: AbortSignal,
+  lifetime: AbortSignal,
+  caller: AbortSignal | undefined,
+): Promise<Response> {
+  const upload = init.body instanceof GuardedUpload ? init.body : undefined;
+  const untilHeaders = new AbortController();
+  const cancel = (): void => untilHeaders.abort(scoped.reason);
+  scoped.addEventListener('abort', cancel, { once: true });
+  if (scoped.aborted) cancel();
+  let response: Response;
+  try {
+    const signals = [lifetime, untilHeaders.signal];
+    if (caller !== undefined) signals.push(bodySignal(caller));
+    const signal = AbortSignal.any(signals);
+    signal.throwIfAborted();
+    upload?.watch(signal);
+    const prepared = init.body instanceof FormData ? await encodedForm(init, init.body, signal) : init;
+    const sent = { ...prepared, signal };
+    // Inspect redirects by status unless Fetch must reject them before hashing the body.
+    if (init.redirect === 'error' && !init.integrity) sent.redirect = 'manual';
+    response = await fetch(url, sent);
+  } catch (cause) {
+    upload?.cancel();
+    if (scoped.aborted) throw cause;
+    if (caller?.aborted === true) {
+      throw withCallerCause(new RequestFailure('aborted', `${label} was aborted by its signal`), caller.reason);
+    }
+    if (upload?.failure !== undefined) {
+      const message = upload.invalidChunk ? `${label} failed: ${INVALID_UPLOAD_CHUNK}` : `${label} failed during a streamed upload`;
+      throw withCallerCause(new RequestFailure('network', message), upload.failure.cause);
+    }
+    // Undici gives this failure no code. Only the integrity path uses native redirect rejection.
+    const reason = cause instanceof TypeError ? cause.cause : undefined;
+    if (init.redirect === 'error' && init.integrity && reason instanceof Error && reason.message === 'unexpected redirect') {
+      throw new RequestFailure('redirect', `${label} refused a redirect`);
+    }
+    throw new RequestFailure('network', `${label} failed: ${networkReason(cause)}`, cause);
+  } finally {
+    scoped.removeEventListener('abort', cancel);
+  }
+  if (init.redirect === 'error' && REDIRECT_STATUSES.has(response.status)) {
+    upload?.cancel();
+    // No caller can read this body. A cancellation failure must not replace the redirect.
+    void response.body?.cancel().catch(() => undefined);
+    throw new RequestFailure('redirect', `${label} refused a redirect (HTTP ${response.status})`);
+  }
+  return safeResponse(response, label);
 }
 
 /**
@@ -164,7 +245,10 @@ function networkReason(cause: unknown): string {
   return cause instanceof Error ? messageWithCauses(cause) : errorMessage(cause);
 }
 
-/** The method `request.fetch` sends: `options.method` upper-cased, GET when absent. */
+/** Fetch normalizes only these six methods. Even `patch` is case-sensitive. */
+const NORMALIZED_METHODS = new Set(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT']);
+
+/** The HTTP token sent on the wire and used in the step label. */
 function methodOf(options: APIRequestFetchOptions | undefined): string {
   const method = options?.method;
   if (method === undefined) return 'GET';
@@ -175,7 +259,7 @@ function methodOf(options: APIRequestFetchOptions | undefined): string {
   if (UNSENDABLE_METHODS.has(upper)) {
     throw new TestError('INVALID_ARGUMENT', `request.fetch: ${upper} is not supported; CONNECT, TRACE, and TRACK cannot be sent`);
   }
-  return upper;
+  return NORMALIZED_METHODS.has(upper) ? upper : method;
 }
 
 /** The methods Node's fetch refuses to send. */
@@ -248,7 +332,8 @@ function withParams(url: URL, params: unknown): URL {
   const sent = new URL(url);
   // The `?` is written out: the `search` setter drops one leading `?`, which would otherwise eat one the params begin with only when the URL had no query.
   // A query that already ends in `&` gets no second one.
-  sent.search = url.search === '' ? `?${query}` : url.search.endsWith('&') ? `${url.search}${query}` : `${url.search}&${query}`;
+  const separator = url.search === '' || url.search.endsWith('&') ? '' : '&';
+  sent.search = `${url.search || '?'}${separator}${query}`;
   return sent;
 }
 
@@ -269,8 +354,9 @@ function encodedParams(params: unknown): string {
   return added.toString();
 }
 
-/** The options every method takes; `request.fetch` takes `method` too. */
-const OPTION_KEYS = ['headers', 'params', 'json', 'body', 'timeout', 'redirect', 'signal'] as const;
+const FETCH_OPTIONS = ['duplex', 'referrer', 'referrerPolicy', 'cache', 'integrity', 'keepalive', 'priority'] as const;
+/** The options every method takes. `request.fetch` takes `method` too. */
+const OPTION_KEYS = ['headers', 'params', 'json', 'body', 'timeout', 'redirect', 'signal', ...FETCH_OPTIONS] as const;
 
 const HEADERS_SHAPE = 'request: headers must be a plain object, a Headers, or an iterable of [name, value] entries';
 
@@ -324,7 +410,7 @@ function appendHeader(headers: Headers, name: string, value: unknown): void {
 }
 
 /** The fetch init for one call: its method, headers, body, and redirect mode. An option it does not know is refused, never dropped. */
-function requestInit(api: string, method: string, options: APIRequestOptions | undefined): RequestInit {
+function requestInit(api: string, method: string, url: URL, options: APIRequestOptions | undefined, raw: unknown): RequestInit {
   rejectUnknownOptions(api, options, api === 'request.fetch' ? [...OPTION_KEYS, 'method'] : OPTION_KEYS);
   const headers = new Headers();
   let acceptEncodingName: string | undefined;
@@ -351,17 +437,76 @@ function requestInit(api: string, method: string, options: APIRequestOptions | u
       `request: header "${acceptEncodingName}" cannot be combined with "range"; fetch appends identity to accept-encoding on range requests`,
     );
   }
-  const body = requestBody(options, headers);
+  const body = requestBody(options?.json, raw, headers);
   if (body !== undefined && (method === 'GET' || method === 'HEAD')) {
     throw new TestError('INVALID_ARGUMENT', `request: a ${method} request takes no body`);
   }
   const redirect = requestRedirect(options?.redirect);
-  return {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body }),
-    ...(redirect === undefined ? {} : { redirect }),
-  };
+  const init: RequestInit & { duplex?: 'half' } = { method, headers, ...fetchOptions(url, method, options) };
+  if (redirect !== undefined) init.redirect = redirect;
+  if (body instanceof GuardedUpload) {
+    if (init.duplex !== 'half') throw new TestError('INVALID_ARGUMENT', 'request: a streamed body requires duplex: "half"');
+    if (init.keepalive) throw new TestError('INVALID_ARGUMENT', 'request: keepalive cannot be used with a streamed body');
+  }
+  // Node and Bun accept async iterables, which the DOM's BodyInit omits.
+  if (body !== undefined) init.body = body as BodyInit;
+  return init;
+}
+
+/**
+ * Check that Fetch can send the method and options as requested. Passing the
+ * constructed Request to fetch would lose the referrer on Node, and validating
+ * a body can consume it.
+ */
+function fetchOptions(url: URL, method: string, options: APIRequestOptions | undefined): RequestInit & { duplex?: 'half' } {
+  const init: RequestInit & { duplex?: 'half' } = {};
+  for (const key of FETCH_OPTIONS) {
+    const value = options?.[key];
+    if (value === undefined) continue;
+    if (key === 'duplex' && value !== 'half') throw new TestError('INVALID_ARGUMENT', 'request: duplex must be "half"');
+    // Node 22 ignores priority, including invalid values.
+    if (key === 'priority' && value !== 'auto' && value !== 'high' && value !== 'low') {
+      throw new TestError('INVALID_ARGUMENT', 'request: priority must be "auto", "high", or "low"');
+    }
+    if (key === 'integrity') init.integrity = integrityMetadata(value);
+    else Object.assign(init, { [key]: value });
+  }
+  if (Object.keys(init).length === 0 && NORMALIZED_METHODS.has(method)) return init;
+  let checked: Request;
+  try {
+    checked = new Request(url, { ...init, method });
+  } catch {
+    // Fetch's TypeError can quote credentials in a referrer.
+    throw new TestError('INVALID_ARGUMENT', 'request: invalid Fetch options');
+  }
+  // Bun can turn a custom verb into GET and silently discard integrity and referrer settings.
+  if (checked.method !== method) throw new TestError('INVALID_ARGUMENT', 'request: this runtime cannot send the method as written');
+  if (init.integrity && !checked.integrity) throw new TestError('INVALID_ARGUMENT', 'request: this runtime does not support integrity checks');
+  const droppedReferrer = init.referrer && init.referrer !== 'about:client' && !checked.referrer;
+  if (droppedReferrer || (init.referrerPolicy && !checked.referrerPolicy)) {
+    throw new TestError('INVALID_ARGUMENT', 'request: this runtime does not support the referrer settings');
+  }
+  if (checked.cache === 'only-if-cached') throw new TestError('INVALID_ARGUMENT', 'request: only-if-cached requires same-origin mode');
+  return init;
+}
+
+/** Fetch can silently ignore unknown hashes. Send only supported digests in canonical base64. */
+function integrityMetadata(value: unknown): string {
+  if (value === '') return '';
+  const hashes: string[] = [];
+  if (typeof value === 'string') {
+    for (const token of value.split(/[\t\n\f\r ]+/)) {
+      const match = /^sha(256|384|512)-([a-z0-9+/_-]+={0,2})(?:\?[!-~]*)?$/i.exec(token);
+      if (!match) continue;
+      const digest = match[2]!.replaceAll('-', '+').replaceAll('_', '/');
+      const bytes = Buffer.from(digest, 'base64');
+      if (bytes.length * 8 !== Number(match[1])) continue;
+      const canonical = bytes.toString('base64');
+      if (digest === canonical || digest === canonical.replace(/=+$/, '')) hashes.push(`sha${match[1]}-${canonical}`);
+    }
+  }
+  if (hashes.length === 0) throw new TestError('INVALID_ARGUMENT', 'request: integrity requires a base64 sha256, sha384, or sha512 digest');
+  return hashes.join(' ');
 }
 
 /** How redirects are handled: `'follow'` by default, or `'manual'` / `'error'`. */
@@ -373,13 +518,124 @@ function requestRedirect(redirect: unknown): RequestRedirect | undefined {
   return redirect as RequestRedirect;
 }
 
-/** What one call sends as its body: text, a multipart form, or bytes. */
-type SentBody = string | FormData | Blob | Uint8Array<ArrayBuffer>;
+type UploadStream = ReadableStream<Uint8Array | string> | AsyncIterable<Uint8Array | string>;
+type SentBody = string | FormData | Blob | Uint8Array<ArrayBuffer> | GuardedUpload;
+const INVALID_UPLOAD_CHUNK = 'upload chunks must be strings or Uint8Arrays';
+// A Node stream stays undisturbed until the first read, even after an upload claims it.
+const claimedReadables = new WeakSet<Readable>();
+
+/**
+ * Fetch can reject a response read if the upload fails after headers arrive.
+ * Give Fetch a safe error and keep the original for the caller of the request.
+ */
+class GuardedUpload {
+  readonly #source: UploadStream;
+  readonly #ownedReadable: Readable | undefined;
+  #reader: ReadableStreamDefaultReader<Uint8Array | string> | undefined;
+  #iterator: AsyncIterator<Uint8Array | string> | undefined;
+  #signal: AbortSignal | undefined;
+  #done = false;
+  failure?: Error;
+  invalidChunk = false;
+
+  constructor(body: UploadStream) {
+    this.#source = body;
+    // A file can fail to open before validation ends. Leave an active upload to its owner.
+    if (body instanceof Readable && !Readable.isDisturbed(body) && !claimedReadables.has(body)) {
+      claimedReadables.add(body);
+      this.#ownedReadable = body;
+      body.once('error', () => undefined);
+    }
+  }
+
+  /** Check availability and lock the stream once the request has a step label. */
+  claim(): void {
+    const body = this.#source;
+    if (body instanceof ReadableStream) {
+      if (body.locked || Readable.isDisturbed(body)) throw new TestError('INVALID_ARGUMENT', 'request: a body stream must be unlocked and unread');
+      this.#reader = body.getReader();
+    } else {
+      if (body instanceof Readable && !this.#ownedReadable) throw new TestError('INVALID_ARGUMENT', 'request: a body stream must be unlocked and unread');
+      let open;
+      try {
+        open = body[Symbol.asyncIterator];
+        if (typeof open !== 'function') throw new TypeError();
+      } catch {
+        throw new TestError('INVALID_ARGUMENT', 'request: cannot read the body iterator');
+      }
+      try {
+        this.#iterator = open.call(body);
+      } catch (cause) {
+        // Opening the iterator can fail like next(). Keep the cause private on the same upload error path.
+        this.#iterator = { next: () => Promise.reject(cause) };
+      }
+    }
+  }
+
+  /** A server can respond before the upload ends. Keep listening past headers. */
+  watch(signal: AbortSignal): void {
+    this.#signal = signal;
+    signal.addEventListener('abort', this.cancel, { once: true });
+  }
+
+  /** Stop a pending read even when Fetch never asks the generator for another chunk. */
+  readonly cancel = (): void => this.#finish(false);
+
+  /** An iterator may never leave next(), and a tee cancellation can wait on its sibling. */
+  #finish(completed: boolean): void {
+    if (this.#done) return;
+    this.#done = true;
+    this.#signal?.removeEventListener('abort', this.cancel);
+    try {
+      if (completed) return;
+      this.#ownedReadable?.destroy();
+      if (this.#reader) {
+        void this.#reader.cancel().catch(() => undefined);
+      } else if (this.#source instanceof ReadableStream && !this.#source.locked && !Readable.isDisturbed(this.#source)) {
+        void this.#source.cancel().catch(() => undefined);
+      }
+      void this.#iterator?.return?.().catch(() => undefined);
+    } catch {
+      // A custom iterator can throw synchronously during cleanup.
+    } finally {
+      if (this.#ownedReadable) claimedReadables.delete(this.#ownedReadable);
+      this.#reader?.releaseLock();
+    }
+  }
+
+  /** Check chunks here because Fetch can quote an invalid value in an error. */
+  async *[Symbol.asyncIterator]() {
+    if (this.#done) return;
+    try {
+      while (!this.#done) {
+        const result = this.#reader ? await this.#reader.read() : await this.#iterator!.next();
+        if (this.#done) return;
+        if (result.done) return this.#finish(true);
+        const chunk: unknown = result.value;
+        if (typeof chunk !== 'string' && !isUint8Array(chunk)) {
+          this.invalidChunk = true;
+          throw new TypeError(INVALID_UPLOAD_CHUNK);
+        }
+        yield chunk;
+      }
+    } catch (cause) {
+      if (this.#done) return;
+      this.failure = withCallerCause(new Error('upload stream failed'), cause);
+      throw this.failure;
+    } finally {
+      this.cancel();
+    }
+  }
+}
+
+/** Detect a streaming source without opening the iterator or locking the stream. */
+function isUploadStream(body: unknown): body is UploadStream {
+  return body instanceof ReadableStream ||
+    (typeof body === 'object' && body !== null && Symbol.asyncIterator in body);
+}
 
 /** The body of one call: `json` serialized, else `body` as given; content-type defaults to JSON for `json`. */
-function requestBody(options: APIRequestOptions | undefined, headers: Headers): SentBody | undefined {
-  const json: unknown = options?.json;
-  const raw: unknown = options?.body;
+function requestBody(json: unknown, raw: unknown, headers: Headers): SentBody | undefined {
   if (json !== undefined && raw !== undefined) throw new TestError('INVALID_ARGUMENT', 'request: pass json or body, not both');
   if (raw !== undefined) return rawBody(raw, headers);
   if (json === undefined) return undefined;
@@ -394,10 +650,14 @@ function requestBody(options: APIRequestOptions | undefined, headers: Headers): 
  * starts a turn later, so a form or bytes the test changes meanwhile would go
  * out changed. A `Blob` cannot change. Fetch names the content type of a
  * form, a multipart form, and a `Blob` with a type; text is `text/plain` and
- * bytes have none.
+ * bytes have none. A streamed body stays live and can only be sent once.
  */
 function rawBody(raw: unknown, headers: Headers): SentBody {
-  if (typeof raw === 'string') return raw;
+  if (typeof raw === 'string') {
+    // Bun does not supply Fetch's default content type for strings.
+    if (!headers.has('content-type')) headers.set('content-type', 'text/plain;charset=UTF-8');
+    return raw;
+  }
   if (isSecret(raw)) throw new ConfigurationError('POLICY_DENIED', 'request: body must not be a Secret');
   if (raw instanceof URLSearchParams) {
     if (!headers.has('content-type')) headers.set('content-type', 'application/x-www-form-urlencoded;charset=UTF-8');
@@ -420,38 +680,32 @@ function rawBody(raw: unknown, headers: Headers): SentBody {
   } catch {
     throw new TestError('INVALID_ARGUMENT', 'request: body bytes cannot be read; their buffer was detached');
   }
-  throw new TestError('INVALID_ARGUMENT', 'request: body must be a string, a URLSearchParams, a FormData, a Blob, an ArrayBuffer, a typed array, or a DataView');
+  if (raw instanceof GuardedUpload) return raw;
+  throw new TestError('INVALID_ARGUMENT', 'request: body must be a string, URLSearchParams, FormData, Blob, ArrayBuffer, typed array, DataView, ReadableStream, or async iterable');
 }
 
 /**
- * The body parsed as JSON. V8's own error quotes the start of the text, which
- * can be part of a secret the ledger only redacts whole, so the error names
- * the call and quotes nothing.
+ * A constructed Response loses the network URL and redirect history. Keep
+ * the original and its native clones, but don't let JSON errors quote the body.
  */
-function parseBody<T>(text: string, label: string): T {
-  try {
-    // oxlint-disable-next-line e2e/no-unchecked-json -- public API: the caller names T, unknown by default
-    return JSON.parse(text) as T;
-  } catch {
-    throw new SyntaxError(`the response body of ${label} is not valid JSON`);
-  }
-}
-
-/** A `WebResponse` whose body was read inside the call's step. */
-function webResponse(response: Response, body: Uint8Array, label: string): WebResponse {
-  // fromEntries defines each name as its own property, `__proto__` included.
-  const headers: Record<string, string> = Object.fromEntries([...response.headers].filter(([name]) => name !== 'set-cookie'));
-  const cookies = response.headers.getSetCookie();
-  if (cookies.length > 0) headers['set-cookie'] = cookies.join('\n');
-  const text = (): string => new TextDecoder().decode(body);
-  return {
-    url: response.url,
-    status: response.status,
-    ok: isOkStatus(response.status),
-    statusText: response.statusText,
-    headers,
-    body: async () => Buffer.from(body),
-    text: async () => text(),
-    json: async <T = unknown>() => parseBody<T>(text(), label),
-  };
+function safeResponse(response: Response, label: string): Response {
+  // Bun keeps fragments from both request and redirect URLs, even on a native clone.
+  const fragment = response.url.indexOf('#');
+  if (fragment !== -1) Object.defineProperty(response, 'url', { configurable: true, value: response.url.slice(0, fragment) });
+  const clone = response.clone.bind(response);
+  Object.defineProperties(response, {
+    clone: { configurable: true, writable: true, value: () => safeResponse(clone(), label) },
+    json: {
+      configurable: true, writable: true,
+      value: async () => {
+        const text = await response.text();
+        try {
+          return JSON.parse(text) as unknown;
+        } catch {
+          throw new SyntaxError(`the response body of ${label} is not valid JSON`);
+        }
+      },
+    },
+  });
+  return response;
 }

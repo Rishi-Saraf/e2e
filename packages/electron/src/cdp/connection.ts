@@ -252,6 +252,10 @@ export class Session {
     for (const handler of this.listeners.get(event) ?? []) (handler as (params: unknown) => void)(params);
   }
 
+  isDetached(): boolean {
+    return this.detached;
+  }
+
   markDetached(): void {
     this.detached = true;
     this.listeners.clear();

@@ -139,7 +139,7 @@ const header = await app.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 8
 | --- | --- |
 | `INVALID_ARGUMENT` | 未知のオプション、正のサイズを持たない矩形の `clip`、またはビューポートやページの内側にまったく入らない `clip` を指定した場合。 |
 | `UNSUPPORTED_CAPABILITY` | エンジンがスクリーンショットに対応していない場合、`fullPageScreenshots` を宣言していないエンジンで `fullPage` を指定した場合、`observe` がないかスクリーンショットが PNG ではないエンジンで `clip` を指定した場合、または Electron でページ全体の画像が 1 辺 16384 ピクセルを超える場合（`clip` を使ってください）。 |
-| `POLICY_DENIED` | iOS および Android で、画面上の機密フィールドにマスキング用の境界情報がない場合。 |
+| `POLICY_DENIED` | iOS および Android で、画面上の機密フィールドにマスキング用の境界情報がない場合。 Chromium では、ビジー状態が続くサードパーティのウィジェットなど、ページ上のフレームをマスキングできない場合や、スクリーンショットの撮影中にページが変化した場合。スクリーンショット全体が保留されます。 |
 | `ENGINE_FAILURE` | 撮影に失敗した場合。 |
 
 <Note>
@@ -188,51 +188,6 @@ if ('path' in video) console.log(video.path);
 | --- | --- |
 | `INVALID_ARGUMENT` | 録画が実行されていない場合。 |
 | `ENGINE_FAILURE` | エンジンが動画を書き出さなかった場合。 |
-
-## 型
-
-```ts
-export interface App {
-  readonly baseUrl: string | undefined;
-  open(path?: string): Promise<void>;
-  restart(): Promise<void>;
-  clearState(): Promise<void>;
-  back(): Promise<void>;
-  screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
-  screenshot(options: AppScreenshotOptions): Promise<string>;
-  startRecording(options?: RecordingOptions): Promise<void>;
-  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
-}
-
-export interface ScreenshotClip {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface AppScreenshotOptions {
-  fullPage?: boolean;
-  clip?: ScreenshotClip;
-}
-
-export interface RecordingOptions {
-  readonly name?: string;
-}
-
-export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
-
-export interface RecordedVideoFile {
-  readonly path: string;
-  readonly startedAt: string;
-}
-
-export interface RecordedVideoLink {
-  readonly url: string;
-  readonly mediaType: string;
-  readonly startedAt: string;
-}
-```
 
 ## 関連項目
 

@@ -1762,6 +1762,8 @@ export interface ResolveExpressionOptions {
   ) => readonly SemanticNode[];
   readonly textQuery?: 'nameOrText' | 'text';
   readonly offTree?: (node: SemanticNode) => boolean;
+  readonly roleHidden?: (node: SemanticNode) => boolean;
+  readonly mixed?: (node: SemanticNode) => boolean;
   readonly labels?: (node: SemanticNode) => readonly string[] | undefined;
 }
 ```
@@ -1784,9 +1786,18 @@ async locate(expression) {
   consulta de texto com escopo então também responde com o elemento do escopo
   quando o texto é do próprio elemento.
 - Com `offTree`, uma consulta `role` deixa de fora cada nó para o qual a opção
-  responde `true`: um nó fora da árvore de acessibilidade que ainda é
-  renderizado, como sob `aria-hidden` na web. Outros tipos de consulta e
-  `visible` mesmo assim o mantêm.
+  responde `true`, além dos nós com `states.hidden === true`. Outros tipos de
+  consulta mantêm esse nó.
+- Com `roleHidden`, uma consulta `role` lê se um nó está oculto pela opção, em
+  vez de por `states.hidden` (`offTree` continua se somando quando as duas são
+  passadas): na web, é um nó fora da árvore de acessibilidade, sob `aria-hidden`
+  ou oculto por estilo, enquanto um nó sem caixa continua incluído. Outros tipos
+  de consulta mantêm esse nó, e `visible` lê `states.hidden`.
+- Com `mixed`, uma consulta `role` que pede `checked` ou `pressed` pula cada
+  nó para o qual a opção responde `true`, seja qual for o valor pedido. Na
+  web, é um checkbox indeterminado, ou `aria-checked` ou `aria-pressed`
+  definido como `mixed`, que o seletor de papel do Playwright também trata
+  como nem marcado nem desmarcado.
 - Com `labels`, uma consulta `label` corresponde às strings que o callback
   retorna para um nó, em vez do `name` dele. Na web, isso inclui
   `aria-label`, cada alvo de `aria-labelledby` e cada `<label>` associado,
@@ -1797,7 +1808,7 @@ async locate(expression) {
 - Uma engine cuja árvore é toda a verdade (um dispositivo, um app desktop)
   chama essa função. Uma engine de navegador responde com o próprio motor de
   consultas, em que `text` lê o conteúdo de texto e nunca um nome acessível.
-- Um nó [`custom`](#queries) precisa da opção `custom`, que responde de forma
+- Um nó [`custom`](#custom-locator-nodes) precisa da opção `custom`, que responde de forma
   síncrona com os nós que ele endereça entre `candidates`, na ordem do
   documento. `candidates` são os descendentes do que o `scope` do nó encontra,
   em uma só chamada, ou o intervalo inteiro sem escopo. `resolve` resolve outra
@@ -2459,7 +2470,7 @@ extend(step) {
 ```
 
 `customLocator` e `scopeScreen`, importados de `e2e/engine`, montam
-localizadores para os nós de expressão [`custom`](#queries) próprios de uma
+localizadores para os nós de expressão [`custom`](#custom-locator-nodes) próprios de uma
 engine, como um seletor CSS ou uma consulta dentro de um frame:
 
 ```ts
@@ -2517,147 +2528,6 @@ extend() {
   return { agentTools: { open_app: openAppTool(session) } };
 },
 ```
-
-## Tipos
-
-### Nomes exportados
-
-`EngineCall`, `isTimeoutReason`, `TextPattern`, `QueryKind`, `SemanticQuery`,
-`LocatorExpression`, `CustomLocatorExpression`, `NodeRef`, `SemanticNode`,
-`ViewportPoint`, `ViewportSize`, `ViewportIntersection`, `ObservationPixels`,
-`LocatorAction`, `LocatorActionKind`, `PointerAction`, `PointerActionKind`,
-`ScrollDirection`, `ScrollEdge`, `Momentum`, `SelectOption`, `Key`,
-`KeyModifier`, `KeyName`, `ParsedKey`, `LogLevel`, `LogLocation`, `FIRST_SCREEN`,
-`LOCATOR_ACTION_KINDS`,
-`POINTER_ACTION_KINDS`, `KEY_NAMES`, `parseKey`, `EngineErrorCode`,
-`Locator`, `Screen`, `ScreenQueries`, `ScreenScope`, `Secret`, `isSecret`,
-`TextMatch`,
-`JsonValue`, `JsonValueRules`, `ResolveExpressionOptions`,
-`PollConditionOptions`, `Deadline`, `CallFailureTranslation`,
-`OBSERVED_NAME_LIMIT` e `OBSERVED_TEXT_LIMIT` são exportados de
-`e2e/engine`, ao lado de toda interface desta página.
-
-### `SemanticNode`
-
-```ts
-export interface SemanticNode {
-  readonly ref: NodeRef;
-  readonly role?: string;
-  readonly name?: string;
-  readonly text?: string;
-  readonly value?: string;
-  readonly selection?: string;
-  readonly testId?: string;
-  readonly inputPurpose?: 'username' | 'password' | 'one-time-code' | 'generic-secret' | 'none';
-  readonly states?: Readonly<
-    Partial<
-      Record<
-        | 'checked'
-        | 'disabled'
-        | 'selected'
-        | 'expanded'
-        | 'pressed'
-        | 'focused'
-        | 'hidden'
-        | 'secure'
-        | 'readonly'
-        | 'empty',
-        boolean
-      >
-    >
-  >;
-  readonly level?: number;
-  readonly attributes?: Readonly<Record<string, string>>;
-  readonly rect?: {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  };
-  readonly origin?: ViewportPoint;
-  readonly selector?: string;
-  readonly framePath?: readonly string[];
-  readonly childrenOutOfView?: number;
-  readonly children?: readonly SemanticNode[];
-}
-```
-
-| Campo | Descrição |
-| --- | --- |
-| `ref` | Válida em relação à observação de onde veio. |
-| `value` | O valor atual da entrada. Nunca é informado para um campo seguro. |
-| `selection` | O texto selecionado dentro do nó, para o campo com foco ou o host de edição cuja seleção a plataforma informa. Ausente quando a seleção está recolhida, e nunca informado para um campo seguro. |
-| `testId` | O test id do nó, quando a plataforma atribui um: o valor do atributo de test id do projeto em uma plataforma de documentos, um accessibility identifier no iOS, um resource id no Android, um automation id em um desktop. A consulta `testId` é resolvida com base neste campo. Uma engine também pode fazer a correspondência do id sem o namespace da plataforma. |
-| `inputPurpose` | O que um campo aceita, e com isso quais segredos podem preenchê-lo. |
-| `states.pressed` | O estado pressionado de um botão de alternância. |
-| `states.secure` | Marca um campo cujo valor nunca é observado. |
-| `states.expanded` | Presente só quando a plataforma informa um estado de expansão: a ausência significa que o nó não pode se expandir ou que a plataforma dele não diz, nunca que ele está recolhido, então o `expanded: false` de uma consulta de papel o ignora, como faz o seletor de papel do Playwright. A engine mobile lê esse estado só do valor de acessibilidade do React Native no iOS, então um spinner do Android ou um controle de expansão nativo do iOS não tem nenhum. |
-| `states.readonly` | Presente só em um nó que tem um estado somente leitura, e só onde a plataforma sabe, como no Android: ausente significa que não há estado somente leitura para ler, não `false`. Na web, é o que o `getReadonly` do Playwright decide: um input, textarea ou select pelo atributo `readonly`, um elemento cujo papel ARIA aceita `aria-readonly` por esse atributo, e qualquer outro host de edição como `false`. |
-| `states.empty` | Se o nó não contém nada. Na web, é o que o `toBeEmpty` do Playwright lê: um input ou textarea pelo valor bruto, qualquer outro elemento pelo conteúdo de texto sem espaços nas pontas. Em um dispositivo, é um campo de texto pelo valor dele, e qualquer outro nó pelo texto e pelos valores da subárvore. Informe esse estado nos nós que `locate` retorna, nunca em uma observação, e nunca em um campo seguro: ausente significa que a engine não diz. |
-| `level` | O nível de um nó de título, de `1` a `6` em uma plataforma de documentos, ou o nível que um item de lista, uma linha ou um item de árvore declara. Ausente nos demais casos. |
-| `attributes` | Atributos da plataforma: o que `getAttribute` lê. Informe em minúsculas um nome que a plataforma lê em qualquer caixa, como o de um atributo HTML: `getAttribute` tenta o nome como foi escrito e depois em minúsculas. |
-| `rect` | A caixa do nó nos pixels CSS do viewport de nível superior, o espaço de `ViewportPoint`, para todo nó. Uma engine que mede um documento filho em relação ao viewport próprio dele desloca as caixas pela caixa do elemento de fronteira antes de informá-las. |
-| `origin` | O ponto a partir do qual um deslocamento dentro do nó é medido, no espaço de `rect`, quando não é o canto superior esquerdo de `rect`: a padding box de um elemento de documento, dentro da borda, ou o canto de uma caixa da qual um frame recortou `rect`. `tap({ position })` soma o deslocamento a esse ponto. |
-| `selector` | Um seletor da plataforma que endereça o nó dentro do próprio documento, quando a plataforma tem um. Ele é estrutural, não semântico: sobrevive às mudanças de conteúdo que renomeiam um nó, e um runner pode armazená-lo para encontrar o nó de novo em uma execução posterior. Ele nunca faz parte da identidade do nó, então o resultado da resolução é verificado mesmo assim antes do uso. Ancore o seletor em um atributo que nomeia o nó ou um dos ancestrais dele. Deixe o seletor de fora em vez de torná-lo posicional até a raiz do documento, já que qualquer coisa inserida acima do nó desloca um caminho assim. |
-| `framePath` | A cadeia de documentos aninhados que envolve o nó, como o seletor de cada nó de fronteira, do mais externo para o mais interno. Ausente para nós no documento principal. |
-| `childrenOutOfView` | Quantos filhos a engine deixou de fora de `children` porque estão inteiramente fora de vista, como as linhas de uma lista longa que saíram da área visível com a rolagem; uma rolagem os traz para uma observação posterior. Ausente quando todo filho lido está listado. O harness mostra o valor na linha do nó, `(1125 more out of view)`, para que o modelo não tome as linhas listadas pela lista inteira. |
-
-### Limites dos campos observados
-
-| Constante | Valor | Corta |
-| --- | --- | --- |
-| `OBSERVED_NAME_LIMIT` | 256 | `name` |
-| `OBSERVED_TEXT_LIMIT` | 512 | `text` e qualquer `value` ou `selection` que a engine corte |
-
-- Uma engine que corta um campo observado faz o corte exatamente no limite do
-  campo. Um campo com tamanho exatamente igual ao limite pode ter sido
-  cortado; um mais curto, ou um mais longo que a engine deixou inteiro, está
-  completo.
-- Mantenha o início e corte o fim.
-- Leituras de um único nó não têm limite e sempre trazem o valor completo.
-
-### Consultas
-
-`LocatorExpression` tem os tipos `query`, `filter`, `index` e `union`, e um nó
-aberto, `custom`, para o que o vocabulário compartilhado não tem palavra: um
-seletor da plataforma, ou uma consulta dentro de um documento aninhado ou de
-uma WebView.
-
-```ts
-export type QueryKind = 'role' | 'label' | 'placeholder' | 'text' | 'displayValue' | 'testId';
-
-export interface CustomLocatorExpression {
-  readonly kind: 'custom';
-  readonly type: string;
-  readonly value: JsonValue;
-  readonly source?: LocatorExpression;
-  readonly scope?: LocatorExpression;
-}
-```
-
-| Campo | Descrição |
-| --- | --- |
-| `type` | O nome que a engine dá a esse tipo de nó, como `selector` ou `frame`. |
-| `value` | O conteúdo do nó, como JSON. |
-| `source` | A expressão que esse nó envolve, como a consulta dentro de um frame ou de uma WebView. |
-| `scope` | O escopo dentro do qual esse nó roda, a partir de cada nó que o escopo encontra. |
-
-- O core passa um nó custom para `locate` intacto e nunca lê `type` nem
-  `value`. Ele percorre `source` e `scope` para descrições, ocultação e
-  verificações de ausência.
-- Um nó com um `scope` roda a partir de cada nó que o escopo encontra, do
-  jeito que a plataforma encadeia um seletor depois do outro. O
-  `screen.locator(selector, { within })` da engine web monta um nó assim com
-  [`customLocator`](#context-and-screen-members), e `resolveExpression` passa
-  os descendentes do escopo para a opção `custom` dela.
-- Uma engine que resolve as expressões por conta própria precisa respeitar
-  todo `scope`: uma que o ignora corresponde à tela inteira.
-
-Uma `SemanticQuery` com `visible: true` só pode corresponder a nós cujo
-`states.hidden` é falso. Use o mesmo predicado que a engine informa em
-`SemanticNode`, para que `getByText('x', { visible: true })` e `toBeVisible()`
-nunca discordem. Aplique o predicado onde quer que a consulta esteja na
-expressão, também sob um escopo, um filtro ou um índice.
 
 ## Relacionados
 

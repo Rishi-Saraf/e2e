@@ -76,7 +76,8 @@ export function resolveTargets(
       );
     }
     if (typeof target.engine !== 'object' || target.engine === null) {
-      const got = typeof target.engine === 'string' ? `the string ${JSON.stringify(target.engine)}` : target.engine === null ? 'null' : `a ${typeof target.engine}`;
+      const type = target.engine === null ? 'null' : `a ${typeof target.engine}`;
+      const got = typeof target.engine === 'string' ? `the string ${JSON.stringify(target.engine)}` : type;
       throw new ConfigurationError(
         'INVALID_CONFIG',
         `${where} engine must be an engine, got ${got}; call the engine's factory: web() from @e2e-dev/web, mobile({ platform }) from @e2e-dev/mobile, or your own defineEngine(...)`,

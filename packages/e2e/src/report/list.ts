@@ -746,16 +746,14 @@ export class ListReporter {
    */
   private runInterrupted(event: RunEventOf<'run-interrupted'>): void {
     this.interrupted = true;
-    const during = this.inFlight === undefined ? undefined : `${this.inFlight.verb} ${this.inFlight.subject}`;
-    this.print(
-      this.pc.yellow(
-        event.mode === 'forced'
-          ? 'interrupted again: tearing every worker down now'
-          : during === undefined
-            ? 'interrupted: stopping the running test and tearing down (interrupt again to force)'
-            : `interrupted while ${during}: tearing down (interrupt again to force)`,
-      ),
-    );
+    if (event.mode === 'forced') {
+      this.print(this.pc.yellow('interrupted again: tearing every worker down now'));
+      return;
+    }
+    const message = this.inFlight === undefined
+      ? 'interrupted: stopping the running test and tearing down (interrupt again to force)'
+      : `interrupted while ${this.inFlight.verb} ${this.inFlight.subject}: tearing down (interrupt again to force)`;
+    this.print(this.pc.yellow(message));
   }
 
   /**
@@ -1007,14 +1005,12 @@ export class ListReporter {
     const { pc } = this;
     const counts = tally(group.lines);
     const outcome = fileOutcome(counts);
-    const symbol =
-      outcome === 'failed'
-        ? pc.red(F_POINTER)
-        : outcome === 'interrupted'
-          ? pc.yellow(F_POINTER)
-          : outcome === 'skipped'
-            ? pc.dim(pc.gray(F_DOWN))
-            : pc.green(F_CHECK);
+    const symbol = {
+      failed: pc.red(F_POINTER),
+      interrupted: pc.yellow(F_POINTER),
+      skipped: pc.dim(pc.gray(F_DOWN)),
+      passed: pc.green(F_CHECK),
+    }[outcome];
     const state = [
       pc.dim(`${counts.total} test${counts.total === 1 ? '' : 's'}`),
       counts.failed > 0 ? pc.red(`${counts.failed} failed`) : undefined,

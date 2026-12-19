@@ -835,7 +835,7 @@ class Scheduler {
         worker.dispatch(unit, this.answersFailures);
         this.reportActiveWorkers();
         this.updateHeldTime();
-      } else worker.queued = unit;
+      } else {worker.queued = unit;}
     }
   }
 
@@ -1250,11 +1250,13 @@ class Scheduler {
         });
       }
       this.synthesizeCrashResults(state, worker, unit, active, asked);
-    } else if (tracked && !worker.becameReady && state.unavailable === undefined && !this.interrupting && !this.excusedSignal(worker, signal)) {
+    } else if (tracked && !worker.becameReady && state.unavailable === undefined) {
       // The interrupt retires every worker still starting; those exits were
       // asked for and say nothing about whether the target can boot.
-      state.initFailures += 1;
-      if (state.initFailures >= MAX_INIT_FAILURES) this.failTarget(state, { kind: 'worker-start', skip: WORKER_START_FAILED });
+      if (!this.interrupting && !this.excusedSignal(worker, signal)) {
+        state.initFailures += 1;
+        if (state.initFailures >= MAX_INIT_FAILURES) this.failTarget(state, { kind: 'worker-start', skip: WORKER_START_FAILED });
+      }
     }
     this.wakeUp();
   }
@@ -1308,6 +1310,13 @@ class Scheduler {
       hungPair?.test.serialId === undefined
         ? undefined
         : serialGroupId(hungPair.test.serialId, worker.targetName, hungPair.agent, hungPair.repeat);
+    const settleGroup = (groupId: string, members: readonly TestTargetPair[]) => {
+      const progress = worker.serialGroups.get(groupId);
+      if (progress === undefined) return undefined;
+      if (hung !== undefined && groupId === hungGroupId) return progress.crashed(members, state.target, hangError(hung), 'timed-out');
+      if (interrupted) return progress.interrupted(members, state.target, skip);
+      return progress.crashed(members, state.target, crash, 'failed');
+    };
     const settledGroups = new Set<string>();
     const rescheduled: TestTargetPair[] = [];
     for (const pair of unit.pairs) {
@@ -1320,11 +1329,7 @@ class Scheduler {
         const members = unit.pairs.filter(
           (member) => member.test.serialId === serialId && member.agent === pair.agent && member.repeat === pair.repeat,
         );
-        const progress = worker.serialGroups.get(groupId);
-        let settled: ReturnType<SerialGroupProgress['crashed']>;
-        if (hung !== undefined && groupId === hungGroupId) settled = progress?.crashed(members, state.target, hangError(hung), 'timed-out');
-        else if (interrupted) settled = progress?.interrupted(members, state.target, skip);
-        else settled = progress?.crashed(members, state.target, crash, 'failed');
+        const settled = settleGroup(groupId, members);
         if (settled !== undefined) {
           settledGroups.add(groupId);
           this.options.events.onSerialGroup(settled.group);

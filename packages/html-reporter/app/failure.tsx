@@ -80,13 +80,15 @@ function errorFacts(error: ReportError, lines: readonly string[]): { rows: FactR
   return { rows, text: lines.filter((line) => !restated.test(line) && line.trim() !== '') };
 }
 
+const FACT_COLOR = { expected: 'text-status-passed', received: 'text-status-failed', neutral: 'text-shade-200' };
+
 function FactTable({ rows }: { rows: readonly FactRow[] }) {
   return (
     <dl className="type-code-s grid grid-cols-[max-content_minmax(0,1fr)] gap-x-e2e-3 gap-y-e2e-half">
       {rows.map((row) => (
         <div key={row.label} className="contents">
           <dt className="text-shade-500">{row.label}</dt>
-          <dd className={`break-words ${row.tone === 'expected' ? 'text-status-passed' : row.tone === 'received' ? 'text-status-failed' : 'text-shade-200'}`}>
+          <dd className={`break-words ${FACT_COLOR[row.tone ?? 'neutral']}`}>
             {row.against === undefined ? row.value : <Marked text={row.value} against={row.against} tone={row.tone} />}
           </dd>
         </div>
@@ -274,6 +276,8 @@ function Highlighted({ code }: { code: string }) {
   );
 }
 
+const COPY_LABEL = { idle: 'copy prompt', copied: 'copied', failed: 'copy failed' };
+
 /** Copies the failure as a prompt for a coding agent: the error, the steps, and the files to read. */
 function CopyPrompt({ prompt }: { prompt: () => string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -294,7 +298,7 @@ function CopyPrompt({ prompt }: { prompt: () => string }) {
         );
       }}
     >
-      {state === 'copied' ? 'copied' : state === 'failed' ? 'copy failed' : 'copy prompt'}
+      {COPY_LABEL[state]}
     </button>
   );
 }

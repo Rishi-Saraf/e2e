@@ -9,8 +9,12 @@ on:
   # Cuts a `nightly` snapshot of `main` now instead of waiting for the night.
   workflow_dispatch:
 
+# Separate groups for versioned releases (`push`) and nightlies
+# (`schedule` / `workflow_dispatch`): they publish different dist-tags and
+# touch no shared git refs, so a burst of merges to `main` never cancels a
+# queued nightly run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'release' || 'nightly' }}-${{ github.ref }}
   cancel-in-progress: false
 
 # The repository's own runs are not usage: the CLI sends no telemetry from CI here.
@@ -24,50 +28,79 @@ permissions:
   contents: read
 
 jobs:
-  # Whether a nightly is due: nothing merged since the last one means nothing to
-  # ship, which this tells before the driver is built. A hand dispatch always
-  # publishes. It runs on every event, a push included, where its check is
-  # skipped and it says nothing: a skipped job here would skip `release` too,
-  # since a job's implicit success() covers every job above it, not only the
-  # ones it names.
+  # Plans the run. On `push`, checks whether any `.changeset/*.md` file is
+  # pending: when changesets exist, `changesets/action` only opens or updates
+  # the Version Packages PR and publishes nothing, so the macOS and Windows
+  # native driver builds are skipped. On `schedule` or `workflow_dispatch`,
+  # picks the newest commit on `main` whose `spec.yml` push run passed
+  # (waiting briefly if HEAD is still running), skips a scheduled run when
+  # nothing newer passed since the last nightly, and fails before building the
+  # native drivers if every commit since the last nightly failed.
   nightly-due:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 25
     permissions:
+      contents: read
       actions: read
     outputs:
-      skip: ${{ steps.changed.outputs.skip }}
+      skip: ${{ steps.resolve.outputs.skip }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      publish: ${{ steps.changesets.outputs.publish || 'true' }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Skip when main has not moved
-        id: changed
-        if: ${{ github.event_name == 'schedule' }}
+      - name: Require main for nightly runs
+        if: ${{ github.event_name != 'push' && github.ref != 'refs/heads/main' }}
         run: |
-          last="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --branch main --status success \
-            --limit 50 --json headSha,event \
-            --jq '[.[] | select(.event == "schedule" or .event == "workflow_dispatch")][0].headSha // empty')"
-          if [ "$last" = "$GITHUB_SHA" ]; then
-            echo "main is still at $GITHUB_SHA, already shipped as nightly"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "::error::nightly releases only run on refs/heads/main (got $GITHUB_REF)"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event_name == 'push' }}
+        with:
+          sparse-checkout: .changeset
+          persist-credentials: false
+      - name: Check pending changesets
+        id: changesets
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          if find .changeset -name '*.md' ! -name README.md | grep -q .; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Pending changesets found; skipping native builds for Version Packages PR update."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event_name != 'push' }}
+        with:
+          fetch-depth: 100
+      - uses: ./.github/actions/node
+        if: ${{ github.event_name != 'push' }}
+        with:
+          node-version: 26
+      - name: Resolve nightly target commit
+        id: resolve
+        if: ${{ github.event_name != 'push' }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: node scripts/nightly/target.ts
 
   # The desktop engine's native driver for both Mac architectures, which the
   # publishing job puts in `@e2e-dev/desktop-darwin-*` (`native-windows`
   # below builds the Windows one). Built on macOS, since
-  # the publishing job must stay on a GitHub-hosted Linux runner. `release`
-  # and `nightly` wait for it on every run, including one that only updates
-  # the version pull request: whether a run publishes is known only inside
-  # changesets/action, and a publish must never go out without the driver. A
-  # failed build stops the run; running it again is the way past it.
+  # the publishing job must stay on a GitHub-hosted Linux runner. Skipped on a
+  # push with pending changesets (which only updates the Version Packages PR);
+  # required whenever a push or nightly can publish. A failed build stops the
+  # run; running it again is the way past it.
   native:
     needs: nightly-due
-    # A scheduled run with nothing to ship builds none: a failed build there would fail a night that publishes nothing.
-    if: ${{ needs.nightly-due.outputs.skip != 'true' }}
+    # Skip when a scheduled nightly has nothing to ship, or a push only updates the version PR.
+    if: ${{ needs.nightly-due.outputs.skip != 'true' && needs.nightly-due.outputs.publish == 'true' }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.nightly-due.outputs.sha || github.sha }}
       - uses: ./.github/actions/rust-toolchain
       # build-native.ts is TypeScript run directly, which needs a Node newer than a runner image may ship.
       - uses: ./.github/actions/node
@@ -101,7 +134,7 @@ jobs:
   # rules as `native` above.
   native-windows:
     needs: nightly-due
-    if: ${{ needs.nightly-due.outputs.skip != 'true' }}
+    if: ${{ needs.nightly-due.outputs.skip != 'true' && needs.nightly-due.outputs.publish == 'true' }}
     # GitHub-hosted: no Blacksmith label runs Windows.
     runs-on: windows-latest
     timeout-minutes: 20
@@ -110,6 +143,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.nightly-due.outputs.sha || github.sha }}
       - uses: ./.github/actions/rust-toolchain
       - uses: ./.github/actions/node
         with:
@@ -127,8 +162,16 @@ jobs:
           retention-days: 1
 
   release:
-    needs: [native, native-windows]
-    if: ${{ github.event_name == 'push' }}
+    needs: [nightly-due, native, native-windows]
+    # Fail closed: when `publish` is true, both native builds must succeed;
+    # when pending changesets mean only the version PR updates, skipped native
+    # builds are expected.
+    if: >-
+      ${{ !cancelled()
+          && github.event_name == 'push'
+          && needs.nightly-due.result == 'success'
+          && (needs.native.result == 'success' || (needs.nightly-due.outputs.publish != 'true' && needs.native.result == 'skipped'))
+          && (needs.native-windows.result == 'success' || (needs.nightly-due.outputs.publish != 'true' && needs.native-windows.result == 'skipped')) }}
     # Must stay GitHub-hosted: npm Trusted Publishing rejects OIDC tokens
     # from self-hosted runners, third-party runner services included.
     runs-on: ubuntu-latest
@@ -178,15 +221,17 @@ jobs:
             || { echo "::error::spec on the push of $GITHUB_SHA did not pass, not publishing"; exit 1; }
 
       # The driver goes into the platform packages, stamped with their
-      # versions; on a run that only opens the release PR it is unused.
+      # versions; on a run that only opens the release PR it is skipped.
       # Both builds' artifacts, the Mac's and the Windows one, into one directory.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ needs.nightly-due.outputs.publish == 'true' }}
         with:
           pattern: desktop-native*
           merge-multiple: true
           # Outside the checkout: changesets/action commits every untracked file into the version pull request.
           path: ${{ runner.temp }}/desktop-native
       - name: Place the desktop driver
+        if: ${{ needs.nightly-due.outputs.publish == 'true' }}
         run: node scripts/native/place-native.ts desktop "$RUNNER_TEMP/desktop-native"
 
       # Opens or updates a release PR while changesets are pending; publishes
@@ -289,27 +334,12 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      actions: read
-      checks: read
       id-token: write
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.nightly-due.outputs.sha }}
           fetch-depth: 0
-
-      # `spec.yml` runs every job on a push to main; a nightly ships only a
-      # commit that run passed. A red, running, or missing run fails this one
-      # instead of skipping it, so a rerun of spec on the same commit lets the
-      # next night ship it. The run is asked for by event: the merge queue's
-      # run on the same commit is a subset that skips the older Node versions,
-      # and its `spec gate` passes while the push run may still be going.
-      - name: Require main's spec run to pass on this commit
-        run: |
-          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/spec.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" \
-            --jq '.workflow_runs[0] | if . == null then "missing" elif .status != "completed" then .status else .conclusion end')"
-          [ "$conclusion" = "success" ] || { echo "::error::spec on the push of $GITHUB_SHA is $conclusion, not publishing"; exit 1; }
 
       - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
       - uses: ./.github/actions/node
@@ -341,5 +371,7 @@ jobs:
       - name: Place the desktop driver
         run: node scripts/native/place-native.ts desktop "$RUNNER_TEMP/desktop-native"
 
-      - name: Publish to the nightly tag
+      # The step name records the shipped SHA so `scripts/nightly/target.ts`
+      # knows which commit went out even when nightly fell back from HEAD.
+      - name: Publish ${{ needs.nightly-due.outputs.sha }} to the nightly tag
         run: pnpm exec changeset publish --tag nightly --no-git-tag

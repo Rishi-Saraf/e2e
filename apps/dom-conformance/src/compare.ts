@@ -39,12 +39,18 @@ interface Placed {
   readonly parent: string;
 }
 
-/** Each node with its depth: a tree node carries it, a raw node's follows from its `parent` index. */
+/** Tree nodes carry their depth. Raw nodes only name their parent by index. */
+function depthOf(entry: Entry, placed: readonly Placed[]): number {
+  if (typeof entry['depth'] === 'number') return entry['depth'];
+  if (entry['parent'] === -1) return 0;
+  return (placed[entry['parent'] as number]?.depth ?? 0) + 1;
+}
+
 function place(nodes: readonly Entry[]): Placed[] {
   const placed: Placed[] = [];
   const open: Placed[] = [];
   for (const entry of nodes) {
-    const depth = typeof entry['depth'] === 'number' ? entry['depth'] : entry['parent'] === -1 ? 0 : (placed[entry['parent'] as number]?.depth ?? 0) + 1;
+    const depth = depthOf(entry, placed);
     const node = { entry, label: labelOf(entry), depth, parent: open[depth - 1]?.label ?? 'none' };
     open.length = depth;
     open[depth] = node;

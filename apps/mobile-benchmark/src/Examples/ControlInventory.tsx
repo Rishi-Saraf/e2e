@@ -429,6 +429,12 @@ function GesturesSection() {
   );
 }
 
+/** The initial read can arrive before the network reports a connection state. */
+function connectionLabel(connected: boolean | undefined): string {
+  if (connected === undefined) return "unknown";
+  return connected ? "connected" : "disconnected";
+}
+
 /**
  * What the device tells the app: the network state as it changes, the
  * locale it launched in, the position a button reads, and a biometric prompt
@@ -487,11 +493,10 @@ function DeviceSection() {
     }
   };
 
-  const connected = network.isConnected === undefined ? "unknown" : network.isConnected ? "connected" : "disconnected";
   return (
     <View style={styles.section}>
       <Text testID="network-state" style={styles.status}>
-        network: {connected}
+        network: {connectionLabel(network.isConnected)}
       </Text>
       <Text testID="network-type" style={styles.status}>
         network type: {(network.type ?? "unknown").toLowerCase()}

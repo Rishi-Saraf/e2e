@@ -295,8 +295,11 @@ describe('revylBrowsers()', () => {
     it('stops every session it found even when one stop fails, names both, and names only the ones Revyl still had open', async () => {
       const provider = revylBrowsers(options);
       const [first, second, third] = [await provider.acquire(request()), await provider.acquire(request({ slot: 1 })), await provider.acquire(request({ slot: 2 }))];
-      routes['POST /api/v1/execution/device/sessions/'] = (call) =>
-        call.url.includes(second!.id) ? json({ detail: 'internal' }, 500) : call.url.includes(third!.id) ? json({ detail: 'Session already ended' }, 409) : json({ ok: true });
+      routes['POST /api/v1/execution/device/sessions/'] = (call) => {
+        if (call.url.includes(second!.id)) return json({ detail: 'internal' }, 500);
+        if (call.url.includes(third!.id)) return json({ detail: 'Session already ended' }, 409);
+        return json({ ok: true });
+      };
 
       const failed = await failure(provider.sweep!(context()));
 

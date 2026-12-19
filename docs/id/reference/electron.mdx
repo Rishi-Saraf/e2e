@@ -305,8 +305,6 @@ Setiap anggota async adalah langkah yang direkam bernama `electron.<method>`.
 - `userDataDir`, `windows`, `activeWindow`, dan `locator` bukan langkah.
 - Setiap opsi `timeout` dalam milidetik.
 
-Tipe yang dipakai entri ada di bawah [Tipe](#types).
-
 | Melempar | Kapan |
 | --- | --- |
 | `APP_NOT_OPEN` | Aplikasi tidak berjalan, tidak punya jendela terbuka, atau keluar sendiri. Buka dengan `app.open()`. |
@@ -623,7 +621,6 @@ await electron.keyboard.type('hello', { delay: 20 });
 - Pintasan yang ditangani halaman berfungsi. Akselerator menu tidak, dan
   `before-input-event` tidak pernah menerima tombolnya. Picu item menu dengan
   [`evaluate`](#evaluate).
-- [`ElectronKeyboard`](#types) memuat deklarasinya.
 
 | Melempar | Kapan |
 | --- | --- |
@@ -654,7 +651,6 @@ await electron.mouse.up();
 - Titik dalam piksel CSS viewport. `down`, `up`, dan `wheel` bertindak di
   tempat pointer berada.
 - `button` adalah `'left'`, `'right'`, atau `'middle'`. Bawaan: `'left'`.
-- [`ElectronMouse`](#types) memuat deklarasinya.
 
 | Melempar | Kapan |
 | --- | --- |
@@ -756,7 +752,6 @@ await window.reload();
 - Agent melihat jendela sebagai tab dan berpindah di antaranya sendiri.
 - Metode async adalah langkah yang direkam bernama `window.<method>`,
   dibatasi oleh `actionTimeout`.
-- [`ElectronWindow`](#types) memuat deklarasinya.
 
 | Melempar | Kapan |
 | --- | --- |
@@ -814,78 +809,6 @@ Hal-hal ini berlaku pada target Electron dan berbeda dari target web.
 - **Secret:** `launch`, `evaluate`, `keyboard`, dan `evaluate` milik jendela
   menolak secret dengan `POLICY_DENIED`. Isi secret ke field dengan
   `locator.fill()`.
-
-## Tipe
-
-`ElectronEngine`, `ElectronOptions`, `Electron`, `ElectronFixtures`,
-`ElectronWindow`, `ElectronKeyboard`, `ElectronMouse`,
-`ElectronExpectation`, `ElectronLaunchOptions`, `ElectronMainModule`,
-`WindowMatcher`, `Dialog`, dan `DialogHandler` diekspor dari
-`@e2e-dev/electron`. Ekspor runtime-nya adalah `electron`, juga ekspor
-bawaan, dan `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, dan
-`afterAll`, bertipe dengan fixture `electron`.
-
-`@e2e-dev/electron/engine` mengekspor `electron` dan tipenya tanpa `test`,
-untuk program yang menggerakkan aplikasi Electron dengan
-[`@e2e-dev/core`](/reference/core). Tanpa `e2e` terpasang, `electron()` tetap
-dimuat, dan `test` dari entri utama melempar `RUNNER_NOT_INSTALLED` bila
-dipakai.
-
-Setiap anggota `ElectronOptions` dideklarasikan di entri
-[Opsi](#options)-nya, dan setiap anggota `Electron` di entri
-[fixture](#context-members)-nya.
-
-```ts
-export interface ElectronWindow {
-  title(): Promise<string>;
-  url(): Promise<string>;
-  isActive(): boolean;
-  isClosed(): boolean;
-  activate(): Promise<void>;
-  evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
-  evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A): Promise<R>;
-  reload(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface WindowMatcher {
-  readonly title?: string | RegExp;
-  readonly url?: string | RegExp;
-}
-
-export type ElectronMainModule = typeof import('electron');
-
-export interface ElectronLaunchOptions {
-  readonly launchArguments?: readonly string[] | undefined;
-  readonly env?: Readonly<Record<string, string>> | undefined;
-  readonly cwd?: string | undefined;
-  readonly timeout?: number | undefined;
-}
-
-export interface ElectronKeyboard {
-  press(key: string): Promise<void>;
-  down(key: string): Promise<void>;
-  up(key: string): Promise<void>;
-  type(text: string, options?: { readonly delay?: number }): Promise<void>;
-  insertText(text: string): Promise<void>;
-}
-
-export interface ElectronMouse {
-  move(x: number, y: number): Promise<void>;
-  down(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  up(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  wheel(deltaX: number, deltaY: number): Promise<void>;
-}
-
-export interface Dialog {
-  readonly type: 'alert' | 'confirm';
-  readonly message: string;
-  accept(): Promise<void>;
-  dismiss(): Promise<void>;
-}
-
-export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | Promise<void>);
-```
 
 ## Terkait
 

@@ -7,7 +7,7 @@
 
 import type { Engine, EngineApp, EngineAppDeclaration, EngineBasicAuth } from '../engine/index.ts';
 import { ConfigurationError, errorMessage, isE2EError } from '../internal/errors.ts';
-import { isRecord, obj } from '../internal/objects.ts';
+import { describeType, isRecord, obj } from '../internal/objects.ts';
 import { isSecret } from '../secrets.ts';
 import { rejectUnknownKeys } from '../internal/options.ts';
 import { isFileBase, isImplicitTestHost, namesFile, normalizeBaseUrl, requestsFreePort, siteOf, withPort, type NormalizedBaseUrl } from '../internal/urls.ts';
@@ -149,7 +149,7 @@ function validateApp(targetName: string, engine: Engine, declared: EngineAppDecl
 function checkBasicAuth(value: unknown, url: string | undefined, fileApp: boolean, where: string): EngineBasicAuth | undefined {
   if (value === undefined) return undefined;
   const label = `${where}.basicAuth`;
-  if (!isRecord(value)) throw new ConfigurationError('INVALID_CONFIG', `${label} must be an object of { username, password }, got ${value === null ? 'null' : Array.isArray(value) ? 'an array' : typeof value}`);
+  if (!isRecord(value)) throw new ConfigurationError('INVALID_CONFIG', `${label} must be an object of { username, password }, got ${describeType(value)}`);
   rejectUnknownKeys(label, value, ['username', 'password']);
   const { username, password } = value;
   if (typeof username !== 'string' || username === '') throw new ConfigurationError('INVALID_CONFIG', `${label}.username must be a non-empty string`);
@@ -167,7 +167,12 @@ function checkBasicAuth(value: unknown, url: string | undefined, fileApp: boolea
   return { username, password };
 }
 
-// Keep identity based on the declared URL when a caller binds a free port.
+/** Keep identity based on the declared URL when a caller binds a free port. */
+function urlIdentity(base: NormalizedBaseUrl | undefined): string | undefined {
+  if (base === undefined) return undefined;
+  return isFileBase(base) ? base.href : `${base.origin}${base.basePath}`;
+}
+
 export function resolveApp(app: TargetAppDeclaration, port?: number): ResolvedApp {
   const declaredBase = app.url === undefined ? undefined : normalizeBaseUrl(app.url);
   const portRequest =
@@ -182,10 +187,7 @@ export function resolveApp(app: TargetAppDeclaration, port?: number): ResolvedAp
     portRequest,
     site: hostname === undefined ? undefined : siteOf(hostname),
     environment: app.environment ?? (hostname !== undefined && !isImplicitTestHost(hostname) ? 'production' : 'test'),
-    identity:
-      app.identity ??
-      (declaredBase === undefined ? undefined : file ? declaredBase.href : `${declaredBase.origin}${declaredBase.basePath}`) ??
-      app.appIdentity,
+    identity: app.identity ?? urlIdentity(declaredBase) ?? app.appIdentity,
     appIdentity: app.appIdentity,
     basicAuth: app.basicAuth,
     declared: app.declared,

@@ -56,12 +56,17 @@ const threads = run('gh', [
 ]);
 writeFileSync(join(dir, 'review-comments.jsonl'), threads);
 
-// gh resolves a renamed repo, a comparison of remote URLs would not.
-const isThisRepo = (path) =>
-  attempt(() => run('gh', ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'], { cwd: path, stdio: ['ignore', 'pipe', 'ignore'] }).trim().toLowerCase()) ===
-  slug.toLowerCase();
-const localClone = cloneFlag >= 0 ? rest[cloneFlag + 1] : here && isThisRepo(here) ? here : null;
+/** Use this checkout only when it belongs to the requested repository. */
+function currentClone() {
+  if (!here) return null;
+  // gh resolves a renamed repo, a comparison of remote URLs would not.
+  const name = attempt(() => run('gh', ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'], {
+    cwd: here, stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim());
+  return name?.toLowerCase() === slug.toLowerCase() ? here : null;
+}
 
+const localClone = cloneFlag >= 0 ? rest[cloneFlag + 1] : currentClone();
 const headRef = `refs/pr-walkthrough/${number}/head`;
 const baseRef = `refs/pr-walkthrough/${number}/base`;
 const refspecs = [`+pull/${number}/head:${headRef}`, `+refs/heads/${pr.baseRefName}:${baseRef}`];
@@ -69,28 +74,26 @@ const refspecs = [`+pull/${number}/head:${headRef}`, `+refs/heads/${pr.baseRefNa
 // test runners and linters, so one is only ever made in /tmp.
 const spare = `/tmp/pr-walkthrough-${owner}-${repo}-${number}`;
 
-let checkout;
-if (localClone) {
-  git(localClone, 'fetch', '--quiet', 'origin', ...refspecs);
-  const atHead = git(localClone, 'rev-parse', 'HEAD') === git(localClone, 'rev-parse', headRef);
-  const clean = git(localClone, 'status', '--porcelain') === '';
-  if (atHead && clean) checkout = localClone;
-  else {
-    checkout = spare;
-    if (existsSync(checkout)) {
-      // It may be a clone an earlier run made, with refs of its own.
-      git(checkout, 'fetch', '--quiet', 'origin', ...refspecs);
-      git(checkout, 'checkout', '--quiet', '--detach', headRef);
+/** Reuse a clean checkout at the PR head, keeping other work in place. */
+function prepareCheckout() {
+  if (localClone) {
+    git(localClone, 'fetch', '--quiet', 'origin', ...refspecs);
+    const atHead = git(localClone, 'rev-parse', 'HEAD') === git(localClone, 'rev-parse', headRef);
+    if (atHead && git(localClone, 'status', '--porcelain') === '') return localClone;
+    if (!existsSync(spare)) {
+      git(localClone, 'worktree', 'add', '--quiet', '--detach', spare, headRef);
+      return spare;
     }
-    else git(localClone, 'worktree', 'add', '--quiet', '--detach', checkout, headRef);
+  } else if (!existsSync(spare)) {
+    run('gh', ['repo', 'clone', slug, spare, '--', '--filter=blob:none', '--quiet']);
   }
-} else {
-  checkout = spare;
-  if (!existsSync(checkout)) run('gh', ['repo', 'clone', slug, checkout, '--', '--filter=blob:none', '--quiet']);
-  git(checkout, 'fetch', '--quiet', 'origin', ...refspecs);
-  git(checkout, 'checkout', '--quiet', '--detach', headRef);
+  // An earlier run may have made a separate clone with refs of its own.
+  git(spare, 'fetch', '--quiet', 'origin', ...refspecs);
+  git(spare, 'checkout', '--quiet', '--detach', headRef);
+  return spare;
 }
 
+const checkout = prepareCheckout();
 const head = git(checkout, 'rev-parse', headRef);
 const base = git(checkout, 'merge-base', headRef, baseRef);
 writeFileSync(
@@ -107,13 +110,9 @@ const checks = (pr.statusCheckRollup ?? []).reduce((acc, c) => {
 }, {});
 // The line is pasted into a shell, and a path may hold a space.
 const quote = (path) => `'${path.replaceAll("'", "'\\''")}'`;
-const cleanup =
-  checkout !== spare
-    ? `rm -rf ${quote(dir)}`
-    : localClone
-      ? // `spare` is a worktree of the local clone, or a clone an earlier run made: this removes either.
-        `rm -rf ${quote(spare)} ${quote(dir)} && git -C ${quote(localClone)} worktree prune`
-      : `rm -rf ${quote(spare)} ${quote(dir)}`;
+const targets = checkout === spare ? [spare, dir] : [dir];
+const prune = checkout === spare && localClone ? ` && git -C ${quote(localClone)} worktree prune` : '';
+const cleanup = `rm -rf ${targets.map(quote).join(' ')}${prune}`;
 
 console.log(`dir       ${dir}`);
 console.log(`checkout  ${checkout}${checkout === spare ? '' : '  (this worktree, already at the PR head)'}`);

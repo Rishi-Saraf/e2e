@@ -22,7 +22,7 @@ import { mobileNames, mobileProblems, unreadableMobileNames, unreadableWebSlugs,
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 /** Mobile names the agentic suite deliberately leaves out, from `apps/mobile-benchmark/README.md`. */
-const MOBILE_WITHOUT_AGENT = ['Control Inventory'];
+const MOBILE_WITHOUT_AGENT = ['Control Inventory', 'Tap After Scroll'];
 
 const webDir = join(ROOT, 'apps', 'web-benchmark');
 const mobileDir = join(ROOT, 'apps', 'mobile-benchmark');

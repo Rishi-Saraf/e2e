@@ -341,19 +341,23 @@ class LoopRun {
           ...params,
           // The tools go out with every request, like the instructions, and their descriptions are read through the same redactor.
           ...(params.tools === undefined ? {} : { tools: maskToolDescriptions(params.tools, (text) => redactStepText(context, text)) }),
-          prompt: params.prompt.map(message => message.role === 'assistant' ? redactAssistantText(message, executorRedactors.get(context)) : message.role !== 'tool' ? message : {
-            ...message,
-            content: message.content.map(part => {
-              if (part.type !== 'tool-result') return part;
-              const output = part.output;
-              // Run JSON serialization before redaction: dictionaries, class
-              // instances and toJSON hooks must expose the text a provider sees.
-              const serialized = output.type === 'json' || output.type === 'error-json'
-                // oxlint-disable-next-line e2e/no-unchecked-json -- round-trips this process's own JSON.stringify of an SDK JSON payload to honor toJSON before redacting
-                ? { ...output, value: JSON.parse(JSON.stringify(output.value)) as typeof output.value }
-                : output;
-              return { ...part, output: redactToolResult(context, serialized) };
-            }),
+          prompt: params.prompt.map((message) => {
+            if (message.role === 'assistant') return redactAssistantText(message, executorRedactors.get(context));
+            if (message.role !== 'tool') return message;
+            return {
+              ...message,
+              content: message.content.map(part => {
+                if (part.type !== 'tool-result') return part;
+                const output = part.output;
+                // Run JSON serialization before redaction: dictionaries, class
+                // instances and toJSON hooks must expose the text a provider sees.
+                const serialized = output.type === 'json' || output.type === 'error-json'
+                  // oxlint-disable-next-line e2e/no-unchecked-json -- round-trips this process's own JSON.stringify of an SDK JSON payload to honor toJSON before redacting
+                  ? { ...output, value: JSON.parse(JSON.stringify(output.value)) as typeof output.value }
+                  : output;
+                return { ...part, output: redactToolResult(context, serialized) };
+              }),
+            };
           }),
         }),
       },
@@ -1085,8 +1089,8 @@ async function* relayOutputs(
  * shape and says nothing either way.
  */
 function callProblem(name: string, output: unknown): string | undefined {
-  const text = typeof output === 'string' ? output : isScreenOutput(output) ? output.text : undefined;
-  if (text === undefined) return undefined;
+  const text = isScreenOutput(output) ? output.text : output;
+  if (typeof text !== 'string') return undefined;
   if (isFailedResult(name, text)) return 'failed';
   if (reportsNoEffect(text)) return NO_EFFECT;
   return undefined;

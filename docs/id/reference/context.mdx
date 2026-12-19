@@ -352,50 +352,6 @@ saat dijalankan.
 Target mobile memiliki satu screen. Electron dan engine desktop tidak
 menyimpan sesi.
 
-## Tipe
-
-```ts
-export interface Context {
-  readonly name: string;
-  readonly target: string;
-  readonly app: App;
-  readonly agent: Agent;
-  readonly screen: Screen;
-  create(options: ContextOptions): Promise<this>;
-  close(): Promise<void>;
-}
-
-export interface ContextOptions {
-  name: string;
-  session?: string;
-}
-
-export interface WindowContext<S extends WindowScreen = WindowScreen> extends Context {
-  readonly screen: S;
-  screens(match?: ScreenMatcher): Promise<readonly S[]>;
-  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
-  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
-}
-
-export interface WindowScreen extends Screen {
-  title(): Promise<string>;
-  isClosed(): Promise<boolean>;
-  isActive(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface ScreenMatcher {
-  title?: string | RegExp;
-  url?: string | RegExp;
-}
-```
-
-`@e2e-dev/web` mengekspor `WebContext` dan `WebScreen`,
-`@e2e-dev/electron` `ElectronContext` dan
-`ElectronScreen`, `@e2e-dev/desktop` `DesktopContext`, dan `@e2e-dev/mobile`
-`MobileContext`, `MobileScreen`, dan `MobileKeyboard`.
-
 ## Terkait
 
 [`screen`](/reference/screen) memuat query dan aksi setiap screen.

@@ -3,7 +3,7 @@
 import { types } from 'node:util';
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
 import { currentAttempt } from './attempt.ts';
-import { errorMessage, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { errorMessage, hasCallerCause, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { abortError, cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import { describeIssue, requireStandardSchema } from '@e2e-dev/core/lib/internal/standard-schema';
@@ -19,6 +19,7 @@ import { withMessage } from './heading.ts';
 import { anySignal, checkOptions, retry, track } from './retry.ts';
 import { describeExpected, isInstance, matchesThrown } from './thrown.ts';
 import { isOkStatus } from '../run/http-status.ts';
+import { collectionEquality } from './collection-equality.ts';
 import { vitestExpect } from './vitest-expect.ts';
 
 function fail(message: string): never {
@@ -106,7 +107,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   toEqual(expected: unknown): void {
     const { equals, iterableEquality } = vitestExpect();
     this.check(
-      equals(this.actual, expected, [iterableEquality]),
+      equals(this.actual, expected, [collectionEquality, iterableEquality]),
       () => `expected ${format(this.actual)} to equal ${format(expected)}`,
       () => `expected ${format(this.actual)} not to equal ${format(expected)}`,
     );
@@ -116,7 +117,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   toStrictEqual(expected: unknown): void {
     const { arrayBufferEquality, equals, iterableEquality, sparseArrayEquality, typeEquality } = vitestExpect();
     this.check(
-      equals(this.actual, expected, [iterableEquality, typeEquality, sparseArrayEquality, arrayBufferEquality], true),
+      equals(this.actual, expected, [collectionEquality, iterableEquality, typeEquality, sparseArrayEquality, arrayBufferEquality], true),
       () => `expected ${formatStrict(this.actual)} to strictly equal ${formatStrict(expected)}`,
       () => `expected ${formatStrict(this.actual)} not to strictly equal ${formatStrict(expected)}`,
     );
@@ -132,7 +133,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
     }
     const { equals, iterableEquality, subsetEquality } = vitestExpect();
     this.check(
-      equals(actual, expected, [iterableEquality, keylessEquality, subsetEquality]),
+      equals(actual, expected, [collectionEquality, iterableEquality, keylessEquality, subsetEquality]),
       () => `expected ${format(actual)} to match object ${format(expected)}`,
       () => `expected ${format(actual)} not to match object ${format(expected)}`,
     );
@@ -211,8 +212,17 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
     }
     const [value] = expected;
     const { equals, iterableEquality } = vitestExpect();
+    const matches = found.present && equals(found.value, value, [collectionEquality, iterableEquality]);
+    if (found.privateCause) {
+      this.check(
+        matches,
+        () => `expected private property "${label}" to match`,
+        () => `expected private property "${label}" not to match`,
+      );
+      return;
+    }
     this.check(
-      found.present && equals(found.value, value, [iterableEquality]),
+      matches,
       () =>
         found.present
           ? `expected property "${label}" of ${format(this.actual)} to equal ${format(value)}, got ${format(found.value)}`
@@ -422,8 +432,9 @@ function requireNumber(name: string, expected: unknown): void {
 }
 
 /**
- * The two fields toBeOK reads of a `WebResponse`, each read once, `url` only
- * after `status` is a number; `undefined` when either is missing or mistyped.
+ * The two fields toBeOK reads of a `Response` or a `WebResponse`, each read
+ * once, `url` only after `status` is a number; `undefined` when either is
+ * missing or mistyped.
  */
 function responseFields(value: unknown): Pick<WebResponse, 'status' | 'url'> | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
@@ -452,15 +463,17 @@ function responseSource(url: string): string {
  * so a string has its `length` and indices; `null` and `undefined` have no
  * properties.
  */
-function lookup(value: unknown, keys: readonly (string | number)[]): { present: boolean; value: unknown } {
+function lookup(value: unknown, keys: readonly (string | number)[]): { present: boolean; value: unknown; privateCause: boolean } {
   let current: unknown = value;
+  let privateCause = false;
   for (const key of keys) {
-    if (current === null || current === undefined) return { present: false, value: undefined };
+    if (current === null || current === undefined) return { present: false, value: undefined, privateCause };
     const holder: object = Object(current);
-    if (!(key in holder)) return { present: false, value: undefined };
+    if (!(key in holder)) return { present: false, value: undefined, privateCause };
+    if (key === 'cause' && hasCallerCause(holder)) privateCause = true;
     current = (holder as Record<string | number, unknown>)[key];
   }
-  return { present: true, value: current };
+  return { present: true, value: current, privateCause };
 }
 
 /** `value` as an iterable when it is a collection. Its iterator method is read once: a getter may answer differently the second time. */
@@ -476,7 +489,7 @@ function hasEqualItem(collection: Iterable<unknown>, expected: unknown): boolean
   const { equals, iterableEquality } = vitestExpect();
   // Stops at the first match: a generator may never end.
   for (const item of collection) {
-    if (equals(item, expected, [iterableEquality])) return true;
+    if (equals(item, expected, [collectionEquality, iterableEquality])) return true;
   }
   return false;
 }

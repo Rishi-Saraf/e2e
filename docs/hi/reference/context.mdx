@@ -354,50 +354,6 @@ await agent.act('Pay with the saved card');
 मोबाइल टारगेट में एक ही स्क्रीन होती है। Electron और डेस्कटॉप इंजन कोई सेशन सेव नहीं
 करते।
 
-## टाइप
-
-```ts
-export interface Context {
-  readonly name: string;
-  readonly target: string;
-  readonly app: App;
-  readonly agent: Agent;
-  readonly screen: Screen;
-  create(options: ContextOptions): Promise<this>;
-  close(): Promise<void>;
-}
-
-export interface ContextOptions {
-  name: string;
-  session?: string;
-}
-
-export interface WindowContext<S extends WindowScreen = WindowScreen> extends Context {
-  readonly screen: S;
-  screens(match?: ScreenMatcher): Promise<readonly S[]>;
-  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
-  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
-}
-
-export interface WindowScreen extends Screen {
-  title(): Promise<string>;
-  isClosed(): Promise<boolean>;
-  isActive(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface ScreenMatcher {
-  title?: string | RegExp;
-  url?: string | RegExp;
-}
-```
-
-`@e2e-dev/web` से `WebContext` और `WebScreen`, `@e2e-dev/bidi` से
-`BidiContext` और `BidiScreen`, `@e2e-dev/electron` से `ElectronContext` और
-`ElectronScreen`, `@e2e-dev/desktop` से `DesktopContext`, और `@e2e-dev/mobile` से
-`MobileContext`, `MobileScreen`, और `MobileKeyboard` एक्सपोर्ट होते हैं।
-
 ## संबंधित
 
 हर स्क्रीन की क्वेरी और एक्शन [`screen`](/reference/screen) में हैं।

@@ -32,15 +32,6 @@ test('void an invoice', async ({ screen }) => {
 
 ### Queries
 
-| Method | Returns |
-| --- | --- |
-| [`getByRole`](#getbyrole) | `Locator` |
-| [`getByLabel`](#getbylabel) | `Locator` |
-| [`getByPlaceholder`](#getbyplaceholder) | `Locator` |
-| [`getByText`](#getbytext) | `Locator` |
-| [`getByDisplayValue`](#getbydisplayvalue) | `Locator` |
-| [`getByTestId`](#getbytestid) | `Locator` |
-
 Every query returns a `Locator` synchronously and performs no work. An
 option key the query does not take (`{ nam: 'Save' }`) throws
 `INVALID_LOCATOR` naming the keys it does.
@@ -54,10 +45,21 @@ match, and a `RegExp` matches as written.
 Every query accepts `visible: true`; see
 [Hidden duplicates](#hidden-duplicates).
 
+<Fold>
+
+| Method | Returns |
+| --- | --- |
+| [`getByRole`](#getbyrole) | `Locator` |
+| [`getByLabel`](#getbylabel) | `Locator` |
+| [`getByPlaceholder`](#getbyplaceholder) | `Locator` |
+| [`getByText`](#getbytext) | `Locator` |
+| [`getByDisplayValue`](#getbydisplayvalue) | `Locator` |
+| [`getByTestId`](#getbytestid) | `Locator` |
+
 #### `getByRole`
 
-Matches nodes by [role](#types), optionally narrowed to an accessible name
-and to states.
+Matches nodes by role, optionally narrowed to an accessible name and to
+states.
 
 ```ts
 getByRole(role: Role | RoleAlias, options?: RoleOptions): Locator;
@@ -71,9 +73,19 @@ screen.getByRole('button', { name: 'Save', disabled: true }); // the object form
 screen.getByRole('heading', /welcome/i, { level: 1 });
 ```
 
+`role` is `button`, `link`, `textbox`, `searchbox`, `combobox`, `listbox`,
+`option`, `checkbox`, `radio`, `radiogroup`, `switch`, `slider`,
+`spinbutton`, `progressbar`, `meter`, `image`, `heading`, `tab`, `tablist`,
+`tabpanel`, `menu`, `menubar`, `menuitem`, `menuitemcheckbox`,
+`menuitemradio`, `toolbar`, `tooltip`, `tree`, `treeitem`, `list`,
+`listitem`, `table`, `grid`, `row`, `rowgroup`, `rowheader`, `cell`,
+`gridcell`, `columnheader`, `separator`, `group`, `article`, `figure`,
+`form`, `status`, `alert`, `dialog`, `alertdialog`, `main`, `navigation`,
+`banner`, `contentinfo`, `complementary`, or `region`, or the `img` alias.
+
 The accessible name goes second, a string or a `RegExp`, with the other
 options after it. The object form, `{ name: 'Save' }`, is the same query.
-The options are [`RoleOptions`](#types): `pressed` is the pressed state of
+The options are `RoleOptions`: `pressed` is the pressed state of
 a toggle button, and `level` is a heading level, 1 through 6, or the
 `aria-level` of a list item, row, or tree item.
 `expanded: false` matches a collapsed node, such as a closed menu button;
@@ -100,7 +112,7 @@ scrolled out of view: see [mobile](/reference/mobile#visibility) and
 
 ##### `img` alias
 
-`img` is an alias, not a role ([`RoleAlias`](#types)).
+`img` is an alias, not a role.
 `getByRole('img', { name })` builds the same query as
 `getByRole('image', { name })`. On the web, `image` covers `<img>` with alt text and any element
 with `role="img"`. An `<img alt="">` is decoration and matches nothing,
@@ -167,9 +179,11 @@ Slate editor renders into, is a `textbox`.
 - An empty editor reads as `''`: one holding only the `<p><br></p>` or the
   zero-width no-break space its editor pads an empty line with. That padding
   is never part of a value.
-- It is named by its `aria-label`, `aria-placeholder`, or the
-  `data-placeholder` its editor paints. The blocks inside it are content, not
-  textboxes.
+- In observations, it is named by its `aria-label`, `aria-placeholder`, or the
+  `data-placeholder` its editor paints. Strict `getByRole()` queries ignore
+  `aria-placeholder` and `data-placeholder` (matching Playwright), so they read
+  only `aria-label`, `aria-labelledby`, or `title`. The blocks inside it are
+  content, not textboxes.
 - The tag does not matter: an `<article contenteditable>` is the editor, not
   an article. A native control or a drawn surface made editable keeps its own
   role.
@@ -314,6 +328,8 @@ and `waitFor()`: what renders, as Playwright reads it.
 - A child that sets `visibility: visible` under a hidden parent is visible.
 - On the web, text directly under a `display: contents` element with
   `visibility: hidden` is hidden, where Playwright calls it visible.
+- On the web, a `display: contents` element around a `<slot>` is visible when
+  an element assigned to the slot is, where Playwright calls it hidden.
 - On the web, everything inside a hidden `<iframe>` is hidden, cross-origin
   frames included.
 - It works with scopes, `filter`, `first`, `last`, and `nth`:
@@ -321,7 +337,13 @@ and `waitFor()`: what renders, as Playwright reads it.
 
 Prefer it over `screen.locator('p:visible')`, which ties the test to CSS.
 
+</Fold>
+
 ### Refinement
+
+Refinement returns a new locator without querying the app.
+
+<Fold>
 
 | Method | Returns |
 | --- | --- |
@@ -330,8 +352,6 @@ Prefer it over `screen.locator('p:visible')`, which ties the test to CSS.
 | [`first`](#first) | `Locator` |
 | [`last`](#last) | `Locator` |
 | [`nth`](#nth) | `Locator` |
-
-Refinement returns a new locator without querying the app.
 
 #### `filter`
 
@@ -414,15 +434,9 @@ await screen.getByRole('row').nth(2).getByRole('checkbox').check();
 | --- | --- |
 | `INVALID_LOCATOR` | A negative or non-integer index. |
 
-### Screen lifecycle
+</Fold>
 
-| Method | Returns |
-| --- | --- |
-| [`screen.navigate`](#screen-navigate) | `Promise<void>` |
-| [`screen.back`](#screen-back) | `Promise<void>` |
-| [`screen.screenshot`](#screen-screenshot) | `Promise<string>` |
-| [`screen.startRecording`](#screen-startrecording) | `Promise<void>` |
-| [`screen.stopRecording`](#screen-stoprecording) | `Promise<readonly [RecordedVideo, ...RecordedVideo[]]>` |
+### Screen lifecycle
 
 These methods replace the old
 [`app` calls](/reference/app#migration). Reports use the
@@ -437,6 +451,16 @@ Nothing opens the app on its own. A test calls
 [`app.open()`](/reference/app#open) or `screen.navigate()` first; every
 screen read or action before that, and after `app.close()`, fails with
 `APP_NOT_OPEN`.
+
+<Fold>
+
+| Method | Returns |
+| --- | --- |
+| [`screen.navigate`](#screen-navigate) | `Promise<void>` |
+| [`screen.back`](#screen-back) | `Promise<void>` |
+| [`screen.screenshot`](#screen-screenshot) | `Promise<string>` |
+| [`screen.startRecording`](#screen-startrecording) | `Promise<void>` |
+| [`screen.stopRecording`](#screen-stoprecording) | `Promise<readonly [RecordedVideo, ...RecordedVideo[]]>` |
 
 #### `screen.navigate`
 
@@ -521,7 +545,8 @@ const header = await screen.screenshot({ clip: { x: 0, y: 0, width: 1280, height
 | --- | --- |
 | `INVALID_ARGUMENT` | An unknown option, a `clip` that is not a rectangle with a positive size, or a `clip` with nothing inside the viewport or page. |
 | `UNSUPPORTED_CAPABILITY` | The engine takes no screenshots, `fullPage` on an engine that can't capture beyond the viewport, `clip` on an engine without `observe` or whose screenshot is not a PNG, or on Electron a full page more than 16384 image pixels on a side (clip it). |
-| `POLICY_DENIED` | On iOS and Android, a secure field on screen has no bounds to mask. |
+| `ACTION_FAILED` | In Chromium, the page stayed too busy to mask, such as in a long script or a third-party widget that never answers, until the action timeout. |
+| `POLICY_DENIED` | On iOS and Android, a secure field on screen has no bounds to mask. In Chromium, a frame on the page can't be masked, or the page changed while the screenshot was taken. The whole screenshot is withheld. |
 | `ENGINE_FAILURE` | The capture failed. |
 
 <Note>
@@ -583,7 +608,13 @@ if ('path' in video) console.log(video.path);
 | `INVALID_ARGUMENT` | No recording is running. |
 | `ACTION_FAILED` | Nothing was shown while recording. |
 
+</Fold>
+
 ### Screen actions
+
+`tapAt`, `doubleTapAt`, and `swipe` act on the viewport.
+
+<Fold>
 
 | Method | Returns |
 | --- | --- |
@@ -592,8 +623,6 @@ if ('path' in video) console.log(video.path);
 | [`screen.swipe`](#screen-swipe) | `Promise<void>` |
 | [`screen.scrollUntilVisible`](#screen-scrolluntilvisible) | `Promise<void>` |
 | [`screen.scrollTo`](#screen-scrollto) | `Promise<void>` |
-
-`tapAt`, `doubleTapAt`, and `swipe` act on the viewport.
 
 #### `screen.tapAt`
 
@@ -614,11 +643,16 @@ await screen.tapAt({ x: '50%', y: '50%' });
   same unit as [`boundingBox()`](#boundingbox), or a percentage of the
   viewport from `'0%'` through `'100%'`, rounded to a whole unit (`'100%'`
   is the last one). They may mix: `{ x: '50%', y: 120 }`.
-- Nothing is resolved or waited for; the page decides what the tap lands on.
+- Nothing is resolved; the page decides what the tap lands on. On a mobile
+  target a point given as numbers, with no read of the screen since the last
+  action, first waits out the remaining `transition` budget
+  ([mobile reference](/reference/mobile)), within `actionTimeout`.
 - Uses `config.actionTimeout`.
 - Prefer a locator when the tree lists the control, since a point moves with
   the layout. For a point inside a node, `tap({ position })` reads the node's
   box for you.
+
+With [touchscreen emulation](/reference/web#touchscreen) on in the web engine, this sends a touch tap.
 
 | Throws | When |
 | --- | --- |
@@ -644,7 +678,7 @@ await screen.doubleTapAt({ x: 120, y: 240 }, { timeout: 1_000 });
 
 - Takes a `ScreenPoint` of numbers or percentages, in the same unit as
   [`tapAt`](#screen-tapat).
-- The page or device decides what receives the gesture. On web, this sends a primary-button double-click.
+- The page or device decides what receives the gesture. In a browser, this sends two touch taps with [touchscreen emulation](/reference/web#touchscreen) on and a primary-button double-click otherwise.
 - On a device, this sends two presses at the point, as `doubleTap()` does on a node. See [Known device limitations](/mobile#known-device-limitations) for their timing on iOS.
 - Defaults to `config.actionTimeout`.
 
@@ -664,7 +698,7 @@ swipe(options: SwipeOptions | SwipePathOptions): Promise<void>;
 ```
 
 ```ts
-await screen.swipe({ direction: 'up', momentum: 'fast' });
+await screen.swipe({ direction: 'up', distance: 0.8, duration: 150 });
 
 const row = (await screen.getByText('Design review').boundingBox())!;
 await screen.swipe({
@@ -676,39 +710,52 @@ await screen.swipe({
 await screen.swipe({ from: { x: '50%', y: '80%' }, to: { x: '50%', y: '20%' } });
 ```
 
-`{ direction, momentum? }` is a scroll gesture on the screen:
+Pass `{ direction, distance?, duration? }` to scroll. On web and mobile, this
+scrolls the container under the screen's center, or the whole screen if none is
+there.
 
-- `direction` is the way the content scrolls, not the finger: `'down'`
-  reveals what is below.
-- `momentum` is its fling strength, `'none'` by default. `'none'` is a
-  plain drag of half the surface, `'slow'` a short fling, `'fast'` a long
-  one. The engine decides how far each carries.
+- `direction` sets which way the content moves, not the finger. `'down'`
+  reveals content below.
+- `distance` is the fraction of the container to scroll along that axis,
+  greater than `0` and up to `1`. Defaults to `0.5`.
+- `duration` is how long each touch drag takes in milliseconds, an integer from
+  `16` to `10000`. Defaults to `400`.
 
-`{ from, to, duration? }` is a swipe along a path between two viewport
-points: a touch swipe on a device, a pointer drag on a document platform.
-Use it to reveal a row action, dismiss a sheet, or drag a card between
-columns.
+On a device, each drag covers at most `0.65` of the container, so larger
+`distance` values split into equal drags. Content coasts after the finger lifts
+and can travel past `distance`, and a shorter `duration` flings it further.
 
-- `from` and `to` are `ScreenPoint`s of numbers or percentages, in the same
-  unit as [`tapAt`](#screen-tapat).
-- `duration` is how long the gesture takes, an integer from 16 through
-  10000 ms. Omitted, it is the engine's default.
+On the web, the swipe moves the pointer to the screen's center, sends one wheel
+event for `distance` of the container, and ignores `duration`. Moving the
+pointer can trigger hover states. Inside an iframe, `distance` uses the
+viewport size, so call [`locator.swipe()`](#swipe) on the pane to scroll by its
+own size. With [touchscreen emulation](/reference/web#touchscreen) on, it sends touch drags instead of
+a wheel event without moving the pointer, following the device rules above
+(inside an iframe on the web, `distance` still uses the viewport size).
 
-Uses `config.actionTimeout` and takes no `timeout` option.
+Pass `{ from, to, duration? }` to swipe between two viewport points, for
+example to reveal row actions or dismiss a sheet. It runs as a touch swipe on a
+device and a pointer drag elsewhere. With [touchscreen emulation](/reference/web#touchscreen) on, it
+sends a touch swipe in a browser, and a path too short to pan fails with
+`ACTION_FAILED`.
+
+- `from` and `to` take numbers or percentages in the same unit as
+  [`tapAt`](#screen-tapat).
+- `duration` is the gesture length in milliseconds, an integer from `16` to
+  `10000`. Omit it to use the engine's default.
+
+Uses `config.actionTimeout` and doesn't accept `timeout`.
 
 | Throws | When |
 | --- | --- |
-| `ACTION_FAILED` | The gesture is rejected. |
-| `INVALID_ARGUMENT` | A mix of the two shapes, an out-of-range duration, a coordinate off the plane or not a percentage from `'0%'` through `'100%'`, or a `timeout` key. |
-| `UNSUPPORTED_CAPABILITY` | The engine does not list `swipe` in its actions (a direction) or `swipeTo` in its pointer actions (a path). |
+| `ACTION_FAILED` | The engine rejects the gesture. |
+| `INVALID_ARGUMENT` | Mixing both option shapes, an invalid `direction`, a `distance` at or below `0` or above `1`, an out-of-range `duration`, a coordinate off the plane or outside `'0%'` to `'100%'`, or a `timeout` option. |
+| `UNSUPPORTED_CAPABILITY` | The engine doesn't support `swipe` for directional swipes or `swipeTo` for path swipes. |
 
 #### `screen.scrollUntilVisible`
 
 ```ts
-scrollUntilVisible(
-  target: Locator,
-  options?: { direction?: ScrollDirection; momentum?: Momentum; timeout?: number },
-): Promise<void>;
+scrollUntilVisible(target: Locator, options?: ScrollUntilVisibleOptions): Promise<void>;
 ```
 
 ```ts
@@ -722,26 +769,37 @@ await feed.scrollUntilVisible(feed.getByText('Design review'));
 | --- | --- | --- |
 | `target` | `Locator` | - |
 | `options.direction` | `ScrollDirection` | `'down'` |
-| `options.momentum` | `Momentum` | `'slow'` |
+| `options.distance` | `number` | `0.65` |
+| `options.duration` | `number` | `800` |
 | `options.timeout` | `number` | `30000` |
 
-- `momentum` is as [`screen.swipe`](#screen-swipe) defines it. A longer step
-  is faster, but it must not carry the target past the surface unseen, as a
-  virtualized list does.
-- `timeout` is its own default, not `config.actionTimeout`. It bounds the
-  whole scroll, each swipe included.
-- On `screen` each step swipes the viewport. On a locator each step swipes
-  that node. So a feed or a table that is its
-  own scroll container pages without the pointer hovering it first.
-- It stops at the first match that is not hidden. On a device, a node under
-  the soft keyboard is hidden, so the scroll goes on
+- Each step scrolls `distance` of the container, like
+  [`screen.swipe`](#screen-swipe). Keep steps small enough that a virtualized
+  list doesn't scroll the target past the screen unseen.
+- `duration` sets how long each touch drag takes on a device, or in a browser
+  with [touchscreen emulation](/reference/web#touchscreen) on. A slower drag
+  limits coasting so short rows aren't skipped.
+- `timeout` ignores `config.actionTimeout` and covers the whole search,
+  including every swipe.
+- On `screen`, each step swipes the container under the screen's center, or the
+  screen if none is there. On a locator, each step swipes that element
+  directly.
+- Scrolling stops at the first visible match. On a device, an element behind
+  the soft keyboard counts as hidden, so scrolling continues
   ([Mobile visibility](/reference/mobile#visibility)).
+- After finding the target, it calls [`scrollIntoView`](#scrollintoview) when
+  the engine supports it, even on the first check. On a device, that can drag a
+  clipped element toward the middle of its container
+  ([Mobile scrolling](/reference/mobile#scrolling)). If the element keeps
+  moving, the search stops trying after at most 10 seconds and still succeeds
+  if the element reads as visible. On the web, a moving element can stay
+  outside the viewport.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_LOCATOR` | `target` is not a runner locator, or was made by another target's screen. |
-| `INVALID_ARGUMENT` | An option it does not take. |
-| `LOCATOR_NOT_FOUND` | The deadline expires first, a swipe it cut short included. |
+| `INVALID_LOCATOR` | `target` isn't a runner locator, or came from another target's screen. |
+| `INVALID_ARGUMENT` | An unsupported option, an invalid `direction`, a `distance` at or below `0` or above `1`, or an out-of-range `duration`. |
+| `LOCATOR_NOT_FOUND` | The timeout expires before a match appears, including when it cuts a swipe short. On a device, a `timeout` too short for one drag fails without swiping. |
 
 #### `screen.scrollTo`
 
@@ -797,16 +855,20 @@ inside the page, call it on the list: [`scrollTo`](#scrollto).
 | `ACTION_FAILED` | The edge was not reached before the timeout: `scrollTo('bottom') did not reach the edge within 30000ms (the content was still moving after 24 drags when the budget ran out)`. The parentheses hold the engine's reason. |
 | `UNSUPPORTED_CAPABILITY` | The engine does not list `scrollTo` in its actions, as the desktop engine does not. |
 
+</Fold>
+
 ### Screen reads
+
+`tree` and `debug` read the whole screen once, without waiting, and work on
+every engine. They run as a step. A locator and a frame don't have them.
+
+<Fold>
 
 | Method | Returns |
 | --- | --- |
 | [`screen.tree`](#screen-tree) | `Promise<string>` |
 | [`screen.debug`](#screen-debug) | `Promise<void>` |
 | [`screen.pause`](#screen-pause) | `Promise<void>` |
-
-`tree` and `debug` read the whole screen once, without waiting, and work on
-every engine. They run as a step. A locator and a frame don't have them.
 
 #### `screen.tree`
 
@@ -928,13 +990,9 @@ Next: e2e run --step next to resume the test, or e2e run --step stop to end the 
 | `STEP_NOT_AWAITED` | The test body returns while a `screen.pause()` it did not await is still waiting. The test fails at the pause's line. Put `await` in front of the call. |
 | `RUNNER_BUSY` | The run doesn't have a terminal, and another run in the directory is already controlled with `e2e run --step`. End that run with `e2e run --step stop`, or run this test in a terminal. Once the other run has ended, a test is paused at the next `screen.pause()` in this run. |
 
-### Keyboard
+</Fold>
 
-| Method | Returns |
-| --- | --- |
-| [`screen.keyboard.type`](#screen-keyboard-type) | `Promise<void>` |
-| [`screen.keyboard.press`](#screen-keyboard-press) | `Promise<void>` |
-| [`screen.keyboard.dismiss`](#screen-keyboard-dismiss) | `Promise<void>` |
+### Keyboard
 
 `screen.keyboard` sends keys to this screen, to whatever holds focus on it.
 `type` and `press` work on every engine with a keyboard, and each call is a recorded step. Prefer
@@ -949,6 +1007,14 @@ what it can't take as the core keyboard does.
 On a background tab or Electron window, the keys arrive without making it
 the active screen. On the desktop the window comes to the front first, since
 the OS sends keys to the front window.
+
+<Fold>
+
+| Method | Returns |
+| --- | --- |
+| [`screen.keyboard.type`](#screen-keyboard-type) | `Promise<void>` |
+| [`screen.keyboard.press`](#screen-keyboard-press) | `Promise<void>` |
+| [`screen.keyboard.dismiss`](#screen-keyboard-dismiss) | `Promise<void>` |
 
 #### `screen.keyboard.type`
 
@@ -996,7 +1062,26 @@ await screen.keyboard.dismiss({ timeout: 10_000 }); // default: actionTimeout
 | --- | --- |
 | `INVALID_ARGUMENT` | An option other than `timeout`. |
 
+</Fold>
+
 ### Locator actions
+
+Each action resolves one node, waits for actionability, and performs one
+operation. The timeout is
+[`config.actionTimeout`](/reference/config#actiontimeout), and every action
+takes `{ timeout }`, in milliseconds, to override it: `0` waits until
+the test timeout, or `cleanupTimeout` in `afterEach`. An
+action takes only the options its signature names.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The engine does not list the action's kind in `actions`; thrown before reaching the engine. |
+| `INVALID_ARGUMENT` | An option key the action does not take, Playwright's `trial`, `force`, or `noWaitAfter` included, or a negative, `NaN`, or infinite `timeout`. Thrown before the node is resolved, so the control is never touched. |
+| `LOCATOR_NOT_FOUND` | No match before the timeout. |
+| `LOCATOR_AMBIGUOUS` | More than one match. |
+| `ACTION_FAILED` | The action may already have committed; it is never repeated. |
+
+<Fold>
 
 | Method | Returns |
 | --- | --- |
@@ -1022,21 +1107,6 @@ await screen.keyboard.dismiss({ timeout: 10_000 }); // default: actionTimeout
 | [`swipe`](#swipe) | `Promise<void>` |
 | [`scrollTo`](#scrollto) | `Promise<void>` |
 
-Each action resolves one node, waits for actionability, and performs one
-operation. The timeout is
-[`config.actionTimeout`](/reference/config#actiontimeout), and every action
-takes `{ timeout }`, in milliseconds, to override it: `0` waits until
-the test timeout, or `cleanupTimeout` in `afterEach`. An
-action takes only the options its signature names.
-
-| Throws | When |
-| --- | --- |
-| `UNSUPPORTED_CAPABILITY` | The engine does not list the action's kind in `actions`; thrown before reaching the engine. |
-| `INVALID_ARGUMENT` | An option key the action does not take, Playwright's `trial`, `force`, or `noWaitAfter` included, or a negative, `NaN`, or infinite `timeout`. Thrown before the node is resolved, so the control is never touched. |
-| `LOCATOR_NOT_FOUND` | No match before the timeout. |
-| `LOCATOR_AMBIGUOUS` | More than one match. |
-| `ACTION_FAILED` | The action may already have committed; it is never repeated. |
-
 #### `tap`
 
 ```ts
@@ -1051,12 +1121,18 @@ await row.click({ modifiers: ['Shift'] });
 await screen.getByText('Shipping address').tap({ count: 3 });
 ```
 
-`click` is an alias of `tap`. The options are [`TapOptions`](#types):
+With touchscreen emulation on in Chromium via
+[`web({ touchscreen: true })`](/reference/web#touchscreen), `tap` sends touch
+input and `click` sends a mouse click. Otherwise both send a mouse click in a
+browser and a tap on a device. The options are `TapOptions`:
 
 - `count`: how many taps in a row, a positive safe integer, default 1. In a
   browser the clicks arrive as one multi-click, so a triple click selects a
-  paragraph. On a device they are `count` presses at the `doubleTap` cadence.
-  `count: 2` is the same action as [`doubleTap()`](#doubletap). Three or more
+  paragraph. Touch taps under touchscreen emulation arrive one after another
+  and don't select text. On a device they are `count` presses at the
+  `doubleTap` cadence.
+  `tap({ count: 2 })` is the same action as [`doubleTap()`](#doubletap), and
+  `click({ count: 2 })` is the same action as `dblclick()`. Three or more
   need an engine that lists the `multiTap` action; the browser and mobile
   engines both do.
 - `modifiers`: keys held while the pointer clicks: `Shift`, `Control`,
@@ -1088,8 +1164,10 @@ dblclick(options?: ClickOptions): Promise<void>;
 await screen.getByRole('cell', 'Q3 budget').doubleTap();
 ```
 
-`dblclick` is an alias of `doubleTap`. Takes `timeout` and `modifiers`, with the same rules and errors as
-[`tap`](#tap).
+With [touchscreen emulation](/reference/web#touchscreen) on, `doubleTap` sends two touch taps and
+`dblclick` sends a mouse double-click. Otherwise both send a mouse double-click
+in a browser and two taps on a device. Takes `timeout` and `modifiers`, with
+the same rules and errors as [`tap`](#tap).
 
 #### `secondaryTap`
 
@@ -1134,8 +1212,24 @@ await screen.getByLabel('Password').fill(credentials.user('member').password);
 
 A `Secret` is never logged, reported, or sent to a model.
 
+On the native iOS runner, pass the digits and let the field format them.
+For strings of two or more digits (`0` to `9`), `fill` waits 80 ms between
+digits unless the field is secure or the value is a `Secret`. Check the
+formatted value the app displays.
+
+```ts
+const phone = screen.getByTestId('phone');
+await phone.fill('5551234567');
+await expect(phone).toHaveValue('(555) 123-4567');
+```
+
+If the formatter needs more time, use `clear()` followed by
+[`pressSequentially`](#presssequentially) with a longer `delay`.
+
+On the web, calling `fill()` or `clear()` on a checkbox or entering nonnumeric text in a number input fails with `ACTION_FAILED`.
+
 <Note>
-`fill` sets the value directly and fires no key events. An autocomplete, a
+On the web, `fill` sets the value directly and fires no key events. An autocomplete, a
 search-as-you-type box, or a masked input wired to `keydown` or `keyup`
 never reacts to it. Use [`pressSequentially`](#presssequentially) for those.
 </Note>
@@ -1211,6 +1305,12 @@ await screen.getByRole('checkbox', 'Remember me').check();
 On the web engine, a checkbox or radio hidden under its own label (as in
 Element Plus) is clicked through that label. Anything else on top of the
 point the click lands on still fails `ACTION_FAILED`.
+
+When checking or unchecking closes its own popup tab, `check()` and `uncheck()`
+succeed on Chromium and WebKit for a native checkbox or radio that ends in the
+wanted state. They fail with `ACTION_FAILED` when closing a popup tab on Firefox
+or on custom ARIA `checkbox`, `switch`, and `radio` controls in every browser,
+so use `click()` instead.
 
 #### `uncheck`
 
@@ -1296,7 +1396,7 @@ Web only. A path resolves from the project root. Pass a plain object with only t
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | A blank or missing path, a path under a directory the runner cannot search, an invalid payload, mixed paths and payloads, or payloads totaling 50 MiB or more. |
+| `INVALID_ARGUMENT` | A blank or missing path, a path under a directory the runner cannot search, an invalid payload, mixed paths and payloads, or payloads totaling 50 MiB or more. Passing several files to an input without `multiple` also fails with this code. |
 | `UNSUPPORTED_CAPABILITY` | On a device, or for payloads on an engine that does not declare `setInputFilePayloads`. |
 | `ACTION_FAILED` | A button that opens no file chooser. |
 
@@ -1309,6 +1409,9 @@ dragTo(target: Locator, options?: ActionOptions): Promise<void>;
 ```ts
 await screen.getByText('Design review').dragTo(screen.getByRole('region', 'Done'));
 ```
+
+With [touchscreen emulation](/reference/web#touchscreen) on, `dragTo` sends touch events and doesn't
+start HTML drag and drop (`draggable="true"`).
 
 | Throws | When |
 | --- | --- |
@@ -1324,6 +1427,10 @@ scrollIntoView(options?: ActionOptions): Promise<void>;
 await screen.getByRole('contentinfo').scrollIntoView();
 ```
 
+On a device, it drags an element clipped at the top or bottom edge of its
+scroll container toward the middle
+([Mobile scrolling](/reference/mobile#scrolling)).
+
 #### `swipe`
 
 ```ts
@@ -1331,12 +1438,14 @@ swipe(options: SwipeOptions & ActionOptions): Promise<void>;
 ```
 
 ```ts
-await screen.getByTestId('feed').swipe({ direction: 'down', momentum: 'slow' });
+await screen.getByTestId('feed').swipe({ direction: 'down', distance: 0.25 });
 ```
 
-It takes `{ direction, momentum? }` as [`screen.swipe`](#screen-swipe)
-defines them, plus `timeout`, which `screen.swipe` refuses. It has no
-`{ from, to }` form.
+Takes the directional options from [`screen.swipe`](#screen-swipe) plus
+`timeout`, without the `{ from, to }` form. `distance` is a fraction of the
+element's size along the swipe axis. On a device, the drag runs across the
+element. On the web, it sends a wheel event over the element, or touch drags
+across it with [touchscreen emulation](/reference/web#touchscreen) on.
 
 #### `scrollTo`
 
@@ -1353,7 +1462,20 @@ Scrolls the node, or its nearest ancestor that scrolls along the edge's
 axis, to an edge. On a device it drags inside the node's box, so locate the
 list itself, not a row. The rest is as [`screen.scrollTo`](#screen-scrollto) describes.
 
+</Fold>
+
 ### Locator reads
+
+Reads follow the [Match rules](#match-rules). `count`, `all`, and
+`allTextContents` take a snapshot and do not wait.
+
+On a secure field, `textContent`, `inputValue`, `getAttribute`, and
+`allTextContents` throw `POLICY_DENIED`, as the matching
+[`expect` matchers](/reference/expect#secure-fields) do. `isEnabled`,
+`isDisabled`, `isChecked`, and `boundingBox` are allowed there, and
+`screenshot` masks the field.
+
+<Fold>
 
 | Method | Returns |
 | --- | --- |
@@ -1371,15 +1493,6 @@ list itself, not a row. The rest is as [`screen.scrollTo`](#screen-scrollto) des
 | [`all`](#all) | `Promise<Locator[]>` |
 | [`allTextContents`](#alltextcontents) | `Promise<string[]>` |
 | [`waitFor`](#waitfor) | `Promise<void>` |
-
-Reads follow the [Match rules](#match-rules). `count`, `all`, and
-`allTextContents` take a snapshot and do not wait.
-
-On a secure field, `textContent`, `inputValue`, `getAttribute`, and
-`allTextContents` throw `POLICY_DENIED`, as the matching
-[`expect` matchers](/reference/expect#secure-fields) do. `isEnabled`,
-`isDisabled`, `isChecked`, and `boundingBox` are allowed there, and
-`screenshot` masks the field.
 
 #### `textContent`
 
@@ -1593,7 +1706,7 @@ const card = await screen.getByTestId('order-summary').screenshot('summary');
 | `LOCATOR_AMBIGUOUS` | More than one match. |
 | `ACTION_FAILED`, `ENGINE_FAILURE` | The scroll or the capture failed or timed out, as on a web match that never stops animating. |
 | `UNSUPPORTED_CAPABILITY` | The engine takes no screenshots, or writes one that is not a PNG. |
-| `POLICY_DENIED` | On iOS and Android, a secure field on screen has no bounds to mask. |
+| `POLICY_DENIED` | On iOS and Android, a secure field on screen has no bounds to mask. In Chromium, a frame on the page can't be masked, or the page changed while the screenshot was taken. The whole screenshot is withheld. |
 
 #### `count`
 
@@ -1672,6 +1785,8 @@ await screen.getByTestId('spinner').waitFor({ state: 'hidden' }); // default sta
 | `LOCATOR_AMBIGUOUS` | Several matches, in every state. |
 | `INVALID_ARGUMENT` | Any other state, or an option key besides `state` and `timeout`; thrown before anything is resolved. |
 
+</Fold>
+
 ## Match rules
 
 Most operations require exactly one match. A read polls for its one match
@@ -1691,190 +1806,6 @@ read.
 | `isVisible()`, `isHidden()` | `false`, `true` | `LOCATOR_AMBIGUOUS` |
 | Assertions | Poll until the timeout, then `ASSERTION_FAILED` | `LOCATOR_AMBIGUOUS` |
 | Any of these under a frame that is not in the document | As zero matches for `count()`, `all()`, `allTextContents()`, `isVisible()`, and `isHidden()`; actions and reads poll for the frame until the timeout, then `LOCATOR_NOT_FOUND`; assertions, then `ASSERTION_FAILED` | `LOCATOR_AMBIGUOUS` when several frames match |
-
-## Types
-
-```ts
-export type Role =
-  | 'button'
-  | 'link'
-  | 'textbox'
-  | 'searchbox'
-  | 'combobox'
-  | 'listbox'
-  | 'option'
-  | 'checkbox'
-  | 'radio'
-  | 'radiogroup'
-  | 'switch'
-  | 'slider'
-  | 'spinbutton'
-  | 'progressbar'
-  | 'meter'
-  | 'image'
-  | 'heading'
-  | 'tab'
-  | 'tablist'
-  | 'tabpanel'
-  | 'menu'
-  | 'menubar'
-  | 'menuitem'
-  | 'menuitemcheckbox'
-  | 'menuitemradio'
-  | 'toolbar'
-  | 'tooltip'
-  | 'tree'
-  | 'treeitem'
-  | 'list'
-  | 'listitem'
-  | 'table'
-  | 'grid'
-  | 'row'
-  | 'rowgroup'
-  | 'rowheader'
-  | 'cell'
-  | 'gridcell'
-  | 'columnheader'
-  | 'separator'
-  | 'group'
-  | 'article'
-  | 'figure'
-  | 'form'
-  | 'status'
-  | 'alert'
-  | 'dialog'
-  | 'alertdialog'
-  | 'main'
-  | 'navigation'
-  | 'banner'
-  | 'contentinfo'
-  | 'complementary'
-  | 'region';
-
-export type RoleAlias = 'img';
-
-export type TextMatch = string | RegExp;
-
-export interface TextMatchOptions {
-  exact?: boolean;
-  visible?: boolean;
-}
-
-export interface RoleOptions extends TextMatchOptions {
-  name?: TextMatch;
-  checked?: boolean;
-  disabled?: boolean;
-  selected?: boolean;
-  expanded?: boolean;
-  pressed?: boolean;
-  level?: number;
-}
-
-export interface ActionOptions {
-  timeout?: number;
-}
-
-export interface LongPressOptions extends ActionOptions {
-  duration?: number;
-}
-
-export interface PressSequentiallyOptions extends ActionOptions {
-  delay?: number;
-}
-
-export interface SwipeOptions {
-  direction: ScrollDirection;
-  momentum?: Momentum;
-  from?: never;
-  to?: never;
-  duration?: never;
-}
-
-export interface SwipePathOptions {
-  from: ScreenPoint;
-  to: ScreenPoint;
-  duration?: number;
-  direction?: never;
-  momentum?: never;
-}
-
-export type Point = ViewportPoint; // { x: number; y: number }
-
-export type ScreenCoordinate = number | `${number}%`;
-
-export interface ScreenPoint {
-  readonly x: ScreenCoordinate;
-  readonly y: ScreenCoordinate;
-}
-
-export interface ClickOptions extends ActionOptions {
-  modifiers?: readonly KeyModifier[];
-}
-
-export type KeyModifier = 'Shift' | 'Control' | 'Alt' | 'Meta' | 'ControlOrMeta';
-
-export interface TapOptions extends ClickOptions {
-  position?: Point;
-  count?: number;
-}
-
-export type SelectOption =
-  | string
-  | { label: string; value?: never; index?: never }
-  | { value: string; label?: never; index?: never }
-  | { index: number; label?: never; value?: never };
-
-export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
-
-export type ScrollEdge = 'top' | 'bottom' | 'left' | 'right';
-
-export type Momentum = 'none' | 'slow' | 'fast';
-
-export interface ScreenQueries {
-  getByRole(role: Role | RoleAlias, options?: RoleOptions): Locator;
-  getByRole(role: Role | RoleAlias, name: TextMatch, options?: Omit<RoleOptions, 'name'>): Locator;
-  getByLabel(text: TextMatch, options?: TextMatchOptions): Locator;
-  getByPlaceholder(text: TextMatch, options?: TextMatchOptions): Locator;
-  getByText(text: TextMatch, options?: TextMatchOptions): Locator;
-  getByDisplayValue(value: TextMatch, options?: TextMatchOptions): Locator;
-  getByTestId(id: TextMatch, options?: { visible?: boolean }): Locator;
-}
-
-export type ScreenScope = Omit<Screen, 'navigate' | 'back' | 'screenshot' | 'startRecording' | 'stopRecording'>;
-
-export interface RecordingOptions {
-  readonly name?: string;
-}
-
-export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
-
-export interface RecordedVideoFile {
-  readonly path: string;
-  readonly startedAt: string;
-}
-
-export interface RecordedVideoLink {
-  readonly url: string;
-  readonly mediaType: string;
-  readonly startedAt: string;
-}
-
-export interface ScreenshotClip {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface ScreenScreenshotOptions {
-  fullPage?: boolean;
-  clip?: ScreenshotClip;
-}
-
-```
-
-`Screen` and `Locator` extend `ScreenQueries`. A frame scope is the queries
-alone: tap, scroll, and read through a locator made in it.
 
 ## Related
 

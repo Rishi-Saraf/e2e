@@ -476,8 +476,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, device, screen 
 Setiap metode async adalah langkah yang direkam bernama `device.<method>`,
 dibatasi oleh `config.actionTimeout`. Metode yang mengubah layar dihitung
 sebagai tindakan untuk anggaran [`transition`](#transition); entri itu
-mencantumkannya. Tipe yang dipakai entri ada di
-[Tipe](#device-fixture).
+mencantumkannya.
 
 | Melempar | Kapan |
 | --- | --- |
@@ -955,7 +954,7 @@ await device.pressRemote('play-pause');
 Sebagian besar remote Android TV memiliki satu tombol Play yang berganti:
 itu adalah `play-pause`. `play` adalah tombol Play khusus.
 
-[`RemoteKey`](#device-fixture) mencantumkan tombolnya. Di Apple TV, `back` dan
+`RemoteKey` mencantumkan tombolnya. Di Apple TV, `back` dan
 `menu` adalah tombol Siri Remote yang sama.
 
 | Melempar | Kapan |
@@ -1410,124 +1409,6 @@ await agent.act('Open About and read the iOS version');
   dalam satu langkah.
 - Langkah yang direkam setelah [`device.openLink`](#openlink) diputar ulang
   ketika tautan mendarat pada layar yang sama lagi.
-
-## Tipe
-
-### Opsi engine
-
-Setiap anggota `MobileOptions` dideklarasikan di entri
-[Engine](#engine)-nya.
-
-```ts
-export type PermissionState = 'grant' | 'deny' | 'reset';
-
-export type LaunchPermissions = Readonly<Partial<Record<DevicePermission, PermissionState>>> | 'all';
-```
-
-### Fixture device
-
-Setiap anggota `Device` dideklarasikan di entri [Device](#device)-nya.
-
-```ts
-export interface OpenAppOptions {
-  readonly relaunch?: boolean;
-  readonly launchArguments?: LaunchArguments;
-  readonly permissions?: LaunchPermissions;
-}
-
-export type DevicePermission =
-  | 'camera'
-  | 'microphone'
-  | 'photos'
-  | 'contacts'
-  | 'notifications'
-  | 'calendar'
-  | 'location'
-  | 'reminders'
-  | 'motion'
-  | 'siri'
-  | 'media-library';
-
-export type RemoteKey =
-  | 'up'
-  | 'down'
-  | 'left'
-  | 'right'
-  | 'select'
-  | 'back'
-  | 'menu'
-  | 'home'
-  | 'play'
-  | 'pause'
-  | 'play-pause'
-  | 'stop'
-  | 'rewind'
-  | 'fast-forward'
-  | 'next'
-  | 'previous';
-
-export type HardwareButton = 'volume-up' | 'volume-down' | 'power';
-
-export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
-
-export type FoldPose = 'closed' | 'half-open' | 'open';
-
-export interface InstallAppOptions {
-  readonly app?: string;
-  readonly reinstall?: boolean;
-}
-
-export interface InstalledApp {
-  readonly app: string;
-  readonly bundleId?: string;
-}
-
-export interface ForegroundApp {
-  readonly name: string;
-  readonly bundleId?: string;
-}
-
-export type BiometricSensor = 'faceid' | 'touchid' | 'fingerprint';
-
-export interface DeviceSession {
-  readonly platform: MobilePlatform;
-  readonly session: string;
-  readonly deviceId: string;
-  readonly deviceName: string;
-  readonly selection: DeviceSelection;
-  readonly client: DeviceSessionClient;
-}
-
-export interface DeviceSelection {
-  readonly platform: MobilePlatform;
-  readonly device?: string;
-  readonly udid?: string;
-  readonly serial?: string;
-}
-```
-
-| Field | Deskripsi |
-| --- | --- |
-| `DeviceSession.session` | `e2e-<target>-<worker slot>`, `e2e-<target>-<hostId>-<worker slot>` untuk host `launch()`, atau `<session>-<worker slot>` dengan opsi [`session`](#session). |
-| `DeviceSession.deviceId` | UDID simulator atau serial Android. |
-| `DeviceSession.selection` | Spread ke dalam panggilan yang dapat berjalan sebelum `app.open()`. |
-| `DeviceSelection` | Platform, lalu salah satu dari `device` (nama), `udid` (UDID simulator), atau `serial` (serial Android). |
-
-### Tipe yang diekspor
-
-`MobileEngine`, `MobileOptions`, `MobilePlatform`, `DevicePermission`,
-`LaunchPermissions`, `PermissionState`, `DeviceClientConfig`,
-`DeviceConnection`, `DeviceDaemon`, `DeviceProvider`, `DeviceLease`,
-`DeviceReleaseContext`, `DeviceRequest`, `Device`, `DeviceSession`,
-`DeviceSessionClient`, `DeviceSelection`, `DeviceOrientation`,
-`BiometricSensor`, `ForegroundApp`, `FoldPose`, `InstallAppOptions`,
-`InstalledApp`, dan `OpenAppOptions` diekspor dari `@e2e-dev/mobile`. Ekspor
-runtime-nya adalah `mobile`, dan `test`, `describe`, `beforeEach`,
-`afterEach`, `beforeAll`, dan `afterAll`, bertipe dengan fixture `device`.
-Perangkat mempertahankan state-nya di antara tes, sehingga `device`, `app`,
-dan `screen` adalah [fixture worker](/reference/test#worker-fixtures), dan
-`beforeAll` serta `afterAll` mendapatkannya. `mobileTools`, `tvTools`, dan
-`foldTools` berasal dari `@e2e-dev/mobile/tools`.
 
 ## Terkait
 

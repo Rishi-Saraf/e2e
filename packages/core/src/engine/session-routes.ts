@@ -33,6 +33,16 @@ const MAX_WAITING_DOWNLOADS = 50;
 const APP_LOG_LEVELS: ReadonlySet<unknown> = new Set(['error', 'warning', 'info']);
 const CONSOLE_LEVELS: ReadonlySet<unknown> = new Set(['error', 'warning', 'info', 'debug']);
 
+/** Pick a separate bounded buffer so console chatter cannot evict an error or navigation. */
+function waitingBuffer(event: AppEvent): keyof typeof WAITING_LIMITS {
+  if (event.kind === 'navigation') return 'navigation';
+  const { entry } = event;
+  if (entry.traceOnly === true) return 'traceOnly';
+  if (entry.source === 'error') return 'errors';
+  if (entry.source !== 'console') return 'other';
+  return entry.level === 'info' || entry.level === 'debug' ? 'consoleInfoAndDebug' : 'consoleErrorsAndWarnings';
+}
+
 /** The session's app log route; see `AppLogRoute`. */
 export function createAppLogRoute(): AppLogRoute {
   let sink: ((event: AppEvent, at: string) => void) | undefined;
@@ -51,13 +61,7 @@ export function createAppLogRoute(): AppLogRoute {
       sink(event, timestamp());
       return;
     }
-    const kind =
-      event.kind === 'navigation' ? 'navigation'
-      : event.entry.traceOnly === true ? 'traceOnly'
-      : event.entry.source === 'error' ? 'errors'
-      : event.entry.source !== 'console' ? 'other'
-      : event.entry.level === 'info' || event.entry.level === 'debug' ? 'consoleInfoAndDebug'
-      : 'consoleErrorsAndWarnings';
+    const kind = waitingBuffer(event);
     const held = waiting[kind];
     sequence += 1;
     held.push({ event: traceOnly && event.kind === 'log' ? { kind: 'log', entry: { ...event.entry, traceOnly: true } } : event, at: timestamp(), sequence });
@@ -257,7 +261,8 @@ export function acceptLogEvent(event: Extract<EngineEvent, { type: 'console' | '
 
   const error = errorPartsOf(event.error);
   if (error === null) return undefined;
-  const text = isLine(event.text) ? event.text : event.text === undefined && error !== undefined ? errorLine(error) : undefined;
+  if (event.text !== undefined && !isLine(event.text)) return undefined;
+  const text = event.text ?? (error === undefined ? undefined : errorLine(error));
   if (text === undefined) return undefined;
   return { type: 'pageError', text, ...(error === undefined ? {} : { error }), ...origin };
 }
@@ -276,6 +281,13 @@ export function logEventEntry(event: LogEvent): AppLogEntry {
   return { source: 'error', level: 'error', text: event.text, ...(event.error === undefined ? {} : { error: event.error }), ...origin };
 }
 
+/** Network failures and server errors are errors. Client errors are warnings. */
+function networkLevel(event: Extract<EngineEvent, { type: 'network' }>): AppLogEntry['level'] {
+  const status = event.status ?? 0;
+  if (typeof event.error === 'string' || status >= 500) return 'error';
+  return status >= 400 ? 'warning' : 'info';
+}
+
 /**
  * A `system` or `network` event as an app log entry; undefined when it is
  * malformed. A request is one line, method, URL, and status or error; an
@@ -290,11 +302,11 @@ export function appLogEntry(event: Extract<EngineEvent, { type: 'network' | 'sys
     case 'network': {
       if (typeof event.method !== 'string' || typeof event.url !== 'string') return undefined;
       const reason = typeof event.statusText === 'string' && event.statusText !== '' ? ` ${event.statusText}` : '';
-      const outcome = typeof event.error === 'string' ? event.error : typeof event.status === 'number' ? `${event.status}${reason}` : '';
-      const level = typeof event.error === 'string' || (event.status ?? 0) >= 500 ? 'error' : (event.status ?? 0) >= 400 ? 'warning' : 'info';
+      const status = typeof event.status === 'number' ? `${event.status}${reason}` : '';
+      const outcome = typeof event.error === 'string' ? event.error : status;
       // A secret redacted in the host leaves a URL no parser takes, which reads up to its query as the label would.
       const url = navigationLabel(event.url) || event.url.replace(/[?#].*$/s, '');
-      return { source: 'network', level, text: `${event.method} ${url}${outcome === '' ? '' : ` ${outcome}`}` };
+      return { source: 'network', level: networkLevel(event), text: `${event.method} ${url}${outcome === '' ? '' : ` ${outcome}`}` };
     }
   }
 }

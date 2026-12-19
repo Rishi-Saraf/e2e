@@ -38,6 +38,8 @@ bunx e2e mcp [--config <path>] [--target <name>] [--headed] [--max-sessions <n>]
 ```
 </CodeGroup>
 
+<Fold>
+
 | Flag | Default |
 | --- | --- |
 | [`--config <path>`](#config) | discovered like `e2e run` |
@@ -76,7 +78,14 @@ How many sessions may be open at once, 1 through 16. On
 e2e mcp --max-sessions 8 # default: 4
 ```
 
+</Fold>
+
 ### Tools
+
+`session` may be left out while exactly one session is open. See
+[Several sessions](#several-sessions).
+
+<Fold>
 
 | Tool | Description |
 | --- | --- |
@@ -84,9 +93,6 @@ e2e mcp --max-sessions 8 # default: 4
 | [`tools`](#tools-2) | Lists the catalog or one tool |
 | [`call`](#call) | Runs one catalog tool |
 | [`close_session`](#close_session) | Ends the session and its engine |
-
-`session` may be left out while exactly one session is open. See
-[Several sessions](#several-sessions).
 
 #### `open_session`
 
@@ -180,9 +186,13 @@ close_session {session: "<id>"}
 | --- | --- | --- | --- |
 | `session` | string | while several are open | The session id. |
 
+</Fold>
+
 ### The catalog
 
 What `call` can run depends on the session's target.
+
+<Fold>
 
 | Catalog tool | Description |
 | --- | --- |
@@ -325,19 +335,33 @@ Test lines: 2, 1 failed.
 - `expect.soft` keeps its failures for the end of the call, which then fails
   with them.
 - The result lists the lines that ran. A read shows its value there when the
-  code returns nothing and logs nothing. Otherwise `return` the value.
+  code returns nothing and logs nothing. For `reader.read()` and
+  `iterator.next()` on a response body, the result shows the chunk and byte
+  counts for the stream. To see specific values, `return` them.
 - The lines that pass, except reads, join the [`test_lines`](#test_lines)
   draft in the order they ran. A read is a call on `screen` or a locator
   that resolves with a value, or `snapshot()` on `app.logs`, `app.errors`,
   a screen's `logs` or `errors`, or a stream from `watch()`. Every other call on `app` or an engine member
-  of `context` joins the draft regardless of what it returns. A call that
-  returns without a promise, such as `app.logs.subscribe()`, leaves no line, so
-  add it to the test yourself. A subscription the code makes ends when the
-  call returns. An object a call
-  resolves with, such as a new tab or a `request` call's response, gets a
-  `const` line that names it, and that response's `json()`, `text()`, and
-  `body()` are reads. An argument a line can't write, such as a `FormData`,
-  bytes, a `Map`, or a one-shot header iterator, is drafted as an expression
+  of `context` joins the draft regardless of what it returns. Calls that return
+  without a promise, such as `app.logs.subscribe()`, usually leave no line.
+  Add those calls to the test yourself. Any subscription the code creates ends
+  when the call returns. An object a call resolves with, such as a new tab or
+  a `request` response, gets a `const` line that names it.
+- The request step ends at headers unless you set `integrity`. The draft keeps calls such as `json()`
+  and `text()` so the test fails if the transfer stops early. If you read
+  chunks with `getReader()` or `for await`, restore the loop where the draft
+  leaves a comment. Before the first call on `response.body`, the draft
+  checks that the body is present, as strict TypeScript requires.
+- To read a body twice, call `response.clone()` before reading. The draft
+  names the clone or the pair of streams from `body.tee()` so it can reuse
+  them. When you cancel both branches, directly or through readers, the draft
+  awaits both with `Promise.all`. If other lines run between the calls, the
+  draft starts the first cancellation in place and awaits both at the second
+  call. Read or cancel unfinished bodies to free connections before the
+  session closes. You can forward a response body, a clone, or a branch from
+  `tee()` as an upload with `duplex: 'half'`.
+- An argument a line can't write, such as a `FormData`,
+  bytes, a custom upload stream, a `Map`, or a one-shot header iterator, is drafted as an expression
   that throws when the test runs and names what to build. A line that
   passes a function the server calls, such as a route handler, is drafted with
   the function's text and a comment: declare the variables it
@@ -416,6 +440,10 @@ Test line: await screen.getByRole("button", "Sign in").tap();
   and why. A line that would fail is never printed.
 - A failed action prints and records no line. The draft shows an action
   without a line as a `//` comment.
+- A test's `screen` stays on the [first tab](/reference/context#which-screen-a-call-goes-to).
+  For an action on another tab, the draft points you to `context.screens()`,
+  even if that tab is the only one left. On web, `screen.navigate()` or
+  `app.open()` can reopen the first tab and its actions get lines again.
 
 | Action | Line |
 | --- | --- |
@@ -529,6 +557,8 @@ passes `foldTools(...)` gets `fold` for a foldable device.
 | --- | --- |
 | `INVALID_CONFIG` | A project tool named like a built-in, at config load. |
 | `UNKNOWN_TOOL` | A name not in the catalog. The message lists the names. |
+
+</Fold>
 
 ## Setup
 
@@ -928,7 +958,9 @@ and passes its id to every `tools`, `call`, and `close_session`.
   hold the restarted command and start clean.
 - On mobile, each session needs its own simulator or emulator: declare one
   target per device, each naming its `device`, and open each session on its
-  own target.
+  own target. To drive a device an agent-device session already holds, set
+  `AGENT_DEVICE_SESSION` or the engine's
+  [`session`](/reference/mobile#session) to that session.
 
 ## Resources
 

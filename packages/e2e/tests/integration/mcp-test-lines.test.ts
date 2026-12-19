@@ -178,6 +178,67 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     expect(result.status, JSON.stringify(result.attempts.at(-1)?.error)).toBe('passed');
   });
 
+  it('records a navigation that reopens the only tab', async () => {
+    const opened = await client.callTool({ name: 'open_session', arguments: {} });
+    expect(opened.isError).not.toBe(true);
+    try {
+      const closed = await call('run_code', { code: 'await screen.close();' });
+      expect(closed.isError, closed.text).toBe(false);
+      const denied = await call('navigate', { url: 'about:srcdoc' });
+      expect(denied.isError, denied.text).toBe(true);
+      expect(denied.text).not.toContain('Test line:');
+
+      const navigated = await call('navigate', { url: `${app.url}/test-lines` });
+      expect(navigated.isError, navigated.text).toBe(false);
+      const line = 'await screen.navigate("/test-lines");';
+      expect.soft(navigated.text).toContain(`Test line: ${line}`);
+      const tap = await call('tap', { target: nodeId((await call('observe')).text, /button "Sign in"/) });
+      expect(tap.text).toContain('Test line: await screen.getByRole("button", "Sign in").tap();');
+      const draft = await call('test_lines');
+      expect(draft.text).not.toContain('about:srcdoc');
+      expect(draft.text.split('\n')).toContain(line);
+    } finally {
+      await client.callTool({ name: 'close_session', arguments: {} });
+    }
+  });
+
+  it('keeps test lines on the pinned screen when it closes and reopens behind a surviving tab', async () => {
+    const opened = await client.callTool({ name: 'open_session', arguments: {} });
+    expect(opened.isError).not.toBe(true);
+    const act = async (tool: string, args: Record<string, unknown> = {}): Promise<string> => {
+      const result = await call(tool, args);
+      expect(result.isError, result.text).toBe(false);
+      return result.text;
+    };
+    const tap = async (): Promise<string> => act('tap', { target: nodeId(await act('observe'), /button "Sign in"/) });
+    const line = 'await screen.getByRole("button", "Sign in").tap();';
+    try {
+      await act('run_code', { code: "await context.newScreen('/test-lines');" });
+      await act('switch_tab', { tab: 2 });
+      expect(await tap()).toContain('No test line: it ran on tab 2');
+
+      await act('close_tab', { tab: 1 });
+      // With one tab left the observation has no tab number, so the note names a screen, not a tab.
+      const elsewhere = "it ran on another screen, not the test's pinned screen";
+      expect(await act('navigate', { url: `${app.url}/test-lines` })).toContain(`No test line: ${elsewhere}`);
+      expect.soft(await tap()).toMatch(/No test line: .*context\.screens\(\)/);
+      const draft = await act('test_lines');
+      expect.soft(draft).not.toContain(line);
+      expect.soft(draft).toContain(`// tap: no test line: ${elsewhere}`);
+
+      // The replacement is tab 2 in opening order. The surviving tab is now tab 1.
+      await act('run_code', { code: "await screen.navigate('/test-lines');" });
+      expect.soft(await tap()).toContain(`Test line: ${line}`);
+      await act('switch_tab', { tab: 1 });
+      expect.soft(await tap()).toContain('No test line: it ran on tab 1');
+      await act('run_code', { code: 'await screen.close();' });
+      expect.soft(await tap()).toContain(`No test line: ${elsewhere}`);
+      expect((await act('test_lines')).split('\n').filter((entry) => entry === line)).toEqual([line]);
+    } finally {
+      await client.callTool({ name: 'close_session', arguments: {} });
+    }
+  });
+
   it('attaches a project file in a named iframe without drafting a future upload', async () => {
     await client.callTool({ name: 'open_session', arguments: {} });
     try {

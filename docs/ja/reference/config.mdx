@@ -90,8 +90,6 @@ export function defineConfig<
 | [`telemetry`](#telemetry) | `boolean` | `true` |
 | [`ignoreSnapshots`](#ignoresnapshots) | `boolean` | `false` |
 
-完全な宣言は [`E2EConfig`](#e2econfig) を参照してください。
-
 - どの階層でも未知のキーは `INVALID_CONFIG` です。トップレベルの `app` キーはありません。各ターゲットで[テスト対象のアプリ](#the-app-under-test)を宣言します。
 - [`expect.toHaveScreenshot`](#expect-tohavescreenshot) の小数値を除き、すべての数値は安全な整数である必要があります。
 - ここと `app.command`、`agents` にあるミリ秒単位のタイムアウトは、すべて最大 2147483647（約 24 日）です。それより大きい値は `INVALID_CONFIG` です。
@@ -403,8 +401,6 @@ targets: [
 - `{ engine: web(), app: { url } }` だけで完全なターゲットになります。
 - テストの `platforms` にそのターゲットのプラットフォームが含まれていないか、[`targets`](/reference/test#targets) にその名前が含まれていなければ、そのターゲットではスキップします。選択したテストが依存する `test.setup` は、そのターゲットで実行可能でなければならず、そうでなければ選択は `COLLECTION_ERROR` で失敗します。
 
-完全な宣言は [`Target`](#target) を参照してください。
-
 #### `name`
 
 `--target`、レポート、セッション、成果物のパスが使う ID です。
@@ -666,8 +662,6 @@ command: {
 `log` には秘匿していない生の出力を保存します。Git の無視対象ディレクトリに置いてください。
 </Warning>
 
-完全な宣言は [`CommandConfig`](#commandconfig) を参照してください。
-
 #### `readyUrl`
 
 `command` の準備完了までポーリングする URL です。ステータス 200〜499 で準備完了とします。
@@ -779,8 +773,6 @@ artifacts: {
 - 試行は各呼び出しを最大 5 分待ちます。その後は呼び出しの `signal` を中止し、`ref` を記録せず次へ進むため、ハングしたストアがテストを遅延させるのは最大 5 分です。リトライはその時間内で行います。
 
 削除済みの形式（種類のリスト、`artifacts.kinds`、`artifacts.trace`、`artifacts.video`）は、置き換え先の `trace` モードや `video` オプションを示して `INVALID_CONFIG` で失敗します。
-
-宣言は [`ArtifactsConfig`](#artifactsconfig) を参照してください。
 
 #### `put`
 
@@ -996,7 +988,7 @@ export default {
 | `COLLECTION_ERROR` | テストまたはグループで未知のエージェント名を指定した場合。 |
 | `INVALID_ARGUMENT` | 呼び出しで未知のエージェント名を指定した場合。 |
 
-[エージェントとペルソナ](/agents)を参照してください。宣言は [`AgentConfig`](#agentconfig) にあります。
+[エージェントとペルソナ](/agents)を参照してください。
 
 #### `model`
 
@@ -1020,7 +1012,7 @@ model: gateway('openai/gpt-6-luna-fast'),
 - 文字列を指定すると、使うべきコンストラクターを示す `INVALID_CONFIG` になります。
 - エージェントが `default` のモデルにフォールバックすることはありません。[解決順序](#resolution-order)を参照してください。
 
-[モデル](/models)と [`ModelInstance`](#modelinstance) を参照してください。
+[モデル](/models)と `ModelInstance` を参照してください。
 
 #### `judge`
 
@@ -1204,8 +1196,6 @@ export default {
 | --- | --- |
 | `INVALID_CONFIG` | 不正な `name`、`{ name, filter }` でない要素、`decisionFilter({ model })` の代わりに `decisionFilter` などの関数を直接指定した場合。 |
 
-宣言は [`TestFilter`](#testfilter) を参照してください。`e2e` からエクスポートされます。
-
 ### services
 
 テスト対象アプリの依存先（メール API やデータベースなど）を名前付きで指定します。各エントリーは `defineService` で定義します。
@@ -1231,7 +1221,7 @@ export default defineConfig({
 });
 ```
 
-`start` は非同期ジェネレーターです。その中で依存先を起動し、テストに渡したい値を 1 回だけ `yield` して、`yield` の後で依存先を停止します。`yield` の後のコードは、サービスが不要になったときに実行されます。`start` には `{ signal }` が渡され、起動または停止に時間がかかりすぎたときに中断されます（[`ServiceStartContext`](#service) を参照）。
+`start` は非同期ジェネレーターです。その中で依存先を起動し、テストに渡したい値を 1 回だけ `yield` して、`yield` の後で依存先を停止します。`yield` の後のコードは、サービスが不要になったときに実行されます。`start` には `{ signal }` が渡され、起動または停止に時間がかかりすぎたときに中断されます（`ServiceStartContext` を参照）。
 
 サービス上の `startupTimeout` と `shutdownTimeout` は、起動（デフォルト 60000）と停止（デフォルト 10000）の制限時間をミリ秒で指定します。
 
@@ -1251,8 +1241,6 @@ export default defineConfig({
 | `SERVICE_START_FAILED` | `start` が例外を投げる、`yield` せずに終了する、非同期ジェネレーターでない、または `startupTimeout` 以内に `yield` しない場合。 |
 | `INVALID_SERVICE_VALUE` | `yield` した値がプレーンオブジェクトでない、独自クラスのインスタンスのようにコピーできない値を含む、または Map や Set の中に関数を含む場合。[サービスが yield できる値](/services#what-a-service-can-yield)を参照してください。 |
 | `SERVICE_STOP_FAILED` | `yield` の後のコードが例外を投げる、2 回目の `yield` を行う、またはサービスの `shutdownTimeout` 以内に終了しない場合。 |
-
-宣言は [`Service`](#service) を参照してください。`e2e` からエクスポートされます。
 
 ### credentials
 
@@ -1278,7 +1266,7 @@ credentials: {
 | `INVALID_CONFIG` | `admin` の認証情報と、名前が完全に `admin.password` の `secrets` エントリーを併用した場合。 |
 | `INVALID_CONFIG` | `svc-a` と `svc_a` のように、2 つの認証情報の名前が同じ `E2E_USER_<NAME>_*` 上書き変数になる場合（[環境変数](/reference/environment)を参照）。 |
 
-[認証](/authentication)を参照してください。宣言は [`CredentialConfig`](#credentialconfig) にあります。
+[認証](/authentication)を参照してください。
 
 #### `username`
 
@@ -1334,7 +1322,7 @@ secrets: {
 - 各エントリーは、6 文字（コードポイント）以上の文字列または関数に解決される必要があります。それ以外は `INVALID_CONFIG` です。プロバイダーの値にも入力時に同じ最小長を適用し、満たさなければ `SECRET_UNAVAILABLE` です。
 - `api-key` と `api_key` のように、2 つのエントリーの名前が同じ変数になる場合は `INVALID_CONFIG` です。
 
-宣言は [`SecretConfig`](#secretconfig) にあります。[パスワード以外のシークレット](/authentication#secrets-that-are-not-passwords)を参照してください。
+[パスワード以外のシークレット](/authentication#secrets-that-are-not-passwords)を参照してください。
 
 #### `secrets.get()`
 
@@ -1375,7 +1363,7 @@ cache: { mode: 'read-write', dir: '.e2e/cache', strict: true },
 | [`dir`](#dir) | `string` | `'.e2e/cache'` |
 | [`strict`](#strict) | `boolean` | `false` |
 
-文字列だけの指定は `{ mode }` の省略形です。例: `cache: 'read-only'`。[キャッシュ](/cache)を参照してください。宣言は [`CacheConfig`](#cacheconfig) にあります。
+文字列だけの指定は `{ mode }` の省略形です。例: `cache: 'read-only'`。[キャッシュ](/cache)を参照してください。
 
 #### `mode`
 
@@ -1557,344 +1545,3 @@ e2e は自身で TypeScript と JSX をコンパイルします。これらの�
 - 各ファイルは型情報なしで個別にコンパイルします。そのため、`import type` を使わずにインポートした型は、インポートが出力に残る場合に読み込みが失敗します。`emitDecoratorMetadata` の下でのデコレーター付きメンバーの型、再エクスポートする型などです。エラーは変更すべきインポートを示します。
 - `with { type: 'json' }` なしでインポートした JSON ファイルは、解析済みの内容をデフォルトエクスポートとして読み込みます。
 - スタックトレースと失敗位置は TypeScript ソースを指します。別ローダーのソースマップ（`NODE_OPTIONS=--import tsx`）を経由する場合も同じです。
-
-## 型
-
-### `E2EConfig`
-
-```ts
-export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
-  projectId?: string;
-  targets: readonly Target<Services>[];
-  tests?: string | readonly string[];
-  timeout?: number;
-  launchTimeout?: number;
-  actionTimeout?: number;
-  expect?: {
-    timeout?: number;
-    toPass?: PassOptions;
-    toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
-  };
-  /** The older spelling of `expect.timeout`. */
-  assertionTimeout?: number;
-  /** The older spelling of `expect.toPass`. */
-  toPass?: PassOptions;
-  cleanupTimeout?: number;
-  retries?: number;
-  failOnSkippedFailure?: boolean;
-  maxDuration?: number;
-  workers?: number;
-  fullyParallel?: boolean;
-  artifacts?: ArtifactsConfig;
-  trace?: RecordingMode;
-  video?: RecordingMode;
-  output?: string;
-  snapshotPathTemplate?: string;
-  reporters?: readonly (BuiltinReporter | Reporter)[];
-  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
-  filters?: readonly TestFilter[];
-  services?: Readonly<Record<string, Service | undefined>>;
-  cache?: CacheMode | CacheConfig;
-  credentials?: Readonly<Record<string, CredentialConfig | undefined>>;
-  secrets?: Readonly<Record<string, SecretConfig | undefined>>;
-  telemetry?: boolean;
-  ignoreSnapshots?: boolean;
-}
-```
-
-### `Target`
-
-```ts
-export interface Target<Services = Readonly<Record<string, unknown>>> {
-  name?: string;
-  engine: EngineHandle;
-  app?: TargetApp<Services>;
-  trace?: RecordingMode;
-  video?: RecordingMode;
-  fullyParallel?: boolean;
-}
-```
-
-### `CommandConfig`
-
-```ts
-export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
-  executable: string;
-  args?: readonly string[];
-  cwd?: string;
-  env?:
-    | Readonly<Record<string, string>>
-    | ((context: { readonly services: Services }) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);
-  inheritEnv?: readonly string[];
-  startupTimeout?: number;
-  shutdownTimeout?: number;
-  log?: string;
-  reuseExisting?: boolean;
-}
-```
-
-### `Service`
-
-```ts
-export type Service<Value extends object = object> = {
-  startupTimeout?: number;
-  shutdownTimeout?: number;
-  start(context: ServiceStartContext): AsyncGenerator<Value, void, undefined>;
-};
-
-export type ServiceStartContext = {
-  readonly signal: AbortSignal;
-};
-
-export function defineService<Value extends object>(
-  service: Service<Value> & { start(context: ServiceStartContext): AsyncGenerator<NoInfer<CopyableServiceValue<Value>>, void, undefined> },
-): Service<Value>;
-```
-
-| フィールド | 説明 |
-| --- | --- |
-| `ServiceStartContext.signal` | 起動がキャンセルされたとき、サービスが `startupTimeout` 以内に `yield` しなかったとき、`yield` の後のコードが `shutdownTimeout` 以内に終わらなかったとき、および `e2e run` や `e2e explore` でテスト中またはサービス停止中に Ctrl+C が 2 回押されたときに中断します。 |
-
-`defineService` は渡されたサービスをそのまま返します。`yield` した値の上にある各関数は、テスト内や `env` 関数内で非同期関数になり（`ServiceValue<Value>`）、その他の値はすべてコピーされます。テストへコピーできない値を `yield` すると型エラーになります。
-
-### `ArtifactsConfig`
-
-```ts
-export interface ArtifactsConfig {
-  store?: ArtifactStore;
-}
-
-export interface ArtifactStore {
-  put(artifact: StoredArtifact, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
-  putLink?(link: StoredArtifactLink, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
-}
-
-export interface ArtifactStoreCallOptions {
-  readonly signal: AbortSignal;
-}
-
-export interface StoredArtifact {
-  readonly kind: 'screenshot' | 'video' | 'download' | 'log';
-  readonly mediaType: string;
-  readonly file: string;
-  readonly bytes: Uint8Array;
-  readonly size: number;
-  readonly sha256: string;
-  readonly path: string;
-  readonly redaction: 'complete' | 'incomplete';
-  readonly runId: string;
-  readonly testId: string;
-  readonly attemptId: string;
-  readonly stepId?: string;
-  readonly startedAt?: string;
-}
-
-export interface StoredArtifactLink {
-  readonly kind: 'video';
-  readonly url: string;
-  readonly mediaType: string;
-  readonly redaction: 'incomplete';
-  readonly runId: string;
-  readonly testId: string;
-  readonly attemptId: string;
-  readonly startedAt: string;
-  readonly stepId?: string;
-}
-```
-
-| フィールド | 説明 |
-| --- | --- |
-| `ArtifactStoreCallOptions.signal` | 5 分経過して試行が呼び出しの待機をやめると中止状態になります。 |
-| `StoredArtifact.file` | ファイルの絶対パス。呼び出しが完了するかタイムアウトするまで存在します。 |
-| `StoredArtifact.bytes` | 非推奨。初回アクセス時にファイル全体を同期的に読み込みます。代わりに `file` を使います。 |
-| `StoredArtifact.path` | レポートからの相対パス（`/` 区切り）。同じテストの実行間で安定します。 |
-| `StoredArtifact.redaction` | レポートに記録される、ランナーによるファイルのマスキング範囲。 |
-| `StoredArtifact.stepId` | 成果物を生成したステップ（実行中だった場合）。 |
-| `StoredArtifact.startedAt` | 動画セグメントなど、時間ベースの成果物が記録を開始した時刻。 |
-| `StoredArtifactLink.url` | サービスが録画を提供する `http(s)` URL。 |
-| `StoredArtifactLink.redaction` | 常に `incomplete`。録画は何もマスキングしません。 |
-| `StoredArtifactLink.startedAt` | 録画を開始した ISO タイムスタンプ。 |
-| `StoredArtifactLink.stepId` | 録画を登録したときに実行中だったステップ（ある場合）。 |
-
-### `AgentConfig`
-
-```ts
-export interface AgentTool {
-  readonly tool: object;
-  readonly annotations: { readonly mutates: boolean; readonly platforms?: readonly string[] };
-}
-
-export interface AgentOptions {
-  model?: ModelInstance;
-  judge?: ModelInstance;
-  context?: string;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  judgmentTimeout?: number;
-  maxObservationBytes?: number;
-  maxInputTokens?: number;
-  maxContextBytes?: number;
-  providerOptions?: Readonly<Record<string, ProviderOptions[string] | undefined>>;
-}
-
-export type AgentToolFactory<Services = Readonly<Record<string, unknown>>> = (
-  context: { readonly services: Services },
-) => AgentTool;
-
-export type AgentToolEntry<Services = Readonly<Record<string, unknown>>> =
-  | AgentTool
-  | AgentToolFactory<Services>;
-
-export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentOptions &
-  (
-    | {
-        system?: string;
-        tools?: Readonly<Record<string, AgentToolEntry<Services> | undefined>>;
-      }
-    | {
-        executor: StepExecutor;
-      }
-  );
-```
-
-### `ModelInstance`
-
-AI SDK の LanguageModelV2+ インスタンスです。通信と認証情報はプロバイダーが扱います。
-
-```ts
-export interface ModelInstance {
-  readonly specificationVersion: string;
-  readonly provider: string;
-  readonly modelId: string;
-  readonly doGenerate: (...args: never[]) => unknown;
-}
-```
-
-### `TestFilter`
-
-```ts
-interface TestFilter {
-  readonly name: string;
-  readonly filter: (tests: readonly TestFilterCandidate[], context: TestFilterContext) => TestFilterResult | Promise<TestFilterResult>;
-}
-
-interface TestFilterCandidate {
-  readonly id: string;
-  readonly file: string;
-  readonly titlePath: readonly string[];
-  readonly tags: readonly string[];
-  readonly setupFile?: string;
-  readonly setupFiles?: readonly string[];
-}
-
-interface TestFilterContext {
-  readonly projectRoot: string;
-  readonly changes: TestFilterChanges;
-  readonly configFile?: string | undefined;
-  readonly signal: AbortSignal;
-  log(line: string): void;
-  redact(text: string): string;
-}
-
-interface TestFilterChanges {
-  readonly base: string;
-  readonly root: string;
-  readonly files: readonly string[];
-}
-
-interface TestFilterResult {
-  readonly exclude: Readonly<Record<string, string>>;
-  readonly relevance?: Readonly<Record<string, number>>;
-  readonly note?: string;
-}
-```
-
-| フィールド | 説明 |
-| --- | --- |
-| `TestFilter.name` | レポートやエラーに表示されるフィルター名。 |
-| `TestFilterCandidate.id` | レポートの `testId` であり、`exclude` と `relevance` のキー。 |
-| `TestFilterCandidate.file` | プロジェクトルートからのテストファイルの相対パス。 |
-| `TestFilterCandidate.titlePath` | describe のタイトル群、続いてテストのタイトル。 |
-| `TestFilterCandidate.tags` | describe チェーンのタグ、続いてテスト自身のタグ。 |
-| `TestFilterCandidate.setupFile` | テストのセッションを保存するセットアップテストファイルの、プロジェクトルートからの相対パス。ない場合は省略されます。 |
-| `TestFilterCandidate.setupFiles` | テストの `session` および各 [`sessions`](/reference/test#sessions) を保存するセットアップテストファイルの、プロジェクトルートからの相対パス。ない場合は省略されます。 |
-| `TestFilterContext.projectRoot` | プロジェクトルートの絶対パス（`changes.root` と同じくディスク上の表記）。 |
-| `TestFilterContext.configFile` | 実行が読み込んだ設定ファイル（`changes.files` と同じく `changes.root` からの相対パス）。設定オブジェクトやリポジトリ外のファイルでは `undefined`。 |
-| `TestFilterContext.signal` | 実行が中断されたとき、または 5 分後に `TimeoutError` で中断します。 |
-| `TestFilterContext.log` | 進捗を 1 行出力します。 |
-| `TestFilterContext.redact` | `text` 内のすべての固定値シークレットと認証情報パスワード、およびそれらの 8 文字以上の連続部分を置換します。 |
-| `TestFilterChanges.base` | `--changed-since` の参照と `HEAD` のマージベース。 |
-| `TestFilterChanges.root` | リポジトリルートの絶対パス（`projectRoot` と同じくディスク上の表記）。 |
-| `TestFilterChanges.files` | 未コミットおよび未追跡ファイルを含む、変更された全ファイルのリポジトリ相対 POSIX パス。ソート済みで空にはなりません。 |
-| `TestFilterResult.exclude` | 除外するテストを `id` ごとに指定し、それぞれレポートに表示される空でない理由を付けます。このフィルターに渡されていない収集済みテストの `id` は無視され、それ以外はフィルターが失敗します。 |
-| `TestFilterResult.relevance` | この変更で各テストが失敗する可能性を、`exclude` と同じく `id` ごとに 0〜1 で指定します。範囲外のスコアはフィルターが失敗します。各ターゲットは 75%、50%、25% の区分で最も可能性の高いファイルから開始し、ターゲット同士は最良ファイルの区分順（同率は設定順）で並びます。どのフィルターも採点しないテストは 0、複数フィルターが採点したテストは最高値を採用します。 |
-| `TestFilterResult.note` | 判断全体に関する 1 行のメモ。 |
-
-`TestFilter`、`TestFilterCandidate`、`TestFilterContext`、`TestFilterChanges`、`TestFilterResult` は `e2e` からエクスポートします。
-
-例外を投げる、不正な結果を返す、5 分を超えるフィルターは、何も除外せず、その旨を警告します。投げたエラーには `TestFilterResult` と同じ形式の `relevance` を付けられ、その場合も関連性の高いものから開始します。[テストフィルター](/filters#write-your-own)を参照してください。
-
-### `CredentialConfig`
-
-```ts
-export interface CredentialConfig {
-  username: string;
-  password: string | SecretProvider;
-}
-
-type SecretProvider = () => string | Promise<string>;
-
-export interface Credential {
-  readonly name: string;
-  readonly username: string;
-  readonly password: Secret;
-  readonly [credentialBrand]: true;
-}
-```
-
-### `SecretConfig`
-
-```ts
-export type SecretConfig = string | SecretProvider;
-
-export type SecretPurpose = 'password' | 'generic-secret';
-
-export interface Secret {
-  readonly name: string;
-  readonly purpose: SecretPurpose;
-  readonly [secretBrand]: true;
-}
-```
-
-| フィールド | 説明 |
-| --- | --- |
-| `Secret.name` | `secrets` 内のエントリー名、または認証情報パスワードの場合は `<credential>.password`。 |
-| `Secret.purpose` | エージェントが値を入力できる場所。`password` はパスワードフィールドのみ、`generic-secret`（API キー、トークン、環境から得た任意の値）は任意の編集可能な入力欄に入力できます。`locator.fill` はこれを検証しません。 |
-
-### `CacheConfig`
-
-```ts
-export interface CacheConfig {
-  mode?: CacheMode;
-  store?: CacheStore;
-  dir?: string;
-  strict?: boolean;
-}
-
-export interface CacheStore {
-  readonly writable: boolean;
-  read(keyHash: string): Promise<CacheReadResult>;
-  write(keyHash: string, payload: ActionTrace): Promise<{ bytes: number } | undefined>;
-  delete?(keyHash: string): Promise<void>;
-}
-
-export type CacheReadResult =
-  | { readonly status: 'hit'; readonly entry: TraceEntry; readonly bytes: number }
-  | { readonly status: 'miss' }
-  | { readonly status: 'invalid'; readonly reason: string; readonly bytes?: number };
-```
-
-| フィールド | 説明 |
-| --- | --- |
-| `CacheStore.write` | トレースを 1 件永続化し、そのサイズを返します。書き込まなかった場合は `undefined` を返します。 |
-| `CacheStore.delete` | 省略可能。エントリーを 1 件ベストエフォートで削除します。リプレイしたフローや記録したばかりのフローが失敗した試行に関係していた場合に呼ばれ、次のパスで再記録されるようにします。これを持たないストアは次の確定書き込みまで古い状態のままになります。 |

@@ -830,7 +830,7 @@ class OutputQuote {
     this.lineTooLong = false;
     if (line === '') return;
     // A line too long to quote costs more than any window holds.
-    const bytes = line === undefined ? Number.POSITIVE_INFINITY : quotedBytes(line) - (broken ? 0 : 1);
+    const bytes = line === undefined ? Number.POSITIVE_INFINITY : quotedBytes(line, broken);
     this.allBytes += bytes;
     if (this.all !== undefined) {
       if (line !== undefined && this.allBytes <= OUTPUT_WINDOW_BYTES * 2) this.all.push(line);
@@ -855,9 +855,9 @@ class OutputQuote {
   }
 }
 
-/** What one quoted line takes of a window: its bytes and its line break. */
-function quotedBytes(line: string): number {
-  return Buffer.byteLength(line) + 1;
+/** Count the line break only when the process wrote one. */
+function quotedBytes(line: string, broken = true): number {
+  return Buffer.byteLength(line) + (broken ? 1 : 0);
 }
 
 /** What one started process, or everything a run or a session started, is released by. */

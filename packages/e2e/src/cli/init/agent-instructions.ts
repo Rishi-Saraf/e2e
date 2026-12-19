@@ -205,7 +205,8 @@ function importedFiles(cwd: string, content: string): string[] {
 function appendedLine(content: string, line: string): string {
   if (content === '') return `${line}\n`;
   const eol = content.includes('\r\n') ? '\r\n' : '\n';
-  const gap = /\n\r?\n$/u.test(content) ? '' : content.endsWith('\n') ? eol : `${eol}${eol}`;
+  if (/\n\r?\n$/u.test(content)) return `${line}${eol}`;
+  const gap = content.endsWith('\n') ? eol : `${eol}${eol}`;
   return `${gap}${line}${eol}`;
 }
 
@@ -239,8 +240,9 @@ function readText(absolute: string): InstructionsText | { readonly reason: strin
     return { reason: 'unreadable' };
   }
   if (bytes.length >= 4 && (bytes.readUInt32LE(0) === 0xfeff || bytes.readUInt32BE(0) === 0xfeff)) return { reason: 'UTF-32' };
-  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf16be' : 'utf8';
-  if (encoding === 'utf8') return { content: bytes.toString('utf8').replace(/^\uFEFF/u, ''), encoding };
+  const bom = bytes.length >= 2 ? bytes.readUInt16BE(0) : undefined;
+  if (bom !== 0xfeff && bom !== 0xfffe) return { content: bytes.toString('utf8').replace(/^\uFEFF/u, ''), encoding: 'utf8' };
+  const encoding = bom === 0xfffe ? 'utf16le' : 'utf16be';
   if (bytes.length % 2 !== 0) return { reason: 'not valid UTF-16' };
   const units = encoding === 'utf16be' ? Buffer.from(bytes.subarray(2)).swap16() : bytes.subarray(2);
   return { content: units.toString('utf16le'), encoding };

@@ -1,11 +1,10 @@
 name: mobile
 
-# The mobile benchmark on an iOS simulator and an Android emulator, on every
-# pull request and push to main that can reach it (the `changes` job says
-# which): the second real engine the runner ships, gated the way the web
-# engine is by the testbed and the web benchmark. The push to main runs them
-# on the merged tree, so a break shows on main's next commit, and saves the
-# Expo app on a cache miss, since main's cache is the one every run restores.
+# The mobile benchmark on an iOS simulator and an Android emulator, on pull
+# requests that change the mobile engine, mobile providers, or benchmark app
+# (`mobile` in `.github/filters.yml`). Draft PRs are skipped until marked ready
+# for review, and pushes to `main` are skipped (the daily `nightly-agent-device`
+# workflow runs the full suite on `main` and refreshes `main`'s Expo app cache).
 #
 # The Expo app is the expensive part (about twenty minutes of native build on
 # iOS). .github/actions/expo-app builds it once per native fingerprint and
@@ -23,25 +22,22 @@ name: mobile
 # agent.act replays its committed recording or fails the job, and never
 # calls the model. The scenarios tagged `live` cannot replay whole, so a
 # second pass runs them with the model. iOS replays leniently until
-# the three scenarios the README names replay on a simulator.
-# A push to main runs with this repository's secrets, so it runs the agentic
-# suite for every change, a fork's included. Both platforms' entries are
-# recorded on a Mac (an iPhone 17 Pro simulator, a 1080x2400 emulator) and
-# committed with the scenario change.
+# the three scenarios the README names replay on a simulator. Both platforms'
+# entries are recorded on a Mac (an iPhone 17 Pro simulator, a 1080x2400
+# emulator) and committed with the scenario change.
 #
 # A job uploads its report from every run, and its artifacts (screens,
 # video) only when it fails: the quota is shared with every workflow
 # here, and the report alone says what the first attempt of a flaky test met.
 #
 # Each job posts its run to the pull request as one comment through
-# @e2e-dev/github (hence pull-requests: write); on a push to main, which has
-# no pull request, the reporter writes the job summary instead. Named `ios`,
-# `ios agent`, `android 1/2`, `android 2/2`, `android agent`, or
-# `android agent live` by E2E_MOBILE_BENCHMARK_COMMENT,
-# the way benchmark.yml names the web ones. The second pass over the failed tests
-# updates the same comment: the reporter folds the rerun into the first
-# pass, so a test the rerun recovered reads as flaky and the comment says
-# what the job's status says.
+# @e2e-dev/github (hence pull-requests: write); on runs without a pull request,
+# the reporter writes the job summary instead. Named `ios`, `ios agent`,
+# `android 1/2`, `android 2/2`, `android agent`, or `android agent live` by
+# E2E_MOBILE_BENCHMARK_COMMENT, the way benchmark.yml names the web ones. The
+# second pass over the failed tests updates the same comment: the reporter
+# folds the rerun into the first pass, so a test the rerun recovered reads as
+# flaky and the comment says what the job's status says.
 #
 # The ruleset requires `mobile gate` alone, which passes when every other job
 # passed or was skipped, so the suites can be a matrix the `changes` job
@@ -54,22 +50,31 @@ on:
         description: Exact driver version for compatibility runs
         type: string
         default: ''
+      platform:
+        description: Which platform to run (all, ios, or android)
+        type: string
+        default: all
   pull_request:
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Which platform to run
+        required: false
+        default: all
+        type: choice
+        options: [all, ios, android]
 
 env:
   # The repository's own runs are not usage: the CLI sends no telemetry from CI here.
   E2E_TELEMETRY_DISABLED: '1'
   # Turborepo's remote cache on Vercel: the `TURBO_TEAM` variable here, and
   # the `TURBO_TOKEN` secret only on the steps that run turbo, so installs and
-  # tests never see it. Only a push to main writes to the cache; every other
-  # run (pull requests, schedules, dispatches, and the nightly agent-device
-  # run, which builds against another driver) only reads.
-  # A fork's pull request gets no token and keeps the runner's local cache.
+  # tests never see it. Runs here only read the remote cache (main's other
+  # push workflows write to it). A fork's pull request gets no token and keeps
+  # the runner's local cache.
   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
-  TURBO_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'local:rw,remote:rw' || 'local:rw,remote:r' }}
+  TURBO_CACHE: local:rw,remote:r
   TURBO_TELEMETRY_DISABLED: '1'
   # A pull request from a fork runs with no secrets and a read-only token, as
   # GitHub grants on `pull_request`: the agentic suite is skipped there and
@@ -85,38 +90,39 @@ permissions:
   # The Expo app action deletes a cached build its repack step proved broken.
   actions: write
 
-# A push to main is a group of its own. Its suites run only when that push's
-# own files reach them, so a push that replaced another one waiting in a
-# shared group would leave the replaced push's change untested.
 concurrency:
-  group: ${{ github.workflow }}-mobile-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ${{ github.workflow }}-mobile-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Plans the run. A pull request or a push to main gets the suites when the
-  # change reaches the runner, the engine, or the benchmark app
-  # (.github/filters.yml says what does, and why a skip rather than a
-  # workflow-level `paths:` filter); a manual dispatch always gets them.
+  # Plans the run. A non-draft pull request gets the suites only when the
+  # change touches mobile-specific files (`mobile` in `.github/filters.yml`,
+  # which excludes `*runner` so non-mobile PRs skip in seconds); a manual
+  # dispatch or compatibility call always gets them.
   changes:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       suites: ${{ steps.plan.outputs.suites }}
       android_suites: ${{ steps.plan.outputs.android_suites }}
+      draft_mobile: ${{ steps.plan.outputs.draft_mobile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # A pull request's files come from the API, and a push to main is
-      # diffed against the commit before it, which the action fetches itself.
+      # A pull request's files come from the API. Runs on drafts too so `gate`
+      # stays fail-closed on mobile drafts instead of posting a green check that
+      # `ready_for_review` would race against.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
-        if: ${{ github.event_name != 'workflow_dispatch' && inputs.agent-device-version == '' }}
+        if: ${{ github.event_name == 'pull_request' && inputs.agent-device-version == '' }}
         with:
           filters: .github/filters.yml
           predicate-quantifier: some-with-excludes
       - name: Plan
         id: plan
         env:
-          EVENT: ${{ inputs.agent-device-version != '' && 'workflow_dispatch' || github.event_name }}
+          EVENT: ${{ (github.event_name == 'pull_request' && inputs.agent-device-version == '') && 'pull_request' || 'workflow_dispatch' }}
+          PLATFORM: ${{ inputs.platform || 'all' }}
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft || false }}
           MOBILE: ${{ steps.filter.outputs.mobile }}
           # Dependabot's pull requests come from this repository but run with
           # Dependabot's secrets, which hold no model key: the agentic suite
@@ -125,20 +131,31 @@ jobs:
         run: |
           suites='[]'
           android_suites='[]'
-          if [ "$EVENT" = workflow_dispatch ] || [ "$MOBILE" = true ]; then
-            android_first='{"name":"deterministic 1/2","suite":"deterministic","shard":"1/2","comment":"android 1/2","artifact":"deterministic-1-of-2"}'
-            android_second='{"name":"deterministic 2/2","suite":"deterministic","shard":"2/2","comment":"android 2/2","artifact":"deterministic-2-of-2"}'
-            if [ "$AGENTIC" = true ]; then
-              suites='["deterministic","agentic"]'
-              android_agentic='{"name":"agentic","suite":"agentic","shard":"","comment":"android agent","artifact":"agentic"}'
-              android_suites="[$android_first,$android_second,$android_agentic]"
-            else
-              suites='["deterministic"]'
-              android_suites="[$android_first,$android_second]"
+          draft_mobile=false
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$MOBILE" = true ]; then
+            draft_mobile=true
+          elif [ "$EVENT" = workflow_dispatch ] || { [ "$DRAFT" != true ] && [ "$MOBILE" = true ]; }; then
+            if [ "$PLATFORM" = all ] || [ "$PLATFORM" = ios ]; then
+              if [ "$AGENTIC" = true ]; then
+                suites='["deterministic","agentic"]'
+              else
+                suites='["deterministic"]'
+              fi
+            fi
+            if [ "$PLATFORM" = all ] || [ "$PLATFORM" = android ]; then
+              android_first='{"name":"deterministic 1/2","suite":"deterministic","shard":"1/2","comment":"android 1/2","artifact":"deterministic-1-of-2"}'
+              android_second='{"name":"deterministic 2/2","suite":"deterministic","shard":"2/2","comment":"android 2/2","artifact":"deterministic-2-of-2"}'
+              if [ "$AGENTIC" = true ]; then
+                android_agentic='{"name":"agentic","suite":"agentic","shard":"","comment":"android agent","artifact":"agentic"}'
+                android_suites="[$android_first,$android_second,$android_agentic]"
+              else
+                android_suites="[$android_first,$android_second]"
+              fi
             fi
           fi
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
           echo "android_suites=$android_suites" >> "$GITHUB_OUTPUT"
+          echo "draft_mobile=$draft_mobile" >> "$GITHUB_OUTPUT"
 
   # One job per suite, each on its own Mac with two simulators: the
   # deterministic suite and the agentic one take about as long as each other,
@@ -235,6 +252,7 @@ jobs:
       # overruns its watchdog), and the same tests pass on a Mac every time.
       - name: Run the suite
         env:
+          E2E_API_KEY: ${{ secrets.E2E_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           GITHUB_TOKEN: ${{ inputs.agent-device-version == '' && github.token || '' }}
           E2E_MOBILE_BENCHMARK_IOS_APP: ${{ steps.app.outputs.app-path }}
@@ -345,6 +363,7 @@ jobs:
             $E2E_RUN $E2E_SHARD || $E2E_RUN --last-failed
             E2E_MOBILE_BENCHMARK_COMMENT="android agent live" $E2E_LIVE_RUN || E2E_MOBILE_BENCHMARK_COMMENT="android agent live" $E2E_LIVE_RUN --last-failed
         env:
+          E2E_API_KEY: ${{ secrets.E2E_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           GITHUB_TOKEN: ${{ inputs.agent-device-version == '' && github.token || '' }}
           E2E_MOBILE_BENCHMARK_ANDROID_APP: ${{ steps.app.outputs.app-path }}
@@ -378,6 +397,8 @@ jobs:
 
   # The one check the ruleset requires from this workflow. A skipped job
   # passes (the change cannot reach it); a failed or cancelled one fails it.
+  # A draft PR touching mobile files skips the suites to save runner minutes
+  # and fails the gate so marking it ready cannot race a stale green check.
   gate:
     name: mobile gate
     needs: [changes, ios, android]
@@ -388,6 +409,11 @@ jobs:
       - name: Require every job to pass or skip
         env:
           RESULTS: ${{ toJSON(needs) }}
+          DRAFT_MOBILE: ${{ needs.changes.outputs.draft_mobile }}
         run: |
+          if [ "$DRAFT_MOBILE" = true ]; then
+            echo "::error::mobile suites are skipped on draft pull requests; mark the PR ready for review to run them"
+            exit 1
+          fi
           failed="$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key) \(.value.result)"] | join(", ")' <<< "$RESULTS")"
           [ -z "$failed" ] || { echo "::error::$failed"; exit 1; }

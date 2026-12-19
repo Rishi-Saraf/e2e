@@ -58,20 +58,21 @@ export default function AsyncStates() {
     );
   }
 
-  let content = <Text style={styles.hint}>Pull down to refresh and reveal your reward</Text>;
-  if (claimed) {
-    content = (
-      <Text testID="success-message" style={styles.successText}>
-        Reward claimed
-      </Text>
-    );
-  } else if (rewardVisible) {
-    content = (
+  const rewardContent = () => {
+    if (claimed) {
+      return (
+        <Text testID="success-message" style={styles.successText}>
+          Reward claimed
+        </Text>
+      );
+    }
+    if (!rewardVisible) return <Text style={styles.hint}>Pull down to refresh and reveal your reward</Text>;
+    return (
       <TouchableOpacity testID="claim-button" style={styles.button} onPress={handleClaim}>
         <Text style={styles.buttonText}>Claim reward</Text>
       </TouchableOpacity>
     );
-  }
+  };
 
   return (
     <View style={styles.flex}>
@@ -80,7 +81,7 @@ export default function AsyncStates() {
         contentContainerStyle={styles.container}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
       >
-        {content}
+        {rewardContent()}
       </ScrollView>
       {toastVisible && (
         <View testID="toast" style={styles.toast}>

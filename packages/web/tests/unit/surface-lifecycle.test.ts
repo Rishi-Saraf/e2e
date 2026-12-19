@@ -267,7 +267,7 @@ describe('Playwright callbacks, recorder and input dispatch', () => {
       release();
     }
     await new Promise<void>((resolve) => setImmediate(resolve));
-    const expected = stage === 'focus' ? [] : stage === 'select-all' ? ['ControlOrMeta+A'] : ['ControlOrMeta+A', 'Delete'];
+    const expected = { focus: [], 'select-all': ['ControlOrMeta+A'], delete: ['ControlOrMeta+A', 'Delete'] }[stage];
     expect(press.mock.calls.map(([key]) => key)).toEqual(expected);
     expect(type).not.toHaveBeenCalled();
   });

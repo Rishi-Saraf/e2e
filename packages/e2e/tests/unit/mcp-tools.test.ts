@@ -182,6 +182,48 @@ describe('invokeTool', () => {
     const inert: ToolSet[string] = { description: 'x', inputSchema: z.object({}) };
     await expect(invokeTool('inert', inert, {}, extra)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
+
+  it('keeps test lines for a windowless desktop app with no open screens', async () => {
+    const statusButton = { id: 'n1', role: 'button', name: 'Status', box: { x: 0, y: 0, width: 40, height: 24 }, children: [] };
+    const base = fakeExecutorContext().context;
+    const context = {
+      ...base,
+      actions: { ...base.actions, tap: async () => undefined },
+      observe: async () => ({
+        revision: 'r1',
+        text: '#n1 button "Status"',
+        truncated: false,
+        viewport: { width: 800, height: 600 },
+        tree: { id: 'root', role: 'window', children: [statusButton] },
+      }),
+    };
+    const catalog = createSessionCatalog({
+      context,
+      screen: new ScreenPresenter(),
+      locator: {
+        readAllNow: async () => [{ ref: { id: 'located-n1', revision: 'l1' }, role: 'button', name: 'Status', box: { x: 0, y: 0, width: 40, height: 24 } }],
+        operation: () => ({ timeoutMs: 5000, signal: new AbortController().signal, origin: 'agent' }),
+      },
+      session: {
+        artifacts: {} as never,
+        windows: {
+          addressable: true,
+          list: async () => ({ screens: [], activeId: undefined, primaryId: undefined }),
+        },
+      },
+      tools: {},
+      redaction: { redact: (text) => text, redactCut: (text) => text },
+      projectRoot: '/project',
+      recorder: undefined,
+      warn: vi.fn(),
+    });
+    const observeTool = catalogTool(catalog, 'observe')!;
+    const tapTool = catalogTool(catalog, 'tap')!;
+    await invokeTool('observe', observeTool, {}, extra);
+    const result = await invokeTool('tap', tapTool, { target: 'n1' }, extra);
+    const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+    expect(text).toContain('Test line: await screen.getByRole("button", "Status").tap();');
+  });
 });
 
 describe('resultFromOutput', () => {

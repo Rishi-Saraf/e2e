@@ -1,26 +1,35 @@
-# Review routing. Order matters: the last matching pattern wins.
+# Review routing for high-stakes boundaries and core/engine ownership.
+# Order matters: the last matching pattern wins.
+# Do not add a catch-all `*` rule: routine docs, tests, CLI, reporting, and
+# integration PRs should not route to one bottleneck reviewer.
 
-*                         @okwasniewski
+# Core and engines.
+/packages/core/                     @satya164
+/packages/dom/                      @satya164
+/packages/web/                      @satya164
+/packages/mobile/                   @satya164
+/packages/desktop/                  @satya164 @kdy1
+/packages/electron/                 @satya164 @kdy1
+/crates/                            @kdy1
 
-# Public contract: emitted types, type assertions, wire schemas.
-/packages/core/src/types.ts       @okwasniewski
-/packages/core/src/engine/        @okwasniewski
-/packages/e2e/src/run-types.ts    @okwasniewski
-/packages/e2e/tests/types/        @okwasniewski
-/packages/e2e/schema/             @okwasniewski
+# Public contracts: emitted types, type assertions, wire schemas.
+/packages/core/src/types.ts         @okwasniewski @satya164
+/packages/core/src/engine/          @okwasniewski @satya164
+/packages/e2e/src/run-types.ts      @okwasniewski @satya164
+/packages/e2e/tests/types/          @okwasniewski @satya164
+/packages/e2e/schema/               @okwasniewski @satya164
 
 # Agent, secrets, navigation policy.
-/packages/core/src/agent/         @okwasniewski
-/packages/core/src/internal/urls.ts @okwasniewski
-/SECURITY.md                      @okwasniewski
-
-# Engines.
-/packages/web/             @okwasniewski
-/packages/mobile/           @okwasniewski
+/packages/core/src/agent/           @okwasniewski @satya164
+/packages/core/src/secrets.ts       @okwasniewski @satya164
+/packages/core/src/config/secrets.ts @okwasniewski @satya164
+/packages/core/src/internal/redact.ts @okwasniewski @satya164
+/packages/core/src/internal/urls.ts @okwasniewski @satya164
+/SECURITY.md                        @okwasniewski @satya164
 
 # Examples.
-/examples/                        @kacperkapusciak
+/examples/                          @kacperkapusciak
 
 # Release and CI.
-/.github/                         @okwasniewski
-/.changeset/config.json           @okwasniewski
+/.github/                           @okwasniewski @satya164
+/.changeset/config.json             @okwasniewski @satya164

@@ -257,7 +257,15 @@ function collectSources(value: unknown, found: (file: string, line: number) => v
   }
   if (typeof value !== 'object' || value === null) return;
   for (const [key, child] of Object.entries(value)) {
-    if (key === 'source' && typeof child === 'object' && child !== null && 'file' in child && 'line' in child && typeof child.file === 'string' && typeof child.line === 'number') {
+    const isSourceLoc =
+      key === 'source' &&
+      typeof child === 'object' &&
+      child !== null &&
+      'file' in child &&
+      'line' in child &&
+      typeof child.file === 'string' &&
+      typeof child.line === 'number';
+    if (isSourceLoc) {
       found(child.file, child.line);
     } else {
       collectSources(child, found);

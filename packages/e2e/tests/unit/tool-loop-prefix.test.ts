@@ -188,13 +188,11 @@ describe('the request prefix of an agent step on Anthropic', () => {
   });
 
   it('keeps the forced reply thinking on a repaired conclusion', async () => {
-    const { model, requests } = capturingModel((n) =>
-      n <= 2
-        ? observe
-        : n === 3
-          ? { name: 'complete_step', input: { status: 'blocked', summary: 'could not tell' } }
-          : conclude,
-    );
+    const { model, requests } = capturingModel((n) => {
+      if (n <= 2) return observe;
+      if (n === 3) return { name: 'complete_step', input: { status: 'blocked', summary: 'could not tell' } };
+      return conclude;
+    });
     const { fixtures, steps } = await attemptFixtures(changingScreen(20, () => 1), { config: { agents: { default: { model } } } });
 
     await fixtures.agent.act('look around twice, then conclude', { maxModelCalls: 4 });

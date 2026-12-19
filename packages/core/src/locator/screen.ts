@@ -2,15 +2,16 @@
 
 import nodePath from 'node:path';
 import { describeValue } from '../config/validate.ts';
-import { isKeyModifier, KEY_MODIFIERS, SCROLL_EDGES, type KeyModifier, type ScrollEdge } from '../engine/contract.ts';
+import { isKeyModifier, KEY_MODIFIERS, SCROLL_EDGES, SCROLL_STEP, type KeyModifier, type ScrollEdge } from '../engine/contract.ts';
 import type { LocatorAction, LocatorExpression, Observation, SemanticNode } from '../engine/surface.ts';
 import { locatorBrand } from '../internal/brands.ts';
 import { isSecret } from '../secrets.ts';
-import { TestError, withHint } from '../internal/errors.ts';
+import { asEngineError, MAX_STALE_RELOCATIONS, TestError, withHint } from '../internal/errors.ts';
 import { isPercentage, requireFinitePoint } from '../internal/geometry.ts';
 import { isCheckable, isValueControl } from '../internal/roles.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
+import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, SWIPE, swipeAction, validateSwipeDuration } from '../internal/swipe.ts';
 import { obj } from '../internal/objects.ts';
 import { isTextMatch, normalizeText } from '../internal/text.ts';
 import type {
@@ -28,6 +29,7 @@ import type {
   ScreenScope,
   ScreenCoordinate,
   ScreenPoint,
+  ScrollUntilVisibleOptions,
   Secret,
   SelectOption,
   SwipeOptions,
@@ -37,7 +39,7 @@ import type {
   TextMatchOptions,
 } from '../types.ts';
 import type { StepRecorder } from '../run/steps.ts';
-import { attributeOf, denySecureRead, isNodeVisible, locatorDetails, type LocatorEngine } from './engine.ts';
+import { attributeOf, denySecureRead, isNodeVisible, locatorDetails, translateLocatorError, type LocatorEngine } from './engine.ts';
 import { createKeyboard } from './keyboard.ts';
 import {
   describeExpression,
@@ -47,7 +49,7 @@ import {
   testIdQuery,
   textQuery,
 } from './expression.ts';
-import { type Deadline, isOperationTimeout, POLL_INTERVAL_MS, pollReads } from '../internal/time.ts';
+import { abortError, cancelledError, type Deadline, isInputBudgetTimeout, isOperationTimeout, POLL_INTERVAL_MS, pollReads } from '../internal/time.ts';
 import { SampleHistory } from '../expect/samples.ts';
 import type { ArtifactSink } from '../run/client.ts';
 
@@ -202,6 +204,12 @@ function inWaitForState(node: SemanticNode | null, state: WaitForState): boolean
   }
 }
 
+/** An in-memory upload needs a name, a MIME type and the file bytes. */
+function isFilePayload(value: unknown): value is FilePayload {
+  if (!isPlainObject(value) || typeof value['name'] !== 'string' || value['name'].trim() === '') return false;
+  return typeof value['mimeType'] === 'string' && Buffer.isBuffer(value['buffer']);
+}
+
 /** The queries a screen, a frame scope, and a locator share, and nothing else. */
 class QueriesImpl implements ScreenQueries {
   constructor(
@@ -284,7 +292,7 @@ class ScreenInput {
       rejectUnknownOptions('swipe', options, ['from', 'to', 'duration']);
       const from = requireScreenPoint(options.from, 'swipe from');
       const to = requireScreenPoint(options.to, 'swipe to');
-      const durationMs = validateSwipeDuration(options.duration);
+      const durationMs = validateSwipeDuration('swipe', options.duration);
       await this.context.steps.run(
         'screen',
         'screen.swipe',
@@ -301,10 +309,11 @@ class ScreenInput {
       );
       return;
     }
-    rejectUnknownOptions('swipe', options, ['direction', 'momentum']);
+    rejectUnknownOptions('swipe', options, ['direction', 'distance', 'duration']);
+    const action = swipeAction('swipe', options.direction, options, SWIPE);
     await this.context.steps.run('screen', 'screen.swipe', options.direction, async () => {
       const { engine } = this.context;
-      await engine.session.swipe(options.direction, options.momentum, engine.operation());
+      await engine.session.swipe(action, engine.operation());
     });
   }
 
@@ -342,27 +351,23 @@ class ScreenInput {
   }
 }
 
-/** What `scrollUntilVisible` takes beside its target. */
-type ScrollUntilVisibleOptions = NonNullable<Parameters<ScreenScope['scrollUntilVisible']>[1]>;
-
 /**
- * Swipes until `target` reads visible or the scroll's deadline passes: the
- * viewport when `scope` is undefined, else the node `scope` resolves to. A
- * target made by another engine session is refused before any step.
+ * Swipes until `target` is visible or the deadline expires, scrolling the
+ * container under the screen's center when `scope` is undefined, else the node
+ * `scope` resolves to. Rejects targets from another engine session up front.
  */
 async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpression | undefined, target: Locator, options: ScrollUntilVisibleOptions | undefined): Promise<void> {
   const internals = ownedLocator(context, target, 'scrollUntilVisible');
-  rejectUnknownOptions('scrollUntilVisible', options, ['direction', 'momentum', 'timeout']);
-  const direction = options?.direction ?? 'down';
-  const momentum = options?.momentum ?? 'slow';
+  rejectUnknownOptions('scrollUntilVisible', options, ['direction', 'distance', 'duration', 'timeout']);
+  const step = swipeAction('scrollUntilVisible', options?.direction === undefined ? 'down' : options.direction, options, SCROLL_STEP);
   const { engine } = context;
-  // On `screen` the viewport scrolls; on a locator the node itself does, so
-  // a scroll container pages without the pointer having to hover it first.
-  // Every swipe is bounded by the scroll's own deadline, not the action timeout.
+  // On `screen`, scroll the container under the screen's center. On a locator,
+  // scroll that node directly so a container pages without hovering it first.
+  // Bound every swipe by the search deadline rather than the action timeout.
   const swipeStep = (deadline: Deadline, continuation: boolean) =>
     scope === undefined
-      ? engine.session.swipe(direction, momentum, engine.operationWithin(deadline), continuation)
-      : engine.performUntil(scope, { kind: 'swipe', direction, momentum }, deadline);
+      ? engine.session.swipe(continuation ? { ...step, continuation: true } : step, engine.operationWithin(deadline))
+      : engine.performUntil(scope, step, deadline);
   const label = describeExpression(internals.expression);
   await context.steps.run('screen', 'screen.scrollUntilVisible', label, async () => {
     const deadline = engine.deadline(options?.timeout ?? 30_000);
@@ -372,17 +377,57 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
         ...(cause === undefined ? {} : { cause }),
       });
     const reads = engine.reads(deadline);
+    let sampled = false;
     let swiped = false;
+    let stale = 0;
+    // When scrollIntoView gives up, run one more read to confirm the node is
+    // still visible. Give that read a fresh window even if the deadline
+    // expired during scrollIntoView.
+    let gaveUp: { readonly cause: unknown } | undefined;
     for (;;) {
+      const window = gaveUp === undefined ? reads : reads.confirming(POLL_INTERVAL_MS);
       let node: SemanticNode | null;
       try {
-        ({ node } = await engine.tryRead(internals.expression, reads));
+        ({ node } = await engine.tryRead(internals.expression, window));
+        sampled = true;
       } catch (cause) {
-        if (swiped && reads.cutOff(cause)) throw notVisible(cause);
+        // If a confirmation read times out before the search deadline, the
+        // read itself hung, so surface its timeout instead of notVisible.
+        if (!sampled) throw cause;
+        const confirmationTimedOut = gaveUp !== undefined && deadline.expired() && isOperationTimeout(cause);
+        if (window.cutOff(cause) || confirmationTimedOut) throw notVisible(gaveUp?.cause ?? cause);
         throw cause;
       }
-      if (isNodeVisible(node)) return;
-      if (deadline.expired()) throw notVisible();
+      if (isNodeVisible(node)) {
+        // Bring the node into view even on the first read, since a visible row
+        // can still be clipped at a container edge or below the fold. Act on
+        // the ref we just read so a device skips an extra capture, skip if the
+        // deadline is already spent, and cap the scroll so a moving node can't
+        // consume the whole search timeout.
+        if (!engine.supports('scrollIntoView') || deadline.expired() || gaveUp !== undefined) return;
+        try {
+          await engine.session.perform(node.ref, { kind: 'scrollIntoView' }, engine.readOperation(Math.min(deadline.remaining(), SCROLL_INTO_VIEW_LIMIT_MS)));
+        } catch (cause) {
+          if (engine.signal.aborted) throw abortError(engine.signal, () => cancelledError(cause));
+          // If the node left the screen before scrollIntoView ran, re-read
+          // to confirm it is still visible.
+          const engineError = asEngineError(cause);
+          if (engineError?.code === 'NODE_STALE' && engineError.retryable) {
+            if (deadline.expired() || stale >= MAX_STALE_RELOCATIONS) throw notVisible(cause);
+            stale += 1;
+            continue;
+          }
+          // Don't fail the search if scrollIntoView times out or the engine
+          // rejects a moving node. Re-read once more because the node may
+          // have left the screen since the last read.
+          if (!scrollIntoViewGaveUp(cause)) throw translateLocatorError(cause, internals.expression);
+          gaveUp = { cause };
+          continue;
+        }
+        return;
+      }
+      if (deadline.expired()) throw notVisible(gaveUp?.cause);
+      gaveUp = undefined;
       try {
         await swipeStep(deadline, swiped);
         swiped = true;
@@ -391,7 +436,9 @@ async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpressi
         // engine's timer can wake a millisecond before this clock reads the
         // deadline, so a swipe that ran out of its budget within a poll
         // interval of the deadline is the deadline too, whichever timer fired first.
-        if (deadline.expired() || (isOperationTimeout(cause) && deadline.remaining() < POLL_INTERVAL_MS)) {
+        // Treat an early refusal for insufficient remaining time, such as a
+        // device swipe that can't fit its drags, as the search timing out.
+        if (deadline.expired() || (isOperationTimeout(cause) && deadline.remaining() < POLL_INTERVAL_MS) || isInputBudgetTimeout(cause)) {
           throw notVisible(cause);
         }
         throw cause;
@@ -493,10 +540,11 @@ class LocatorImpl extends QueriesImpl implements Locator {
     rejectUnknownOptions(api, options, ['timeout', 'position', 'modifiers', 'count']);
     const modifiers = requireModifiers(options?.modifiers, api);
     const count = requireTapCount(options?.count, api);
+    const pointer: { readonly pointer?: 'mouse' } = api === 'click' ? { pointer: 'mouse' } : {};
     if (options?.position === undefined) {
-      if (count === 1) return this.dispatchTap(api, { kind: 'tap', ...modifiers }, options?.timeout);
-      if (count === 2) return this.dispatchTap(api, { kind: 'doubleTap', ...modifiers }, options?.timeout, count);
-      return this.dispatchTap(api, { kind: 'multiTap', count, ...modifiers }, options?.timeout, count);
+      if (count === 1) return this.dispatchTap(api, { kind: 'tap', ...pointer, ...modifiers }, options?.timeout);
+      if (count === 2) return this.dispatchTap(api, { kind: 'doubleTap', ...pointer, ...modifiers }, options?.timeout, count);
+      return this.dispatchTap(api, { kind: 'multiTap', count, ...pointer, ...modifiers }, options?.timeout, count);
     }
     if (count !== 1) {
       throw new TestError('INVALID_ARGUMENT', `${api}() does not take count with a position yet; drop one of them`);
@@ -509,30 +557,34 @@ class LocatorImpl extends QueriesImpl implements Locator {
       'locator',
       `locator.${api}`,
       `${this.label} at ${describePoint(position)}`,
-      () => this.context.engine.performWithin(this.expression, position, { kind: 'tap' }, options.timeout),
+      () => this.context.engine.performWithin(this.expression, position, { kind: 'tap', ...pointer }, options.timeout),
     );
   }
 
   doubleTap(options?: ClickOptions): Promise<void> {
-    return this.clickWith('doubleTap', 'doubleTap', options);
+    return this.clickWith('doubleTap', options);
   }
 
   dblclick(options?: ClickOptions): Promise<void> {
-    return this.clickWith('dblclick', 'doubleTap', options);
+    return this.clickWith('dblclick', options);
   }
 
   secondaryTap(options?: ClickOptions): Promise<void> {
-    return this.clickWith('secondaryTap', 'secondaryTap', options);
+    return this.clickWith('secondaryTap', options);
   }
 
   /** A double or secondary tap, with the keys `modifiers` holds for it. */
   private clickWith(
     api: 'doubleTap' | 'dblclick' | 'secondaryTap',
-    kind: 'doubleTap' | 'secondaryTap',
     options: ClickOptions | undefined,
   ): Promise<void> {
     rejectUnknownOptions(api, options, ['timeout', 'modifiers']);
-    return this.dispatchTap(api, { kind, ...requireModifiers(options?.modifiers, api) }, options?.timeout);
+    const modifiers = requireModifiers(options?.modifiers, api);
+    const action: TapAction =
+      api === 'dblclick'
+        ? { kind: 'doubleTap', pointer: 'mouse', ...modifiers }
+        : { kind: api, ...modifiers };
+    return this.dispatchTap(api, action, options?.timeout);
   }
 
   /**
@@ -584,7 +636,7 @@ class LocatorImpl extends QueriesImpl implements Locator {
     }
     rejectUnknownOptions('pressSequentially', options, ['timeout', 'delay']);
     const delay = validateDelay(options?.delay);
-    const chunks = text.length === 0 ? [] : delay === undefined ? [text] : [...text];
+    const chunks = delay === undefined && text.length > 0 ? [text] : [...text];
     return this.action('locator.pressSequentially', () =>
       this.context.engine.pressSequentially(this.expression, chunks, delay ?? 0, options?.timeout),
     );
@@ -644,12 +696,11 @@ class LocatorImpl extends QueriesImpl implements Locator {
       return this.perform('setInputFiles', { kind: 'setInputFiles', paths }, options);
     }
     const payloads = list.map((entry) => {
-      if (!isPlainObject(entry) || typeof entry['name'] !== 'string' || entry['name'].trim() === '' ||
-          typeof entry['mimeType'] !== 'string' || !Buffer.isBuffer(entry['buffer'])) {
+      if (!isFilePayload(entry)) {
         throw new TestError('INVALID_ARGUMENT', 'setInputFiles payloads require a non-empty name, a mimeType string, and a Buffer');
       }
       rejectUnknownOptions('setInputFiles payload', entry, ['name', 'mimeType', 'buffer']);
-      return { name: entry['name'], mimeType: entry['mimeType'], buffer: entry['buffer'] };
+      return { name: entry.name, mimeType: entry.mimeType, buffer: entry.buffer };
     });
     if (payloads.reduce((size, file) => size + file.buffer.byteLength, 0) >= 50 * 1024 * 1024) {
       throw new TestError('INVALID_ARGUMENT', 'Cannot set buffer larger than 50Mb, please write it to a file and pass its path instead.');
@@ -690,14 +741,9 @@ class LocatorImpl extends QueriesImpl implements Locator {
   }
 
   swipe(options: SwipeOptions & ActionOptions): Promise<void> {
-    rejectUnknownOptions('swipe', options, ['direction', 'momentum', 'timeout']);
-    return this.action('locator.swipe', () =>
-      this.context.engine.perform(
-        this.expression,
-        { kind: 'swipe', direction: options.direction, ...(options.momentum !== undefined ? { momentum: options.momentum } : {}) },
-        options.timeout,
-      ),
-    );
+    rejectUnknownOptions('swipe', options, ['direction', 'distance', 'duration', 'timeout']);
+    const action = swipeAction('swipe', options.direction, options, SWIPE);
+    return this.action('locator.swipe', () => this.context.engine.perform(this.expression, action, options.timeout));
   }
 
   async textContent(): Promise<string | null> {
@@ -797,7 +843,8 @@ class LocatorImpl extends QueriesImpl implements Locator {
           evaluate: async (reads) => {
             const { node } = await engine.tryRead(this.expression, reads, ABSENCE_STATES.has(state) ? 'empty' : 'wait');
             absent = node === null;
-            samples.add(node === null ? 'absent' : isNodeVisible(node) ? 'visible' : 'hidden');
+            if (node === null) samples.add('absent');
+            else samples.add(isNodeVisible(node) ? 'visible' : 'hidden');
             return inWaitForState(node, state);
           },
           onTimeout: async (cause) =>
@@ -942,18 +989,6 @@ function validateLongPress(durationMs: number | undefined): number | undefined {
     );
   }
   return durationMs;
-}
-
-/** Validates the shared swipe duration bound; none named leaves the gesture to the engine's default. */
-function validateSwipeDuration(duration: number | undefined): number | undefined {
-  if (duration === undefined) return undefined;
-  if (!Number.isInteger(duration) || duration < 16 || duration > 10_000) {
-    throw new TestError(
-      'INVALID_ARGUMENT',
-      `swipe duration must be an integer from 16 through 10000, got ${String(duration)}`,
-    );
-  }
-  return duration;
 }
 
 /** A tap `count`: a positive safe integer, 1 when unset. Each engine keeps its own upper limit. */

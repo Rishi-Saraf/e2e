@@ -72,11 +72,11 @@ the other old app options are `INVALID_CONFIG` naming their key under `app`.
 | --- | --- |
 | `platform` | `'ios'` or `'android'`. |
 | `device` | Simulator or emulator name or UDID, or a paired iPhone or iPad's name or a connected Android phone's name. A list is a pool: at most one worker per entry. `E2E_DEVICE` in the environment (`e2e run --device`) names one local device in its place. Omitted, every booted device of the platform is the pool, as many as the run has slots, a reachable paired iPhone or iPad included; with none booted, agent-device boots one (on iOS an iPhone over an iPad over an Apple TV, on Android a phone or tablet over a TV, then the newest OS, then name order). |
-| `session` | agent-device session name prefix: worker `n` drives its device under `<session>-<n>`. By default it is `e2e-<run id>`, so every run and every `launch()` program drives sessions of its own; agent-device refuses a device another session holds, and the later run takes the next free device. |
+| `session` | agent-device session name prefix, `e2e` by default: worker `n` drives its device under `<session>-h<host>-p<pid>-<run id>-t<target hash>-<n>`, so every run and every `launch()` program drives sessions of its own. When an agent-device session of that exact name or address is already open on the target's platform (or named in `AGENT_DEVICE_SESSION`), a local target attaches to it instead: one worker on its device, nothing booted or closed, and `app.close()` refused. See [`session`](https://e2e.com/docs/reference/mobile#session). |
 | `snapshot` | `'full'` (default, includes static text) or `'interactive'` (actionable nodes only). |
 | `coordinates` | Android only, `'dp'` (default) or `'px'`. `'dp'` uses density-independent pixels for element boxes, `screen.viewport()`, screenshot clips, points, `context.unstable_raw`, and `unstable_deviceSession()`, matching iOS points (needs agent-device 0.21.47 or newer). `'px'` keeps the same surfaces in physical pixels for devices without display density (such as Revyl Android), older daemons, or existing suites. Passing `coordinates` on iOS fails to type-check and throws `INVALID_CONFIG`. |
 | `settle` | Milliseconds the UI must hold still after an agent action before the agent observes again, default `150`; `false` skips the wait. A test's steps do not settle, except `screen.back()`; `expect` verifies their outcome. |
-| `transition` | For a test's steps: milliseconds a control that appeared or moved with the last action gets to finish arriving before it is acted on, default `500`. Unmoved controls are acted on immediately only when keyboard visibility is unchanged. Opening or closing the keyboard also uses the remaining budget. Screen swipes in tests wait out the remaining budget before scrolling. |
+| `transition` | For a test's steps: milliseconds a control that appeared or moved with the last action gets to finish arriving before it is acted on, default `500`. Unmoved controls are acted on immediately only when keyboard visibility is unchanged. Opening or closing the keyboard also uses the remaining budget. Screen swipes in tests wait out the remaining budget before scrolling. Point actions (`screen.tapAt`, `screen.doubleTapAt`, `screen.swipe({ from, to })`) wait out the remaining budget before input is sent, even on a still screen, unless the screen was read since the last action (a percentage point, `tap({ position })`, `click({ position })`, and a replayed `tap_at` or `swipe_at` are placed from such a read and go out at once), within the action's timeout; if the timeout cannot fit the wait, the action sends nothing and fails. |
 | `videoTouches` | For recordings the mobile engine makes (not a device provider's own recording), whether the video draws agent-device's touch indicator where a test tapped, default `false`. `true` draws it while every recorded attempt's video stops, which counts against `cleanupTimeout`. |
 
 Every optional `mobile()` value also accepts `undefined`, so a config passes
@@ -97,16 +97,19 @@ spread.
   focus on editable fields, `Enter`, single-character keys, and `Backspace` on an
   enabled, editable text field (not on an Android device from BrowserStack,
   TestMu AI, or Revyl, or on Revyl iOS), swipe within a node, drag.
-  `selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`,
+  `selectOption`, `setInputFiles`, `secondaryTap`,
   `modifiers` on `tap` or `doubleTap`, focus on a control, and other keys fail with
   `UNSUPPORTED_CAPABILITY`.
 - **Location**: every `screen` query, plus agent-device selectors through
   `screen.locator('role=navigation-bar id=General')`.
-- **Viewport swipe**, `screen.back()`, `app.open({ restart: true })`, `context.storage.clear()`, and
-  redacted screenshots under the attempt artifact directory: the bounds of
+- **Viewport swipe**, `screen.back()`, `app.open({ restart: true })`, `context.storage.clear()`,
+  redacted screenshots under the attempt artifact directory (the bounds of
   every secure field are painted black before the file is kept, and a
-  screenshot that cannot be redacted is not written. No `state` capability: a
-  simulator has no portable session snapshot.
+  screenshot that cannot be redacted is not written), and `storage` for local
+  simulators, emulators, and `DeviceProvider`s implementing `storage`
+  (`test.setup` / `session.save()` / `{ session }` and `@e2e-dev/core`
+  `context.storage.get()` / `launch(engine, { app, storage })`). Hosted providers without `storage`,
+  physical iOS devices, non-macOS iOS hosts, and remote daemons omit `storage`.
 
 ## Replay cache
 

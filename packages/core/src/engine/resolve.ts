@@ -224,9 +224,10 @@ function resolve(
     }
     case 'index': {
       const source = resolve(expression.source, within, tree, options);
-      const position =
-        expression.index === 'first' ? 0 : expression.index === 'last' ? source.length - 1 : expression.index;
-      const picked = source[position];
+      const { index } = expression;
+      if (index === 'first') return source.slice(0, 1);
+      if (index === 'last') return source.slice(-1);
+      const picked = source[index];
       return picked === undefined ? [] : [picked];
     }
     case 'custom': {

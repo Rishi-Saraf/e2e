@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ConfigurationError, TestError, validateJsonValue, type EngineDoctorCheck, type JsonValue } from '@e2e-dev/core/engine';
 import { KEEP_NAMES_HELPER, pageFunctionSource } from './evaluation.ts';
-import { message } from './support.ts';
+import { describe, message } from './support.ts';
 
 /**
  * One init script: a string of JavaScript source, a `{ path }` to a file of
@@ -95,7 +95,7 @@ export function initScriptLabel(script: unknown): string {
 function assertInitScript(script: unknown, fail: (problem: string) => Error): asserts script is WebInitScript {
   if (typeof script === 'string' || typeof script === 'function') return;
   if (typeof script !== 'object' || script === null || Array.isArray(script)) {
-    const got = script === null ? 'null' : Array.isArray(script) ? 'an array' : typeof script;
+    const got = typeof script === 'object' ? describe(script) : typeof script;
     throw fail(`must be a string of source, a { path }, or a function, got ${got}`);
   }
   const unknown = Object.keys(script).filter((key) => key !== 'path');

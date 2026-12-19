@@ -116,6 +116,7 @@ export default function ControlInventory() {
     setView("details");
   };
 
+  const inventoryState = returned ? "back on the inventory" : "not opened";
   return (
     <div style={styles.container}>
       {done ? (
@@ -158,7 +159,7 @@ export default function ControlInventory() {
         <dt style={styles.statusTerm}>Navigation</dt>
         <dd style={styles.statusValue}>
           <output aria-label="Navigation state">
-            {view === "details" ? "on details" : returned ? "back on the inventory" : "not opened"}
+            {view === "details" ? "on details" : inventoryState}
           </output>
         </dd>
         <dt style={styles.statusTerm}>Scroll</dt>

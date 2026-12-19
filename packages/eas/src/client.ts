@@ -141,12 +141,12 @@ export function easSessions(credentials: ExpoCredentials): EasSessions {
       const daemonToken = field(config, 'agentDeviceRemoteSessionToken');
       const previewUrl = field(config, 'webPreviewUrl');
       const previewToken = field(config, 'webPreviewToken');
-      if (
-        typeof status !== 'string' ||
-        (jobRun != null && typeof job !== 'string') ||
-        (config != null && !isRecord(config)) ||
-        ![daemonUrl, daemonToken, previewUrl, previewToken].every((value) => value == null || typeof value === 'string')
-      ) {
+      const invalidJob = jobRun != null && typeof job !== 'string';
+      const invalidConfig = config != null && !isRecord(config);
+      const invalidStrings = ![daemonUrl, daemonToken, previewUrl, previewToken].every(
+        (value) => value == null || typeof value === 'string',
+      );
+      if (typeof status !== 'string' || invalidJob || invalidConfig || invalidStrings) {
         throw unexpected('deviceRunSessions.byId');
       }
       if (status === 'STOPPED' || status === 'ERRORED') return { phase: 'ended', status: status.toLowerCase() };

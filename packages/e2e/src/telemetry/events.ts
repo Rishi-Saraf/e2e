@@ -14,9 +14,10 @@
 
 import { GRAMMAR_ACTION_NAMES, GRAMMAR_TOOL_NAMES, HARNESS_TOOL_NAMES, MCP_SESSION_SURFACE, PROJECT_TOOL_EVENT_PREFIX } from '@e2e-dev/core/lib/agent/action-names';
 import { modelLabel } from '@e2e-dev/core/lib/config/agent';
+import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
 import type { McpClient } from '../mcp/server.ts';
-import type { McpSessionSummary } from '../mcp/usage.ts';
+import type { McpSessionSummary } from '../session/usage.ts';
 import { builtinId } from '../report/builtin-id.ts';
 import type { Report1Document, ReportError, ReportExplore, ReportStep, ReportUsage } from '../report/build.ts';
 import { memberRan } from '../run/records.ts';
@@ -37,11 +38,13 @@ export const EVENT_CLI_SESSION = 'e2e_cli_session';
 /** One per `e2e run`, from the report the run wrote. */
 export const EVENT_RUN_COMPLETED = 'e2e_run_completed';
 /** One per `e2e init`, however it ended: what was chosen and whether anything was written. */
-export const EVENT_INIT_COMPLETED = 'e2e_init_completed';
+const EVENT_INIT_COMPLETED = 'e2e_init_completed';
 /** One per `e2e upgrade`, however it ended: the versions it moved between and what stopped it. */
 export const EVENT_UPGRADE_COMPLETED = 'e2e_upgrade_completed';
 /** One per `open_session` an `e2e mcp` server served, sent when the session closes or its open fails. */
 export const EVENT_MCP_SESSION = 'e2e_mcp_session';
+/** One per `e2e session open` a session daemon served, sent when the session closes or its open fails. */
+export const EVENT_LIVE_SESSION = 'e2e_session';
 /** The session's error code for a flag or argument commander rejected; no runner code exists for it. */
 export const USAGE_ERROR_CODE = 'CLI_USAGE';
 
@@ -168,6 +171,12 @@ export function initCompletedEvent(outcome: InitOutcome): TelemetryEvent {
   };
 }
 
+/** Only known release channels may be sent verbatim. */
+function upgradeTarget(target: UpgradeOutcome['target']): string {
+  if (target.kind === 'version') return 'version';
+  return UPGRADE_TAGS.has(target.tag) ? target.tag : 'other';
+}
+
 /**
  * The upgrade event: e2e's own versions and dist-tags, and the sibling
  * packages by their name inside the `@e2e-dev` scope. A tag e2e does not
@@ -182,7 +191,7 @@ export function upgradeCompletedEvent(outcome: UpgradeOutcome): TelemetryEvent {
     name: EVENT_UPGRADE_COMPLETED,
     properties: {
       result: outcome.result,
-      target: outcome.target.kind === 'version' ? 'version' : UPGRADE_TAGS.has(outcome.target.tag) ? outcome.target.tag : 'other',
+      target: upgradeTarget(outcome.target),
       from_version: from,
       to_version: to,
       prerelease: to === null ? null : to.split('+')[0]!.includes('-'),
@@ -349,7 +358,8 @@ function agentActions(steps: readonly ReportStep[]): Record<string, number> {
     if (step.kind !== 'agent') continue;
     for (const event of step.events) {
       if (event.kind !== 'engine' || event.name === undefined) continue;
-      const name = GRAMMAR_ACTIONS.has(event.name) ? event.name : event.name.startsWith(PROJECT_TOOL_EVENT_PREFIX) ? 'tool' : 'other';
+      const fallback = event.name.startsWith(PROJECT_TOOL_EVENT_PREFIX) ? 'tool' : 'other';
+      const name = GRAMMAR_ACTIONS.has(event.name) ? event.name : fallback;
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
   }
@@ -517,6 +527,28 @@ const SESSION_TOOLS: ReadonlySet<string> = new Set([
 
 /** One MCP session: the client, the target's platform and engine, how it ended, and its calls by the runner's tool names. */
 export function mcpSessionEvent(summary: McpSessionSummary, client: McpClient | undefined): TelemetryEvent {
+  return {
+    name: EVENT_MCP_SESSION,
+    properties: {
+      client: client === undefined ? null : plainToken(client.name),
+      client_version: client === undefined ? null : plainToken(client.version),
+      ...sessionProperties(summary),
+    },
+  };
+}
+
+/** One `e2e session` session: the same properties as an MCP session's, without an MCP client. */
+export function liveSessionEvent(summary: McpSessionSummary): TelemetryEvent {
+  return { name: EVENT_LIVE_SESSION, properties: sessionProperties(summary) };
+}
+
+/** Drops a token that matches a registered secret before it enters telemetry. */
+function unsecret(value: string, fallback: string): string {
+  return processSecrets.redact(value) === value ? value : fallback;
+}
+
+/** The target's platform and engine, how a session ended, and its calls by the runner's tool names. */
+function sessionProperties(summary: McpSessionSummary): Record<string, JsonValue> {
   const calls = new Map<string, number>();
   for (const [name, count] of summary.toolCalls) {
     const key = SESSION_TOOLS.has(name) ? name : 'other';
@@ -525,27 +557,25 @@ export function mcpSessionEvent(summary: McpSessionSummary, client: McpClient | 
   if (summary.projectToolCalls > 0) calls.set('tool', summary.projectToolCalls);
   const codes = new Map<string, number>();
   for (const [code, count] of summary.errorCodes) {
-    const key = errorCodeToken(code);
+    const key = unsecret(errorCodeToken(code), 'OTHER');
     codes.set(key, (codes.get(key) ?? 0) + count);
   }
+  const engine = summary.engine === undefined ? null : unsecret(engineLabel(summary.engine), 'other');
+  const platform = summary.platform === undefined ? null : unsecret(plainToken(summary.platform), 'other');
+  const openErrorCode = summary.openErrorCode === undefined ? null : unsecret(errorCodeToken(summary.openErrorCode), 'OTHER');
   return {
-    name: EVENT_MCP_SESSION,
-    properties: {
-      client: client === undefined ? null : plainToken(client.name),
-      client_version: client === undefined ? null : plainToken(client.version),
-      outcome: summary.outcome,
-      ended_by: summary.endedBy ?? null,
-      error_code: summary.openErrorCode === undefined ? null : errorCodeToken(summary.openErrorCode),
-      platform: summary.platform === undefined ? null : plainToken(summary.platform),
-      engine: summary.engine === undefined ? null : engineLabel(summary.engine),
-      headed: summary.headed,
-      attached: summary.attached,
-      duration_ms: Math.max(0, Math.round(summary.durationMs)),
-      sessions_open: summary.concurrent,
-      calls_total: [...calls.values()].reduce((total, count) => total + count, 0),
-      calls_failed: summary.failedCalls,
-      calls: sortedCounts(calls),
-      error_codes: sortedCounts(new Map([...codes].toSorted().slice(0, MAX_ERROR_CODES))),
-    },
+    outcome: summary.outcome,
+    ended_by: summary.endedBy ?? null,
+    error_code: openErrorCode,
+    platform,
+    engine,
+    headed: summary.headed,
+    attached: summary.attached,
+    duration_ms: Math.max(0, Math.round(summary.durationMs)),
+    sessions_open: summary.concurrent,
+    calls_total: [...calls.values()].reduce((total, count) => total + count, 0),
+    calls_failed: summary.failedCalls,
+    calls: sortedCounts(calls),
+    error_codes: sortedCounts(new Map([...codes].toSorted().slice(0, MAX_ERROR_CODES))),
   };
 }

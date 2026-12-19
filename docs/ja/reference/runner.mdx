@@ -260,17 +260,3 @@ if (isE2EError(error) && error.code === 'NO_TESTS') process.exitCode = 0;
 ```
 
 パッケージのコピーをまたぐと、`instanceof` では e2e エラーを判別できないことがあるため、`isE2EError` を使ってください。`ConfigurationError` と `isE2EError` はどちらも `e2e/runner` からエクスポートされます。
-
-## 型
-
-`e2e/runner` は関数に加え、次の型をエクスポートします。
-
-| 型 | 内容 |
-| --- | --- |
-| `RunOptions`, `RunResult` | [`run`](#run) のオプションと結果 |
-| `ExploreOptions`, `ExploreResult` | [`explore`](#explore) のオプションと結果 |
-| `RunEventSink` | `onEvent` コールバック |
-| `ListOptions`, `ListResult`, `ListedPair` | [`list`](#list) のオプション、結果、1 つの組 |
-| `StepProgress`, `StepRecord` | 1 つの `onStep` 進捗イベントと、`steps()` が返す 1 ステップ |
-| `SerializedError` | `close()` が返す 1 つの失敗 |
-

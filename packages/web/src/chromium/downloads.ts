@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { openAsBlob } from 'node:fs';
 import { copyFile, mkdtemp, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,6 +8,7 @@ import {
 } from '@e2e-dev/core/engine';
 import type { Protocol } from 'devtools-protocol';
 import type { DownloadedFile } from '../browser.ts';
+import { downloadTimeout } from '../downloads.ts';
 import { callTimedOut } from '../operation-budget.ts';
 import type { LeaseDownloads } from '../provider.ts';
 import { message, sanitizeFilename } from '../support.ts';
@@ -18,6 +20,13 @@ interface Settings {
   readonly unserved?: string | undefined;
   readonly emit: (event: EngineEvent) => void;
   readonly ownsFrame: (frameId: string) => boolean;
+}
+
+const activeDownloadSignal = new AsyncLocalStorage<AbortSignal>();
+
+/** The abort signal of the enclosing `waitForDownload` trigger, if any. */
+export function downloadCancelSignal(): AbortSignal | undefined {
+  return activeDownloadSignal.getStore();
 }
 
 type SavedFile = File & DownloadedFile;
@@ -93,11 +102,8 @@ export class CdpDownloadManager {
     const off: (() => void)[] = [];
     let triggerMs: number | undefined;
     let triggerFailure: { cause: unknown } | undefined;
-    const timeout = () => new TestError('ACTION_FAILED', triggerMs === undefined
-      ? `${api} exceeded its timeout of ${waitMs}ms`
-      : started.size < count
-        ? `${count === 1 ? 'no download' : `${started.size} of ${count} downloads`} started within ${waitMs}ms; the trigger resolved after ${triggerMs}ms`
-        : `${count === 1 ? 'the download' : `${count} downloads`} did not finish within ${waitMs}ms`);
+    let triggerSettled: Promise<void> | undefined;
+    const timeout = () => downloadTimeout(api, waitMs, triggerMs, started.size, count);
     wait.timedOut = timeout;
     const check = () => {
       if (signal.aborted || deadline.expired()) throw timeout();
@@ -130,18 +136,22 @@ export class CdpDownloadManager {
             if (state === 'canceled') {
               const hint = this.settings.unserved;
               reject(new EngineError('ENGINE_FAILURE', `download failed: canceled${hint === undefined ? '' : `; ${hint}`}`, { retryable: false }));
-            } else if (started.size === count && !pending.size) resolve();
+            } else if (started.size === count && !pending.size) {resolve();}
           }),
         );
       });
       // A canceled download can precede the trigger's own failure, which takes precedence.
       void completed.catch(() => undefined);
       const start = Date.now();
+      const runTrigger = Promise.resolve().then(() => activeDownloadSignal.run(scope.signal, trigger));
+      triggerSettled = runTrigger.then(() => undefined, () => undefined);
       try {
-        await trigger();
+        await runTrigger;
       } catch (cause) {
-        triggerFailure = { cause };
-        wait.triggerFailure = triggerFailure;
+        if (!scope.signal.aborted) {
+          triggerFailure = { cause };
+          wait.triggerFailure = triggerFailure;
+        }
         throw cause;
       }
       triggerMs = Date.now() - start;
@@ -185,6 +195,14 @@ export class CdpDownloadManager {
       for (const remove of off) remove();
       for (const guid of started.keys()) this.claimed.delete(guid);
       for (const guid of pending) void root.send('Browser.cancelDownload', { ...this.context, guid }).catch(() => undefined);
+      if (triggerMs === undefined && triggerFailure === undefined && triggerSettled !== undefined) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          triggerSettled,
+          new Promise<void>((resolve) => { timer = setTimeout(resolve, 100); }),
+        ]);
+        clearTimeout(timer);
+      }
     }
   }
 }

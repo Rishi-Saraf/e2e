@@ -438,7 +438,8 @@ function resolveArtifactStore(raw: ProjectConfig): ArtifactStore | undefined {
   const block = value as Record<string, unknown>;
   const removed = (['kinds', 'trace'] as const).filter((key) => key in block);
   if (removed.length > 0) {
-    const kinds = Array.isArray(block['kinds']) ? (block['kinds'] as readonly unknown[]) : 'kinds' in block ? [] : undefined;
+    const declaredKinds = Array.isArray(block['kinds']) ? block['kinds'] : [];
+    const kinds = 'kinds' in block ? declaredKinds : undefined;
     const keys = removed.map((key) => `artifacts.${key}`).join(' and ');
     throw new ConfigurationError(
       'INVALID_CONFIG',
@@ -529,7 +530,8 @@ function isArtifactStore(value: unknown): value is ArtifactStore {
  * `mcp`, and `cache` accepted a config no run could use.
  */
 function normalizeTests(tests: unknown, projectRoot: string): readonly string[] {
-  const list = tests === undefined ? ['tests/**/*.e2e.ts'] : typeof tests === 'string' ? [tests] : tests;
+  const patterns = tests === undefined ? ['tests/**/*.e2e.ts'] : tests;
+  const list = typeof patterns === 'string' ? [patterns] : patterns;
   if (!Array.isArray(list)) {
     throw new ConfigurationError(
       'INVALID_CONFIG',

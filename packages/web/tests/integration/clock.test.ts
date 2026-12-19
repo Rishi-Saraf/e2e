@@ -77,14 +77,16 @@ describe('context.clock', () => {
     });
   });
 
-  it('moves the wall time without firing a timer on setSystemTime, and fires it once on fastForward', async () => {
+  it('moves the wall time without firing a timer on setSystemTime, and fires it once on fastForward, which truncates a fractional span', async () => {
     await inAttempt(async (engine, handle, clock) => {
       await clock.install({ time: new Date(T0) });
       await clock.pauseAt(iso(T0 + HOUR));
       await open(engine, handle);
       await clock.setSystemTime(T0 + 2 * HOUR);
       expect(await read(handle)).toMatchObject({ now: T0 + 2 * HOUR, timer: 'waiting' });
-      await clock.fastForward(5000);
+      await clock.fastForward(999.9);
+      expect(await read(handle)).toMatchObject({ now: T0 + 2 * HOUR + 999, timer: 'waiting' });
+      await clock.fastForward(4001);
       expect(await read(handle)).toMatchObject({ now: T0 + 2 * HOUR + 5000, timer: 'fired' });
     });
   });
@@ -167,7 +169,7 @@ describe('context.clock', () => {
       await open(engine, handle);
       const op = operation(5_000);
       const snapshot = await handle.observe({}, op);
-      await handle.perform(snapshot.root.ref, { kind: 'swipe', direction: 'down' }, op);
+      await handle.perform(snapshot.root.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, op);
       expect(await (await testPage(handle)).evaluate(() => window.scrollY)).toBeGreaterThan(0);
       const [footer] = await handle.locate(selectorNode('#footer'), op);
       // The engine's own reads queue nothing in the page's clock: a pending timer would change its requestIdleCallback.

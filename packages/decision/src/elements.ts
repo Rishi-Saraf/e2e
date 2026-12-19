@@ -155,6 +155,16 @@ export function actionSpace(ctx: StepExecutorContext, observation: SpaceObservat
   const rows: Row[] = [];
   const pageText: string[] = [];
   const statuses: string[] = [];
+  /** Keep non-interactive text and announcements available to the completion check. */
+  const collectText = (node: ExecutorNode, role: string, checkedRadio: boolean): void => {
+    const line = pageLine(node);
+    // A checked radio leaves the table, so its state rides on the page text.
+    if (line !== '') pageText.push(checkedRadio ? `${line} (checked)` : line);
+    if (liveRegions.has(role) && statuses.length < MAX_STATUSES) {
+      const text = (node.text ?? '').replace(/\s+/g, ' ').trim();
+      if (text !== '') statuses.push(clip(`${(node.name ?? '').trim() || role}: ${text}`, MAX_STATUS_LENGTH));
+    }
+  };
   /** Walks the tree, collecting interactive rows and page text. */
   const visit = (node: ExecutorNode, underNativeSelect: boolean): void => {
     if (node.states?.disabled !== true && node.states?.hidden !== true) {
@@ -200,15 +210,7 @@ export function actionSpace(ctx: StepExecutorContext, observation: SpaceObservat
       if (operations.length > 0) {
         rows.push({ node, operations, inViewport, passive: !interactive });
       }
-      if (!interactive) {
-        const line = pageLine(node);
-        // A checked radio leaves the table, so its state rides on the page text.
-        if (line !== '') pageText.push(checkedRadio ? `${line} (checked)` : line);
-        if (liveRegions.has(role) && statuses.length < MAX_STATUSES) {
-          const text = (node.text ?? '').replace(/\s+/g, ' ').trim();
-          if (text !== '') statuses.push(clip(`${(node.name ?? '').trim() || role}: ${text}`, MAX_STATUS_LENGTH));
-        }
-      }
+      if (!interactive) collectText(node, role, checkedRadio);
     }
     for (const child of node.children ?? []) visit(child, underNativeSelect || node.role === 'combobox');
   };
@@ -304,8 +306,10 @@ export function actionSpace(ctx: StepExecutorContext, observation: SpaceObservat
     element: (key) => byIndex.get(targetKeyIndex(key)),
     targets,
     controls,
-    operation: (choice) =>
-      targets.has(choice as Operation) || (tapAt && choice === 'tap_at') || (typeAt && choice === 'type_at') ? (choice as Operation) : undefined,
+    operation: (choice) => {
+      const isPointOp = (tapAt && choice === 'tap_at') || (typeAt && choice === 'type_at');
+      return targets.has(choice as Operation) || isPointOp ? (choice as Operation) : undefined;
+    },
     control: (choice) => (controls.has(choice as Control) ? (choice as Control) : undefined),
     destinations,
     tapAt,

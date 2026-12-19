@@ -33,7 +33,15 @@ interface ClickOptions extends Gesture, ButtonOptions {
 
 /** Resolves the shortcut alias on the machine driving the browser. */
 function platformKey(key: string): string {
-  return key === 'ControlOrMeta' ? (IS_MAC ? 'Meta' : 'Control') : key;
+  if (key !== 'ControlOrMeta') return key;
+  return IS_MAC ? 'Meta' : 'Control';
+}
+
+/** A final plus is itself a key, including in a chord such as Control++. */
+function splitChord(key: string): string[] {
+  if (key === '+') return ['+'];
+  if (key.endsWith('++')) return [...key.slice(0, -2).split('+'), '+'];
+  return key.split('+');
 }
 
 /** Returns the logical modifier for either physical side of the key. */
@@ -188,9 +196,8 @@ export class Keyboard {
     if (failures.length > 0) throw failures[0];
   }
 
-  /** A final plus is itself a key, including in a chord such as Control++. */
   async press(key: string, options: Gesture = {}): Promise<void> {
-    const parts = key === '+' ? ['+'] : key.endsWith('++') ? [...key.slice(0, -2).split('+'), '+'] : key.split('+');
+    const parts = splitChord(key);
     const name = parts.pop()!;
     await this.withModifiers(parts, options, async () => {
       await this.down(name);
@@ -316,6 +323,13 @@ export class Mouse {
   /** Whether the pointer was last moved to this point: a press there needs no move ahead of it, and enters nothing new. */
   isAt(x: number, y: number): boolean {
     return this.placed && this.x === x && this.y === y;
+  }
+
+  /** Forgets where the pointer is, once other input such as a touch moved the browser's pointer, so the next press moves there first. */
+  clearPlaced(): void {
+    // A move still on its way must not mark the pointer placed once it is answered.
+    this.moveSeq += 1;
+    this.placed = false;
   }
 
   /** Drops the buttons a closed or crashed tab held. */
@@ -531,5 +545,58 @@ export class Mouse {
   /** Scrolls at the pointer's current position. */
   async wheel(deltaX: number, deltaY: number): Promise<void> {
     await this.session.send('Input.dispatchMouseEvent', { type: 'mouseWheel', deltaX, deltaY, ...this.state() });
+  }
+}
+
+/**
+ * The tab's touchscreen, one finger, in viewport CSS pixels. Each event
+ * carries the modifiers the keyboard holds when it goes out, as the mouse's
+ * do. A finger that is down is lifted with `end`, or `cancel` when the
+ * gesture fails, so the app never reads the failed gesture as a tap. Each
+ * touch names itself with the `id` it starts with: a move, lift, or cancel
+ * for a touch that is no longer the active one sends nothing, so a late
+ * failed lift never cancels the touch of a later gesture, and a late move
+ * never moves it.
+ */
+export class Touchscreen {
+  /** The touch whose finger is down. */
+  private active: symbol | undefined;
+
+  constructor(
+    private readonly session: Session,
+    private readonly keyboard: Keyboard,
+    private readonly mouse: Mouse,
+  ) {}
+
+  /** Puts the finger down at a point, as the touch `id`. */
+  async start(x: number, y: number, id: symbol): Promise<void> {
+    this.active = id;
+    // Chromium moves its pointer to where a finger taps, so the mouse is no longer where it was last moved.
+    this.mouse.clearPlaced();
+    await this.send('touchStart', [{ x, y }]);
+  }
+
+  /** Moves the finger of the touch `id` to a point. */
+  async move(x: number, y: number, id: symbol): Promise<void> {
+    if (this.active !== id) return;
+    await this.send('touchMove', [{ x, y }]);
+  }
+
+  /** Lifts the finger of the touch `id`. */
+  async end(id: symbol): Promise<void> {
+    if (this.active !== id) return;
+    await this.send('touchEnd', []);
+    if (this.active === id) this.active = undefined;
+  }
+
+  /** Cancels the touch `id`, as the system does when it takes a gesture over. */
+  async cancel(id: symbol): Promise<void> {
+    if (this.active !== id) return;
+    this.active = undefined;
+    await this.send('touchCancel', []);
+  }
+
+  private async send(type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', touchPoints: Protocol.Input.TouchPoint[]): Promise<void> {
+    await this.session.send('Input.dispatchTouchEvent', { type, touchPoints, modifiers: this.keyboard.mask() });
   }
 }

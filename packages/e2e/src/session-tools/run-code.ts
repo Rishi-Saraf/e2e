@@ -29,8 +29,9 @@ import type { Credentials } from '@e2e-dev/core/lib/types';
 import { outsideAttempt } from '../expect/attempt.ts';
 import { SoftFailures } from '../expect/soft.ts';
 import { expect } from '../expect/index.ts';
-import { KeptFailure, Recorder, type Outcome } from './code-recorder.ts';
+import { KeptFailure, Recorder, type Drafted, type Outcome } from './code-recorder.ts';
 import { asRunCodeCall, queueRunCodeMicrotask } from './code-strays.ts';
+import { sessionHints, type SessionGateway } from './surface.ts';
 
 /** How long one screen action or matcher may wait unless the call says otherwise, in milliseconds. */
 const RUN_CODE_TIMEOUT_MS = 5_000;
@@ -49,7 +50,7 @@ const PROGRAM_DEADLINE_MARGIN_MS = 1_000;
 const FILENAME = 'run_code';
 
 /** The parts of the attempt the code's objects are built from. */
-type RunCodeAttempt = Pick<AutomationSession, 'agentRuntime' | 'budget' | 'session'> & {
+type RunCodeAttempt = Pick<AutomationSession, 'agentRuntime' | 'budget' | 'session' | 'signal'> & {
   readonly client: Pick<AutomationSession['client'], 'app' | 'services' | 'screen'> & {
     /** The session's context, as a test body's: `platform`, `metadata`, `app`, `screen`, and what the engine adds (`EngineSessionHandle.extend`). */
     readonly context?: object;
@@ -70,14 +71,16 @@ export interface RunCodeSession {
 }
 
 interface RunCodeOptions extends RunCodeSession {
+  /** Which gateway serves the session, for the names the API lines use. */
+  readonly gateway?: SessionGateway | undefined;
   /** The session step, observed once the code ran. */
   readonly context: Pick<StepExecutorContext, 'observe'>;
   /** The session's presenter, so the screen comes back as changes since the one the agent holds. */
   readonly screen: Pick<ScreenPresenter, 'update'>;
-  /** Told the source of every line that passed and is not a read, in the order they ran, for `test_lines`. */
-  readonly record?: ((passed: readonly string[]) => void) | undefined;
-  /** Told the code a call failed with, for the session's count of failures by code. */
-  readonly onFailed?: ((code: string) => void) | undefined;
+  /** Told what `test_lines` keeps of the call, in the order it ran: each line that passed and is not a plain read, and why reads a test needs have no line. */
+  readonly record?: ((drafted: readonly Drafted[]) => void) | undefined;
+  /** Told the code and cause a call failed with, for usage counting and error classification. */
+  readonly onFailed?: ((code: string, cause: unknown) => void) | undefined;
 }
 
 interface RunCodeArgs {
@@ -101,7 +104,8 @@ interface Ended {
 }
 
 /** What `run_code`'s code may call, as the session's opening and the tool's description both spell it. */
-export function runCodeApi(session: RunCodeSession): readonly string[] {
+export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'mcp'): readonly string[] {
+  const hints = sessionHints(gateway);
   let context: object | undefined;
   let members: readonly string[] = [];
   let screen: readonly string[] = [];
@@ -122,6 +126,7 @@ export function runCodeApi(session: RunCodeSession): readonly string[] {
     'These are the objects an e2e test body gets; there is no page.',
     ...(screen.length === 0 ? [] : [`screen: ${screen.join(', ')}. The getBy* queries return locators.`]),
     ...RUN_CODE_API,
+    `Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones ${hints.openName} lists.`,
     `context: a test body's context: ${core}${members.length === 0 ? '' : `; what the engine adds: ${members.join(', ')}`}.`,
   ];
 }
@@ -148,9 +153,8 @@ const RUN_CODE_API: readonly string[] = [
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
   'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveClass, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(screen): toHaveTitle on windows and toHaveURL on browsers. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
   'app: open(), open({ restart: true }), close(); logs and errors, where the engine reports them: await app.logs.snapshot() and await app.errors.snapshot() return what the app wrote to its console and the errors it did not catch so far. context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().',
-  "request: get, post, put, patch, delete, head(url, options?) and fetch(url, { method }) send an HTTP call from this process, a path against the app URL, with the options headers, params, json, body, timeout, redirect, and signal. It sends no cookie of the browser's. The response has status, ok, statusText, url, headers, and the reads json(), text(), body(): const created = await request.post('/api/orders', { json: { sku: 'A1' } }); expect(created).toBeOK(); return await created.json(). A call waits the config's actionTimeout, or its own timeout option.",
+  "request: get, post, put, patch, delete, head(url, options?) and fetch(url, { method }) send an HTTP call from this process, a path against the app URL, with headers, params, json, body, timeout, redirect, signal and Fetch options. A stream body requires duplex: 'half'. It sends no cookie of the browser's. It returns a Fetch Response at headers unless you set integrity. Read the body once or clone it before reading. Example: const created = await request.post('/api/orders', { json: { sku: 'A1' } }); expect(created).toBeOK(); return await created.json(). The actionTimeout or timeout option bounds the wait for headers and any integrity check.",
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
-  "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
 ];
 
 function scopeNames(): string {
@@ -169,10 +173,10 @@ export function runCodeTool(options: RunCodeOptions): ToolSet[string] {
       'It is ordinary JavaScript in Node, so variables, loops, conditionals, try/catch, functions, and await import() of a Node built-in or a file by its absolute path work. Read values, compute on them, and act on what you find in one call:',
       "const rows = screen.getByRole('listitem'); const prices = (await rows.allTextContents()).map((text) => Number(text.match(/\\$([\\d.]+)/)[1])); return { prices, sorted: prices.every((price, i) => i === 0 || prices[i - 1] <= price) };",
       'return a JSON value to get it back; console.log lines come back too. The result lists each test line the code ran, then what changed on screen.',
-      ...runCodeApi(options),
+      ...runCodeApi(options, options.gateway),
       `Actions, matchers, and navigations wait like a test: on screen each waits timeout ms by default, and a timeout in a line's own options replaces it, so a loop rarely needs a sleep. Without timeout each waits ${String(RUN_CODE_TIMEOUT_MS)} ms, or the config's timeout when that is shorter.`,
       'A line that fails throws the error a test gets, whose code is the runner code (LOCATOR_NOT_FOUND, ASSERTION_FAILED, ...); uncaught, it stops the code and the app stays where it is. Await each line: a failure nothing awaited fails the call.',
-      "Lines that pass, except reads, join test_lines' draft in the order they ran.",
+      "Lines that pass, except reads, join test_lines' draft in the order they ran. A read of a request response's body joins it too, unless the code read it in chunks, with getReader() or for await: the draft then says where to restore that loop.",
       'The result shows <secret:name> where a configured secret value is.',
     ].join(' '),
     inputSchema: z.object({
@@ -202,10 +206,10 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const stray: { readonly cause: unknown }[] = [];
   const soft = new SoftFailures();
   const plain = (value: unknown): unknown => redacted(value, redact, (item) => recorder.textOf(item));
-  const scope = { ...objects(attempt, recorder, soft), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
   // Aborted when the call ends the code itself, at its timeout or an error nothing caught; with the caller's cancel it is what ends the operation the code is in the middle of.
   const stop = new AbortController();
   const cut = signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]);
+  const scope = { ...objects(attempt, recorder, soft, cut), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
   // An error nothing in the code caught ends the call there, as it ends a process: the code may never settle after it.
   let strayed = (_cause: unknown): void => undefined;
   const firstStray = new Promise<never>((_, reject) => void (strayed = reject));
@@ -266,8 +270,8 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const failure = thrown ?? lost ?? stray[0] ?? (softFailure === undefined ? undefined : { cause: softFailure });
   const ended: Ended = { value: failure === undefined ? plain(value) : undefined, error: failure === undefined ? undefined : describe(failure.cause, Object.keys(scope)), logs, notes };
   const { outcomes } = recorder;
-  if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR');
-  options.record?.(outcomes.flatMap((outcome) => ('error' in outcome || outcome.read ? [] : [outcome.source])));
+  if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR', failure?.cause);
+  options.record?.(recorder.drafted);
   let screen: string;
   try {
     screen = options.screen.update(await options.context.observe(), { expectChange: false });
@@ -281,7 +285,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
  * The objects the code has in scope, each wrapped so its calls are recorded:
  * the same app, request, screen, services and context as the session's fixtures.
  */
-function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures): Record<string, unknown> {
+function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures, cut: AbortSignal): Record<string, unknown> {
   const { app, config, steps } = attempt.agentRuntime;
   // Credentials come from the session's own config, not the registry the process holds: with several sessions open that is the newest one's.
   // `secrets.get()` returns pure references that resolve against this session's config at fill time.
@@ -293,7 +297,11 @@ function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures
     screen: attempt.client.screen,
     app: attempt.client.app,
     // The session temporarily shortens engine timeouts for screen actions. HTTP keeps the configured action timeout.
-    request: createRequest({ environment: { steps, target: { app }, budget: attempt.budget }, actionTimeout: () => config.actionTimeout }),
+    request: createRequest({
+      environment: { steps, target: { app }, budget: attempt.budget },
+      lifetime: AbortSignal.any([attempt.signal, cut]),
+      actionTimeout: () => config.actionTimeout,
+    }),
     expect: Object.assign((actual: unknown, message?: string): unknown => Reflect.apply(expect, undefined, [actual, message]), expect, { soft: softly }),
     credentials,
     secrets,

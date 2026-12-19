@@ -61,7 +61,6 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | [`webmcp`](#webmcp) | `boolean` | `false` |
 
 - `web()` ターゲットには `app.url` が必須です。デバイス用のキー（`bundleId`、`appPath`、`launchArguments`）は拒否します。`app.permissions` は、ブラウザが許可できる権限名に対する `'grant'` だけを受け付けます（すべて許可する場合は `'all'`）。[`permissions`](/reference/config#permissions) を参照してください。
-- 完全な宣言は、型セクションの [`WebOptions`](#weboptions) にあります。
 
 | エラー | 発生条件 |
 | --- | --- |
@@ -78,7 +77,7 @@ web({ browser: 'firefox' }); // default: 'chromium'
 ```
 
 - `'chromium'`、`'firefox'`、`'webkit'` を指定できます。
-- `BrowserProvider` を渡すと、代わりにホスト型ブラウザをリースします。実行中のワーカースロットごと、または試行ごとに 1 つです（[`WebOptions`](#weboptions)）。Chromium 自体でも、[Lightpanda](/integrations/lightpanda) や [Moli](/integrations/moli) のような別の CDP サーバーでも、エンジンは chromium として CDP 経由で操作します。
+- `BrowserProvider` を渡すと、代わりにホスト型ブラウザをリースします。実行中のワーカースロットごと、または試行ごとに 1 つです。Chromium 自体でも、[Lightpanda](/integrations/lightpanda) や [Moli](/integrations/moli) のような別の CDP サーバーでも、エンジンは chromium として CDP 経由で操作します。
 - `scope: 'attempt'` のプロバイダーは永続コンテキストを使います。[CDP 接続の復旧](#recovering-a-cdp-transport)に記載した制限が適用されます。
 - [ホスト型ブラウザ](#hosted-browsers)に `BrowserProvider` の契約と実装例があります。
 - 1 つのアプリに対する 2 つのブラウザは、[ターゲットごとに 1 サイズ](/web#one-size-per-target)と同様に 2 つのターゲットとして定義します。CI では、[インストールコマンド](#installing-browsers)で追加のブラウザを名前でインストールしてください。
@@ -117,7 +116,7 @@ web({ chromiumSandbox: true }); // default: true on macOS and Windows, false on 
 web({ viewport: { width: 390, height: 844 } }); // default: { width: 1280, height: 720 }
 ```
 
-`null` はサイズをエミュレートせず、ページがブラウザウィンドウ全体を使う指定です（[`WebOptions`](#weboptions)）。その場合も [`browser.setViewport`](#setviewport) で固定サイズにできます。[ビューポート](/web#viewports)に、複数サイズでスイートを実行する例があります。
+`null` はサイズをエミュレートせず、ページがブラウザウィンドウ全体を使う指定です。その場合も [`browser.setViewport`](#setviewport) で固定サイズにできます。[ビューポート](/web#viewports)に、複数サイズでスイートを実行する例があります。
 
 | エラー | 発生条件 |
 | --- | --- |
@@ -369,7 +368,7 @@ await app.open('/raffle');
 - スクリプトは JavaScript ソース、プロジェクトルートからの相対パスを指定する `{ path }`、または関数のいずれかです。
 - 関数はテストの変数をクロージャーで参照できません。代わりに JSON の `arg` を渡してください。
 - ページが開いた後に追加したスクリプトは、次の遷移または再読み込みから実行します。
-- `browser.addInitScript` は同じ 3 形式に加え、関数と JSON の `arg` を受け付けます。オーバーロードは [`Browser`](#browser-interface) にあります。
+- `browser.addInitScript` は同じ 3 形式に加え、関数と JSON の `arg` を受け付けます。
 
 ```ts
 export type WebInitScript = string | { readonly path: string } | (() => unknown);
@@ -470,7 +469,8 @@ await browser.goto('/dashboard', { waitUntil: 'networkidle' }); // default: 'loa
 | --- | --- |
 | `POLICY_DENIED` | URL のスキームが `http:` または `https:` 以外の場合。`about:blank` は許可されます。[`app.url` がファイル](/reference/config#a-file-as-the-app)のターゲットでは、そのファイルのディレクトリ外の `file:` URL、またはディレクトリの URL。 |
 | `APP_URL_REQUIRED` | `app.url` のないターゲットで相対 URL を指定した場合。 |
-| `ACTION_FAILED` | ページ遷移が失敗した場合。 |
+| `APP_UNREACHABLE` | ブラウザがサーバーに接続できなかった場合。 |
+| `ACTION_FAILED` | レスポンスが `204 No Content` の場合、ダウンロードが始まる場合、またはその他の理由でページ遷移に失敗した場合。 |
 
 #### `reload`、`back`、`forward`
 
@@ -607,7 +607,7 @@ const title = await browser.evaluate<string>('document.title');
 
 | エラー | 発生条件 |
 | --- | --- |
-| `INVALID_ARGUMENT` | `arg` または戻り値が [`JsonValue`](#jsonvalue) ではない場合。`DOMRect` や要素などのクラスインスタンスも該当します。`rect.toJSON()` または必要なフィールドを返してください。 |
+| `INVALID_ARGUMENT` | `arg` または戻り値が `JsonValue` ではない場合。`DOMRect` や要素などのクラスインスタンスも該当します。`rect.toJSON()` または必要なフィールドを返してください。 |
 | `EVALUATE_FAILED` | 評価したコードが例外をスローした場合、またはページがエンジンに必要な `Map` などの JavaScript 組み込みを置き換えた場合。エラーにメッセージを含めます。 |
 | `ACTION_FAILED` | Playwright のタイムアウト。 |
 | `ENGINE_FAILURE` | ページが閉じたか、コンテキストが失われた場合。 |
@@ -1453,136 +1453,6 @@ live!.context();                  // its BrowserContext
 | エラー | 発生条件 |
 | --- | --- |
 | `INVALID_STATE` | アクティブな試行の外でアクセサーを呼び出した場合、または 2 つ目の `web()` のようにこのプロセスで開始していないハンドルで呼び出した場合。 |
-
-## 型
-
-設定用ヘルパーやフィクスチャに型を付けるために、次の型をエクスポートします。
-`WebEngine`、`WebOptions`、`WebMedia`、`WebScreencastOptions`、`WebConnectOptions`、
-`WebBasicAuth`、`WebInitScript`、`BrowserName`、`BrowserProvider`、
-`BrowserProviderScope`、`BrowserRequest`、`BrowserLease`、
-`BrowserReleaseContext`、`BrowserProviderDownloads`、
-`BrowserDownloadContext`、`PlaywrightLiveSurface`、`Browser`、`FrameScreen`、
-`BrowserExpectation`、`BrowserClock`、`ClockTime`、`ClockTicks`、`WebRoute`、`RouteFulfillResponse`、
-`RouteContinueOverrides`、`RouteMatcher`、`WebRequest`、`WebResponse`、
-`PageResponse`、`Cookie`、`CookieFields`、
-`CookieFilter`、`Dialog`、`DialogHandler`、`WebContext`、`WebScreen`。
-
-実行時のエクスポートは `web`、[`surfaceOf`](#surfaceof)、および `browser` フィクスチャと [`WebContext` と `WebScreen`](/reference/context#types) としての `context` と `screen` で型付けされた `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。
-
-### `WebOptions`
-
-```ts
-export interface WebOptions {
-  readonly browser?: BrowserName | BrowserProvider;
-  readonly chromiumSandbox?: boolean;
-  readonly viewport?: ViewportSize | null;
-  readonly deviceScaleFactor?: number;
-  readonly screencast?: WebScreencastOptions;
-  readonly connect?: WebConnectOptions;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly basicAuth?: WebBasicAuth;
-  readonly credentialOrigins?: readonly string[];
-  readonly testIdAttribute?: string;
-  readonly userAgent?: string;
-  readonly locale?: string;
-  readonly timezoneId?: string;
-  readonly colorScheme?: WebMedia['colorScheme'];
-  readonly reducedMotion?: WebMedia['reducedMotion'];
-  readonly initScripts?: readonly WebInitScript[];
-  readonly webmcp?: boolean;
-}
-```
-
-### `Browser` インターフェース
-
-```ts
-export interface Browser extends Expectable<BrowserExpectation> {
-  readonly name: BrowserName;
-  readonly version: string;
-  goto(
-    url: string,
-    options?: {
-      waitUntil?: 'load' | 'domcontentloaded' | 'networkidle';
-      timeout?: number;
-    },
-  ): Promise<void>;
-  reload(options?: ActionOptions): Promise<void>;
-  back(options?: ActionOptions): Promise<void>;
-  forward(options?: ActionOptions): Promise<void>;
-  url(): Promise<string>;
-  title(): Promise<string>;
-  waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
-  locator(selector: string, options?: { within?: Locator }): Locator;
-  frameLocator(selector: string): FrameScreen;
-  evaluate<T extends JsonValue>(fn: string | (() => T | Promise<T>)): Promise<T>;
-  evaluate<T extends JsonValue, Arg extends JsonValue>(
-    fn: string | ((arg: Arg) => T | Promise<T>),
-    arg: Arg,
-  ): Promise<T>;
-  addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
-  addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
-  route(
-    pattern: string | RegExp | RouteMatcher,
-    handler: (route: WebRoute) => void | Promise<void>,
-  ): Promise<void>;
-  unroute(pattern: string | RegExp | RouteMatcher): Promise<void>;
-  unrouteAll(): Promise<void>;
-  waitForResponse(
-    pattern: string | RegExp | RouteMatcher | ((response: PageResponse) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<PageResponse>;
-  waitForRequest(
-    pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<WebRequest>;
-  cookies(urls?: string | readonly string[]): Promise<Cookie[]>;
-  setCookies(cookies: readonly Cookie[]): Promise<void>;
-  clearCookies(options?: CookieFilter): Promise<void>;
-  setViewport(size: { width: number; height: number }): Promise<void>;
-  emulateMedia(media: WebMedia): Promise<void>;
-  setNetwork(state: 'online' | 'offline'): Promise<void>;
-  onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
-  tabs(): readonly BrowserTab[];
-  waitForPopup(trigger: () => Promise<void>, options?: { timeout?: number }): Promise<BrowserTab>;
-  newTab(): Promise<BrowserTab>;
-  waitForDownload(
-    trigger: () => Promise<void>,
-    options?: { timeout?: number },
-  ): Promise<{ path: string; absolutePath: string; suggestedFilename: string }>;
-  waitForDownloads(
-    trigger: () => Promise<void>,
-    options: { count: number; timeout?: number },
-  ): Promise<readonly { path: string; absolutePath: string; suggestedFilename: string }[]>;
-  readonly keyboard: {
-    press(key: string): Promise<void>;
-    down(key: string): Promise<void>;
-    up(key: string): Promise<void>;
-    type(text: string): Promise<void>;
-  };
-  readonly mouse: {
-    move(x: number, y: number): Promise<void>;
-    wheel(deltaX: number, deltaY: number): Promise<void>;
-    down(): Promise<void>;
-    up(): Promise<void>;
-  };
-  readonly webmcp: {
-    tools(): Promise<readonly WebMcpTool[]>;
-    callTool(name: string, input?: { readonly [key: string]: JsonValue } | null): Promise<JsonValue>;
-  };
-  readonly clock: BrowserClock;
-}
-```
-
-### JsonValue
-
-```ts
-export type JsonPrimitive = string | number | boolean | null;
-
-export type JsonValue =
-  | JsonPrimitive
-  | { readonly [key: string]: JsonValue }
-  | readonly JsonValue[];
-```
 
 ## 関連項目
 

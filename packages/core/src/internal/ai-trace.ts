@@ -20,6 +20,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { Telemetry } from 'ai';
 import { providerFailureMessage } from './errors.ts';
+import { compareStrings } from './ids.ts';
 
 /** Longest step label quoted in a run name before truncation. */
 const MAX_LABEL_CHARS = 80;
@@ -473,8 +474,7 @@ export class AiTraceCollector {
    * in start order: viewers read file order as time order.
    */
   document(): AiTraceDocument {
-    const byStart = (a: { started_at: string }, b: { started_at: string }) =>
-      a.started_at < b.started_at ? -1 : a.started_at > b.started_at ? 1 : 0;
+    const byStart = (a: { started_at: string }, b: { started_at: string }) => compareStrings(a.started_at, b.started_at);
     return {
       runs: this.runs.toSorted(byStart),
       steps: this.steps.toSorted(byStart),

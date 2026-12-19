@@ -218,8 +218,9 @@ function section(prompt: string, name: string): string {
  * product verdicts; pass `'inconclusive'` for the third.
  */
 export function judgment(result: boolean | 'inconclusive', explanation: string): unknown {
-  const verdict = result === 'inconclusive' ? 'inconclusive' : result ? 'holds' : 'fails';
-  return { protocolVersion: 'agent-judgment-2', verdict, explanation };
+  const protocolVersion = 'agent-judgment-2';
+  if (result === 'inconclusive') return { protocolVersion, verdict: result, explanation };
+  return { protocolVersion, verdict: result ? 'holds' : 'fails', explanation };
 }
 
 

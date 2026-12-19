@@ -244,7 +244,10 @@ describe('vision details', () => {
     expect(fixture.actions.tapAt).toHaveBeenCalledTimes(3);
     const noVision = context({ tree: BUTTONS });
     noVision.observe.mockImplementation(fixture.observe.getMockImplementation()!);
-    const { model: plain } = scriptedDecision((id, keys, call) => ({ choice: id === 'operation' ? (call < 9 ? 'tap' : 'blocked') : (keys[0] ?? '') }));
+    const { model: plain } = scriptedDecision((id, keys, call) => {
+      if (id === 'operation') return { choice: call < 9 ? 'tap' : 'blocked' };
+      return { choice: keys[0] ?? '' };
+    });
     expect(await decisionExecutor({ model: plain }).runStep(noVision.ctx)).toMatchObject({ summary: 'Three actions in a row failed or changed nothing on screen.' });
   });
   it('gates a point on the mass around the scored position, not the top level', async () => {

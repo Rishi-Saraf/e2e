@@ -64,7 +64,7 @@ describe('test.step in a run', () => {
   });
 
   const steps = (title: string) =>
-    resultByTitle(outcome, title).attempts[0]!.steps.map((step) => [step.index, step.kind, step.api, step.label === '' ? '' : step.kind === 'step' ? step.label : '...', step.parent, step.phase, step.status]);
+    resultByTitle(outcome, title).attempts[0]!.steps.map((step) => [step.index, step.kind, step.api, step.label === '' || step.kind === 'step' ? step.label : '...', step.parent, step.phase, step.status]);
 
   it('records each step with the calls inside it as its children, in a report the schema takes', () => {
     const result = resultByTitle(outcome, 'reads the heading');

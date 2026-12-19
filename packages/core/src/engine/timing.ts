@@ -57,7 +57,7 @@ function callTimeoutReason(timeoutMs: number): EngineError {
 export function engineCall(operation: EngineCall): { readonly call: EngineCall; readonly done: () => void } {
   const timeout = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  if (operation.timeoutMs <= 0) timeout.abort(callTimeoutReason(operation.timeoutMs));
+  if (operation.timeoutMs <= 0) {timeout.abort(callTimeoutReason(operation.timeoutMs));}
   else if (operation.timeoutMs <= MAX_TIMER_MS) {
     timer = setTimeout(() => timeout.abort(callTimeoutReason(operation.timeoutMs)), operation.timeoutMs);
     timer.unref?.();

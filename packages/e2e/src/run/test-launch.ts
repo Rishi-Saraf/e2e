@@ -130,7 +130,8 @@ async function openClient(
     throwClosingErrors(remaining, `closing context "${name}"`, `context "${name}": `);
   };
   try {
-    const state = storage !== undefined ? restoredStorage('launch()', storage, target) : session === undefined ? undefined : await hosting.restore!(session);
+    const saved = session === undefined ? undefined : await hosting.restore!(session);
+    const state = storage === undefined ? saved : restoredStorage('launch()', storage, target);
     if (destination) {
       dedicated = await startHost({
         config, target, headed: hosting.headed, signal: interrupt,

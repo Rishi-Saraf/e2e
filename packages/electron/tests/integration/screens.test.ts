@@ -111,6 +111,7 @@ describe('screens', () => {
 
     await expect(second.getByRole('heading').count()).rejects.toThrow(/has closed/);
     await expect(second.getByRole('button').tap()).rejects.toThrow(/has closed/);
+    await expect(second.getByRole('button').press('Enter')).rejects.toThrow(/has closed/);
     await expect(second.keyboard.press('a')).rejects.toThrow(/has closed/);
     await expect(second.swipe({ direction: 'down' })).rejects.toThrow(/has closed/);
     await expect(second.tapAt({ x: 10, y: 10 })).rejects.toThrow(/has closed/);

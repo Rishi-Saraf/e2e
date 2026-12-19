@@ -444,7 +444,7 @@ export class StepTraceSession {
         if (this.consumedReplay && this.toolStop?.kind !== 'threw') await this.evict();
         return;
       case 'passed':
-        if (this.repairedAfterEndMismatch()) await this.evict();
+        if (this.repairedAfterEndMismatch()) {await this.evict();}
         else if (this.replayedWhole || this.keepsEntryAfterThrow()) {
           this.cache.staged.push({
             kind: 'keep',
@@ -587,12 +587,8 @@ export class StepTraceSession {
     // itself (`keepsEntryAfterThrow`).
     if (outcome.toolStop?.kind === 'uncacheable') this.recorder?.recordGap(outcome.toolStop.tool);
     const end = outcome.completed && start?.kind === 'semantic' ? await this.endStateMatches(trace, start, screens) : undefined;
-    const stopReason: HandOffReason | undefined = outcome.completed
-      ? end?.matches === true
-        ? undefined
-        : 'end-mismatch'
-      : (outcome.stopReason ?? 'action-failed');
-    if (stopReason === undefined) return this.selfFinalize(trace, outcome);
+    if (outcome.completed && end?.matches === true) return this.selfFinalize(trace, outcome);
+    const stopReason: HandOffReason = outcome.completed ? 'end-mismatch' : outcome.stopReason ?? 'action-failed';
     const detail = stopDetail(outcome, stopReason, trace, end?.failure);
     if (outcome.summaries.length === 0 && outcome.uncertainAction === undefined) {
       // A prefix that performed nothing is a miss with a name, not a
@@ -852,7 +848,8 @@ function stopDetail(outcome: ReplayOutcome, reason: HandOffReason, trace: Action
     const where = trace.endPath === undefined ? '' : ` on ${trace.endPath}`;
     if (failure === 'already-showing') return `every recorded action ran, but the recorded outcome already showed${where} before the replay acted there, so nothing proves the replay produced it`;
     const expected = (trace.endAnchors ?? []).slice(0, 2).map(describeAnchor);
-    const what = failure !== undefined ? mismatchParts(failure) : expected.length > 0 ? `expected ${expected.join(', ')}` : '';
+    const expectedText = expected.length > 0 ? `expected ${expected.join(', ')}` : '';
+    const what = failure === undefined ? expectedText : mismatchParts(failure);
     return `every recorded action ran, but the recorded end state did not show${where}${what === '' ? '' : `: ${what}`}`;
   }
   const at = outcome.stoppedAt;

@@ -395,8 +395,19 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 
 - O localizador vem do alvo como a observação mais recente o listou, antes de a
   ação rodar. Ele é o primeiro entre papel e nome, rótulo, placeholder, texto
-  e test id que corresponde ao alvo e a nada mais na tela ao vivo, como
-  [`locate`](#locate) o informaria.
+  e test id que corresponde ao alvo e a nada mais no documento do alvo.
+  [`locate`](#locate) busca no documento principal.
+- Para um controle dentro de um iframe web observado, a linha começa com
+  [`screen.frameLocator(...)`](/reference/web#framelocator), uma vez por frame.
+  Importe `test` de `@e2e-dev/web` para ter a tela web tipada.
+  Um comentário sinaliza um frame selecionado pela posição. Se um seletor for
+  ocultado, se um iframe estiver dentro de uma shadow root ou se a engine não
+  conseguir verificar o caminho, a ação roda mesmo assim. O MCP informa
+  `No test line` e deixa um comentário no rascunho.
+- Dentro de um frame, `type_secret`, `upload` e digitar um nome de usuário
+  configurado com `type` ou `type_at` deixam só um comentário no rascunho. A
+  ação roda mesmo assim. No replay, o mesmo seletor de frame poderia enviar
+  credenciais, segredos ou arquivos para outro site.
 - Um localizador que também corresponde a outros nós é restringido: aos nós
   que renderizam (`{ visible: true }`), depois dentro de um contêiner
   (`getByRole("listitem").filter({ hasText: "Offer B" })`), depois pela posição
@@ -413,11 +424,12 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | --- | --- |
 | Abrir a sessão, sem [`test`](#running-a-test) | `screen.navigate(path)` para um caminho explícito ou a URL web configurada. Um app `file:` usa um caminho relativo ao arquivo configurado. Um app fixado começa com `app.open()`. |
 | `tap`, `double_tap`, `long_press`, `right_click`, `hover` | `tap()`, `doubleTap()`, `longPress()`, `secondaryTap()`, `hover()`, com quaisquer `modifiers` |
-| `type` em um nó | `fill(value)`; o nome de usuário de uma credencial como `credentials.user(name).username` |
-| `type_secret` | `fill(credentials.user(name).password)` ou `fill(secrets.get(name))`, nunca o valor |
+| `type` em um nó | `fill(value)` para texto comum. Um nome de usuário configurado usa `credentials.user(name).username` só fora de frames. |
+| `type_secret` | `fill(credentials.user(name).password)` ou `fill(secrets.get(name))` fora de frames, nunca o valor |
 | `press` em um nó, uma vez | `press(key)` |
 | `select`, `check` | `selectOption(label)`, `check()` ou `uncheck()` |
-| `drag`, `upload` | `dragTo(locator)`, `setInputFiles(files)` |
+| `drag` | `dragTo(locator)` |
+| `upload` | `setInputFiles(files)` fora de frames |
 | `scroll_to` até um nó | `scrollIntoView()` |
 | `navigate`, `back` | `screen.navigate(url)`, com uma URL na origem do app escrita como caminho. O rascunho inclui `screen.back()` quando a engine aceita essa chamada em testes. |
 | `tap_at` onde a engine aceita um ponto solto | `screen.tapAt({ x, y })` em pixels CSS do viewport, com um comentário dizendo que um ponto só vale enquanto o layout não muda |
@@ -776,7 +788,9 @@ um vídeo em `<output>/videos/<session>/`. Se a execução já grava a tentativa
 `start_recording` retorna um erro com o diretório de vídeos da execução.
 
 Use `close_session` para se desconectar e deixar o teste pausado. A resposta
-inclui o caminho de qualquer gravação salva ao se desconectar.
+inclui o caminho de qualquer gravação salva ao se desconectar. Se a execução
+não confirmar a desconexão em 60 segundos, `close_session` falha com
+`NO_SESSION` e a sessão é fechada mesmo assim.
 
 Pressione Enter ou rode `npx e2e run --step next` para retomar o teste e
 encerrar a conexão na hora. Qualquer gravação ainda em andamento é salva em
@@ -940,9 +954,10 @@ assim: cada um abre uma sessão e passa o id dela em todo `tools`, `call` e
 
 | Código | Quando |
 | --- | --- |
-| `0` | O cliente se desconecta, com ou sem uma sessão aberta, ou um sinal encerra o servidor. |
+| `0` | O cliente se desconecta, com ou sem uma sessão aberta, ou um primeiro sinal encerra o servidor de forma limpa. |
 | `1` | Um erro não capturado encerra o servidor. |
 | `2` | A linha de comando é inválida. |
+| `130` | Um segundo `SIGINT` ou `SIGTERM` interrompe o encerramento depois de matar os grupos de processos dos apps gerenciados. |
 | O [código de categoria](/reference/cli#exit-codes) do erro | Uma falha na inicialização. |
 
 Falhas de configuração e de engine voltam como erros de ferramenta com os

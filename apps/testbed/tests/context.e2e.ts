@@ -67,7 +67,10 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     expect(await screen.title()).toBe('Checkout');
     const opener = await context.waitForScreen({ title: 'Checkout' });
     expect(opener === screen).toBe(false);
-    expect((await context.screens()).map((each) => (each === opener ? 'screen' : each === popup ? 'popup' : 'other'))).toEqual(['screen', 'popup']);
+    const screens = await context.screens();
+    expect(screens).toHaveLength(2);
+    expect(screens[0] === opener).toBe(true);
+    expect(screens[1] === popup).toBe(true);
     expect((await context.screens({ title: /^Rec/ })).map((each) => each === popup)).toEqual([true]);
 
     await popup.close();

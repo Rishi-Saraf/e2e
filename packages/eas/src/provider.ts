@@ -14,6 +14,11 @@ import { appConfigProjectId } from './project.ts';
  */
 const DEFAULT_MAX_IDLE_TIME_MINUTES = 10;
 
+/** A provider may reject with an Error or a plain message. */
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
 /** How often a starting session is polled; a simulator takes about three minutes to queue, boot, and install a build. */
 const POLL_INTERVAL_MS = 5_000;
 
@@ -191,9 +196,9 @@ export function expoSimulators(options: ExpoSimulatorsOptions = {}): DeviceProvi
         leaseClients.delete(created.id);
         const outcome = await client.stop(created.id, AbortSignal.timeout(10_000)).then(
           () => 'stopped it',
-          (stopCause: unknown) => `stopping it failed, so Expo stops it at its idle or duration limit (${stopCause instanceof Error ? stopCause.message : String(stopCause)})`,
+          (stopCause: unknown) => `stopping it failed, so Expo stops it at its idle or duration limit (${messageOf(stopCause)})`,
         );
-        const reason = request.signal.aborted ? 'cancelled' : cause instanceof Error ? cause.message : String(cause);
+        const reason = request.signal.aborted ? 'cancelled' : messageOf(cause);
         throw new Error(`simulator session ${created.id} ${what}: ${reason}; ${outcome}, ${created.url}`, { cause });
       };
       const session = await ready(client, created.id, request).catch((cause: unknown) => abandon('did not become ready', cause));

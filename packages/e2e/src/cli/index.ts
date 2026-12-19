@@ -30,10 +30,12 @@ import { initCompletedEvent, runCompletedEvent, upgradeCompletedEvent, USAGE_ERR
 import { Telemetry } from '../telemetry/telemetry.ts';
 import { CACHE_DIR_DESCRIPTION, registerCacheCommand } from './cache-command.ts';
 import { registerMergeReportsCommand } from './merge-reports-command.ts';
+import { registerSessionCommand } from './session-command.ts';
 import { docsLine, examples, helpSection, pc } from './help.ts';
 import { EXIT_CODES } from './exit-codes.ts';
 import type { DoctorReport } from './doctor.ts';
 import { ERROR_CODE_LIMIT, feedback, FEEDBACK_LIMITS, FEEDBACK_TYPES, type FeedbackReport } from './feedback.ts';
+import { resolveInitBaseDir } from './init/cwd.ts';
 import type { InitFlagValues } from './init/flags.ts';
 import { parseList, parseNames } from './parse-names.ts';
 import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
@@ -202,6 +204,7 @@ const TAG_MODES = ['any', 'all'] as const satisfies readonly TagMode[];
 /** The selection flags `run` and `list` share, after `--config` and `--target`. */
 function selectionOptions(command: Command): Command {
   return command
+    .option('--selection <file>', 'only test files named in a JSON document {"include":["tests/login.e2e.ts"]}, with paths relative to the project root')
     .option(
       '--tag <tags>',
       'only tests carrying these tags, comma-separated or repeated: any of them, or every one with --tag-mode all',
@@ -220,6 +223,7 @@ function selectionOptions(command: Command): Command {
 
 /** The values the shared selection flags parse to. */
 interface SelectionFlagValues {
+  selection?: string;
   tag?: string[];
   tagMode: TagMode;
   excludeTag?: string[];
@@ -235,8 +239,9 @@ interface SelectionFlagValues {
 /** The shared selection flags as the runner's options. */
 function selectionRunOptions(
   options: SelectionFlagValues,
-): Pick<RunOptions, 'tags' | 'tagMode' | 'excludeTags' | 'grep' | 'grepInvert' | 'changedSince' | 'sinceLastRun' | 'lastFailed' | 'shard' | 'passWithNoTests'> {
+): Pick<RunOptions, 'selection' | 'tags' | 'tagMode' | 'excludeTags' | 'grep' | 'grepInvert' | 'changedSince' | 'sinceLastRun' | 'lastFailed' | 'shard' | 'passWithNoTests'> {
   return {
+    selection: options.selection,
     tags: options.tag,
     tagMode: options.tagMode,
     excludeTags: options.excludeTag,
@@ -421,26 +426,38 @@ function reportFailure(telemetry: Telemetry, cause: unknown): void {
 
 /**
  * `e2e explore` where no config is found: in a terminal, the init wizard runs
- * in the working directory first, and the exploration starts once it has
- * scaffolded with nothing left to do by hand. Returns whether to explore.
+ * in the working directory first (honoring `INIT_CWD` when `npx`/`npm exec`
+ * shifted `process.cwd()` up to a parent package), and the exploration starts
+ * in that directory once it has scaffolded with nothing left to do by hand.
+ * Returns whether to explore and the directory initialized, if any.
  * Without a terminal, or when discovery finds a config or refuses (two configs
  * side by side), nothing is written and the exploration reports what it finds.
  */
-async function initBeforeExplore(telemetry: Telemetry, command: Command): Promise<boolean> {
-  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return true;
-  const cwd = process.cwd();
+async function initBeforeExplore(telemetry: Telemetry, command: Command): Promise<{ readonly proceed: boolean; readonly cwd?: string }> {
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return { proceed: true };
+  const processCwd = process.cwd();
+  // Always let an existing config (or conflict) at process.cwd() govern explore,
+  // so TTY mode and explicit npm workspace selection stay consistent with non-TTY mode.
   try {
-    if (discoverConfig(cwd).configPath !== undefined) return true;
+    if (discoverConfig(processCwd).configPath !== undefined) return { proceed: true };
   } catch {
-    return true;
+    return { proceed: true };
+  }
+  const initDir = resolveInitBaseDir(processCwd);
+  if (initDir !== processCwd) {
+    try {
+      if (discoverConfig(initDir).configPath !== undefined) return { proceed: true };
+    } catch {
+      return { proceed: true };
+    }
   }
   // The invocation as typed, goal and flags included, for the line that tells the user what to run next.
   const continueWith = ['e2e', ...(command.parent?.args ?? [command.name()])];
   const { init } = await import('./init.ts');
-  const { exitCode, ready, ...outcome } = await init(cwd, { interactive: true, continueWith });
+  const { exitCode, ready, ...outcome } = await init(initDir, { interactive: true, continueWith });
   telemetry.record(initCompletedEvent(outcome));
   if (!ready) process.exitCode = exitCode;
-  return ready;
+  return ready ? { proceed: true, cwd: initDir } : { proceed: false };
 }
 
 /** `command` and every command below it. */
@@ -493,6 +510,7 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
           'e2e cache ls',
           'e2e upgrade',
           'e2e mcp',
+          'e2e session open',
           'e2e feedback --type bug -m "e2e list ignores --grep"',
           'e2e telemetry disable',
         ]),
@@ -511,7 +529,7 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
   // to act on it.
   program.hook('preAction', (_program, actionCommand) => {
     const command = commandPath(actionCommand);
-    if (command !== 'init' && command !== 'telemetry') telemetry.notice();
+    if (command !== 'init' && command !== 'telemetry' && command !== 'session' && !command.startsWith('session ')) telemetry.notice();
     telemetry.session(command, usedFlags(actionCommand));
     updateCheck.start(command);
   });
@@ -548,7 +566,8 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
       .action(async (directory: string | undefined, options: InitFlagValues, command: Command) => {
         const flags = checkInitFlags(options, command);
         const { init } = await import('./init.ts');
-        const { exitCode, ...outcome } = await init(resolvePath(process.cwd(), directory ?? '.'), {
+        const baseDir = resolveInitBaseDir(process.cwd());
+        const { exitCode, ...outcome } = await init(resolvePath(baseDir, directory ?? '.'), {
           ...flags,
           ...(directory === undefined ? {} : { directory }),
           // Prompts need a terminal on both ends; a pipe or a CI log has neither.
@@ -637,6 +656,8 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
       process.exitCode = await mcp(version, options, telemetry);
     });
 
+  registerSessionCommand(program, version, telemetry, argv);
+
   const runCommand = program
     .command('run')
     .summary('run the tests')
@@ -699,6 +720,7 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
           'e2e run --tag smoke --exclude-tag slow',
           "e2e run --grep checkout --grep-invert '/refund/i'",
           'e2e run --last-failed',
+          'e2e run --selection selection.json',
           'e2e run --changed-since origin/main',
           'e2e run --since-last-run',
           'e2e run --shard 2/3',
@@ -943,11 +965,17 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
         },
         command: Command,
       ) => {
-        if (options.config === undefined && !(await initBeforeExplore(telemetry, command))) return;
+        let exploreCwd: string | undefined;
+        if (options.config === undefined) {
+          const before = await initBeforeExplore(telemetry, command);
+          if (!before.proceed) return;
+          exploreCwd = before.cwd;
+        }
         const output = claimRunnerOutput();
         await runToOutcome(telemetry, command, async (signals) => {
           const { explore } = await import('../explore/index.ts');
           return explore({
+            ...(exploreCwd === undefined ? {} : { cwd: exploreCwd }),
             processOutput: output,
             goal,
             configPath: options.config,
@@ -1000,6 +1028,7 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
           'e2e list --grep checkout',
           'e2e list --shard 2/3',
           'e2e list --reporter json',
+          'e2e list --selection selection.json --reporter json',
           'e2e list --changed-since origin/main',
           'e2e list --since-last-run',
         ]),
@@ -1091,7 +1120,8 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
       output.end();
       if (options.json === true) writeTerminal('stdout', `${JSON.stringify(report, null, 2)}\n`);
       else process.stdout.write(formatDoctorReport(report));
-      process.exitCode = signals.interruptSignal.aborted ? 130 : report.ok ? 0 : 2;
+      const exitCode = report.ok ? 0 : 2;
+      process.exitCode = signals.interruptSignal.aborted ? 130 : exitCode;
     });
 
   registerCacheCommand(program);

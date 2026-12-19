@@ -18,13 +18,15 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 | --- | --- |
 | Install, config, targets, services, models | `quickstart.mdx`, `reference/config.mdx`, `models.mdx`, `services.mdx` |
 | Test structure, hooks, fixtures, auth sessions | `reference/test.mdx`, `fixtures.mdx`, `authentication.mdx` |
+| Local and hosted mobile sessions, device support and cleanup | `mobile.mdx`, `reference/mobile.mdx` |
 | Locators, actions, assertions, context, multi-user, API tests | `reference/screen.mdx`, `reference/expect.mdx`, `reference/context.mdx`, `reference/request.mdx`, `api-testing.mdx` |
 | Agent steps, budgets, replay cache, executors | `agent-steps.mdx`, `reference/agent.mdx`, `cache.mdx`, `agents.mdx` |
 | Standalone core (`@e2e-dev/core`) | `core.mdx`, `reference/core.mdx` |
-| CLI flags, CI, reporters, filtering | `reference/cli.mdx`, `ci.mdx`, `reference/reporters.mdx` |
+| CLI flags, CI, reporters, combined `--last-failed` reports | `reference/cli.mdx`, `ci.mdx`, `reference/reporters.mdx` |
+| Filter tests by a pull request diff or a JSON selection | `filters.mdx`, `reference/cli.mdx`, `reference/runner.mdx` |
 | Debugging failures & error codes | `debugging.mdx`, `reference/errors.mdx` |
 | Migrating from Playwright, Cypress, etc. | `migrate/<runner>.mdx` (e.g. `migrate/playwright.mdx`, `migrate/cypress.mdx`) |
-| Live MCP sessions, explore, engines | `reference/mcp.mdx`, `explore.mdx`, `web.mdx`, `reference/web.mdx`, `mobile.mdx`, `desktop.mdx`, `electron.mdx` |
+| Live MCP sessions, explore, engines | `reference/mcp.mdx`, `explore.mdx`, `web.mdx`, `reference/web.mdx`, `mobile.mdx`, `reference/mobile.mdx`, `desktop.mdx`, `electron.mdx` |
 
 ## Rules
 

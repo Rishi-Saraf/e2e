@@ -9,6 +9,7 @@ const UNREACHABLE_PATTERN =
 
 /** Returns the matched network error code when `cause` reports an unreachable server. */
 export function unreachableReason(cause: unknown): string | undefined {
-  const message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
+  const message = cause instanceof Error ? cause.message : cause;
+  if (typeof message !== 'string') return undefined;
   return UNREACHABLE_PATTERN.exec(message)?.[0];
 }

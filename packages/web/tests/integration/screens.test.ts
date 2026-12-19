@@ -257,7 +257,7 @@ describe('screens', () => {
       expect(await members(FIRST_SCREEN).evaluate("document.querySelector('input').value")).toBe('');
 
       await handle.performAt({ x: 5, y: 5 }, { kind: 'tap' }, on);
-      await handle.perform(observed.root.ref, { kind: 'swipe', direction: 'down' }, on);
+      await handle.perform(observed.root.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, on);
       await expect.poll(() => members(popup.id).evaluate('window.scrollY > 0')).toBe(true);
       expect(await members(FIRST_SCREEN).evaluate('window.scrollY')).toBe(0);
 
@@ -527,6 +527,21 @@ describe('screens', () => {
       await handle.resize({ width: 500, height: 400 }, at(popup.id));
       expect(await members(popup.id).evaluate('window.innerWidth')).toBe(500);
       expect(await members(FIRST_SCREEN).evaluate('window.innerWidth')).toBe(500);
+    });
+  });
+
+  it('a popup gets the size its window.open features ask for, and a later popup the context viewport', async () => {
+    await withHandle(async ({ handle, members }) => {
+      // A wallet or OAuth popup lays out at the size it asked for, not at the opener's.
+      await members(FIRST_SCREEN).evaluate("void window.open('/other', 'wallet', 'popup,width=480,height=640')");
+      let wallet: EngineScreen | undefined;
+      await expect.poll(async () => {
+        wallet = (await list(handle)).find((screen) => screen.title === 'Other');
+        return wallet;
+      }, { timeout: 10_000 }).toBeDefined();
+      expect(await members(wallet!.id).evaluate('JSON.stringify([innerWidth, innerHeight])')).toBe('[480,640]');
+      const popup = await openPopup(handle);
+      expect(await members(popup.id).evaluate('JSON.stringify([innerWidth, innerHeight])')).toBe('[1280,720]');
     });
   });
 

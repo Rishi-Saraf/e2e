@@ -21,6 +21,13 @@ import {
   schemaProblems,
 } from './examples-registry.ts';
 
+/** The linked target depends on whether the registry overrides the default README. */
+function readmeHint(readme: string | false | undefined): string {
+  if (readme === false) return 'is the repository public with that folder?';
+  if (readme) return 'is the repository public with that file?';
+  return 'is the repository public with a README.md in that folder? Without one, set readme.';
+}
+
 async function readmeProblems(registry: Registry): Promise<string[]> {
   const remote = registry.examples.filter((example) => !isLocalFolder(example.repository));
   const results = await Promise.all(
@@ -29,9 +36,8 @@ async function readmeProblems(registry: Registry): Promise<string[]> {
       const url = readmeUrl(example) ?? example.repository;
       try {
         const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(15_000) });
-        return response.ok
-          ? undefined
-          : `examples "${example.slug}": HEAD ${url} answered ${response.status}; ${example.readme === false ? 'is the repository public with that folder?' : example.readme ? 'is the repository public with that file?' : 'is the repository public with a README.md in that folder? Without one, set readme.'}`;
+        if (response.ok) return undefined;
+        return `examples "${example.slug}": HEAD ${url} answered ${response.status}; ${readmeHint(example.readme)}`;
       } catch (error) {
         return `examples "${example.slug}": HEAD ${url} failed: ${error instanceof Error ? error.message : String(error)}`;
       }

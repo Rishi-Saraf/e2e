@@ -246,7 +246,7 @@ test('quits and reopens', async ({ app, desktop, screen }) => {
 | [`keyboard`](#keyboard) | `{ press, type }` |
 | [`closeApp`](#closeapp) | `Promise<void>` |
 
-每个异步成员都会记录为一个名为 `desktop.<method>` 的步骤，受 [`actionTimeout`](/reference/config#actiontimeout) 限制。`waitForWindow` 和 `window` 接受以毫秒为单位的 `timeout` 选项以覆盖该超时。相关类型定义见[类型](#types)。
+每个异步成员都会记录为一个名为 `desktop.<method>` 的步骤，受 [`actionTimeout`](/reference/config#actiontimeout) 限制。`waitForWindow` 和 `window` 接受以毫秒为单位的 `timeout` 选项以覆盖该超时。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -396,7 +396,6 @@ expect(await main.isActive()).toBe(true);
 - 当活动窗口关闭时，获得焦点的窗口会重新成为活动窗口。
 - macOS 27 可能会在应用上方显示 Siri 对话框，只有测试显式激活它时才会被读取。
 - 位于其他 macOS 空间（Space）中的窗口仍然可读。在 Windows 上，位于其他虚拟桌面上的窗口不会被列出。
-- 声明见 [`DesktopWindow`](#types)。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -517,30 +516,6 @@ expect(await main.isActive()).toBe(true);
 - 密码字段永远不会暴露其值，并在截图中被涂黑。
 - 如果截图无法遮盖密码字段，或窗口深度超过 `maxDepth`、元素数超过单次读取上限，截图会以 `POLICY_DENIED` 失败而不会保存。
 - 运行退出时会自动清理临时状态。如果应用或工作进程在运行中途被强制终止，下一次桌面端运行会自动清理残留的应用进程。
-
-## 类型
-
-`@e2e-dev/desktop` 导出 `DesktopEngine`、`DesktopOptions`、`DesktopPlatform`、`Desktop`、`DesktopFixtures`、`DesktopContext`、`DesktopWindow` 和 `WindowMatcher`。运行时导出包括 `desktop`（也是默认导出）以及带有 `desktop` 测试夹具类型、并将 `context` 和 `screen` 类型设为 [`WindowContext` 和 `WindowScreen`](/reference/context#types) 的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。
-
-`@e2e-dev/desktop/engine` 仅导出 `desktop` 和类型定义（不含 `test`），供使用 [`@e2e-dev/core`](/reference/core) 驱动桌面应用的程序使用。未安装 `e2e` 时，`desktop()` 仍可正常加载，但使用主入口导出的 `test` 会抛出 `RUNNER_NOT_INSTALLED`。
-
-`DesktopOptions` 的各个成员声明见[选项](#options)，`Desktop` 的各个成员声明见 [desktop 测试夹具](#context-members)。
-
-```ts
-export type DesktopPlatform = 'macos' | 'windows';
-
-export interface DesktopWindow {
-  title(): Promise<string>;
-  isActive(): Promise<boolean>;
-  isClosed(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface WindowMatcher {
-  readonly title: string | RegExp;
-}
-```
 
 ## 相关内容
 

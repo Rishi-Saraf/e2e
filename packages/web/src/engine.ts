@@ -41,8 +41,8 @@ export interface PlaywrightLiveSurface {
 export function surfaceOf(context: unknown): PlaywrightLiveSurface | undefined {
   const surface = boundSurface(context);
   if (surface) return { page: () => surface.requirePage(), context: () => surface.requireContext() };
-  if (isPlainObject(context) && 'name' in context && context.name === 'web'
-    && 'platform' in context && context.platform === 'web' && 'start' in context && typeof context.start === 'function') {
+  if (!isPlainObject(context) || !('name' in context) || context.name !== 'web') return undefined;
+  if ('platform' in context && context.platform === 'web' && 'start' in context && typeof context.start === 'function') {
     throw new ConfigurationError('INVALID_CONFIG', 'Use surfaceOf(context) instead of surfaceOf(engine). One web() engine can serve multiple contexts.');
   }
   return undefined;
@@ -119,10 +119,19 @@ function resolveWebSettings(options: WebOptions): WebSettings {
       `web({ connect }) requires the chromium browser; CDP attach is chromium-only, got "${options.browser}"`,
     );
   }
+  if (options.touchscreen === true && typeof options.browser === 'string' && options.browser !== 'chromium') {
+    throw new ConfigurationError(
+      'UNSUPPORTED_CAPABILITY',
+      `web({ touchscreen: true }) is only supported on Chromium, got "${options.browser}". Use browser: 'chromium'`,
+    );
+  }
   if (options.headers !== undefined) validateHeaders(options.headers);
   if (options.credentialOrigins !== undefined) validateCredentialOrigins(options.credentialOrigins);
   if (options.testIdAttribute !== undefined) validateTestIdAttribute(options.testIdAttribute);
   if (options.chromiumSandbox !== undefined) validateChromiumSandbox(options.chromiumSandbox);
+  if (options.touchscreen !== undefined && typeof options.touchscreen !== 'boolean') {
+    throw new ConfigurationError('INVALID_CONFIG', `web({ touchscreen }) must be a boolean, got ${kindOf(options.touchscreen)}`);
+  }
   if (options.userAgent !== undefined) validateUserAgent(options.userAgent, options.headers);
   validateMedia(options);
   if (options.initScripts !== undefined) validateInitScripts(options.initScripts);
@@ -146,6 +155,7 @@ const WEB_OPTION_KEYS: readonly string[] = Object.keys({
   headers: true,
   credentialOrigins: true,
   testIdAttribute: true,
+  touchscreen: true,
   userAgent: true,
   locale: true,
   timezoneId: true,
@@ -254,8 +264,8 @@ function validateWebMcp(options: WebOptions, provider: BrowserProvider | undefin
     throw new ConfigurationError('INVALID_CONFIG', `web({ webMcp }) must be true or false, got ${JSON.stringify(options.webMcp)}`);
   }
   if (!options.webMcp) return;
-  const elsewhere = provider !== undefined ? `browser provider "${provider.name}"` : options.connect !== undefined ? 'connect' : undefined;
-  if (elsewhere !== undefined) {
+  if (provider !== undefined || options.connect !== undefined) {
+    const elsewhere = provider !== undefined ? `browser provider "${provider.name}"` : 'connect';
     throw new ConfigurationError(
       'INVALID_CONFIG',
       `web({ webMcp }) is a launch setting, and with ${elsewhere} the engine does not launch the browser; start that browser with --enable-features=WebMCP and remove webMcp`,

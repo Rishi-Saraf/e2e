@@ -33,10 +33,11 @@ describe('agent-device daemon start', () => {
     const handle = engine(startDaemon);
     const controller = new AbortController();
     const { signal } = controller;
-    const pending =
-      step === 'provision' ? handle.provision!({ ...common, runId: 'run-1', targetName: 'ios', demand: 1, signal })
-      : step === 'doctor' ? handle.doctor!({ ...common, signal })
-      : handle.start!({ ...common, signal });
+    const pending = {
+      provision: () => handle.provision!({ ...common, runId: 'run-1', targetName: 'ios', demand: 1, signal }),
+      doctor: () => handle.doctor!({ ...common, signal }),
+      prepare: () => handle.start!({ ...common, signal }),
+    }[step]();
     await vi.waitFor(() => expect(startDaemon).toHaveBeenCalledOnce());
     controller.abort();
     await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });

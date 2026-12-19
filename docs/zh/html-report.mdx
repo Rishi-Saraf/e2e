@@ -105,7 +105,9 @@ bunx e2e report
 视频不会做任何遮罩处理，因此输入的密码会明文显示在画面中。在分享产物或内嵌媒体资源的报告页面前，请先检查视频内容。详见[仍可能泄露的内容](/security#what-can-still-leak)。
 </Warning>
 
-如果希望只分享单个文件，可设置 `htmlReporter({ media: 'embed' })`。此时截图和视频会直接内嵌到页面中，文件体积也会随录制数量增加而变大。由托管浏览器或设备服务保存的视频仍保持为链接。设置 `media: 'none'` 则不包含媒体文件，生成体积小巧的纯文本页面。完整选项列表请参阅 [`htmlReporter()`](/reference/reporters#htmlreporter)。
+如果只想分享一个文件，可设置 `htmlReporter({ media: 'screenshots' })`，只嵌入截图，省略视频和下载文件；也可设置 `htmlReporter({ media: 'embed' })`，同时嵌入截图和视频，每段录制都会增加文件体积。托管浏览器或设备服务保存的视频仍以链接呈现。设置 `media: 'none'` 则不附带媒体文件，生成体积较小的纯文本页面。完整选项见 [`htmlReporter()`](/reference/reporters#htmlreporter)。
+
+在 GitHub Actions 中，可以用 `@e2e-dev/github` 的 [`github({ artifact: htmlReport() })`](/github#pull-request-artifacts) 将交互式报告直接发布到拉取请求的 **Artifacts** 标签页。报告默认嵌入截图，无需先生成本地文件。
 
 ## 下一步
 

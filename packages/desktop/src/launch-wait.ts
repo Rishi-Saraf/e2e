@@ -118,7 +118,7 @@ export async function windowReadable(operation: EngineCall, launched: LaunchedAp
       // A window whose root the app did not answer for is there but not readable yet, which is what this wait is for.
       if (!screen.rootUnread) return;
       sawWindow = true;
-    } else if (current !== undefined) listedNone = true;
+    } else if (current !== undefined) {listedNone = true;}
     // An app that quit (or crashed) on its own never shows a window.
     if (await launched.exited()) {
       const quit = launched.attached ? `${app} quit while the session attached to it` : `${app} quit right after it launched, before it showed a window${handOffClause(': ', launched.runningBefore)}`;

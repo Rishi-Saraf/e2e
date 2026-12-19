@@ -4,18 +4,22 @@
  * observation. A control the app replaces or navigates away from once it is
  * picked took the click, so the action is done; a control the click never
  * reached stays a stale node, one that commits its state after a timer is
- * waited for, and one the click never changes fails at the deadline.
+ * waited for, and one the click never changes fails at the deadline. A box
+ * the app sets to the wanted state while the check waits for it is not
+ * clicked, on Chromium and WebKit.
  */
 
+import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { chromium, webkit, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LocatorAction, SemanticNode } from '@e2e-dev/core/engine';
 import { classifyActionError, dispatchLocatorAction } from '../../src/actions.ts';
 import { ElementList } from '../../src/element-list.ts';
 import { captureDocument } from '../../src/observation.ts';
 import type { ActionTarget } from '../../src/support.ts';
+import { call, openHandle, startWorker, testPage, type AnyWorker, type OpenedHandle } from '../helpers/harness.ts';
 import { Published } from '../helpers/published.ts';
 
 let browser: Browser;
@@ -532,5 +536,43 @@ describe('an action cancelled while its stand-in read is in flight', () => {
       ).rejects.toThrow('cancelled');
       expect(await page.isChecked(selector)).toBe(false);
     }
+  });
+});
+
+/** Chromium, and WebKit when its build is installed: the run may lack it, as CI does. */
+const ENGINES = [
+  { name: 'Chromium', options: {}, installed: true },
+  { name: 'WebKit', options: { browser: 'webkit' }, installed: existsSync(webkit.executablePath()) },
+] as const;
+
+describe.each(ENGINES)('a box the app checks while the check waits for it, in $name', ({ options, installed }) => {
+  let worker: AnyWorker | undefined;
+  let opened: OpenedHandle | undefined;
+  beforeAll(async () => {
+    if (!installed) return;
+    ({ worker } = await startWorker(options));
+    opened = await openHandle(worker);
+  }, 60_000);
+  afterAll(async () => {
+    await opened?.close();
+    await worker?.dispose({ signal: AbortSignal.timeout(30_000) });
+  });
+
+  it.skipIf(!installed)('clicks nothing, so the state the app set stays', async () => {
+    const { handle } = opened!;
+    await handle.navigate({ url: 'about:blank' }, call());
+    const shown = await testPage(handle);
+    await shown.setContent('<input type="checkbox" id="box" disabled onchange="window.saved = this.checked">');
+    const [box] = await handle.locate({ kind: 'custom', type: 'selector', value: '#box' }, call());
+    // A settings page that loads the saved preference, then enables the box.
+    await shown.evaluate(() => {
+      setTimeout(() => {
+        const loaded = document.querySelector<HTMLInputElement>('#box')!;
+        loaded.checked = true;
+        loaded.disabled = false;
+      }, 300);
+    });
+    await handle.perform(box!.ref, { kind: 'check' }, call({ timeoutMs: 5000 }));
+    expect(await shown.evaluate(() => [document.querySelector<HTMLInputElement>('#box')!.checked, Reflect.get(window, 'saved') ?? null])).toEqual([true, null]);
   });
 });

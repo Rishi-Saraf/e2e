@@ -22,6 +22,13 @@ const DOWNLOAD_POLL_MS = 500;
 /** An error's message, or the thrown value as text. */
 const messageOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
+/** Explain why a newly created session must be stopped before it can be leased. */
+function acquisitionFailure(unrecorded: unknown, cdpUrl: string | undefined): string {
+  if (unrecorded !== undefined) return `could not be recorded for the run's sweep (${messageOf(unrecorded)})`;
+  if (cdpUrl === undefined) return 'started without a CDP URL';
+  return 'arrived after the request was cancelled';
+}
+
 /** The Notte console page of one session, which needs a console sign-in rather than a token. */
 const consoleUrl = (sessionId: string): string => `https://console.notte.cc/sessions/${sessionId}`;
 
@@ -98,12 +105,7 @@ export function notte(options: NotteOptions = {}): BrowserProvider {
       );
       const { cdpUrl } = session;
       if (unrecorded !== undefined || cdpUrl === undefined || request.signal.aborted) {
-        const why =
-          unrecorded !== undefined
-            ? `could not be recorded for the run's sweep (${messageOf(unrecorded)})`
-            : cdpUrl === undefined
-              ? 'started without a CDP URL'
-              : 'arrived after the request was cancelled';
+        const why = acquisitionFailure(unrecorded, cdpUrl);
         const fallback = unrecorded === undefined ? "the run's sweep or Notte's idle_timeout_minutes ends it" : "Notte's idle_timeout_minutes ends it";
         const outcome = await client.stop(session.sessionId, AbortSignal.timeout(10_000)).then(
           async () => {

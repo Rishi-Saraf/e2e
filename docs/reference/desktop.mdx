@@ -60,14 +60,6 @@ target's `app`; see [The app under test](#the-app-under-test).
 desktop({ physicalInput: true, maxDepth: 32 });
 ```
 
-| Option | Type | Default |
-| --- | --- | --- |
-| [`snapshot`](#snapshot) | `'full' \| 'interactive'` | `'full'` |
-| [`physicalInput`](#physicalinput) | `boolean` | `false` |
-| [`settle`](#settle) | `number \| false` | `150` |
-| [`maxDepth`](#maxdepth) | `number` | `24` |
-| [`attach`](#attach) | `boolean` | `false` |
-
 Every optional value also accepts `undefined`, so an unset `process.env`
 value needs no conditional spread. Parse a set one first: a string for a
 boolean or a number is `INVALID_CONFIG`.
@@ -81,6 +73,16 @@ boolean or a number is `INVALID_CONFIG`.
 | `INVALID_CONFIG` | `maxDepth` is not a whole number from 1 to 50. |
 | `INVALID_CONFIG` | `attach` is not a boolean. |
 | `INVALID_CONFIG` | `attach` is `true` on Windows, which cannot attach yet. Fails when the worker starts. |
+
+<Fold>
+
+| Option | Type | Default |
+| --- | --- | --- |
+| [`snapshot`](#snapshot) | `'full' \| 'interactive'` | `'full'` |
+| [`physicalInput`](#physicalinput) | `boolean` | `false` |
+| [`settle`](#settle) | `number \| false` | `150` |
+| [`maxDepth`](#maxdepth) | `number` | `24` |
+| [`attach`](#attach) | `boolean` | `false` |
 
 #### `snapshot`
 
@@ -305,6 +307,8 @@ flag also get `-E2EDesktopLaunch=<token>` as their last launch argument.
 | `storage` | Not declared. A `test.setup` session is refused when tests are collected, since the engine saves no state. |
 | Workers | One worker per desktop target. |
 
+</Fold>
+
 ### Context members
 
 When migrating from `e2e` 0.26.1,
@@ -333,13 +337,14 @@ test('quits and reopens', async ({ app, screen }) => {
 | [`app.close`](#close) | `Promise<void>` |
 
 `screen.keyboard` is on each screen. Every async member is a recorded step,
-bounded by [`actionTimeout`](/reference/config#actiontimeout). The types the
-entries use are under [Types](#types).
+bounded by [`actionTimeout`](/reference/config#actiontimeout).
 
 | Throws | When |
 | --- | --- |
 | `ACTION_FAILED` | The member's budget expired. |
 | `ENGINE_FAILURE` | The native driver failed. Without the Accessibility permission, the message says which permission to grant. |
+
+<Fold>
 
 #### `platform`
 
@@ -456,6 +461,8 @@ await expect(main).toHaveTitle('My App');
 | --- | --- |
 | `ACTION_FAILED` | `title` or `activate` on a window that has closed. |
 | `ACTION_FAILED` | `close` on a window that has no close button, or that stays open. Its button was pressed. |
+
+</Fold>
 
 ## Input
 
@@ -793,31 +800,6 @@ fail with a message that says so.
 - Temporary state is cleaned up when the run exits. If an app or worker gets
   killed mid-run, the next desktop run cleans up the leftover app process
   automatically.
-
-## Types
-
-`DesktopEngine`, `DesktopOptions`, `DesktopPlatform`, `DesktopApp`,
-`DesktopMetadata`, `DesktopFixtures`, `DesktopContext`, and `DesktopScreen`
-are exported from `@e2e-dev/desktop`. The runtime exports are `desktop`, also the default
-export, and `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, and
-`afterAll`, typed with `context` and `screen` as
-[`DesktopContext` and `WindowScreen`](/reference/context#types).
-
-`@e2e-dev/desktop/engine` exports `desktop` and the automation types without `test` or `DesktopFixtures`, for
-a program that drives a desktop app with [`@e2e-dev/core`](/reference/core).
-Without `e2e` installed, `desktop()` still loads, and `test` from the main
-entry throws `RUNNER_NOT_INSTALLED` when used.
-
-See [Options](#options) for `DesktopOptions`. `DesktopApp` and `DesktopScreen`
-are the core `App` and `WindowScreen` types.
-
-```ts
-export type DesktopPlatform = 'macos' | 'windows';
-
-export interface DesktopMetadata {
-  readonly driverVersion: string;
-}
-```
 
 ## Related
 

@@ -30,6 +30,9 @@ const REMOVES = candidate(CART, 'cart', 'removes an item');
 const SIGNS_IN = candidate(LOGIN, 'signs in');
 const FINDS = candidate(SEARCH, 'finds a product');
 
+/** The provider options that turn on Jev's long context. */
+const LONG_CONTEXT = { typesafe: { longContext: true } };
+
 /** The question the filter asks about the test at `titlePath` in `file`. */
 function asked(file: string, ...titlePath: string[]): string {
   return `Can the diff change what the e2e test "${titlePath.join(' > ')}" in ${file} checks? testFiles["${file}"] is its file, hooks included.`;
@@ -592,6 +595,26 @@ describe('decisionFilter', () => {
     const { model, requests } = scriptedJudge(() => 0);
     const result = await decisionFilter({ model }).filter([ADDS, SIGNS_IN], filterContext(cartRepo(change)).context);
     expect(result).toEqual({ exclude: {}, relevance: scored([ADDS, SIGNS_IN], 0.5), note: 'the diff is over 60 kB, so the decision filter left nothing out' });
+    expect(requests).toEqual([]);
+  });
+
+  it('includes files after the first 60 kB of a long-context diff', async () => {
+    const repo = changedRepo(
+      { 'src/cart.ts': 'export const total = 1;\n', [CART]: sized('adds an item', 45_000), [LOGIN]: sized('signs in', 45_000) },
+      { 'src/cart.ts': `${'x'.repeat(200_000)}\n` },
+    );
+    const { model, requests } = scriptedJudge((text) => (text.includes('signs in') ? 0 : 0.9));
+    const { context } = filterContext({ ...repo, files: [...repo.files, 'src/coupon.ts'] });
+    const result = await decisionFilter({ model, providerOptions: LONG_CONTEXT }).filter([ADDS, SIGNS_IN], context);
+    expect(result).toEqual({ exclude: { [SIGNS_IN.id]: '0% likely affected' }, relevance: { [ADDS.id]: 0.9, [SIGNS_IN.id]: 0 }, note: '1 call, 10 tokens' });
+    expect(requests[0]?.state).toMatchObject({ diff: expect.stringContaining('src/coupon.ts') });
+    expect(Object.keys(sent(requests[0]))).toEqual([CART, LOGIN]);
+  });
+
+  it('makes no call and leaves nothing out when the diff is over 450 kB with long context on', async () => {
+    const { model, requests } = scriptedJudge(() => 0);
+    const result = await decisionFilter({ model, providerOptions: LONG_CONTEXT }).filter([ADDS], filterContext(cartRepo({ 'src/cart.ts': `${'x'.repeat(450_000)}\n` })).context);
+    expect(result).toEqual({ exclude: {}, relevance: scored([ADDS], 0.5), note: 'the diff is over 450 kB, so the decision filter left nothing out' });
     expect(requests).toEqual([]);
   });
 

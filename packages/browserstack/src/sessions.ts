@@ -173,6 +173,11 @@ async function request(url: URL, auth: string, signal: AbortSignal, what: string
   const clean = (text: string) => (hide === undefined ? text : redact(text, hide));
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), timeoutMs);
+  const failureReason = (cause: unknown): string => {
+    if (signal.aborted) return 'cancelled';
+    if (timeout.signal.aborted) return `got no answer within ${timeoutMs / 1000} s`;
+    return `failed: ${clean(cause instanceof Error ? cause.message : String(cause))}`;
+  };
   let response: Response;
   let text: string;
   try {
@@ -183,7 +188,7 @@ async function request(url: URL, auth: string, signal: AbortSignal, what: string
     });
     text = await response.text();
   } catch (cause) {
-    const failure = signal.aborted ? 'cancelled' : timeout.signal.aborted ? `got no answer within ${timeoutMs / 1000} s` : `failed: ${clean(cause instanceof Error ? cause.message : String(cause))}`;
+    const failure = failureReason(cause);
     if (hide === undefined) throw new Error(`${what} ${failure}`, { cause });
     // The error may carry the hidden URL in its own cause or properties, so only its redacted message is kept.
     throw withCause(`${what} ${failure}`, redactedError(cause, hide));

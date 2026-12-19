@@ -68,6 +68,9 @@ export function writeExpectations(
   const lines = new Map<string, string>();
   for (const [key, reason] of expected) if (!pages.has(pageOf(key))) lines.set(key, reason);
   for (const key of seen) lines.set(key, expected.get(key) ?? TODO_REASON);
-  const body = [...lines].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, reason]) => `${key}${SEPARATOR}${reason}`);
+  const body = [...lines].toSorted(([a], [b]) => {
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
+  }).map(([key, reason]) => `${key}${SEPARATOR}${reason}`);
   writeFileSync(file, `${header}\n${body.join('\n')}\n`);
 }

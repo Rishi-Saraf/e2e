@@ -245,12 +245,17 @@ function requireCoordinates(coordinates: unknown): { latitude: number; longitude
   return { latitude: coordinate(given, 'latitude', 90), longitude: coordinate(given, 'longitude', 180) };
 }
 
+/** Avoid running a caller's object conversion code while reporting an invalid coordinate. */
+function coordinateLabel(value: unknown): string {
+  if (typeof value === 'string') return JSON.stringify(value);
+  return typeof value === 'object' && value !== null ? 'type object' : String(value);
+}
+
 /** One coordinate within ±`limit`, or `INVALID_ARGUMENT` showing what was given. */
 function coordinate(given: Record<string, unknown>, name: 'latitude' | 'longitude', limit: number): number {
   const value = given[name];
   if (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit) return value;
-  const shown = typeof value === 'string' ? JSON.stringify(value) : typeof value === 'object' && value !== null ? `type ${typeof value}` : String(value);
-  throw new TestError('INVALID_ARGUMENT', `context.setLocation: ${name} must be a finite number from -${limit} to ${limit}, got ${shown}`);
+  throw new TestError('INVALID_ARGUMENT', `context.setLocation: ${name} must be a finite number from -${limit} to ${limit}, got ${coordinateLabel(value)}`);
 }
 
 /** The raw driver session a surface is bound to: `context.unstable_raw`, and what `unstable_deviceSession()` hands a custom tool. */

@@ -90,8 +90,6 @@ export function defineConfig<
 | [`telemetry`](#telemetry) | `boolean` | `true` |
 | [`ignoreSnapshots`](#ignoresnapshots) | `boolean` | `false` |
 
-完整声明见 [`E2EConfig`](#e2econfig)。
-
 - 任意层级出现未知键都会导致 `INVALID_CONFIG`。没有顶层 `app` 键：每个测试目标声明[它测试的应用](#the-app-under-test)。
 - 除 [`expect.toHaveScreenshot`](#expect-tohavescreenshot) 中的小数外，所有数值都必须是安全整数。
 - 此处及 `app.command`、`agents` 中所有以毫秒计的超时值最大为 2147483647（约 24 天）。超出此值会导致 `INVALID_CONFIG`。
@@ -404,8 +402,6 @@ targets: [
 - `{ engine: web(), app: { url } }` 就是一个完整的测试目标。
 - 如果测试的 `platforms` 不包含测试目标的平台，或其 [`targets`](/reference/test#targets) 不包含该测试目标的名称，该测试会在此测试目标上跳过。被选中测试所依赖的 `test.setup` 必须能够在该测试目标上运行，否则选择过程会以 `COLLECTION_ERROR` 失败。
 
-完整声明见 [`Target`](#target)。
-
 #### `name`
 
 `--target`、报告、会话和产物路径使用的 ID。
@@ -667,8 +663,6 @@ command: {
 `log` 包含未经脱敏的原始输出。请将它保存在被忽略的目录中。
 </Warning>
 
-完整声明见 [`CommandConfig`](#commandconfig)。
-
 #### `readyUrl`
 
 持续轮询此 URL，直到 `command` 就绪，返回 200–499 状态码。
@@ -780,8 +774,6 @@ artifacts: {
 - 尝试对每次调用最多等待 5 分钟。超时后会中止调用的 `signal`，不记录 `ref` 并继续前进，因此挂起的存储最多使对应测试延迟 5 分钟。如需重试，请在此时限内完成。
 
 旧写法（`artifacts: ['screenshot', 'trace']`、`artifacts.kinds`、`artifacts.trace`、`artifacts.video`）会以 `INVALID_CONFIG` 失败，并指出对应的顶层 [`trace` 或 `video`](#recording) 选项。
-
-声明见 [`ArtifactsConfig`](#artifactsconfig)。
 
 #### `put`
 
@@ -996,7 +988,7 @@ export default {
 | `COLLECTION_ERROR` | 测试或分组指定未知智能体名称。 |
 | `INVALID_ARGUMENT` | 调用指定未知智能体名称。 |
 
-参阅[智能体与角色](/agents)。声明见 [`AgentConfig`](#agentconfig)。
+参阅[智能体与角色](/agents)。
 
 #### `model`
 
@@ -1020,7 +1012,7 @@ model: gateway('openai/gpt-6-luna-fast'),
 - 传入字符串会导致 `INVALID_CONFIG`，并提示应使用的构造函数。
 - 智能体绝不会回退到 `default` 的模型。参阅[解析顺序](#resolution-order)。
 
-参阅[模型](/models)和 [`ModelInstance`](#modelinstance)。
+参阅[模型](/models)和 `ModelInstance`。
 
 #### `judge`
 
@@ -1204,8 +1196,6 @@ export default {
 | --- | --- |
 | `INVALID_CONFIG` | 无效的 `name`、不是 `{ name, filter }` 的条目，或使用裸函数（例如 `decisionFilter`）代替 `decisionFilter({ model })`。 |
 
-声明见 [`TestFilter`](#testfilter)，由 `e2e` 导出。
-
 ### services
 
 被测应用的依赖服务（例如邮件 API 或数据库），按名称作为键。每个条目使用 `defineService` 定义：
@@ -1231,7 +1221,7 @@ export default defineConfig({
 });
 ```
 
-`start` 是一个异步生成器。你在其中启动依赖项，通过一次 `yield` 返回希望测试获取的值，并在 `yield` 之后停止该依赖项。当不再需要这些服务时，会执行 `yield` 之后的代码。`{ signal }` 会传入 `start`，当启动或停止耗时过长时该信号会中止（参阅 [`ServiceStartContext`](#service)）。
+`start` 是一个异步生成器。你在其中启动依赖项，通过一次 `yield` 返回希望测试获取的值，并在 `yield` 之后停止该依赖项。当不再需要这些服务时，会执行 `yield` 之后的代码。`{ signal }` 会传入 `start`，当启动或停止耗时过长时该信号会中止（参阅 `ServiceStartContext`）。
 
 在服务上，`startupTimeout` 和 `shutdownTimeout` 分别是以毫秒为单位的启动时限（默认 60000）和停止时限（默认 10000）。
 
@@ -1251,8 +1241,6 @@ export default defineConfig({
 | `SERVICE_START_FAILED` | `start` 抛出错误、未 `yield` 就结束、不是异步生成器，或未在 `startupTimeout` 内 `yield`。 |
 | `INVALID_SERVICE_VALUE` | `yield` 出的值不是普通对象、包含无法复制的值（例如自定义类实例），或在 `Map` 或 `Set` 中包含函数。参阅[服务可以返回什么值](/services#what-a-service-can-yield)。 |
 | `SERVICE_STOP_FAILED` | `yield` 之后的代码抛出错误、进行了第二次 `yield`，或未在服务的 `shutdownTimeout` 内完成。 |
-
-声明见 [`Service`](#service)，由 `e2e` 导出。
 
 ### credentials
 
@@ -1278,7 +1266,7 @@ credentials: {
 | `INVALID_CONFIG` | 存在 `admin` 凭据，同时还有名称恰好为 `admin.password` 的 `secrets` 条目。 |
 | `INVALID_CONFIG` | 两个凭据名称映射到同一个 `E2E_USER_<NAME>_*` 覆盖变量，例如 `svc-a` 和 `svc_a`（参阅[环境变量](/reference/environment)）。 |
 
-参阅[身份验证](/authentication)。声明见 [`CredentialConfig`](#credentialconfig)。
+参阅[身份验证](/authentication)。
 
 #### `username`
 
@@ -1334,7 +1322,7 @@ secrets: {
 - 每个条目必须解析为至少 6 个字符（码点）的字符串或函数；其他值都会导致 `INVALID_CONFIG`。填充时，提供方的返回值也受同一最短长度限制，否则会导致 `SECRET_UNAVAILABLE`。
 - 两个条目名称映射到同一个变量时（例如 `api-key` 和 `api_key`），会导致 `INVALID_CONFIG`。
 
-声明见 [`SecretConfig`](#secretconfig)。参阅[密码以外的机密值](/authentication#secrets-that-are-not-passwords)。
+参阅[密码以外的机密值](/authentication#secrets-that-are-not-passwords)。
 
 #### `secrets.get()`
 
@@ -1376,7 +1364,7 @@ cache: { mode: 'read-write', dir: '.e2e/cache', strict: true },
 | [`dir`](#dir) | `string` | `'.e2e/cache'` |
 | [`strict`](#strict) | `boolean` | `false` |
 
-单个字符串是 `{ mode }` 的简写：`cache: 'read-only'`。参阅[缓存](/cache)。声明见 [`CacheConfig`](#cacheconfig)。
+单个字符串是 `{ mode }` 的简写：`cache: 'read-only'`。参阅[缓存](/cache)。
 
 #### `mode`
 
@@ -1559,344 +1547,3 @@ e2e 自行编译 TypeScript 和 JSX。这类文件中的导入按照 TypeScript 
 - 每个文件独立编译，不带类型信息。因此，如果类型未使用 `import type` 导入，且该导入保留在输出中（例如 `emitDecoratorMetadata` 下被装饰成员的类型、重新导出的类型），就会加载失败。错误会指出需要修改的导入。
 - 未使用 `with { type: 'json' }` 导入的 JSON 文件，会将解析后的内容作为默认导出加载。
 - 堆栈追踪和失败位置指向 TypeScript 源码，也支持通过其他加载器的 source map 映射（`NODE_OPTIONS=--import tsx`）。
-
-## 类型
-
-### `E2EConfig`
-
-```ts
-export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
-  projectId?: string;
-  targets: readonly Target<Services>[];
-  tests?: string | readonly string[];
-  timeout?: number;
-  launchTimeout?: number;
-  actionTimeout?: number;
-  expect?: {
-    timeout?: number;
-    toPass?: PassOptions;
-    toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
-  };
-  /** The older spelling of `expect.timeout`. */
-  assertionTimeout?: number;
-  /** The older spelling of `expect.toPass`. */
-  toPass?: PassOptions;
-  cleanupTimeout?: number;
-  retries?: number;
-  failOnSkippedFailure?: boolean;
-  maxDuration?: number;
-  workers?: number;
-  fullyParallel?: boolean;
-  artifacts?: ArtifactsConfig;
-  trace?: RecordingMode;
-  video?: RecordingMode;
-  output?: string;
-  snapshotPathTemplate?: string;
-  reporters?: readonly (BuiltinReporter | Reporter)[];
-  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
-  filters?: readonly TestFilter[];
-  services?: Readonly<Record<string, Service | undefined>>;
-  cache?: CacheMode | CacheConfig;
-  credentials?: Readonly<Record<string, CredentialConfig | undefined>>;
-  secrets?: Readonly<Record<string, SecretConfig | undefined>>;
-  telemetry?: boolean;
-  ignoreSnapshots?: boolean;
-}
-```
-
-### `Target`
-
-```ts
-export interface Target<Services = Readonly<Record<string, unknown>>> {
-  name?: string;
-  engine: EngineHandle;
-  app?: TargetApp<Services>;
-  trace?: RecordingMode;
-  video?: RecordingMode;
-  fullyParallel?: boolean;
-}
-```
-
-### `CommandConfig`
-
-```ts
-export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
-  executable: string;
-  args?: readonly string[];
-  cwd?: string;
-  env?:
-    | Readonly<Record<string, string>>
-    | ((context: { readonly services: Services }) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);
-  inheritEnv?: readonly string[];
-  startupTimeout?: number;
-  shutdownTimeout?: number;
-  log?: string;
-  reuseExisting?: boolean;
-}
-```
-
-### `Service`
-
-```ts
-export type Service<Value extends object = object> = {
-  startupTimeout?: number;
-  shutdownTimeout?: number;
-  start(context: ServiceStartContext): AsyncGenerator<Value, void, undefined>;
-};
-
-export type ServiceStartContext = {
-  readonly signal: AbortSignal;
-};
-
-export function defineService<Value extends object>(
-  service: Service<Value> & { start(context: ServiceStartContext): AsyncGenerator<NoInfer<CopyableServiceValue<Value>>, void, undefined> },
-): Service<Value>;
-```
-
-| 字段 | 说明 |
-| --- | --- |
-| `ServiceStartContext.signal` | 在启动被取消、服务未在 `startupTimeout` 内 `yield`、`yield` 之后的代码未在 `shutdownTimeout` 内完成，或在 `e2e run` / `e2e explore` 期间（测试运行中或服务停止过程中）第二次按下 Ctrl+C 时中止。 |
-
-`defineService` 原样返回该服务。`yield` 出的值上的每个函数在测试和 `env` 函数中都会变为异步函数（`ServiceValue<Value>`），其余所有值会被复制。如果 `yield` 出的值无法复制到测试中，会报类型错误。
-
-### `ArtifactsConfig`
-
-```ts
-export interface ArtifactsConfig {
-  store?: ArtifactStore;
-}
-
-export interface ArtifactStore {
-  put(artifact: StoredArtifact, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
-  putLink?(link: StoredArtifactLink, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
-}
-
-export interface ArtifactStoreCallOptions {
-  readonly signal: AbortSignal;
-}
-
-export interface StoredArtifact {
-  readonly kind: 'screenshot' | 'video' | 'download' | 'log';
-  readonly mediaType: string;
-  readonly file: string;
-  readonly bytes: Uint8Array;
-  readonly size: number;
-  readonly sha256: string;
-  readonly path: string;
-  readonly redaction: 'complete' | 'incomplete';
-  readonly runId: string;
-  readonly testId: string;
-  readonly attemptId: string;
-  readonly stepId?: string;
-  readonly startedAt?: string;
-}
-
-export interface StoredArtifactLink {
-  readonly kind: 'video';
-  readonly url: string;
-  readonly mediaType: string;
-  readonly redaction: 'incomplete';
-  readonly runId: string;
-  readonly testId: string;
-  readonly attemptId: string;
-  readonly startedAt: string;
-  readonly stepId?: string;
-}
-```
-
-| 字段 | 说明 |
-| --- | --- |
-| `ArtifactStoreCallOptions.signal` | 5 分钟后尝试停止等待该调用时触发中止。 |
-| `StoredArtifact.file` | 文件的绝对路径，在调用结束或超时前持续有效。 |
-| `StoredArtifact.bytes` | 已弃用：首次访问时同步读取整个文件。请改用 `file`。 |
-| `StoredArtifact.path` | 相对于报告的路径，使用 `/` 分隔符，在同一测试的多次运行间保持稳定。 |
-| `StoredArtifact.redaction` | 运行器对该文件的遮罩程度，与报告中的记录一致。 |
-| `StoredArtifact.stepId` | 生成该产物时正在运行的步骤（如有）。 |
-| `StoredArtifact.startedAt` | 基于时间的产物（例如视频片段）开始录制的时间。 |
-| `StoredArtifactLink.url` | 服务提供该录制的 `http(s)` URL。 |
-| `StoredArtifactLink.redaction` | 始终为 `incomplete`：录制不遮罩任何内容。 |
-| `StoredArtifactLink.startedAt` | 录制开始的时间，ISO 时间戳格式。 |
-| `StoredArtifactLink.stepId` | 注册该录制时正在运行的步骤（如有）。 |
-
-### `AgentConfig`
-
-```ts
-export interface AgentTool {
-  readonly tool: object;
-  readonly annotations: { readonly mutates: boolean; readonly platforms?: readonly string[] };
-}
-
-export interface AgentOptions {
-  model?: ModelInstance;
-  judge?: ModelInstance;
-  context?: string;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  judgmentTimeout?: number;
-  maxObservationBytes?: number;
-  maxInputTokens?: number;
-  maxContextBytes?: number;
-  providerOptions?: Readonly<Record<string, ProviderOptions[string] | undefined>>;
-}
-
-export type AgentToolFactory<Services = Readonly<Record<string, unknown>>> = (
-  context: { readonly services: Services },
-) => AgentTool;
-
-export type AgentToolEntry<Services = Readonly<Record<string, unknown>>> =
-  | AgentTool
-  | AgentToolFactory<Services>;
-
-export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentOptions &
-  (
-    | {
-        system?: string;
-        tools?: Readonly<Record<string, AgentToolEntry<Services> | undefined>>;
-      }
-    | {
-        executor: StepExecutor;
-      }
-  );
-```
-
-### `ModelInstance`
-
-AI SDK LanguageModelV2+ 实例。其提供方负责传输和凭据。
-
-```ts
-export interface ModelInstance {
-  readonly specificationVersion: string;
-  readonly provider: string;
-  readonly modelId: string;
-  readonly doGenerate: (...args: never[]) => unknown;
-}
-```
-
-### `TestFilter`
-
-```ts
-interface TestFilter {
-  readonly name: string;
-  readonly filter: (tests: readonly TestFilterCandidate[], context: TestFilterContext) => TestFilterResult | Promise<TestFilterResult>;
-}
-
-interface TestFilterCandidate {
-  readonly id: string;
-  readonly file: string;
-  readonly titlePath: readonly string[];
-  readonly tags: readonly string[];
-  readonly setupFile?: string;
-  readonly setupFiles?: readonly string[];
-}
-
-interface TestFilterContext {
-  readonly projectRoot: string;
-  readonly changes: TestFilterChanges;
-  readonly configFile?: string | undefined;
-  readonly signal: AbortSignal;
-  log(line: string): void;
-  redact(text: string): string;
-}
-
-interface TestFilterChanges {
-  readonly base: string;
-  readonly root: string;
-  readonly files: readonly string[];
-}
-
-interface TestFilterResult {
-  readonly exclude: Readonly<Record<string, string>>;
-  readonly relevance?: Readonly<Record<string, number>>;
-  readonly note?: string;
-}
-```
-
-| 字段 | 说明 |
-| --- | --- |
-| `TestFilter.name` | 在报告和错误信息中标识该过滤器。 |
-| `TestFilterCandidate.id` | 报告中的 `testId`，也是 `exclude` 和 `relevance` 使用的键。 |
-| `TestFilterCandidate.file` | 测试文件相对于项目根目录的路径。 |
-| `TestFilterCandidate.titlePath` | describe 标题，最后是测试标题。 |
-| `TestFilterCandidate.tags` | describe 链上的标签，最后是测试自身的标签。 |
-| `TestFilterCandidate.setupFile` | 保存该测试会话的准备测试文件相对于项目根目录的路径。没有时省略。 |
-| `TestFilterCandidate.setupFiles` | 保存该测试的 `session` 及各个 [`sessions`](/reference/test#sessions) 的准备测试文件相对于项目根目录的路径。没有时省略。 |
-| `TestFilterContext.projectRoot` | 项目根目录的绝对路径，拼写与磁盘上一致，与 `changes.root` 相同。 |
-| `TestFilterContext.configFile` | 本次运行加载的配置文件，相对于 `changes.root`（与 `changes.files` 一致）。对于配置对象或仓库外的文件为 `undefined`。 |
-| `TestFilterContext.signal` | 运行被中断时中止，或在 5 分钟后以 `TimeoutError` 中止。 |
-| `TestFilterContext.log` | 打印一行进度信息。 |
-| `TestFilterContext.redact` | 替换 `text` 中每个静态机密值和凭据密码，以及其中任意连续 8 个及以上的字符片段。 |
-| `TestFilterChanges.base` | `--changed-since` 引用与 `HEAD` 的合并基点。 |
-| `TestFilterChanges.root` | 代码仓库根目录的绝对路径，拼写与磁盘上一致，与 `projectRoot` 相同。 |
-| `TestFilterChanges.files` | 所有变更文件相对于仓库根目录的 POSIX 路径，包括未提交和未跟踪的文件。已排序，且永不为空。 |
-| `TestFilterResult.exclude` | 要排除的测试，按 `id` 索引，每项附带一条在报告中显示的非空原因。未传给该过滤器的已收集测试 `id` 会被忽略；其他未知 `id` 会导致过滤器失败。 |
-| `TestFilterResult.relevance` | 每个测试在本次变更下失败的可能性，按 `id` 索引（同 `exclude`），范围 0 到 1；超出范围的分数会导致过滤器失败。每个测试目标按 75%、50% 和 25% 分档，优先启动可能性最高的文件；测试目标之间按其最优文件所在档位排序，同档按配置顺序。未被任何过滤器评分的测试计为 0，被多个过滤器评分的测试取最高分。 |
-| `TestFilterResult.note` | 关于整体决策的一行说明。 |
-
-`TestFilter`、`TestFilterCandidate`、`TestFilterContext`、`TestFilterChanges` 和 `TestFilterResult` 由 `e2e` 导出。
-
-如果过滤器抛出错误、返回无效结果，或运行超过 5 分钟，就不会排除任何测试，并会通过警告说明。它抛出的错误可以携带 `relevance`，结构与 `TestFilterResult` 中相同：运行仍会优先启动最可能受影响的测试。参阅[测试过滤器](/filters#write-your-own)。
-
-### `CredentialConfig`
-
-```ts
-export interface CredentialConfig {
-  username: string;
-  password: string | SecretProvider;
-}
-
-type SecretProvider = () => string | Promise<string>;
-
-export interface Credential {
-  readonly name: string;
-  readonly username: string;
-  readonly password: Secret;
-  readonly [credentialBrand]: true;
-}
-```
-
-### `SecretConfig`
-
-```ts
-export type SecretConfig = string | SecretProvider;
-
-export type SecretPurpose = 'password' | 'generic-secret';
-
-export interface Secret {
-  readonly name: string;
-  readonly purpose: SecretPurpose;
-  readonly [secretBrand]: true;
-}
-```
-
-| 字段 | 说明 |
-| --- | --- |
-| `Secret.name` | `secrets` 中的条目名称，或凭据密码对应的 `<credential>.password`。 |
-| `Secret.purpose` | 智能体可将值填入的位置：`password` 只能填入密码输入框，`generic-secret`（API 密钥、令牌、来自环境的任何值）可填入任意可编辑输入框。`locator.fill` 不检查此项。 |
-
-### `CacheConfig`
-
-```ts
-export interface CacheConfig {
-  mode?: CacheMode;
-  store?: CacheStore;
-  dir?: string;
-  strict?: boolean;
-}
-
-export interface CacheStore {
-  readonly writable: boolean;
-  read(keyHash: string): Promise<CacheReadResult>;
-  write(keyHash: string, payload: ActionTrace): Promise<{ bytes: number } | undefined>;
-  delete?(keyHash: string): Promise<void>;
-}
-
-export type CacheReadResult =
-  | { readonly status: 'hit'; readonly entry: TraceEntry; readonly bytes: number }
-  | { readonly status: 'miss' }
-  | { readonly status: 'invalid'; readonly reason: string; readonly bytes?: number };
-```
-
-| 字段 | 说明 |
-| --- | --- |
-| `CacheStore.write` | 持久化一条追踪记录并返回其字节大小，未写入时返回 `undefined`。 |
-| `CacheStore.delete` | 可选。尽力驱逐一条条目。当已回放或刚录制的流程涉及失败的尝试时调用，以便该条目在下次通过时重新录制。未实现此方法的存储会保持过期状态，直到下次确认写入。 |

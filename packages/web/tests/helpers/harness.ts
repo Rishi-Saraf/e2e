@@ -213,11 +213,10 @@ export function testStep(steps: RecordedStep[] = [], timeouts: StepTimeouts = {}
     let budget: number;
     try {
       const declared = typeof options.timeout === 'function' ? options.timeout(...args) : options.timeout;
-      budget =
-        declared === undefined || declared === 'action' ? action
-        : declared === 'assertion' ? assertion
-        : declared === 'test' || declared === 'lifecycle' || declared === 'navigation' || declared === false ? test
-        : stepTimeout(declared, options.name);
+      if (declared === undefined || declared === 'action') budget = action;
+      else if (declared === 'assertion') budget = assertion;
+      else if (declared === 'test' || declared === 'lifecycle' || declared === 'navigation' || declared === false) budget = test;
+      else budget = stepTimeout(declared, options.name);
     } catch (cause) {
       return Promise.reject(cause);
     }

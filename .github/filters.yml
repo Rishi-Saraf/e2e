@@ -5,10 +5,12 @@
 # workflow-level `paths:` filter would leave the gate pending and block the
 # merge.
 #
-# The suites run the built packages, so a runner change reaches both, an
-# engine change one. A package's own tests never reach a benchmark: `dist` is
-# built from `src/` only. Every list includes this file and its workflow, so a
-# change to the gate runs what it gates.
+# The web suite runs on runner and web engine changes (`*runner` + `web`);
+# `mobile` triggers only on mobile-specific changes so non-mobile PRs do not
+# pay for macOS simulator runs (the daily `nightly-agent-device` run covers
+# runner changes on `main`). A package's own tests never reach a benchmark:
+# `dist` is built from `src/` only. Every list includes this file and its
+# workflow, so a change to the gate runs what it gates.
 runner: &runner
   - '.github/actions/workspace-install/**'
   - '.github/actions/node/**'
@@ -50,16 +52,16 @@ web-crosscheck:
   - 'packages/web/tests/integration/crosscheck.test.ts'
 
 mobile:
-  - *runner
   - '.github/scripts/prepare-android-emulator.mjs'
   - 'packages/mobile/**'
   - 'packages/limrun/**'
   - 'packages/argent-cloud/**'
-  - 'packages/github/**'
-  - 'packages/html-reporter/**'
   - 'apps/mobile-benchmark/**'
+  - '!packages/*/tests/**'
+  - '!**/*.md'
   - '.github/workflows/mobile.yml'
   - '.github/actions/expo-app/**'
+  - '.github/filters.yml'
 
 docs:
   - 'README.md'

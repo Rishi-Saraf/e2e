@@ -51,6 +51,7 @@ Use the right MDX component when it reduces clutter:
 - `CodeGroup` with `npm`, `pnpm`, and `bun` tabs for every shell block running `npx` or `npm install`/`ci` (`docs:check` enforces this).
 - `Tabs` for mutually exclusive paths (OS, platform, auth) - never nest tabs.
 - `Steps` for ordered setup, `Accordion` for optional examples or quirks, `ShowMore` (with a unique `id`) for long secondary procedures.
+- `Fold` wraps a run of sibling headings on any page into collapsible rows, each holding everything under its heading.
 - `Note` (at most one per section) for requirements, `Warning` only for data loss or leaked secrets.
 
 Don't hide a required step inside an `Accordion` or `ShowMore`. Indent bullet lists inside JSX tags at least as far as the tag itself so MDX compiles cleanly.

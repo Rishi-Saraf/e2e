@@ -114,6 +114,13 @@ export function StepStatusIcon({ status }: { status: Step['status'] }) {
   );
 }
 
+/** The default and mint tags have their own backgrounds. Status tags use their text color. */
+function tagColor(tone: Tone | 'mint' | undefined): string {
+  if (tone === undefined) return 'bg-shade-700 text-shade-300';
+  if (tone === 'mint') return 'bg-mint/15 text-mint';
+  return `bg-current/15 ${TONE_TEXT[tone]}`;
+}
+
 /** Which edge of its tag a hint lines up with; tags near the right of the page use `end` so the hint stays on screen. */
 type HintAlign = 'start' | 'end';
 
@@ -132,8 +139,7 @@ export function Tag({
   hint?: string | undefined;
   align?: HintAlign;
 }) {
-  const color =
-    tone === undefined ? 'bg-shade-700 text-shade-300' : tone === 'mint' ? 'bg-mint/15 text-mint' : `bg-current/15 ${TONE_TEXT[tone]}`;
+  const color = tagColor(tone);
   if (hint === undefined) return <span className={`e2e-tag ${color}`}>{children}</span>;
   return (
     <span className={`e2e-tag group/tag relative cursor-help ${color}`} aria-description={hint}>

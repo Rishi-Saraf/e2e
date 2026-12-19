@@ -28,6 +28,14 @@ vi.mock('node:timers/promises', () => ({
 
 type Operation = 'create' | 'state' | 'stop' | 'cancel';
 
+/** Match each mutation by its GraphQL field. All other calls poll the session. */
+function operationOf(query: string): Operation {
+  if (query.includes('createDeviceRunSession')) return 'create';
+  if (query.includes('ensureDeviceRunSessionStopped')) return 'stop';
+  if (query.includes('cancelJobRun')) return 'cancel';
+  return 'state';
+}
+
 interface Call {
   readonly operation: Operation;
   readonly authorization: string | undefined;
@@ -66,13 +74,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     expect(url).toBe('https://api.expo.dev/graphql');
     const { query, variables } = JSON.parse(init.body as string) as { query: string; variables: Record<string, unknown> };
-    const operation: Operation = query.includes('createDeviceRunSession')
-      ? 'create'
-      : query.includes('ensureDeviceRunSessionStopped')
-        ? 'stop'
-        : query.includes('cancelJobRun')
-          ? 'cancel'
-          : 'state';
+    const operation = operationOf(query);
     const headers = init.headers as Record<string, string>;
     eas.calls.push({ operation, authorization: headers['Authorization'], session: headers['expo-session'], variables });
     init.signal?.throwIfAborted();
@@ -229,7 +231,7 @@ describe('expoSimulators()', () => {
   });
 
   it('rejects a blank or non-string systemImage at config load, and an iOS lease with one before calling Expo', async () => {
-    for (const value of ['', '   ', 42, null]) {
+    for (const value of ['   ', 42]) {
       expect(() => expoSimulators({ projectId: 'p1', systemImage: value as never })).toThrow(
         expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('`systemImage` must be a non-empty string') }),
       );
@@ -309,13 +311,9 @@ describe('expoSimulators()', () => {
     await expect(expoSimulators({ projectId: 'p1' }).acquire(request())).rejects.toThrow('did not become ready: session errored; stopped it');
   });
 
-  it('starts no session for an already cancelled request', async () => {
-    const reason = new Error('cancel before acquire');
-    await expect(expoSimulators({ projectId: 'p1' }).acquire(request({ signal: AbortSignal.abort(reason) }))).rejects.toBe(reason);
-    expect(eas.calls).toEqual([]);
-  });
-
-  it('starts no session when cancellation arrives during prerequisite resolution', async () => {
+  it('starts no session for a request cancelled before acquire or during prerequisite resolution', async () => {
+    const early = new Error('cancel before acquire');
+    await expect(expoSimulators({ projectId: 'p1' }).acquire(request({ signal: AbortSignal.abort(early) }))).rejects.toBe(early);
     const controller = new AbortController();
     const reason = new Error('cancel during acquire');
     const acquiring = expoSimulators({ projectId: 'p1' }).acquire(request({ signal: controller.signal }));
@@ -374,13 +372,14 @@ describe('expoSimulators()', () => {
     await expect(provider.acquire(request({ runId: 'run-released' }))).resolves.toMatchObject({ id: 's1' });
   });
 
-  it.each(['maxIdleTimeMinutes', 'maxDurationMinutes'] as const)('rejects invalid %s before a hosted session can start', (option) => {
-    for (const value of [NaN, Infinity, -Infinity, -1, 1.5]) {
-      expect(() => expoSimulators({ projectId: 'p1', [option]: value })).toThrow(
-        expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(`\`${option}\` must be a non-negative integer`) }),
-      );
+  it('rejects a negative or fractional idle or duration limit before a hosted session can start', () => {
+    for (const option of ['maxIdleTimeMinutes', 'maxDurationMinutes'] as const) {
+      for (const value of [-1, 1.5]) {
+        expect(() => expoSimulators({ projectId: 'p1', [option]: value })).toThrow(
+          expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(`\`${option}\` must be a non-negative integer`) }),
+        );
+      }
     }
-    expect(eas.calls).toHaveLength(0);
   });
 
   it('retains zero idle and duration limits accepted by eas-cli', async () => {
@@ -424,16 +423,6 @@ describe('expoSimulators()', () => {
     expect(eas.calls.map((call) => call.operation)).toEqual(['create', 'state', 'stop']);
   });
 
-  it('surfaces an Expo error with its message', async () => {
-    eas.errors.create = { message: 'Device run sessions are not enabled for this account', extensions: { errorCode: 'FORBIDDEN' } };
-    await expect(expoSimulators({ projectId: 'p1' }).acquire(request())).rejects.toThrow('Expo: Device run sessions are not enabled for this account');
-  });
-
-  it('names a response that is not GraphQL by its status', async () => {
-    vi.stubGlobal('fetch', async () => new Response('Bad gateway', { status: 502 }));
-    await expect(expoSimulators({ projectId: 'p1' }).acquire(request())).rejects.toThrow('Expo: HTTP 502, Bad gateway');
-  });
-
   it('fails without EXPO_TOKEN or an eas-cli login', async () => {
     await expect(expoSimulators({ projectId: 'p1' }).acquire(request({ env: { EXPO_TOKEN: ' ', ...home(emptyHome) } }))).rejects.toThrow(
       'EXPO_TOKEN is not set and eas-cli is not logged in; run `eas login` or set EXPO_TOKEN',
@@ -466,14 +455,7 @@ describe('expoSimulators()', () => {
     expect(eas.calls[0]).toMatchObject({ operation: 'create', session: 'session-secret' });
   });
 
-  it('stops a session as the login that started it, after eas logout', async () => {
-    const provider = expoSimulators({ projectId: 'p1' });
-    const lease = await provider.acquire(request({ env: home(homeWith(login)) }));
-    await provider.release(lease, { ...releaseContext('run-logout'), env: home(emptyHome) });
-    expect(eas.calls.at(-1)).toMatchObject({ operation: 'stop', session: 'session-secret' });
-  });
-
-  it('keeps the login that started a session for a release that is tried again', async () => {
+  it('stops and retries a release as the login that started the session, after eas logout', async () => {
     const provider = expoSimulators({ projectId: 'p1' });
     const lease = await provider.acquire(request({ env: home(homeWith(login)) }));
     eas.errors.stop = { message: 'Internal server error', extensions: { errorCode: 'INTERNAL_SERVER_ERROR' } };

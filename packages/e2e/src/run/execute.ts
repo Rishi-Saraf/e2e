@@ -806,6 +806,65 @@ export class TargetExecutor implements SerialHost {
       recordFailure(cause, phase);
     };
 
+    /** Records the verdict before closing the session so recording retention sees the final status. */
+    const finishAttempt = async (): Promise<void> => {
+      // A failure outranks the skip, but its reason stays in the report.
+      if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: recordedText(skipped.reason, redact, 8192) };
+      if (failure === undefined) {
+        record.status = skipped === undefined ? 'passed' : 'skipped';
+      } else {
+        record.status = classifyAttemptStatus(failure, timedOut, this.interruptSignal.aborted);
+        record.error = serializeError(failure, { phase: failurePhase ?? phase, projectRoot: this.config.projectRoot, redact, stepSource: failureSource });
+        // A failure that first landed in teardown has had no look yet.
+        await captureEvidence();
+      }
+      // The cache below still settles on what the attempt did, read off `failure`.
+      settleExpectedFailure(record, expectedFailure, {
+        serialize: (error) => serializeError(error, { phase: 'body', projectRoot: this.config.projectRoot, redact }),
+        redact,
+      });
+      const missing = context.kind === 'setup' && record.status === 'passed' ? context.staging.missing() : [];
+      if (missing.length > 0) {
+        record.status = 'failed';
+        record.error = serializeError(
+          new E2EError('test', 'SESSION_CONTRACT', `setup must save each declared session exactly once; missing: [${missing.join(', ')}]`),
+          { phase: 'body' },
+        );
+      }
+      const cleanupFailure = (cause: unknown) => {
+        record.cleanup = 'failed';
+        secondaryErrors.push(serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: this.config.projectRoot, redact }));
+      };
+      for (const cause of await heldTools?.settleRecordings() ?? []) cleanupFailure(cause);
+
+      if (openSession !== null) {
+        // A serial member's recording ends with the member, but the session stays open for the group.
+        if (shared !== undefined) {
+          await this.engine.stopRunningRecording(openSession, artifacts.sink, cleanupFailure);
+        } else {
+          await this.engine.closeSession(openSession, { video: videoDisposition(video, record.status), holdSecrets: guests.holdSecrets }, artifacts.sink, cleanupFailure);
+        }
+        const environment = openSession.environment.read(redact);
+        if (environment !== undefined) record.environment = environment;
+      }
+      for (const cause of await guests.settle(record.status)) cleanupFailure(cause);
+      this.activeGuests = undefined;
+      // What a shared session's app logs from here waits for the next member,
+      // as the trace's alone: that member's `app.logs` starts empty.
+      openSession?.appLog.route(undefined, { traceOnly: true });
+      openSession?.downloads.route(undefined);
+      openSession?.screens.route(undefined);
+      steps.appLogs.close();
+      // Read with the ledger as the attempt ends, before the contexts stop sharing their secrets with it.
+      if (keepsTrace(record)) {
+        try {
+          await writeAppLogFile(artifacts.sink, `${filePrefix}default`, steps.appLogs.lines());
+        } catch (cause) {
+          cleanupFailure(cause);
+        }
+      }
+    };
+
     try {
       if (inMemory === undefined && this.config.cache.mode !== 'off') {
         contextRecordings = new ContextRecordings({
@@ -1107,7 +1166,7 @@ export class TargetExecutor implements SerialHost {
         // A body cut short may have been awaiting its polls; they end with it.
         bodyPolls.close();
         // `skipRunningTest` has already refused the cases that may not skip.
-        if (isRuntimeSkip(cause)) skipped = cause;
+        if (isRuntimeSkip(cause)) {skipped = cause;}
         else {
           recordFailure(cause, phase);
           await captureEvidence();
@@ -1194,68 +1253,7 @@ export class TargetExecutor implements SerialHost {
       attemptEnd.abort();
       endBudget?.();
       this.interruptSignal.removeEventListener('abort', onInterrupt);
-      // The verdict is reached before the session closes: nothing after this
-      // point changes it, and the close reads it to decide what the attempt's
-      // recording is worth.
-      if (failure === undefined && skipped !== undefined) {
-        record.status = 'skipped';
-        record.skip = { cause: skipped.cause, reason: recordedText(skipped.reason, redact, 8192) };
-      } else if (failure === undefined) {
-        record.status = 'passed';
-      } else {
-        record.status = classifyAttemptStatus(failure, timedOut, this.interruptSignal.aborted);
-        record.error = serializeError(failure, { phase: failurePhase ?? phase, projectRoot: this.config.projectRoot, redact, stepSource: failureSource });
-        // A failure outranks the skip; the reason stays beside it.
-        if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: recordedText(skipped.reason, redact, 8192) };
-        // A failure that first landed in teardown has had no look yet.
-        await captureEvidence();
-      }
-      // The cache below still settles on what the attempt did, read off `failure`.
-      settleExpectedFailure(record, expectedFailure, {
-        serialize: (error) => serializeError(error, { phase: 'body', projectRoot: this.config.projectRoot, redact }),
-        redact,
-      });
-      const missing = context.kind === 'setup' && record.status === 'passed' ? context.staging.missing() : [];
-      if (missing.length > 0) {
-        record.status = 'failed';
-        record.error = serializeError(
-          new E2EError('test', 'SESSION_CONTRACT', `setup must save each declared session exactly once; missing: [${missing.join(', ')}]`),
-          { phase: 'body' },
-        );
-      }
-      const cleanupFailure = (cause: unknown) => {
-        record.cleanup = 'failed';
-        secondaryErrors.push(serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: this.config.projectRoot, redact }));
-      };
-      for (const cause of await heldTools?.settleRecordings() ?? []) cleanupFailure(cause);
-
-      // A serial member's recording ends with the member, not the group.
-      if (openSession !== null && shared !== undefined) {
-        await this.engine.stopRunningRecording(openSession, artifacts.sink, cleanupFailure);
-      }
-      if (openSession !== null && shared === undefined) {
-        await this.engine.closeSession(openSession, { video: videoDisposition(video, record.status), holdSecrets: guests.holdSecrets }, artifacts.sink, cleanupFailure);
-      }
-      if (openSession !== null) {
-        const environment = openSession.environment.read(redact);
-        if (environment !== undefined) record.environment = environment;
-      }
-      for (const cause of await guests.settle(record.status)) cleanupFailure(cause);
-      this.activeGuests = undefined;
-      // What a shared session's app logs from here waits for the next member,
-      // as the trace's alone: that member's `app.logs` starts empty.
-      openSession?.appLog.route(undefined, { traceOnly: true });
-      openSession?.downloads.route(undefined);
-      openSession?.screens.route(undefined);
-      steps.appLogs.close();
-      // Read with the ledger as the attempt ends, before the contexts stop sharing their secrets with it.
-      if (keepsTrace(record)) {
-        try {
-          await writeAppLogFile(artifacts.sink, `${filePrefix}default`, steps.appLogs.lines());
-        } catch (cause) {
-          cleanupFailure(cause);
-        }
-      }
+      await finishAttempt();
     }
 
     // Size and digest land asynchronously; the record is read right after.

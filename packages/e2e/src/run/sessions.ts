@@ -196,15 +196,10 @@ export class SessionStore {
       });
     }
     const envelope = parseEnvelope(rawText, name);
-    if (
-      envelope.schemaVersion !== 'session-1' ||
-      envelope.runId !== this.runId ||
-      envelope.targetId !== identity.targetId ||
-      envelope.engine.name !== identity.engineName ||
-      envelope.engine.version !== identity.engineVersion ||
-      envelope.platform !== identity.platform ||
-      envelope.appIdentity !== identity.appIdentity
-    ) {
+    const sameRun = envelope.schemaVersion === 'session-1' && envelope.runId === this.runId;
+    const sameTarget = envelope.targetId === identity.targetId && envelope.platform === identity.platform && envelope.appIdentity === identity.appIdentity;
+    const sameEngine = envelope.engine.name === identity.engineName && envelope.engine.version === identity.engineVersion;
+    if (!sameRun || !sameTarget || !sameEngine) {
       throw new ConfigurationError(
         'SESSION_MISMATCH',
         `session "${name}" does not match the current run/target/engine identity`,
@@ -269,15 +264,10 @@ function parseEnvelope(rawText: string, name: string): SessionEnvelope {
       cause,
     });
   }
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    typeof (parsed as { state?: unknown }).state !== 'object' ||
-    (parsed as { state: unknown }).state === null ||
-    typeof (parsed as { engine?: unknown }).engine !== 'object' ||
-    (parsed as { engine: unknown }).engine === null
-  ) {
+  const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
+  const envelope = isObject(parsed) && 'state' in parsed && 'engine' in parsed ? parsed : undefined;
+  if (envelope === undefined || !isObject(envelope.state) || !isObject(envelope.engine)) {
     throw new ConfigurationError('SESSION_INVALID', `session "${name}" has an unexpected shape`);
   }
-  return parsed as SessionEnvelope;
+  return envelope as SessionEnvelope;
 }

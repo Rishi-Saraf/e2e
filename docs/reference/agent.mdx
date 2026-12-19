@@ -29,6 +29,12 @@ the executor [answers them itself](/executors#what-the-executor-handles).
 
 ## Reference
 
+[Budgets](#budgets) lists each method's default timeout, model calls, and
+action steps. Every method takes `agent`: the name of a configured agent
+(`agents.<name>`) that runs that one call in place of the test's.
+
+<Fold>
+
 | Method | Returns |
 | --- | --- |
 | [`agent.act`](#agent-act) | `Promise<ActResult>` |
@@ -36,12 +42,7 @@ the executor [answers them itself](/executors#what-the-executor-handles).
 | [`agent.waitFor`](#agent-waitfor) | `Promise<void>` |
 | [`agent.extract`](#agent-extract) | `Promise<InferOutput<Schema>>` |
 
-[Types](#types) holds the signatures. [Budgets](#budgets) lists each
-method's default timeout, model calls, and action steps. Every method takes
-`agent`: the name of a configured agent (`agents.<name>`) that runs that one
-call in place of the test's.
-
-### agent.act
+### `agent.act`
 
 Plans and executes one bounded multi-action flow. A passing verdict resolves
 with an `ActResult`. A failing or blocked one throws an
@@ -57,7 +58,7 @@ const { summary, cache } = await agent.act('Sign in', {
 ```
 
 - `instruction` is 1 through 8192 UTF-8 bytes after NFC normalization.
-- The [`ActResult`](#types) carries the step's `summary`, the `modelCalls`
+- The `ActResult` carries the step's `summary`, the `modelCalls`
   and `actions` it spent, and `cache`: how the [replay cache](/cache) took
   part. `summary` is the replay's when the cache finished the step, and
   `modelCalls` is then 0. `actions` counts grammar actions and mutating
@@ -65,6 +66,18 @@ const { summary, cache } = await agent.act('Sign in', {
 - The agent acts through the [action tools](#action-tools) and requests
   screenshots itself through the
   [pixel tools](#pixel-tools-screenshot-and-the-point-verbs).
+
+| `cache` field | Description |
+| --- | --- |
+| `mode` | `self-finalized`: the full trace replayed and the step passed with zero model calls. `agent-concluded`: a replayed prefix handed the step to the executor. `missed`: the executor ran the step from the top, or under [`cache.strict`](/reference/config#strict) the step failed without reaching the executor. |
+| `reason` | The miss or hand-off reason, absent on `self-finalized`. Each one is explained under [Why a step was not replayed](/cache#why-a-step-was-not-replayed). |
+| `derived` | Present on a `gap` at a typed value, or at a read-only [project tool](/tools#cached-runs) whose input came from the screen, a screenshot, or the current date. Names the rule (`pixels`, `whole-node`, `minted-token`, or `date`) that marked the value as specific to this run. |
+| `notRecorded` | Why a passing step that ran live was not recorded. `param-collision`: a `unique()` value equals, is spelled inside, or is the encoded form of another param's value. |
+| `replayedActions` | How many recorded actions the replay ran before finishing or handing off. |
+| `totalActions` | How many recorded actions the consulted cache entry holds. |
+| `entry` | The step's cache key, which names its entry file (`<cache.dir>/<entry>.json` in the file store). |
+| `detail` | The recorded action the replay stopped at and what went wrong there, or the screen the recording started on against the one the step did. |
+| `recordedBy` | The configured model when the consulted entry was recorded. Absent on older entries. |
 
 | Option | Type | Default |
 | --- | --- | --- |
@@ -74,8 +87,8 @@ const { summary, cache } = await agent.act('Sign in', {
 | `maxModelCalls` | `number` | `agents.<name>.maxModelCalls`, 25 |
 | `agent` | `string` | the test's agent |
 | [`tools`](/tools#pass-a-tool-to-one-call) | tools from `defineTool`, by name | none |
-| `onAction` | [`ActionHook`](#types) | none |
-| `onBeforeAction` | [`BeforeActionHook`](#types) | none |
+| `onAction` | `ActionHook` | none |
+| `onBeforeAction` | `BeforeActionHook` | none |
 
 The same options apply to [launched contexts](/core#replay-recorded-steps).
 Pass `name` to `launch` to separate recordings by flow.
@@ -97,7 +110,7 @@ A check inside it never confirms the step's recording.
 | Event field | Description |
 | --- | --- |
 | `index` | 1-based position in the step's action budget. A failed attempt uses a number too. |
-| `action` | An [`ActionName`](#types), or `tool:<name>` for a mutating project tool. |
+| `action` | An `ActionName` (camelCase grammar action, not the snake_case [action tool](#action-tools) name; for example, `double_tap` emits `doubleTap` and `right_click` emits `secondaryTap`), or `tool:<name>` for a mutating project tool. |
 | `summary` | What the action did, secrets redacted. |
 | `source` | `model` when the executor chose the action, `replay` when the cache replayed it. |
 
@@ -168,7 +181,7 @@ The runner's own stops, and the checks on the call itself:
 | `INVALID_ARGUMENT` | A malformed instruction, oversized `params`, an unknown option, an `onAction` or `onBeforeAction` that is not a function, a `tools` entry not from `defineTool` or under a reserved name, or a budget above the configured limit. An unknown `agent` name fails before the step opens. |
 | `UNSUPPORTED_CAPABILITY` | `schema` or `vision`, which `act` does not take, or `tools` with an executor that does not declare `tools: true`. |
 
-### agent.assert
+### `agent.assert`
 
 Checks one fresh observation without polling by default.
 
@@ -255,7 +268,7 @@ or action/model budget is `ASSERTION_INCONCLUSIVE`.
 Use `waitFor` for a condition that changes over time, and `explore` for content
 elsewhere on the current screen.
 
-### agent.waitFor
+### `agent.waitFor`
 
 Polls a natural-language condition until a judgment holds.
 
@@ -296,7 +309,7 @@ changing, 100 through 60000 ms.
 `STEP_TIMEOUT` and `STEP_BUDGET_EXHAUSTED` carry the last judgment. When that
 round was inconclusive, they add the same vision hint as `agent.assert`.
 
-### agent.extract
+### `agent.extract`
 
 Reads structured output from one fresh observation, validates it against
 `schema`, and returns the validated value. It performs no app actions.
@@ -331,6 +344,8 @@ const summary = await agent.extract('the workspace name and plan', {
 | `INVALID_ARGUMENT` | The instruction is not a string, or is empty or only whitespace; or the schema is not Standard Schema v1. |
 | `ASSERTION_INCONCLUSIVE` | The screen does not show the data. |
 | `MODEL_OUTPUT_INVALID` | Validation still fails after the repair round. |
+
+</Fold>
 
 ## Budgets
 
@@ -380,8 +395,8 @@ click, as a Shift-click extends a selection.
 | `press({ target?, key, times? })` | `press`; without `target`, `keyboard` | Sends one key to a node or to the focused control, up to 20 times in one call. Each press is one action; with a target, the first press addresses the node and the rest go to whatever has focus, so a repeated `Tab` walks on. |
 | `select({ target, value })` | `selectOption` | Picks an option by its visible label. |
 | `check({ target, checked? })` | `check` and `uncheck` | Sets a checkbox, switch, or radio to a state (`true` by default). A control already in that state is left alone, unlike a tap, which flips it. |
-| `scroll({ direction, target?, times? })` | `swipe` | Scrolls the viewport or one scrollable node, up to 20 screens per call. |
-| `scroll_to({ target })` or `scroll_to({ text, direction?, target? })` | `scrollIntoView`; with `text`, `swipe` | With `target` alone, brings one listed node into the viewport. With `text`, pages the list (`target`, or the viewport) in `direction` (down by default) until a node reading that text shows, for a row a long or windowed list has not rendered yet. The node's label must be the text, or hold it as whole words, so `Row 12` never stops at `Row 120`, and the node must be inside `target` when that names a list. One action however many screens, up to 800; a screen that stops moving or the cap is `LOCATOR_NOT_FOUND`. A list that appends when it reaches the end keeps being paged. Each form is offered only with its action kind. |
+| `scroll({ direction, target?, times? })` | `swipe` | Scrolls `target` by half its size, up to 20 times per call. Without `target`, it scrolls the container under the screen's center, or the screen itself if none is there. |
+| `scroll_to({ target })` or `scroll_to({ text, direction?, target? })` | `scrollIntoView`, or `swipe` with `text` | With `target` alone, brings a listed node into view. With `text`, pages `target` or the screen in `direction` (default `'down'`) until a node's label matches `text` as the full label or whole words, so `Row 12` won't match `Row 120`. When `target` is given, the match must be inside it. It then brings the match into view. If the match keeps moving, it stops trying after at most 10 seconds and still succeeds if the match reads as visible in the viewport. This counts as one action across up to 800 screens and follows lists that append items. It fails with `LOCATOR_NOT_FOUND` if scrolling stalls or hits the limit. Each form is available only when the engine supports its action. |
 | `drag({ target, to })` | `dragTo` | Drags one node and drops it on another: reordering, kanban columns, drop zones. |
 | `upload({ target, files })` | `setInputFiles` | Attaches files to a file input, or to a visible control that opens a native file chooser. Paths are project-relative or name a `sample:` file; see the policy below. |
 | `navigate({ url })` | `session.open` | Opens a URL or an app-relative path. |
@@ -420,10 +435,10 @@ reports none, and a field whose value or text holds a registered secret has
 it dropped, so selected characters of a secret never reach the model.
 
 Mobile engines declare `hover`, `doubleTap`, `longPress`, `check`,
-`uncheck`, `dragTo`, and `session.back`. So a device offers `hover`,
-`double_tap`, `long_press`, `check`, `drag`, and `back`. Their `swipeTo`
-pointer kind adds `swipe_at`. They declare no
-`secondaryTap`, `selectOption`, `scrollIntoView`, or `setInputFiles`.
+`uncheck`, `dragTo`, `scrollIntoView`, and `session.back`. That gives the
+agent `hover`, `double_tap`, `long_press`, `check`, `drag`, `scroll_to` by
+node id, and `back`. Their `swipeTo` pointer action adds `swipe_at`. They
+don't declare `secondaryTap`, `selectOption`, or `setInputFiles`.
 
 A tab the app opens on the web stays in the background until `switch_tab`
 shows it. While more than one tab is open, every screen header names the tab
@@ -523,149 +538,6 @@ omits `observationRevision` and `explanation`. The step error describes the
 capture failure. A malformed answer is a `schema` event on the step and
 earns one repair round. When the repaired answer is rejected too, the step
 fails with `MODEL_OUTPUT_INVALID`, and its `explanation` is the rejection.
-
-## Types
-
-```ts
-export interface Agent {
-  act(instruction: string, options?: ActOptions): Promise<ActResult>;
-  waitFor(condition: string, options?: WaitForOptions): Promise<void>;
-  extract<Schema extends StandardSchemaV1>(
-    instruction: string,
-    options: ExtractOptions<Schema>,
-  ): Promise<StandardSchemaV1.InferOutput<Schema>>;
-  assert(assertion: string, options?: AssertOptions): Promise<void>;
-}
-
-export interface ActOptions extends AgentOption {
-  params?: AgentParams;
-  timeout?: number;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  onAction?: ActionHook;
-  onBeforeAction?: BeforeActionHook;
-}
-
-export type BeforeActionHook = (event: BeforeActionEvent) => void | Promise<void>;
-
-export type ActionHook = (event: ActionEvent) => void | Promise<void>;
-
-export interface AgentOption {
-  agent?: string;
-}
-
-export interface AssertOptions extends VisionOption, AgentOption {
-  explore?: boolean;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  params?: AgentParams;
-  timeout?: number;
-  screenshot?: boolean;
-}
-
-export interface WaitForOptions extends VisionOption, AgentOption {
-  params?: AgentParams;
-  timeout?: number;
-  interval?: number;
-  maxModelCalls?: number;
-}
-
-export interface ExtractOptions<Schema extends StandardSchemaV1> extends VisionOption, AgentOption {
-  schema: Schema;
-  timeout?: number;
-}
-
-export interface VisionOption {
-  vision?: VisionMode;
-}
-
-export type VisionMode = boolean | 'only';
-
-export interface ActResult {
-  readonly summary: string;
-  readonly cache?: StepCacheInfo;
-  readonly modelCalls: number;
-  readonly actions: number;
-}
-
-export type ActionName =
-  | 'tap' | 'doubleTap' | 'longPress' | 'secondaryTap' | 'hover' | 'scrollTo'
-  | 'type' | 'typeSecret' | 'press' | 'select' | 'check' | 'upload' | 'drag'
-  | 'scroll' | 'scrollUntil' | 'navigate' | 'back' | 'resize' | 'typeText'
-  | 'pressKey' | 'dismissKeyboard' | 'tapAt' | 'hoverAt' | 'dragAt'
-  | 'swipeAt' | 'switchTab' | 'closeTab';
-
-export interface ActionDetails {
-  readonly tapAt: { readonly point: Point };
-  readonly hoverAt: { readonly point: Point };
-  readonly dragAt: { readonly from: Point; readonly to: Point };
-  readonly swipeAt: { readonly from: Point; readonly to: Point };
-}
-
-interface ActionEventBase {
-  readonly index: number;
-  readonly summary: string;
-  readonly source: 'model' | 'replay';
-}
-
-export type ActionEvent = ActionEventBase &
-  (
-    | { readonly action: 'tapAt' | 'hoverAt'; readonly point: Point }
-    | { readonly action: 'dragAt' | 'swipeAt'; readonly from: Point; readonly to: Point }
-    | { readonly action: Exclude<ActionName, keyof ActionDetails> | `tool:${string}` }
-  );
-
-export interface BeforeActionEvent {
-  readonly index: number;
-  readonly source: 'model' | 'replay';
-}
-
-export interface StepCacheInfo {
-  mode: 'self-finalized' | 'agent-concluded' | 'missed';
-  reason?: TraceReplayMissReason | ReplayHandOffReason;
-  derived?: DerivedReason;
-  notRecorded?: 'param-collision';
-  replayedActions: number;
-  totalActions: number;
-  entry?: string;
-  detail?: string;
-  recordedBy?: { readonly provider: string; readonly model: string };
-}
-
-type TraceReplayMissReason = 'retry' | 'no-entry' | 'invalid-entry' | 'truncated' | 'wrong-context';
-export type ReplayHandOffReason =
-  | 'gap'
-  | 'target-not-found'
-  | 'target-ambiguous'
-  | 'viewport-changed'
-  | 'action-failed'
-  | 'action-uncertain'
-  | 'end-mismatch';
-export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'date';
-
-export type AgentParams = Readonly<Record<string, AgentParam>>;
-
-export type AgentParam =
-  | JsonPrimitive
-  | Secret
-  | Unique
-  | readonly AgentParam[]
-  | { readonly [key: string]: AgentParam };
-```
-
-`StepCacheInfo` says how the replay cache took part in one agent step:
-
-| Field | Description |
-| --- | --- |
-| `mode` | `self-finalized`: the full trace replayed and the step passed with zero model calls. `agent-concluded`: a replayed prefix handed the step to the executor. `missed`: the executor ran the step from the top, or under [`cache.strict`](/reference/config#strict) the step failed without reaching the executor. |
-| `reason` | The miss or hand-off reason, absent on `self-finalized`. Each one is explained under [Why a step was not replayed](/cache#why-a-step-was-not-replayed). |
-| `derived` | Present on a `gap` at a typed value, or at a read-only [project tool](/tools#cached-runs) whose input came from the screen, a screenshot, or the current date. Names the rule (`pixels`, `whole-node`, `minted-token`, or `date`) that marked the value as specific to this run. |
-| `notRecorded` | Why a passing step that ran live was not recorded. `param-collision`: a `unique()` value equals, is spelled inside, or is the encoded form of another param's value. |
-| `entry` | The step's cache key, which names its entry file (`<cache.dir>/<entry>.json` in the file store). |
-| `detail` | The recorded action the replay stopped at and what went wrong there, or the screen the recording started on against the one the step did. |
-| `recordedBy` | The configured model when the consulted entry was recorded. Absent on older entries. |
-
-`Unique` is what [`unique()`](#unique) returns.
 
 ## unique
 

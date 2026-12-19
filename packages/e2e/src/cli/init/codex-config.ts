@@ -2,16 +2,21 @@ import { getStaticTOMLValue, parseTOML, type AST } from 'toml-eslint-parser';
 
 type Table = AST.TOMLTopLevelTable | AST.TOMLTable | AST.TOMLInlineTable;
 
+/** TOML tables exclude the parser's arrays and date values. */
+function isTable(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date);
+}
+
 /** Reads Codex project settings as TOML 1.0. */
 export function readCodexConfig(text: string): Record<string, unknown> {
   const document = getStaticTOMLValue(parseTOML(text, { tomlVersion: '1.0' }));
   const servers = document.mcp_servers;
   if (servers !== undefined) {
-    if (typeof servers !== 'object' || servers === null || Array.isArray(servers) || servers instanceof Date) {
+    if (!isTable(servers)) {
       throw new Error('mcp_servers must be a TOML table');
     }
     const server = servers.e2e;
-    if (server !== undefined && (typeof server !== 'object' || server === null || Array.isArray(server) || server instanceof Date)) {
+    if (server !== undefined && !isTable(server)) {
       throw new Error('mcp_servers.e2e must be a TOML table');
     }
   }

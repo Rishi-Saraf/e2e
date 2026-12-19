@@ -101,12 +101,12 @@ export function clockTicks(api: string, ticks: unknown): number {
 
 /** Epoch milliseconds of a time inside the range a `Date` holds (±8.64e15), or undefined. */
 function timeValue(time: unknown): number | undefined {
-  const parsed = typeof time === 'number' || (typeof time === 'string' && time.trim() !== '')
-    ? new Date(time).getTime()
-    : types.isDate(time) ? time.getTime() : Number.NaN;
-  if (!Number.isFinite(parsed)) return undefined;
   // A number keeps its fraction, as Playwright passes it on.
-  return typeof time === 'number' ? time : parsed;
+  if (typeof time === 'number') return Number.isFinite(new Date(time).getTime()) ? time : undefined;
+  if (typeof time === 'string' && time.trim() === '') return undefined;
+  if (typeof time !== 'string' && !types.isDate(time)) return undefined;
+  const parsed = typeof time === 'string' ? Date.parse(time) : time.getTime();
+  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 const TICKS_PATTERN = /^(\d\d:){0,2}\d\d?$/;

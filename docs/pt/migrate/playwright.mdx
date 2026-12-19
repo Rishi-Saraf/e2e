@@ -1,6 +1,6 @@
 ---
 title: Migrar do Playwright
-description: "Migre do Playwright para o e2e rodando os dois lado a lado, portando a configuração e movendo os testes um arquivo por vez com um mapa de cada API do Playwright."
+description: "Migre do Playwright para o e2e lado a lado, uma spec por vez, com um mapa de cada API do Playwright. Escolha uma assinatura existente, outro provedor ou só localizadores antes de escrever a configuração ou os testes."
 "og:image": "https://e2e.com/docs/images/og/migrate/playwright.png?v=e01f34cedb"
 "twitter:image": "https://e2e.com/docs/images/og/migrate/playwright.png?v=e01f34cedb"
 ---
@@ -10,11 +10,8 @@ import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
 export const migrationPrompt = `Migre os testes do Playwright deste projeto para o e2e, uma spec por vez. Documentação: \`https://e2e.com/docs/migrate/playwright.md\`
 
 1. Leia o guia de migração.
-2. Se eu escolhi só localizadores, pule a configuração do agente. Caso contrário, mantenha meu provedor ou pergunte sobre Claude Code, Codex, GitHub Copilot ou outra assinatura antes de oferecer um modelo local, acesso por API ou só localizadores.
-3. Para uma configuração nova, rode \`npx e2e init --yes\` no projeto de testes
-   (ou o equivalente em pnpm ou bun). Escolha um \`--gateway <id>\` entre os
-   listados em \`e2e init --help\`, ou \`--gateway none\` para usar só
-   localizadores.
+2. Mantenha o provedor que eu escolhi ou que já está configurado. Se eu não escolhi, pergunte qual login usar (Claude Code, Codex, GitHub Copilot ou outra assinatura) antes de oferecer um modelo local ou acesso por API. Pare e espere minha resposta antes de configurar ou de escrever testes. Use só localizadores quando eu pedir explicitamente, mesmo sem uma chave de API.
+3. Para uma configuração nova, rode \`npx e2e init --yes --gateway <id>\` no projeto de testes (ou o equivalente em pnpm ou bun). Escolha o \`<id>\` entre os listados em \`e2e init --help\`, ou \`--gateway none\` para usar só localizadores.
 4. Siga a skill do e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` ou \`node_modules/e2e/skills/e2e/SKILL.md\`). Para um provedor novo, configure-o e mostre o comando de login, se algum for necessário. Espere eu fazer login se isso for pedido.
 5. Porte \`playwright.config.ts\` para a configuração do e2e com a tabela de configuração do guia. Mantenha \`@playwright/test\` instalado e os dois padrões de arquivo separados.
 6. Instale as dependências.
@@ -427,7 +424,8 @@ Playwright.
 - Os testes não recebem um `Page` bruto diretamente, porque as chamadas do
   Playwright nele não são registradas, ocultadas nem mascaradas. Use
   [`surfaceOf(context)`](/reference/web#surfaceof) só como um último recurso
-  explícito, vinculado a um `context` web específico.
+  explícito, vinculado a um `context` específico do Firefox ou do WebKit
+  (retorna `undefined` no Chromium).
 
 ## Padrões diferentes
 
@@ -446,8 +444,8 @@ Playwright.
 Uma suíte que controla um app Electron com o `_electron` do Playwright passa
 para a [engine Electron](/electron), não para a engine web: um alvo com
 `engine: electron()` e `app: { appPath: '.' }`, e `test` de
-`@e2e-dev/electron`. `npx e2e init --yes --engine electron` escreve essa
-configuração e um teste de exemplo.
+`@e2e-dev/electron`. `npx e2e init --yes --gateway <id> --engine electron`
+escreve essa configuração e um teste de exemplo.
 
 | Playwright | e2e |
 | --- | --- |

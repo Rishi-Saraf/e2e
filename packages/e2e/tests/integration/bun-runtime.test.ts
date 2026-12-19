@@ -13,13 +13,16 @@
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { execFile, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import type { ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Report } from '../../src/run-types.ts';
 import { unsupportedRuntimeMessage } from '../../src/internal/runtime.ts';
+import { startMethodServer, useServers } from '../helpers/recording-server.ts';
 import { createTypeScriptProject, FILES, LOCAL_ENGINE, PACKAGE_ROOT, writeFiles } from '../helpers/typescript-project.ts';
 
 const CLI = path.join(PACKAGE_ROOT, 'dist', 'cli', 'bin.js');
@@ -92,7 +95,8 @@ let env: NodeJS.ProcessEnv;
 function runBun(args: readonly string[], extra: NodeJS.ProcessEnv = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(path.join(bin, 'bun'), [...args], { cwd: dir, env: { ...env, ...extra }, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-      const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1;
+      const failureCode = typeof error?.code === 'number' ? error.code : 1;
+      const code = error === null ? 0 : failureCode;
       resolve({ code, stdout: stripVTControlCharacters(stdout), stderr: stripVTControlCharacters(stderr) });
     });
   });
@@ -107,6 +111,8 @@ describe.runIf(bun !== undefined && !supported)('the CLI on a Bun older than it 
 });
 
 describe.runIf(bun !== undefined && (supported || Boolean(process.env['E2E_BUN'])))('the CLI on Bun', () => {
+  const serve = useServers(afterEach);
+
   beforeEach(() => {
     // Outside the repository, which would lend the fixture its ESM package and tsconfig.json.
     dir = mkdtempSync(path.join(os.tmpdir(), 'e2e-bun-runtime-'));
@@ -122,6 +128,144 @@ describe.runIf(bun !== undefined && (supported || Boolean(process.env['E2E_BUN']
 
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('sends text bodies with a default content type and omits URL fragments from responses', async () => {
+    const server = await serve(({ url, headers }, response) => {
+      if (url === '/redirect') {
+        response.writeHead(307, { location: '/echo?q=%23tag#section' }).end();
+        return;
+      }
+      response.end(headers['content-type'] ?? 'none');
+    });
+    const file = `import { expect, test } from 'e2e';
+
+test('text bodies default to text/plain unless the caller sets a content type', async ({ request }) => {
+  const url = '${server.url}/echo';
+  const empty = await request.post(url, { body: '' });
+  expect(await empty.text()).toBe('text/plain;charset=UTF-8');
+  const csv = await request.post(url, { body: 'a,b', headers: { 'Content-Type': 'text/csv' } });
+  expect(await csv.text()).toBe('text/csv');
+  const absent = await request.post(url);
+  expect(await absent.text()).toBe('none');
+});
+
+test('a redirect keeps the text body type and drops only the URL fragment', async ({ request }) => {
+  const response = await request.post('${server.url}/redirect#first', { body: 'hello' });
+  expect(response.url).toBe('${server.url}/echo?q=%23tag');
+  const copy = response.clone();
+  expect(copy.url).toBe(response.url);
+  expect(copy.clone().url).toBe(response.url);
+  expect(await response.text()).toBe('text/plain;charset=UTF-8');
+  const direct = await request.get('${server.url}/echo#');
+  expect(direct.url).toBe('${server.url}/echo');
+  const manual = await request.get('${server.url}/redirect#kept', { redirect: 'manual' });
+  expect(manual.url).toBe('${server.url}/redirect');
+});
+`;
+    createTypeScriptProject(dir, { type: 'module' }, { ...BUN_FILES, 'tests/request.e2e.ts': file });
+    const { code, stdout, stderr } = await runBun([CLI, 'run', '--no-cache', 'tests/request.e2e.ts', '--workers', '1']);
+    expect(code, stdout + stderr).toBe(0);
+    expect(stdout).toContain('2 passed');
+  });
+
+  it('classifies refused redirects and aborts and keeps the abort reason out of assertion failures', async () => {
+    const server = await serve((_, response) => { response.writeHead(302, { location: '/next' }).end(); });
+    const file = `import assert from 'node:assert/strict';
+import { expect, test } from 'e2e';
+
+test('request failures', async ({ request }) => {
+  const url = '${server.url}';
+  await assert.rejects(request.get(url, { redirect: 'error' }), { kind: 'redirect' });
+  assert.ok(process.env.ABORT_MARKER);
+  const reason = new Error(process.env.ABORT_MARKER);
+  const error = await request.get(url, { signal: AbortSignal.abort(reason) }).catch((caught) => caught);
+  expect(error.kind).toBe('aborted');
+  expect(error.cause).toBe(reason);
+  expect(() => { throw new Error('different'); }).toThrow(error);
+});
+`;
+    createTypeScriptProject(dir, { type: 'module' }, { ...BUN_FILES, 'tests/failures.e2e.ts': file });
+    const marker = crypto.randomUUID();
+    const { code, stdout, stderr } = await runBun([CLI, 'run', '--no-cache', 'tests/failures.e2e.ts'], { ABORT_MARKER: marker });
+    expect(code).toBe(1);
+    const reports = path.join(dir, '.e2e');
+    const report = JSON.parse(readFileSync(path.join(reports, 'report.json'), 'utf8')) as Report;
+    const result = report.run.results.find((entry) => entry.titlePath.at(-1) === 'request failures');
+    expect(result?.attempts.at(-1)?.error, stdout + stderr).toMatchObject({
+      code: 'ASSERTION_FAILED',
+      message: expect.stringContaining('expected the function to throw an error with the message'),
+      source: { file: 'tests/failures.e2e.ts', line: file.split('\n').findIndex((line) => line.includes('.toThrow(error)')) + 1 },
+    });
+    expect((stdout + stderr).includes(marker)).toBe(false);
+    const files = readdirSync(reports, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.join(entry.parentPath, entry.name));
+    expect(files.filter((artifact) => readFileSync(artifact).includes(marker))).toEqual([]);
+  });
+
+  it('hands a test the first chunk of a response while the server still holds the rest', async () => {
+    let held: ServerResponse | undefined;
+    const server = await serve(({ url }, response) => {
+      if (url === '/ack') {
+        held?.end('last');
+        response.writeHead(204).end();
+        return;
+      }
+      held = response;
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write('first');
+    });
+    const file = `import assert from 'node:assert/strict';
+import { test } from 'e2e';
+
+test('a response arrives with its headers and its body streams', async ({ request }) => {
+  const reply = await request.get('${server.url}/events');
+  const reader = reply.body.getReader();
+  const decoder = new TextDecoder();
+  assert.equal(decoder.decode((await reader.read()).value), 'first');
+  assert.equal((await request.post('${server.url}/ack')).status, 204);
+  assert.equal(decoder.decode((await reader.read()).value), 'last');
+  assert.equal((await reader.read()).done, true);
+});
+`;
+    createTypeScriptProject(dir, { type: 'module' }, { ...BUN_FILES, 'tests/stream.e2e.ts': file });
+    const { code, stdout, stderr } = await runBun([CLI, 'run', '--no-cache', 'tests/stream.e2e.ts', '--workers', '1']);
+    expect(code, stdout + stderr).toBe(0);
+    expect(server.requests.map(({ url }) => url)).toEqual(['/events', '/ack']);
+  });
+
+  it('sends streams and refuses methods or options Bun would silently change', async () => {
+    const server = await serve(({ body }, response) => { response.end(body); });
+    await using verbs = await startMethodServer();
+    const preservesPurge = !bun!.version.startsWith('1.4.');
+    const file = `import assert from 'node:assert/strict';
+import { test } from 'e2e';
+
+test('the server sees only the intended requests', async ({ request }) => {
+  const url = '${server.url}';
+  await request.fetch(url, { method: 'deLEte' });
+  async function* parts() { yield 'start'; yield 'end'; }
+  const sent = await request.patch(url, { body: parts(), duplex: 'half' });
+  assert.equal(await sent.text(), 'startend');
+  const purge = request.fetch('${verbs.url}', { method: 'Purge' });
+  if (${preservesPurge}) assert.equal((await purge).status, 200);
+  else await assert.rejects(purge, { code: 'INVALID_ARGUMENT' });
+  await assert.rejects(request.fetch('${verbs.url}', { method: 'patch' }), { code: 'INVALID_ARGUMENT' });
+  for (const options of [
+    { cache: 'only-if-cached' }, { priority: 'urgent' },
+    { integrity: 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' },
+    { referrer: url }, { referrerPolicy: 'unsafe-url' },
+  ]) {
+    await assert.rejects(request.fetch(url, options), { code: 'INVALID_ARGUMENT' });
+  }
+});
+`;
+    createTypeScriptProject(dir, { type: 'module' }, { ...BUN_FILES, 'tests/upload.e2e.ts': file });
+    const { code, stdout, stderr } = await runBun([CLI, 'run', '--no-cache', 'tests/upload.e2e.ts', '--workers', '1']);
+    expect(code, stdout + stderr).toBe(0);
+    expect(verbs.methods).toEqual(preservesPurge ? ['Purge'] : []);
+    expect(server.requests.map(({ method, body }) => [method, body])).toEqual([['DELETE', ''], ['PATCH', 'startend']]);
   });
 
   it('answers --version, and e2e doctor names Bun', async () => {

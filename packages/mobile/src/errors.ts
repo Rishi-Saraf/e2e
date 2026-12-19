@@ -254,6 +254,13 @@ export function isNoSession(cause: unknown): boolean {
   return normalizeAgentDeviceError(cause).code === 'SESSION_NOT_FOUND' || details(cause).reason === NO_SESSION_REASON;
 }
 
+/** Whether agent-device refused a command because no compatible daemon is running to attach to. */
+export function isDaemonUnavailable(error: unknown): boolean {
+  const cause = error instanceof Error && error.cause !== undefined ? error.cause : error;
+  const reason = details(cause).reason;
+  return reason === 'daemon-not-running' || reason === 'daemon-incompatible';
+}
+
 /**
  * The `UNSUPPORTED_CAPABILITY` of an Android device with no display density
  * under dp, told apart by its class from the others a screenshot can fail
@@ -333,6 +340,20 @@ export function isSnapshotPresentationFailure(error: unknown): boolean {
 }
 
 /**
+ * The Android helper can fail before it captures a hierarchy at startup.
+ * Only launch readiness may retry this. Treating it as an empty screen in
+ * a locator could let an assertion about a missing element pass.
+ */
+export function isIncompleteAndroidCapture(error: Error): boolean {
+  const cause = error.cause;
+  if (!isAgentDeviceError(cause) || cause.code !== 'COMMAND_FAILED') return false;
+  // Instrumentation reports the exception directly. Persistent sessions nest it under helper.
+  const { errorType, helper } = cause.details ?? {};
+  const type = errorType ?? (typeof helper === 'object' && helper !== null && 'errorType' in helper ? helper.errorType : undefined);
+  return type === 'com.callstack.agentdevice.snapshothelper.AccessibilityCaptureStabilizer$IncompleteCaptureException';
+}
+
+/**
  * True for a translated snapshot agent-device took on Android but found too
  * little foreground content in to read. The screen is still arriving, so a
  * caller that polls may read it as nothing there yet.
@@ -394,6 +415,42 @@ export function isShortLivedClaim(error: unknown): boolean {
   const { owner } = details(error.cause);
   const session = typeof owner === 'object' && owner !== null ? (owner as { session?: unknown }).session : undefined;
   return typeof session === 'string' && session.startsWith(TRANSIENT_HOLDER);
+}
+
+/**
+ * The `details.reason` the client's transport fails a request with after
+ * sending it, when the daemon's reply could not be read or parsed. agent-device
+ * 0.22.0 leaves `details.daemonRequestSent` off both.
+ */
+const UNREAD_REPLY_REASONS: ReadonlySet<string> = new Set(['daemon_response_read_failure', 'daemon_response_invalid']);
+
+/**
+ * Whether a translated command reached the agent-device daemon, as the
+ * client's transport reports it: `false` when the request never left this
+ * process, `true` when it was sent and no usable answer came back, so the
+ * command may still take effect. Sent is `details.daemonRequestSent: true`, a
+ * reply the transport could not read or parse, or `details.dispatched:
+ * 'unknown'`. `undefined` for any other failure, the daemon's own answer
+ * included. `dispatched: 'no'` proves nothing here: the client stamps it on a
+ * sent `record`, a command that does not act on the app.
+ */
+export function daemonRequestSent(error: unknown): boolean | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const { daemonRequestSent: sent, reason, dispatched } = details(error.cause);
+  if (typeof sent === 'boolean') return sent;
+  return dispatched === 'unknown' || (typeof reason === 'string' && UNREAD_REPLY_REASONS.has(reason)) ? true : undefined;
+}
+
+/**
+ * True for a translated `record` stop the agent-device daemon refused because
+ * it holds no recording for the session: `INVALID_ARGS` with the message
+ * `no active recording` (0.22.0), which carries no `details.reason` to read
+ * instead.
+ */
+export function isNoActiveRecording(error: unknown): boolean {
+  if (!(error instanceof Error) || !isAgentDeviceError(error.cause)) return false;
+  const { code, message: text } = normalizeAgentDeviceError(error.cause);
+  return code === 'INVALID_ARGS' && /\bno active recording\b/i.test(text);
 }
 
 /** Whether agent-device refused a command (an `open`, or the `settings.update` of a permission or clear-state wrap) because no installed app matches: `APP_NOT_INSTALLED`. */

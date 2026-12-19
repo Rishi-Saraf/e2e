@@ -53,6 +53,13 @@ export interface ListedModel {
   readonly name?: string;
 }
 
+/** Vercel lists inputs under modalities and OpenRouter under architecture. */
+function modelInputs(entry: Record<string, unknown>): unknown {
+  if (isRecord(entry['modalities'])) return entry['modalities']['input'];
+  if (isRecord(entry['architecture'])) return entry['architecture']['input_modalities'];
+  return undefined;
+}
+
 /**
  * The models at a provider's public `/models` URL that an agent step can
  * run on, as far as the listing says: language models that take tools and
@@ -66,15 +73,14 @@ export async function listModels(url: string, signal?: AbortSignal): Promise<Lis
   const models = data.flatMap((entry: unknown): (ListedModel & { readonly date: number })[] => {
     if (!isRecord(entry)) return [];
     const { id, name, type, supported_parameters: parameters, endpoints, released, created } = entry;
-    // Vercel names the inputs under `modalities`, OpenRouter under `architecture`.
-    const inputs = isRecord(entry['modalities']) ? entry['modalities']['input'] : isRecord(entry['architecture']) ? entry['architecture']['input_modalities'] : undefined;
     if (typeof id !== 'string' || !MODEL_ID.test(id)) return [];
     if (typeof type === 'string' && type !== 'language') return [];
     if (Array.isArray(parameters) && !parameters.includes('tools')) return [];
+    const inputs = modelInputs(entry);
     if (Array.isArray(inputs) && !inputs.includes('image')) return [];
     // A batch-only model answers no chat request.
     if (Array.isArray(endpoints) && !endpoints.some((endpoint) => typeof endpoint === 'string' && endpoint.endsWith('/chat/completions'))) return [];
-    const date = typeof released === 'number' ? released : typeof created === 'number' ? created : 0;
+    const date = [released, created].find((value) => typeof value === 'number') ?? 0;
     return [{ id, date, ...(typeof name === 'string' && name !== id ? { name } : {}) }];
   });
   return models.toSorted((a, b) => b.date - a.date).map(({ date: _date, ...model }) => model);

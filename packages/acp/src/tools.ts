@@ -267,7 +267,9 @@ function imageOf(part: Readonly<Record<string, unknown>>): ToolResult['image'] {
   const mediaType = part['mediaType'];
   if (typeof mediaType !== 'string' || !mediaType.startsWith('image/')) return undefined;
   const file = part['data'] as { readonly type?: unknown; readonly data?: unknown } | string | undefined;
-  const data = typeof file === 'string' ? file : file?.type === 'data' ? file.data : undefined;
+  if (typeof file === 'string') return { data: file, mimeType: mediaType };
+  if (file?.type !== 'data') return undefined;
+  const { data } = file;
   if (typeof data === 'string') return { data, mimeType: mediaType };
   return data instanceof Uint8Array ? encodeImage({ data, mediaType }) : undefined;
 }

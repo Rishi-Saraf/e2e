@@ -57,9 +57,9 @@ larger budget. [How agent steps work](/agent-steps) explains a step in full.
   on a built-in tool that declares fields, never runs. The model reads the refusal
   as the call's result and tries again.
 - The runner never evaluates model text as code, selectors, shell commands,
-  or config. The one exception is the MCP server's
-  [`run_code`](/reference/mcp#run_code): it runs a coding agent's JavaScript
-  in the server's Node process, unconfined, with the authority of a test
+  or config. The one exception is
+  [`run_code`](/reference/mcp#run_code) in `e2e mcp` and `e2e session`: it runs a coding agent's JavaScript
+  in the MCP server, detached session daemon, or held test worker process, unconfined, with the authority of a test
   file. What `run_code` returns has the exact value of each configured
   secret redacted. That is not a boundary: the code can read every
   configured secret and credential, from the config file, the environment, or
@@ -437,6 +437,15 @@ identity, and the expiry: the blob holds none of them in its bytes, so a copy
 again restores without them, unchecked. If the app shows a stored value, give
 the restoring context that secret too.
 
+On local iOS simulators, a mobile snapshot includes the keychain database
+(`keychain-2-debug.db`) shared by all apps. Use dedicated test simulators
+without personal accounts. Android Keystore keys stay on the device.
+When a test or context that saved or restored mobile storage closes, the
+engine clears the covered app data and resets the iOS simulator keychain.
+If cleanup fails, the engine reports the error and retries before reuse.
+If retries fail too, credentials can remain on the device. Clear it before
+using it again.
+
 ### Cache trust
 
 Cache entries replay actions without a model and aren't signed.
@@ -485,7 +494,7 @@ after download redaction, with the `redaction` label the report records.
 
 | Destination | When |
 | --- | --- |
-| `eu.i.posthog.com` | One telemetry request per CLI invocation or per `run()` or `explore()` from `e2e/runner` that returns a report, plus at most one per session `e2e mcp` serves, unless you opt out ([Telemetry](/telemetry)). One request per `e2e feedback` report sent: none under `--dry-run` or `E2E_TELEMETRY_DEBUG`, for a bug without `--repro`, or under `E2E_TELEMETRY_DISABLED` or `DO_NOT_TRACK`. |
+| `eu.i.posthog.com` | One telemetry request per CLI invocation or per `run()` or `explore()` from `e2e/runner` that returns a report, plus at most one per session served by `e2e mcp` or the `e2e session` daemon, unless you opt out ([Telemetry](/telemetry)). One request per `e2e feedback` report sent: none under `--dry-run` or `E2E_TELEMETRY_DEBUG`, for a bug without `--repro`, or under `E2E_TELEMETRY_DISABLED` or `DO_NOT_TRACK`. |
 | Your model provider | Agent steps that call a model. Deterministic tests and fully replayed steps make no model call. |
 | A subscription provider's sign-in and model-list endpoints | `e2e login` and `e2e models` ([Subscriptions](/subscriptions)). A token request answered with a redirect fails instead of following it, and `opencodeConsole()` sends its login only over `https:` to `opencode.ai` and hosts under it. |
 | The app's `readyUrl` | Readiness probes for an app the runner starts. |

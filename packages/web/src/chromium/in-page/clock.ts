@@ -155,7 +155,9 @@ export function clockControl(call?: ClockCall): void | Promise<void> {
       controller.setSystemTime(ms);
       controller.resume();
     },
-    fastForward: (ms) => advance(ms, true),
+    // A fractional fastForward is truncated, as Playwright does, so it never reaches a timer past the requested time.
+    // pauseAt keeps its exact span: it must reach the requested time.
+    fastForward: (ms) => advance(Math.trunc(ms), true),
     runFor: (ms) => advance(ms, false),
     pauseAt(ms) {
       pin();

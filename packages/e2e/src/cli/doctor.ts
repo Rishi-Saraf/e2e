@@ -435,7 +435,8 @@ export function formatDoctorReport(report: DoctorReport): string {
 }
 
 function describe(check: DoctorCheck): string {
-  const scope = check.target !== undefined ? `[${check.target}] ` : check.agent !== undefined ? `[${check.agent}] ` : '';
+  const name = check.target ?? check.agent;
+  const scope = name === undefined ? '' : `[${name}] `;
   const parts: string[] = [];
   if (check.path !== undefined) parts.push(check.path);
   if (check.targets !== undefined) parts.push(`targets: ${check.targets.map((target) => `${target.name} (${target.engine})`).join(', ')}`);

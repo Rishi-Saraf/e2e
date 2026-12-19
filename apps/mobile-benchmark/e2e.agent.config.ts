@@ -1,7 +1,29 @@
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { E2EConfig } from 'e2e';
+import { registerProviderKey } from 'e2e/agent';
 import { mobileTools } from '@e2e-dev/mobile/tools';
 import { gateway } from 'ai';
 import base, { android, ios } from './e2e.config.ts';
+
+const apiKey = process.env.E2E_API_KEY;
+
+// e2e's own model gateway takes the calls when its key is set. Only the team
+// holds one, so everyone else falls back to the Vercel AI Gateway, which
+// serves the same model ids and reads `AI_GATEWAY_API_KEY`.
+const provider =
+  apiKey === undefined || apiKey === ''
+    ? gateway
+    : createOpenAICompatible({
+        name: 'e2e',
+        baseURL: 'https://gateway.e2e.com/v1',
+        apiKey,
+        // Both default to off, which drops a judgment's JSON schema and sends
+        // a screenshot in a tool result as base64 text the model cannot see.
+        supportsStructuredOutputs: true,
+        supportsMultiPartToolContent: true,
+      });
+// The runner redacts only the provider variables it knows by name, and this is not one.
+registerProviderKey('E2E_API_KEY', apiKey);
 
 /**
  * Agentic suite against the same app and account as the deterministic one.
@@ -26,7 +48,7 @@ export default {
   timeout: 300_000,
   agents: {
     default: {
-      model: gateway(process.env.E2E_MODEL ?? 'openai/gpt-6-luna-fast'),
+      model: provider(process.env.E2E_MODEL ?? 'openai/gpt-6-luna-fast'),
       // The 600-row list takes about 45 screens plus corrections, so the
       // default action budget would end it a few rows short.
       maxSteps: 80,

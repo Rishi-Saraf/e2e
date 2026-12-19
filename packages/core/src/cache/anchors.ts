@@ -111,7 +111,8 @@ export function describeDelta(
   const candidates = anchorCandidates(end);
   const gone = deltaSide(start, end, ({ key, descriptor }) => endKeys.has(key) || anchorIn(descriptor, candidates(descriptor)), routeMoved);
   const pick = (side: DeltaSide, other: DeltaSide) => {
-    const kept = side.stable.length > 0 ? side.stable : other.stable.length > 0 ? side.withCounts : side.all;
+    const fallback = other.stable.length > 0 ? side.withCounts : side.all;
+    const kept = side.stable.length > 0 ? side.stable : fallback;
     return kept.slice(0, MAX_TRACE_ANCHORS).map((anchor) => anchor.descriptor);
   };
   return { appeared: pick(appeared, gone), gone: pick(gone, appeared) };
@@ -192,7 +193,9 @@ function deltaSide(
     if (seen.has(anchor.key) || inOther(anchor)) continue;
     seen.add(anchor.key);
     const role = anchor.descriptor.role ?? '';
-    (ANNOUNCEMENT_ROLES.has(role) ? announcements : anchor.leaf ? leaves : containers).push(anchor);
+    if (ANNOUNCEMENT_ROLES.has(role)) announcements.push(anchor);
+    else if (anchor.leaf) leaves.push(anchor);
+    else containers.push(anchor);
   }
   const all = [...announcements, ...leaves, ...containers];
   return {

@@ -840,7 +840,7 @@ proyek.
 setiap langkah yang tidak lulus sebagai kegagalan produk.
 
 `cache` pada fase `end` berisi `mode` dan `reason` dari
-[`StepCacheInfo`](/reference/agent#types) langkah: bagian [cache pemutaran
+[`StepCacheInfo`](/reference/agent#agent-act) langkah: bagian [cache pemutaran
 ulang](/cache#why-a-step-was-not-replayed) dalam langkah `agent.act`. Field
 ini tidak ada jika cache tidak diperiksa.
 
@@ -1081,20 +1081,6 @@ dari event pertamanya.
 
 - Baca token dan mulai request di dalam handler.
 - Penambahan reporter tidak membatalkan [trace yang di-cache](/cache#what-must-match).
-
-## Tipe
-
-`Reporter`, `FinishedRun`, `ReportFile`, `ReporterSummary`, `Report`,
-`RunEvent`, `RunEventOf`, `CollectedTestInfo`, `PausedStep`, dan `PausedKey`
-diekspor dari entrypoint utama, begitu pula `renderMarkdownReport(report,
-options)`. `e2e/reporters` mengekspor `list`, `dot`, `line`, `json`, `junit`,
-`markdown`, dan `ctrf`, beserta `ListReporterOptions`, `DotReporterOptions`,
-`LineReporterOptions`, `JunitReporterOptions`, `MarkdownReporterOptions`, dan
-`CtrfReporterOptions`.
-
-`foldLastRun(report, lastRun)`, yang juga diekspor dari entrypoint utama,
-menggabungkan percobaan ulang `--last-failed` dengan run sebelumnya, seperti
-yang dilakukan `@e2e-dev/github`.
 
 ## Terkait
 

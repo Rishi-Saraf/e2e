@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run",
     "test:scroll": "node node_modules/e2e/dist/cli/bin.js run --config e2e.scroll.config.ts",
+    "test:touch": "node node_modules/e2e/dist/cli/bin.js run --config e2e.touch.config.ts",
     "test:headed": "node node_modules/e2e/dist/cli/bin.js run --headed",
     "test:moli": "node node_modules/e2e/dist/cli/bin.js run --config e2e.moli.config.ts",
     "test:lightpanda": "node node_modules/e2e/dist/cli/bin.js run --config e2e.lightpanda.config.ts --exclude-tag playwright",
@@ -30,13 +31,13 @@
     "@e2e-dev/notte": "workspace:*",
     "@e2e-dev/web": "workspace:*",
     "e2e": "workspace:*",
-    "resend": "6.45.0"
+    "resend": "6.48.0"
   },
   "devDependencies": {
-    "@ai-sdk/devtools": "1.0.99",
+    "@ai-sdk/devtools": "1.0.105",
     "@swc/anyfiles-image": "0.4.0",
     "@types/node": "26.6.12",
-    "ai": "7.1.5",
+    "ai": "7.1.11",
     "typescript": "7.0.2",
     "zod": "4.6.7"
   }

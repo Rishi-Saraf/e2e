@@ -186,7 +186,7 @@ function workspaceGlobs(dir: string): { globs: string[]; manager: PackageManager
     // No pnpm workspace here; the manifest may declare one.
   }
   const field = readPackageManifest(dir)?.['workspaces'];
-  const list = Array.isArray(field) ? field : typeof field === 'object' && field !== null && 'packages' in field ? field.packages : undefined;
+  const list = isPlainObject(field) && 'packages' in field ? field.packages : field;
   if (!Array.isArray(list)) return undefined;
   return { globs: list.filter((glob): glob is string => typeof glob === 'string'), manager: undefined };
 }

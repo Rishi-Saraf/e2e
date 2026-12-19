@@ -260,17 +260,3 @@ if (isE2EError(error) && error.code === 'NO_TESTS') process.exitCode = 0;
 ```
 
 跨包副本时，`instanceof` 可能无法识别 e2e 错误，因此应使用 `isE2EError`。`ConfigurationError` 和 `isE2EError` 都由 `e2e/runner` 导出。
-
-## 类型
-
-除了函数，`e2e/runner` 还导出以下类型。
-
-| 类型 | 描述 |
-| --- | --- |
-| `RunOptions`、`RunResult` | [`run`](#run) 的选项和结果 |
-| `ExploreOptions`、`ExploreResult` | [`explore`](#explore) 的选项和结果 |
-| `RunEventSink` | `onEvent` 回调 |
-| `ListOptions`、`ListResult`、`ListedPair` | [`list`](#list) 的选项、结果和单个组合 |
-| `StepProgress`、`StepRecord` | 单个 `onStep` 进度事件，以及 `steps()` 返回的单个步骤 |
-| `SerializedError` | `close()` 返回的单个失败 |
-

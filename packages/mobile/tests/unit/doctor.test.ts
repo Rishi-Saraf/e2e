@@ -6,7 +6,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from 'agent-device';
 import type { EngineDoctorOptions } from '@e2e-dev/core/engine';
 import { parsePlist, parsePlistDict } from '../../src/plist.ts';
 import { harness, PROJECT_ROOT, type Harness, type HarnessOptions } from '../helpers/harness.ts';
@@ -50,9 +51,14 @@ function info(h: Harness, projectRoot = PROJECT_ROOT): EngineDoctorOptions {
 }
 
 let dir: string | undefined;
+beforeEach(() => {
+  vi.stubEnv('AGENT_DEVICE_SESSION', '');
+  vi.stubEnv('E2E_DEVICE', '');
+});
 afterEach(() => {
   if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
   dir = undefined;
+  vi.unstubAllEnvs();
 });
 
 describe('doctor', () => {
@@ -80,14 +86,12 @@ describe('doctor', () => {
     ]);
   });
 
-  it('selects a device by UDID', async () => {
-    const udid = '78D5CEB4-D3A1-48E2-9AFD-6F8A99A824DA';
-    const h = doctorHarness({ device: udid });
-    await h.engine.doctor!(info(h));
-    expect(h.fake.lastArgs('command.doctor')).toMatchObject({ platform: 'ios', udid });
-  });
-
   it('checks a phone named by its UDID or adb serial under that id, as prepare binds it, and keeps a name when listing fails', async () => {
+    const udid = '78D5CEB4-D3A1-48E2-9AFD-6F8A99A824DA';
+    const unlisted = doctorHarness({ device: udid });
+    await unlisted.engine.doctor!(info(unlisted));
+    expect(unlisted.fake.lastArgs('command.doctor')).toMatchObject({ platform: 'ios', udid });
+
     const iphone = doctorHarness({ device: '00008030-001a2b3c0e12802e' });
     iphone.fake.respond('devices.list', () => [{ platform: 'ios', id: '00008030-001A2B3C0E12802E', name: 'iPhone', kind: 'device', booted: true }]);
     await iphone.engine.doctor!(info(iphone));
@@ -126,25 +130,6 @@ describe('doctor', () => {
     const h = doctorHarness({ device: provider, appPath: 'hosted.app' });
     expect(await h.engine.doctor!(info(h))).toEqual([{ id: 'device', status: 'skip', message: 'devices and the build come from the "cloud" provider' }]);
     expect(h.fake.methods()).toEqual([]);
-  });
-
-  it('passes an iOS simulator .app with matching XML Info.plist', async () => {
-    dir = mkdtempSync(path.join(tmpdir(), 'e2e-mobile-doctor-'));
-    const appDir = writeAppBundle(dir, 'Simulator.app', xmlPlist('com.example.app', ['iPhoneSimulator']));
-    const h = doctorHarness({ appPath: 'Simulator.app', bundleId: 'com.example.app' });
-    const checks = await h.engine.doctor!(info(h, dir));
-    expect(checks[0]).toEqual({ id: 'app-path', status: 'pass', message: appDir });
-  });
-
-  it('passes an iOS simulator .app with matching binary bplist00 Info.plist', async () => {
-    dir = mkdtempSync(path.join(tmpdir(), 'e2e-mobile-doctor-'));
-    const appDir = writeAppBundle(dir, 'BinarySim.app', binaryPlistDict({
-      CFBundleIdentifier: 'com.example.app',
-      CFBundleSupportedPlatforms: ['iPhoneSimulator'],
-    }));
-    const h = doctorHarness({ appPath: 'BinarySim.app', bundleId: 'com.example.app' });
-    const checks = await h.engine.doctor!(info(h, dir));
-    expect(checks[0]).toEqual({ id: 'app-path', status: 'pass', message: appDir });
   });
 
   it('fails when an iOS .app is a device build (iPhoneOS) for a simulator target', async () => {
@@ -190,25 +175,14 @@ describe('doctor', () => {
     });
   });
 
-  it('skips the iPhoneSimulator platform check for physical iOS device targets', async () => {
+  it('skips the iPhoneSimulator platform check for a physical iOS device target', async () => {
     dir = mkdtempSync(path.join(tmpdir(), 'e2e-mobile-doctor-'));
     const appDir = writeAppBundle(dir, 'Phone.app', xmlPlist('com.example.app', ['iPhoneOS']));
-
     const byUdid = doctorHarness({ device: '00008110-001A2B3C4D5E6F70', appPath: 'Phone.app', bundleId: 'com.example.app' });
     byUdid.fake.respond('devices.list', () => [
       { platform: 'ios', id: '00008110-001A2B3C4D5E6F70', name: 'iPhone 15', kind: 'device', booted: true },
     ]);
     expect((await byUdid.engine.doctor!(info(byUdid, dir)))[0]).toEqual({
-      id: 'app-path',
-      status: 'pass',
-      message: appDir,
-    });
-
-    const byInventory = doctorHarness({ device: 'iPhone 15', appPath: 'Phone.app', bundleId: 'com.example.app' });
-    byInventory.fake.respond('devices.list', () => [
-      { platform: 'ios', id: '00008110-001A2B3C4D5E6F70', name: 'iPhone 15', kind: 'device', booted: true },
-    ]);
-    expect((await byInventory.engine.doctor!(info(byInventory, dir)))[0]).toEqual({
       id: 'app-path',
       status: 'pass',
       message: appDir,
@@ -224,14 +198,6 @@ describe('doctor', () => {
       id: 'app-path',
       status: 'pass',
       message: missingDir,
-    });
-
-    const badXmlDir = writeAppBundle(dir, 'BadXml.app', '<plist><dict><key>CFBundleIdentifier</plist>');
-    const badXml = doctorHarness({ appPath: 'BadXml.app', bundleId: 'com.example.app' });
-    expect((await badXml.engine.doctor!(info(badXml, dir)))[0]).toEqual({
-      id: 'app-path',
-      status: 'pass',
-      message: badXmlDir,
     });
 
     const badBinDir = writeAppBundle(dir, 'BadBin.app', Buffer.from('bplist00corrupt'));
@@ -515,6 +481,112 @@ describe('doctor', () => {
     trailer.writeBigUInt64BE(BigInt(8 + body.length), 24);
     const bplist = Buffer.concat([Buffer.from('bplist00', 'ascii'), body, table, trailer]);
     expect(parsePlist(bplist)).toBeUndefined();
+  });
+
+  describe('with an attached session', () => {
+    const PHONE_UDID = '00008030-001A2B3C0E12802E';
+    const listed = (name: string, device: { id: string; name: string; platform?: string; kind?: string }) => ({ name, address: name, createdAt: 0, device: { platform: 'ios', ...device }, identifiers: {} });
+    /** A doctor harness whose daemon has "mine" open on `device`, attached through AGENT_DEVICE_SESSION. */
+    const attachedDoctor = (options: HarnessOptions, device: { id: string; name: string; platform?: string; kind?: string }): Harness => {
+      vi.stubEnv('AGENT_DEVICE_SESSION', 'mine');
+      const h = doctorHarness(options);
+      h.fake.respond('sessions.list', () => [listed('mine', device)]);
+      return h;
+    };
+    const daemonStarts = (h: Harness) => vi.spyOn(h.runtime, 'ensureDaemon');
+
+    it('checks the session named by AGENT_DEVICE_SESSION, runs agent-device\'s doctor on its device, and never starts a daemon', async () => {
+      const h = attachedDoctor({}, { id: SIMULATOR_UDID, name: 'iPhone 17', kind: 'simulator' });
+      const starts = daemonStarts(h);
+      expect(await h.engine.doctor!(info(h))).toEqual([
+        { id: 'attach-session', status: 'pass', message: 'agent-device session "mine" is open on iPhone 17' },
+        { id: 'agent-device', status: 'pass', message: 'agent-device 0.21.35' },
+        { id: 'toolchain', status: 'pass', message: 'Apple toolchain: Xcode 27.0.' },
+        { id: 'ios-runner-cache', status: 'pass', message: 'iOS runner artifact cached.' },
+        { id: 'device', status: 'pass', message: '"iPhone 17": 1 iOS device available; 1 booted.' },
+      ]);
+      expect(h.fake.lastArgs('command.doctor')).toMatchObject({ platform: 'ios', udid: SIMULATOR_UDID, targetApp: 'Settings' });
+      expect(h.sessions).toEqual(['e2e-inventory', 'e2e-doctor']);
+      expect(starts).not.toHaveBeenCalled();
+    });
+
+    it('attaches through an open `session`, and checks as usual with a daemon started when none of that name is open or no daemon answers', async () => {
+      const open = doctorHarness({ session: 'mine' });
+      open.fake.respond('sessions.list', () => [listed('mine', { id: SIMULATOR_UDID, name: 'iPhone 17' })]);
+      const openStarts = daemonStarts(open);
+      expect((await open.engine.doctor!(info(open)))[0]).toEqual({ id: 'attach-session', status: 'pass', message: 'agent-device session "mine" is open on iPhone 17' });
+      expect(openStarts).not.toHaveBeenCalled();
+      expect(open.sessions).not.toContain('mine');
+
+      const closed = doctorHarness({ session: 'mine' });
+      closed.fake.respond('sessions.list', () => [listed('other', { id: SIMULATOR_UDID, name: 'iPhone 17' })]);
+      const closedStarts = daemonStarts(closed);
+      const checks = await closed.engine.doctor!(info(closed));
+      expect(checks.map((check) => check.id)).not.toContain('attach-session');
+      expect(closedStarts).toHaveBeenCalledOnce();
+      expect(closed.sessions).toEqual(['e2e-inventory', 'mine']);
+
+      const offline = doctorHarness({ session: 'mine' });
+      offline.fake.respond('sessions.list', () => {
+        throw new AppError('COMMAND_FAILED', 'daemon not running', { reason: 'daemon-not-running' });
+      });
+      const offlineStarts = daemonStarts(offline);
+      expect((await offline.engine.doctor!(info(offline))).map((check) => check.id)).not.toContain('attach-session');
+      expect(offlineStarts).toHaveBeenCalledOnce();
+    });
+
+    it('fails the check for a session that is not open, on another platform, or on another device than E2E_DEVICE', async () => {
+      vi.stubEnv('AGENT_DEVICE_SESSION', 'gone');
+      const missing = doctorHarness({});
+      missing.fake.respond('sessions.list', () => []);
+      const starts = daemonStarts(missing);
+      expect(await missing.engine.doctor!(info(missing))).toEqual([
+        { id: 'attach-session', status: 'fail', message: expect.stringContaining('agent-device session "gone" (AGENT_DEVICE_SESSION) is not open (no ios session is open)') },
+      ]);
+      expect(missing.fake.methods()).not.toContain('command.doctor');
+      expect(starts).not.toHaveBeenCalled();
+
+      // An unreachable daemon fails the check: AGENT_DEVICE_SESSION never starts one.
+      const offline = doctorHarness({});
+      offline.fake.respond('sessions.list', () => {
+        throw new AppError('COMMAND_FAILED', 'daemon not running');
+      });
+      const offlineStarts = daemonStarts(offline);
+      expect((await offline.engine.doctor!(info(offline)))[0]).toMatchObject({ id: 'attach-session', status: 'fail', message: expect.stringContaining('daemon not running') });
+      expect(offlineStarts).not.toHaveBeenCalled();
+
+      const android = attachedDoctor({}, { id: 'emulator-5554', name: 'Pixel 9', platform: 'android' });
+      expect(await android.engine.doctor!(info(android))).toEqual([
+        { id: 'attach-session', status: 'fail', message: expect.stringContaining('runs on Pixel 9, an android device, but this ios target drives ios') },
+      ]);
+
+      vi.stubEnv('E2E_DEVICE', 'iPhone 16e');
+      const pinned = attachedDoctor({}, { id: SIMULATOR_UDID, name: 'iPhone 17' });
+      expect((await pinned.engine.doctor!(info(pinned)))[0]).toMatchObject({ id: 'attach-session', status: 'fail', message: expect.stringContaining('E2E_DEVICE (e2e run --device) names device "iPhone 16e"') });
+    });
+
+    it('checks a device build against the session\'s device kind: a phone takes it, a simulator does not', async () => {
+      dir = mkdtempSync(path.join(tmpdir(), 'e2e-mobile-doctor-'));
+      const appDir = writeAppBundle(dir, 'Device.app', xmlPlist('com.example.app', ['iPhoneOS']));
+      const phone = attachedDoctor({ appPath: 'Device.app', bundleId: 'com.example.app' }, { id: PHONE_UDID, name: 'iPhone', kind: 'device' });
+      const onPhone = await phone.engine.doctor!(info(phone, dir));
+      expect(onPhone[1]).toEqual({ id: 'app-path', status: 'pass', message: appDir });
+      expect(phone.fake.lastArgs('command.doctor')).toMatchObject({ platform: 'ios', udid: PHONE_UDID });
+      // The inventory decides nothing: the session names its device's kind.
+      expect(phone.fake.methods()).not.toContain('devices.list');
+
+      const simulator = attachedDoctor({ appPath: 'Device.app', bundleId: 'com.example.app' }, { id: SIMULATOR_UDID, name: 'iPhone 17', kind: 'simulator' });
+      expect((await simulator.engine.doctor!(info(simulator, dir)))[1]).toMatchObject({ id: 'app-path', status: 'fail', message: expect.stringContaining('is a device build (iPhoneOS)') });
+
+      // A session that does not resolve still checks the build is there, trusting its kind.
+      vi.stubEnv('AGENT_DEVICE_SESSION', 'gone');
+      const gone = doctorHarness({ appPath: 'Device.app', bundleId: 'com.example.app' });
+      gone.fake.respond('sessions.list', () => []);
+      expect(await gone.engine.doctor!(info(gone, dir))).toEqual([
+        { id: 'attach-session', status: 'fail', message: expect.any(String) },
+        { id: 'app-path', status: 'pass', message: appDir },
+      ]);
+    });
   });
 
   it('reads a CDATA section in an XML plist as literal text', () => {

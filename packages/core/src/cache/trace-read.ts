@@ -222,22 +222,9 @@ function readRecordedAction(document: unknown): RecordedAction | undefined {
       if (target === undefined || destination === undefined) return undefined;
       return { name: 'drag', summary, target, destination };
     }
-    case 'scroll': {
-      const direction = raw['direction'];
-      const target = readOptional(raw, 'target', readDescriptor);
-      const times = readOptional(raw, 'times', accept((value): value is number => isCount(value) && value >= 2));
-      const spans = readOptional(raw, 'spans', accept(isFraction));
-      if (!isScrollDirection(direction) || target === undefined || times === undefined || spans === undefined) return undefined;
-      return { name: 'scroll', summary, direction, ...target, ...times, ...spans };
-    }
-    case 'scrollUntil': {
-      const text = readInputText(raw['text']);
-      const direction = raw['direction'];
-      const target = readOptional(raw, 'target', readDescriptor);
-      const spans = readOptional(raw, 'spans', accept(isFraction));
-      if (text === undefined || !isScrollDirection(direction) || target === undefined || spans === undefined) return undefined;
-      return { name: 'scrollUntil', summary, text, direction, ...target, ...spans };
-    }
+    case 'scroll':
+    case 'scrollUntil':
+      return readScrollAction(raw, name, summary);
     case 'navigate': {
       const url = readInputText(raw['url']);
       return url === undefined ? undefined : { name: 'navigate', summary, url };
@@ -294,6 +281,20 @@ function readRecordedAction(document: unknown): RecordedAction | undefined {
     default:
       return undefined;
   }
+}
+
+/** Both scroll verbs can target a list. Only a fixed scroll can carry a repeat count. */
+function readScrollAction(raw: Record<string, unknown>, name: 'scroll' | 'scrollUntil', summary: string): RecordedAction | undefined {
+  const direction = raw['direction'];
+  const target = readOptional(raw, 'target', readDescriptor);
+  const spans = readOptional(raw, 'spans', accept(isFraction));
+  if (!isScrollDirection(direction) || target === undefined || spans === undefined) return undefined;
+  if (name === 'scrollUntil') {
+    const text = readInputText(raw['text']);
+    return text === undefined ? undefined : { name, summary, text, direction, ...target, ...spans };
+  }
+  const times = readOptional(raw, 'times', accept((value): value is number => isCount(value) && value >= 2));
+  return times === undefined ? undefined : { name, summary, direction, ...target, ...times, ...spans };
 }
 
 /** A point and its place inside a listed node: a point action's own fields, or one end of a drag. */
@@ -427,10 +428,11 @@ function readProvenance(document: unknown): TraceProvenance | undefined {
   if (!isDigest(instructionDigest)) return undefined;
   const paramsDigest = readOptional(raw, 'paramsDigest', accept(isDigest));
   const callIndex = readOptional(raw, 'callIndex', accept(isIndex));
+  if (paramsDigest === undefined || callIndex === undefined) return undefined;
   const agent = readOptional(raw, 'agent', (value) => readBoundedText(value, MAX_TRACE_DESCRIPTOR_CHARS));
   const actor = readOptional(raw, 'actor', (value) => readBoundedText(value, MAX_TRACE_DESCRIPTOR_CHARS));
   const identityDigest = readOptional(raw, 'identityDigest', accept(isDigest));
-  if (paramsDigest === undefined || callIndex === undefined || agent === undefined || actor === undefined || identityDigest === undefined) return undefined;
+  if (agent === undefined || actor === undefined || identityDigest === undefined) return undefined;
   return { testId, targetId, instructionDigest, ...paramsDigest, ...callIndex, ...agent, ...actor, ...identityDigest };
 }
 

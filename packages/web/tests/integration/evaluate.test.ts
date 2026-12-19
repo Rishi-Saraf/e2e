@@ -67,6 +67,15 @@ describe('screen.evaluate error boundaries', () => {
     expect(await rejected).toMatchObject({ code: 'ENGINE_FAILURE' });
   });
 
+  it('reports a navigation race during evaluation as ENGINE_FAILURE rather than NODE_STALE', async () => {
+    await browser.route('http://eval.test/**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Page</title>' }));
+    await browser.shown.navigate('http://eval.test/a');
+    await expect(browser.shown.evaluate('() => { location.href = "/b"; return new Promise(() => {}); }')).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('page navigated during evaluation'),
+    });
+  });
+
   it('preserves JSON results, explicit arguments, and zero-argument invocation', async () => {
     await expect(browser.shown.evaluate((value: { count: number }) => ({ count: value.count + 1 }), { count: 4 }))
       .resolves.toEqual({ count: 5 });

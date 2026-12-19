@@ -50,14 +50,14 @@ export function op<K extends keyof NodeOps>(
 }
 
 /** What a page read answers once the wait it ran for ended. */
-const ENDED = Symbol('ended');
+export const ENDED = Symbol('ended');
 
 /**
  * A page read raced against the wait's deadline: one that would end past it
  * (a stability check that waits for frames a background tab never renders)
  * leaves the wait to report what it waited for.
  */
-async function beforeDeadline<T>(target: NodeTarget, read: Promise<T>): Promise<T | typeof ENDED> {
+export async function beforeDeadline<T>(target: NodeTarget, read: Promise<T>): Promise<T | typeof ENDED> {
   read.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -81,17 +81,26 @@ export async function waitReady<K extends ReadinessCheck>(target: NodeTarget, ch
     negated: false,
     evaluate: async () => {
       const state = (await op(target, check, ...args)) as Readiness;
-      if (state.ok) return true;
-      if (state.final === true) throw notActionable(`the element cannot take the action: ${state.reason}`);
-      reason = state.reason;
-      return false;
+      if (!state.ok) {
+        if (state.final === true) throw notActionable(`the element cannot take the action: ${state.reason}`);
+        reason = state.reason;
+        return false;
+      }
+      if (target.frameId !== target.page.mainFrame && (check === 'checkEditable' || check === 'checkSelect')) {
+        const ancestor = await target.page.checkFrameAncestors(target.frameId);
+        if (!ancestor.ok) {
+          reason = ancestor.reason;
+          return false;
+        }
+      }
+      return true;
     },
     onTimeout: () => notActionable(`the element cannot take the action: ${reason}`),
   });
 }
 
 /** Where a pointer action scrolls a covered element on each retry, in turn. */
-const RETRY_ALIGNS: readonly ScrollAlign[] = ['end', 'center', 'start'];
+export const RETRY_ALIGNS: readonly ScrollAlign[] = ['end', 'center', 'start'];
 
 /** Rounds a point to whole CSS pixels: Chromium truncates fractional pointer coordinates. */
 export function whole(point: ViewportPoint): ViewportPoint {
@@ -112,7 +121,7 @@ interface PlacedPoint {
  * there reaches through every iframe on the way. Stale when a frame on the
  * way went away.
  */
-async function toPage(page: CdpPage, frameId: string, point: ViewportPoint, scrollAlign?: ScrollAlign): Promise<PlacedPoint> {
+export async function toPage(page: CdpPage, frameId: string, point: ViewportPoint, scrollAlign?: ScrollAlign): Promise<PlacedPoint> {
   if (frameId === page.mainFrame) return { point, hit: true, boxes: [], animated: false, ancestorFrameIds: [] };
   const offset = await page.frameOffset(frameId, point, scrollAlign);
   if (offset === undefined) throw stale('the frame the element is in went away');
@@ -138,7 +147,7 @@ function frameMoved(before: PlacedPoint, after: PlacedPoint): boolean {
 }
 
 /** Waits for the next animation frame in each listed frame. */
-async function waitFrames(page: CdpPage, frameIds: readonly string[]): Promise<void> {
+export async function waitFrames(page: CdpPage, frameIds: readonly string[]): Promise<void> {
   await Promise.all(frameIds.map((id) => page.evaluateMainWorld<void>(id, nextFrame).catch(() => undefined)));
 }
 
@@ -150,9 +159,11 @@ async function waitFrames(page: CdpPage, frameIds: readonly string[]): Promise<v
  * for it), through every frame around it. After each read where something
  * covered it, it is scrolled to the end, the centre, then the start of the
  * view in turn, as Playwright retries, to clear sticky chrome at an edge.
- * A swipe uses the current box without waiting for stability.
+ * A swipe uses the current box without waiting for stability. With
+ * `scroll` false nothing is scrolled, a covered element included: a finger
+ * that holds a drag's source cannot scroll to its target.
  */
-export async function actionableTarget(target: NodeTarget, enabled: boolean | 'swipe'): Promise<ActionableTarget> {
+export async function actionableTarget(target: NodeTarget, enabled: boolean | 'swipe', { scroll = true }: { readonly scroll?: boolean } = {}): Promise<ActionableTarget> {
   let reason = 'it never became actionable';
   let found: ActionableTarget | undefined;
   let covered = false;
@@ -160,10 +171,10 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | 's
   let frameRetries = 0;
   let frameScrolled = false;
   const probe = async (): Promise<ActionableTarget | string> => {
-    const align = covered ? RETRY_ALIGNS[retries++ % RETRY_ALIGNS.length] : undefined;
+    const align = covered && scroll ? RETRY_ALIGNS[retries++ % RETRY_ALIGNS.length] : undefined;
     covered = false;
     const alignment = align === undefined ? [] as const : [align] as const;
-    const check = enabled === 'swipe' ? op(target, 'swipeBox', ...alignment) : op(target, 'probeActionable', enabled, ...alignment);
+    const check = enabled === 'swipe' ? op(target, 'swipeBox', ...alignment) : op(target, 'probeActionable', enabled, scroll, ...alignment);
     const checked = await beforeDeadline(target, check);
     if (checked === ENDED || target.call.signal.aborted) return reason;
     if (!checked.ok) {
@@ -175,6 +186,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | 's
       return { point: whole(checked.point), local: checked.point, ownBox: checked.ownBox };
     }
     const scrollUncoveredFrame = async (): Promise<string> => {
+      if (!scroll) return 'the frame it is in is hidden, or something covers the frame there';
       const frameAlign: ScrollAlign = frameRetries === 0 ? 'center' : RETRY_ALIGNS[(frameRetries - 1) % RETRY_ALIGNS.length]!;
       frameRetries += 1;
       await beforeDeadline(target, toPage(target.page, target.frameId, checked.point, frameAlign));
@@ -254,15 +266,18 @@ export async function confirmUnderPointer(target: NodeTarget, found: ActionableT
 
 /**
  * The focused element of a frame's document, through open and recorded
- * closed shadow roots; none when focus is on the page itself or in a frame
- * inside it, whose own document answers, or when the document does not hold
- * focus at all: a sibling frame focus left keeps its `activeElement`.
+ * closed shadow roots; none when focus is on the page itself (unless its
+ * body is editable, as an iframe editor's is) or in a frame inside it, whose
+ * own document answers, or when the document does not hold focus at all: a
+ * sibling frame focus left keeps its `activeElement`.
  */
 const FOCUSED = `function () {
   if (!document.hasFocus()) return undefined;
   const activeUnder = ${activeUnder.toString()};
   const active = activeUnder(document);
-  if (active === null || active === document.body || active === document.documentElement) return undefined;
+  if (active === null) return undefined;
+  // Keys to the page itself are lost, unless the page is being edited: the body of an iframe editor is its editing host.
+  if ((active === document.body || active === document.documentElement) && active.isContentEditable !== true) return undefined;
   if (active.tagName === 'IFRAME' || active.tagName === 'FRAME') return undefined;
   return active;
 }`;

@@ -34,6 +34,7 @@ import {
   type PointerAction,
   type SelectOption,
   type SemanticNode,
+  type SwipeAction,
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
 import { abortError, call, DriverFailure, loadNativeDriver, translate, type ActOptions, type DesktopDriver, type DriverCall, type Envelope, type PointerTarget, type PressOptions, type RawWindow, type Reopened, type RunningCopy } from './driver.ts';
@@ -47,10 +48,7 @@ import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type Proje
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
 import { describeCapture, windowPng } from './png.ts';
 import { AppProcess, NOT_SENT, type LaunchTarget } from './app-process.ts';
-import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, lockedScreen, pointIn, sameSheet, sheetKey, type CallWindow, type WindowListing } from './windows.ts';
-
-/** How far a swipe scrolls, in screens of the scrolled area, by its momentum: the web engine's strides, so a momentum means the same on every engine. */
-const SWIPE_PAGES = { slow: 0.75, none: 0.5, fast: 1.5 } as const;
+import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, lockedScreen, pointIn, sheetChange, sheetKey, type CallWindow, type WindowListing } from './windows.ts';
 
 /** The cause of a read that found the app's windows but could read none of them. */
 
@@ -357,14 +355,14 @@ export class DesktopSurface {
       const status = driver.status();
       checks.push({ id: 'desktop-driver', status: 'pass', message: `desktop driver ${driver.version}` });
       // Windows asks for neither permission: UI Automation and window capture need none.
-      if (this.platform === 'macos') checks.push(
+      if (this.platform === 'macos') {checks.push(
         status.accessibility
           ? { id: 'accessibility', status: 'pass', message: 'Accessibility permission granted' }
           : { id: 'accessibility', status: 'fail', message: 'Allow the app that starts e2e in System Settings > Privacy & Security > Accessibility' },
         status.screenRecording
           ? { id: 'screen-recording', status: 'pass', message: 'Screen Recording permission granted' }
           : { id: 'screen-recording', status: 'warn', message: 'Screenshots need Screen Recording: allow the app that starts e2e in System Settings > Privacy & Security > Screen Recording' },
-      );
+      );}
     }
     const app = desktopApp(info.app.declared);
     if (app.appPath !== undefined) {
@@ -677,12 +675,17 @@ export class DesktopSurface {
     throw new EngineError('NODE_STALE', `no window of ${this.appProcess.appName ?? 'the app'} could be read through accessibility, or each closed while it was read`, { retryable: true, cause: UNREADABLE });
   }
 
+  /** The first window while the app has none is whichever opens next. An active choice cannot stand in for it. */
+  private readTarget(where: CallWindow, windows: readonly RawWindow[]): string | undefined {
+    if (where.kind === 'pendingFirst') return undefined;
+    return where.kind === 'window' ? where.id : this.activeChoice(windows);
+  }
+
   /** One read for `capture`: the app's windows, the first of those asked for that accessibility can read, and `where` the read went. */
   private async readWindows(operation: EngineCall, windowId?: string, forMask = false, whole = false, offscreenItems = whole): Promise<WindowsRead & { readonly where: CallWindow }> {
     const windows = await this.ownWindows(operation, 'appMustRun');
     const where: CallWindow = windowId === undefined ? this.named(operation, windows) : { kind: 'window', id: windowId };
-    // The first window while the app has none is whichever opens next: no window the test made active stands in for it.
-    const target = where.kind === 'active' ? this.activeChoice(windows) : where.kind === 'window' ? where.id : undefined;
+    const target = this.readTarget(where, windows);
     if (windows.length === 0 && this.appProcess.pid !== undefined) this.unlessLocked();
     // A window the list no longer has is closed: its identities go, so windows opened and closed one after another do not pile them up.
     const open = new Set(windows.map((window) => window.id));
@@ -828,7 +831,8 @@ export class DesktopSurface {
     return {
       ...this.snapshotOf(screen),
       ...(listed.length >= 2 && active >= 0 ? { screens: { count: listed.length, active } } : {}),
-      ...(pixels === undefined ? (withheld ? { maskedRegionCount: 0 } : {}) : { pixels: pixels.pixels, maskedRegionCount: pixels.masked }),
+      ...(withheld ? { maskedRegionCount: 0 } : {}),
+      ...(pixels === undefined ? {} : { pixels: pixels.pixels, maskedRegionCount: pixels.masked }),
     };
   }
 
@@ -845,7 +849,8 @@ export class DesktopSurface {
   /** Where a window is, as `EngineSnapshot.location` says it: the app and the window's title. */
   private locationOf(title: string | undefined): string | undefined {
     const app = this.appProcess.appName;
-    return app === undefined ? title : title === undefined ? app : `${app} › ${title}`;
+    if (app === undefined) return title;
+    return title === undefined ? app : `${app} › ${title}`;
   }
 
   async locate(expression: LocatorExpression, context: EngineCall): Promise<readonly SemanticNode[]> {
@@ -980,7 +985,7 @@ export class DesktopSurface {
       const target = screen?.scrollTargets?.[axis];
       if (target === undefined && screen?.cutShort === true) throw partialRead(`what in it scrolls ${axis === 'vertical' ? 'up and down' : 'sideways'}`);
       if (target === undefined) throw notActionable(`the window has nothing that scrolls ${axis === 'vertical' ? 'up and down' : 'sideways'}`);
-      await this.scroll(this.binding({ id: target, revision: '' }, where), action.direction, action.momentum, operation);
+      await this.scroll(this.binding({ id: target, revision: '' }, where), action, operation);
       return this.settle(operation);
     }
     const binding = this.binding(ref, where);
@@ -1068,7 +1073,7 @@ export class DesktopSurface {
         await this.select(binding, optionLabel(action.value), operation);
         break;
       case 'swipe':
-        await this.scroll(binding, action.direction, action.momentum, operation);
+        await this.scroll(binding, action, operation);
         break;
       case 'longPress':
       case 'setInputFiles':
@@ -1142,9 +1147,9 @@ export class DesktopSurface {
     }
   }
 
-  private async scroll(binding: NodeBinding, direction: string, momentum: string | undefined, operation: EngineCall): Promise<void> {
-    const pages = momentum === 'fast' ? SWIPE_PAGES.fast : momentum === 'slow' ? SWIPE_PAGES.slow : SWIPE_PAGES.none;
-    await this.refCommand('scroll', binding, operation, { direction, pages });
+  /** Scrolls by `distance` of the target area, matching the web engine. Ignores `durationMs` because desktop scrolls have no drag. */
+  private async scroll(binding: NodeBinding, action: SwipeAction, operation: EngineCall): Promise<void> {
+    await this.refCommand('scroll', binding, operation, { direction: action.direction, pages: action.distance });
   }
 
   /** A pointer action at the center of a node the driver gave no ref, through the checks a point action makes: the node's window forward, the point inside it. */
@@ -1225,10 +1230,8 @@ export class DesktopSurface {
     // A sheet counts as its window's focus, for keys. The point was taken on the sheet there then (in the observation, or as this action began when none came first): one that opened since could cover it, one that closed uncovered what was under it, and one in its place is another.
     const sheetThen = observed === undefined ? sheetKey(target) : observed.sheet;
     const sheetNow = sheetKey(forward);
-    if (!sameSheet(sheetNow, sheetThen)) {
-      const what = sheetThen === undefined ? 'a sheet opened over the window' : sheetNow === undefined ? 'the sheet the point was taken on closed' : 'another sheet took the place of the one the point was taken on';
-      throw notActionable(`${what} since the point was taken, and the click could land on something else; observe again`);
-    }
+    const change = sheetChange(sheetThen, sheetNow);
+    if (change !== undefined) throw notActionable(`${change} since the point was taken, and the click could land on something else; observe again`);
     if (point.x >= focused.width || point.y >= focused.height) {
       throw notActionable(`(${point.x}, ${point.y}) is outside the ${focused.width}x${focused.height} window; a click there would land on another app`);
     }
@@ -1254,8 +1257,7 @@ export class DesktopSurface {
     const operation = withDeadline(context);
     const owner = this.handle;
     // A call that names a window types into that one: it is made the key window before its focused field is read.
-    const where = await this.keyWindow('type', operation);
-    if (where.kind === 'pendingFirst') await this.noWindowForKey();
+    await this.keyWindow('type', operation);
     const screen = await this.capture(operation);
     if (screen === undefined && this.appProcess.pid === undefined) throw invalidState('the app is not running; open it with app.open()');
     const focused = screen === undefined ? undefined : [...screen.bindings.values()].find((binding) => binding.ref !== undefined && binding.states?.focused === true);
@@ -1277,7 +1279,7 @@ export class DesktopSurface {
       // delete, and then types, only while the field's own element still holds the app's focus, and never focuses it back.
       await afterChange('delete the selection', () => this.sendKey('backspace', window, 'delete the selection', operation, owner, focused.ref));
       await afterChange('type', type);
-    } else await type().catch((cause: unknown) => Promise.reject(translate(cause, 'type', true)));
+    } else {await type().catch((cause: unknown) => Promise.reject(translate(cause, 'type', true)));}
     await this.settle(operation);
   }
 
@@ -1308,18 +1310,19 @@ export class DesktopSurface {
     const owner = this.handle;
     const combo = toCombo(key, this.platform);
     const where = await this.keyWindow(`press ${key}`, operation);
-    const window = where.kind === 'window' ? where.id : where.kind === 'active' ? (await this.ownWindow(operation))?.id : undefined;
-    if (window === undefined) await this.noWindowForKey();
-    else await this.sendKey(combo, window, `press ${key}`, operation, owner);
+    const window = where.kind === 'window' ? where.id : (await this.ownWindow(operation))?.id;
+    if (window === undefined) return this.noWindowForKey();
+    await this.sendKey(combo, window, `press ${key}`, operation, owner);
     // As after every other agent action: the app reacts to the key before the agent reads the screen again.
     await this.settle(operation);
   }
 
   /** Where a call's keys go; a window it names is made the app's key window first. */
-  private async keyWindow(label: string, operation: EngineCall): Promise<CallWindow> {
+  private async keyWindow(label: string, operation: EngineCall): Promise<Exclude<CallWindow, { kind: 'pendingFirst' }>> {
     if (operation.screenId === undefined) return { kind: 'active' };
     const windows = await this.ownWindows(operation, 'appMustRun');
     const where = this.named(operation, windows);
+    if (where.kind === 'pendingFirst') return this.noWindowForKey();
     if (where.kind === 'window') await this.makeKey(where.id, windows, label, operation);
     return where;
   }
@@ -1436,9 +1439,15 @@ export class DesktopSurface {
         if (secure.length > 0) throw unmasked('the window could not be read again after the capture, so its secure fields cannot be placed');
         throw cause;
       });
-      if (after === undefined || after.windowId !== windowId || after.truncated || !sameRects(after.secureRects, secure) || after.viewport.width !== screen.viewport.width || after.viewport.height !== screen.viewport.height) {
+      const sameWindow = after !== undefined && after.windowId === windowId && !after.truncated;
+      const sameSize = after?.viewport.width === screen.viewport.width && after.viewport.height === screen.viewport.height;
+      if (!sameWindow || !sameSize || !sameRects(after.secureRects, secure)) {
         // Only a secure field, seen in either read or possibly below the depth a read stops at, makes this a matter of masking; a read that ran out of time is tried again.
-        if (secure.length > 0 || (after !== undefined && ((after.truncated && !after.cutShort) || after.secureRects?.length !== 0))) throw unmasked('the window changed while it was captured, so its secure fields cannot be placed');
+        const afterHasUnmaskedRisk =
+          after !== undefined && ((after.truncated && !after.cutShort) || after.secureRects?.length !== 0);
+        if (secure.length > 0 || afterHasUnmaskedRisk) {
+          throw unmasked('the window changed while it was captured, so its secure fields cannot be placed');
+        }
         throw new EngineError('ENGINE_FAILURE', 'the window closed or changed size while it was captured', { retryable: false });
       }
       const scale = typeof shot.scale_factor === 'number' && shot.scale_factor > 0 ? shot.scale_factor : 1;

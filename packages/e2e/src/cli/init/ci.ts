@@ -465,10 +465,9 @@ function setUpGithubJob(doc: Document, job: YAMLMap, context: WorkflowContext): 
   const setup = (readTemplate('github-actions-setup.yml').get(manager) as YAMLSeq | undefined)?.items ?? [];
   if (manager === 'pnpm') {
     // Without a version, the action reads packageManager from the repository root's package.json unless told where the project's is.
-    const options = context.pnpmVersion !== undefined
-      ? { version: context.pnpmVersion }
-      : installDir === '' ? undefined : { package_json_file: join(installDir, 'package.json') };
-    if (options !== undefined) (setup[0] as YAMLMap).set('with', doc.createNode(options));
+    const setupPnpm = setup[0] as YAMLMap;
+    if (context.pnpmVersion !== undefined) setupPnpm.set('with', doc.createNode({ version: context.pnpmVersion }));
+    else if (installDir !== '') setupPnpm.set('with', doc.createNode({ package_json_file: join(installDir, 'package.json') }));
   }
   // setup-bun reads the version from the repository root's package.json unless told where the project's is.
   if (manager === 'bun' && installDir !== '') {
@@ -599,6 +598,12 @@ function gitlabInstall(context: WorkflowContext): string[] {
   }
 }
 
+/** Changes between the GitLab checkout, install directory and project directory only when they differ. */
+function gitlabCd(to: string, from = ''): string[] {
+  if (from === to) return [];
+  return [to === '' ? 'cd "$CI_PROJECT_DIR"' : `cd "$CI_PROJECT_DIR/${to}"`];
+}
+
 /**
  * A mobile job's script on a self-managed shell runner: install, build, then
  * the template's own device lines, with the run pointed at the job's targets.
@@ -606,15 +611,14 @@ function gitlabInstall(context: WorkflowContext): string[] {
  */
 function gitlabMobileScript(doc: Document, job: YAMLMap, context: WorkflowContext, build: { comment: string; lines: string[] }, targets: readonly string[]): void {
   const { manager, projectDir, installDir } = context;
-  const cd = (dir: string): string[] => (dir === '' ? [] : [`cd "$CI_PROJECT_DIR/${dir}"`]);
   const script = job.get('script') as YAMLSeq<Scalar<string>>;
   // The template's lines after its Expo build: the device, the app's install, and the run.
   const lastBuildLine = script.items.findLastIndex((item) => /\bnpx expo |gradlew/u.test(String(item.value)));
   const device = script.items.slice(lastBuildLine + 1);
   const lines = doc.createNode([
-    ...cd(installDir),
+    ...gitlabCd(installDir),
     frozenInstall(manager, context.yarnBerry === true),
-    ...(installDir === projectDir ? [] : projectDir === '' ? ['cd "$CI_PROJECT_DIR"'] : cd(projectDir)),
+    ...gitlabCd(projectDir, installDir),
     ...build.lines,
   ]) as YAMLSeq<Scalar<string>>;
   lines.items[lines.items.length - build.lines.length]!.commentBefore = build.comment;
@@ -636,7 +640,6 @@ export function renderGitlabPipeline(context: WorkflowContext): string {
   const { manager, projectDir, installDir } = context;
   const doc = readTemplate('gitlab-ci.yml');
   const root = doc.contents as YAMLMap;
-  const cd = (dir: string): string[] => (dir === '' ? [] : [`cd "$CI_PROJECT_DIR/${dir}"`]);
   const prefixed = (seq: YAMLSeq<Scalar<string>>) => {
     for (const item of seq.items) item.value = join(projectDir, item.value);
   };
@@ -656,9 +659,9 @@ export function renderGitlabPipeline(context: WorkflowContext): string {
     else cachePaths.set(1, `${join(installDir, store)}/`);
     const [, browsers, run] = (job.get('script') as YAMLSeq<Scalar<string>>).items;
     job.set('script', doc.createNode([
-      ...cd(installDir),
+      ...gitlabCd(installDir),
       ...gitlabInstall(context),
-      ...(installDir === projectDir ? [] : projectDir === '' ? ['cd "$CI_PROJECT_DIR"'] : cd(projectDir)),
+      ...gitlabCd(projectDir, installDir),
       templateCommand(manager, browsers!.value),
       ...(context.webBuild === undefined ? [] : [runScriptCommand(manager, context.webBuild)]),
       templateCommand(manager, run!.value, context.jobs.web),

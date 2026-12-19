@@ -24,12 +24,19 @@ export function lostFocus(): EngineError {
 
 /** Protocol failures that mean the node, or the document it was in, is gone. */
 export const GONE = /No node found|Could not find node|Node is detached|No node with given id|Cannot find context with specified id|Execution context was destroyed|Cannot find object with id|Could not find object with given id|Node is not an element|does not belong to the document|frame was detached/i;
+/** Protocol failures that mean the document's context went away, as when its window closes or it navigates. */
+const TORN_DOWN = /Cannot find context with specified id|Execution context was destroyed|frame was detached/i;
 /** Failures that mean the window, or the whole app, closed. */
 const CLOSED = /session detached|connection closed|Target closed|No target with given id|Session with given id not found|No session with given id/i;
 
 /** Whether a failure means the window, or the whole app, closed. */
 export function closedWindow(cause: unknown): boolean {
   return CLOSED.test(cause instanceof Error ? cause.message : String(cause));
+}
+
+/** Whether a failure means the document's context went away, which its window closing and its navigating both do. */
+export function tornDown(cause: unknown): boolean {
+  return TORN_DOWN.test(cause instanceof Error ? cause.message : String(cause));
 }
 
 /**

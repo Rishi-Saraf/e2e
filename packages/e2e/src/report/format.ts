@@ -479,11 +479,9 @@ let segmenter: Intl.Segmenter | undefined;
  */
 function codePointColumns(codePoint: number): number {
   if (codePoint < 0x300) return 1;
-  if (
-    ZERO_WIDTH_PATTERN.test(String.fromCodePoint(codePoint)) ||
-    (codePoint >= 0x1160 && codePoint <= 0x11ff) ||
-    (codePoint >= 0x1f3fb && codePoint <= 0x1f3ff)
-  ) {
+  const isHangulJamo = codePoint >= 0x1160 && codePoint <= 0x11ff;
+  const isSkinTone = codePoint >= 0x1f3fb && codePoint <= 0x1f3ff;
+  if (ZERO_WIDTH_PATTERN.test(String.fromCodePoint(codePoint)) || isHangulJamo || isSkinTone) {
     return 0;
   }
   return WIDE_RANGES.some(([start, end]) => codePoint >= start && codePoint <= end) ? 2 : 1;

@@ -224,7 +224,8 @@ export async function opencodeConsoleRouteFor(modelId: string, fetch: FetchFunct
 function offOpencode(url: string): OAuthError {
   const parsed = URL.parse(url);
   // A scheme with no host has the origin `null`.
-  const where = parsed === null ? 'an unreadable URL' : parsed.origin === 'null' ? parsed.protocol : parsed.origin;
+  const origin = parsed?.origin === 'null' ? parsed.protocol : parsed?.origin;
+  const where = origin ?? 'an unreadable URL';
   return new OAuthError('MISCONFIGURED', `the OpenCode Console workspace config routes a model to ${where}; an OpenCode login is only sent over https to ${OPENCODE_HOST}`);
 }
 

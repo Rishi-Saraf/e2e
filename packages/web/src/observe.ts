@@ -48,7 +48,8 @@ function pageScroll(page: Page): Promise<{ x: number; y: number }> {
 }
 
 /** How far the page is scrolled in CSS pixels, and its device-pixel ratio when the engine has no configured factor (e.g. `viewport: null`). */
-function pageGeometry(page: Page): Promise<{ x: number; y: number; dpr: number }> {
+async function pageGeometry(page: Page, dpr: number | undefined): Promise<{ x: number; y: number; dpr: number }> {
+  if (dpr !== undefined) return { ...(await pageScroll(page)), dpr };
   return page.evaluate(() => ({
     x: window.scrollX,
     y: window.scrollY,
@@ -93,11 +94,8 @@ export async function capturePixels(
     // only push the observation toward withholding the image.
     const counts = await scope.read(() => Promise.allSettled(masks.map((mask) => mask.count())));
     // Prefer the engine's configured deviceScaleFactor so page JS cannot spoof mask/crop density.
-    const fullPageState = !fullPage
-      ? undefined
-      : scale === 'device' && deviceScaleFactor === undefined
-        ? await scope.read(() => pageGeometry(page))
-        : { ...(await scope.read(() => pageScroll(page))), dpr: scale === 'device' ? (deviceScaleFactor ?? 1) : 1 };
+    const dpr = scale === 'device' ? deviceScaleFactor : 1;
+    const fullPageState = fullPage ? await scope.read(() => pageGeometry(page, dpr)) : undefined;
     // The adopted stylesheet hides the caret where Playwright's own option would write an inline style a hydrating framework flags.
     const image = await scope.read(() => withHiddenCaret(page, () => page.screenshot({
       type: 'png',

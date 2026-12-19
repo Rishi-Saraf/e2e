@@ -212,7 +212,8 @@ async function main(): Promise<void> {
   if (tool === undefined) fail('valgrind is not on PATH; install it (Linux only), or pass --tool time for noisy wall time');
   if (tool !== 'cachegrind' && tool !== 'time') fail('--tool must be cachegrind or time');
   if (tool === 'cachegrind' && !hasValgrind()) fail('--tool cachegrind needs valgrind on PATH');
-  const modes: Mode[] = options.mode === 'both' ? ['jit', 'jitless'] : options.mode === 'jit' || options.mode === 'jitless' ? [options.mode] : fail('--mode must be jitless, jit, or both');
+  if (options.mode !== 'both' && options.mode !== 'jit' && options.mode !== 'jitless') fail('--mode must be jitless, jit, or both');
+  const modes: Mode[] = options.mode === 'both' ? ['jit', 'jitless'] : [options.mode];
   const trials = integer('trials', 1);
   const multiplier = integer('multiplier', 2);
   const jobs = tool === 'time' ? 1 : integer('jobs', 1);

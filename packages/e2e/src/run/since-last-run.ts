@@ -173,7 +173,8 @@ async function readRecord(recordPath: string): Promise<LastRunRecord | { readonl
   }
   try {
     const document: unknown = JSON.parse(text);
-    if (isPlainObject(document) && document.schemaVersion === SCHEMA_VERSION && typeof document.configDigest === 'string' && CONFIG_DIGEST.test(document.configDigest) && isPlainObject(document.settled)) {
+    const currentSchema = isPlainObject(document) && document.schemaVersion === SCHEMA_VERSION;
+    if (currentSchema && typeof document.configDigest === 'string' && CONFIG_DIGEST.test(document.configDigest) && isPlainObject(document.settled)) {
       const { configFile } = document;
       const named = configFile === undefined || (typeof configFile === 'string' && configFile !== '');
       const settled = Object.entries(document.settled).filter((entry): entry is [string, Settled] => isSettled(entry[1]));

@@ -167,66 +167,6 @@ URL में क्रेडेंशियल मना हैं।
 `request` एक टेस्ट फ़िक्स्चर है। यह टेस्ट बॉडी, `beforeEach`, और `afterEach` में
 मिलता है। `beforeAll`, `afterAll`, और वर्कर फ़िक्स्चर में यह नहीं मिलता।
 
-## टाइप
-
-```ts
-export interface APIRequest {
-  /** Sends a request with `options.method`, GET by default. */
-  fetch(url: string, options?: APIRequestFetchOptions): Promise<WebResponse>;
-  /** Sends a GET request. */
-  get(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  /** Sends a POST request. */
-  post(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  /** Sends a PUT request. */
-  put(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  /** Sends a PATCH request. */
-  patch(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  /** Sends a DELETE request. */
-  delete(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  /** Sends a HEAD request. */
-  head(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-}
-
-/** What one `request` call sends beside its URL. */
-export interface APIRequestOptions {
-  /** Request headers. */
-  readonly headers?: Readonly<Record<string, string>>;
-  /** A body sent as JSON, with `content-type: application/json` unless `headers` sets one. Not with `body`. */
-  readonly json?: unknown;
-  /** A body sent as is. Not with `json`. */
-  readonly body?: string;
-  /** Timeout in milliseconds; defaults to `actionTimeout`. 0 sets none of its own, so only the running test's or hook's budget bounds the call. */
-  readonly timeout?: number;
-  /** How redirects are handled; `'follow'` by default. `'manual'` returns the 3xx response as is; `'error'` fails the call with `ACTION_FAILED`. */
-  readonly redirect?: 'follow' | 'manual' | 'error';
-}
-
-/** `request.fetch` options: the method beside the rest. */
-export interface APIRequestFetchOptions extends APIRequestOptions {
-  /** The HTTP method; GET by default. */
-  readonly method?: string;
-}
-
-/**
- * An HTTP response: what `request` calls, the web engine's
- * `browser.waitForResponse`, and `route.fetch()` return.
- */
-export interface WebResponse {
-  /** Response URL. */
-  readonly url: string;
-  /** HTTP status. */
-  readonly status: number;
-  /** Response headers, lower-cased names; `request` and `route.fetch()` join several `set-cookie` values with `\n`, `waitForResponse` leaves cookie headers out. */
-  readonly headers: Readonly<Record<string, string>>;
-  /** Waits for the body and returns its bytes; rejects with `ACTION_FAILED` when the body could not be read. */
-  body(): Promise<Buffer>;
-  /** Waits for the body and parses it as JSON; rejects with `ACTION_FAILED` when the body could not be read. */
-  json<T = unknown>(): Promise<T>;
-  /** Waits for the body and reads it as text; rejects with `ACTION_FAILED` when the body could not be read. */
-  text(): Promise<string>;
-}
-```
-
 ## संबंधित
 
 <CardGroup cols={2}>

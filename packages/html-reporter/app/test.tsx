@@ -243,6 +243,13 @@ const PHASE_HINT: Record<NonNullable<Step['phase']>, string> = {
 
 const ACTOR_HINT = 'Ran on a client opened by the launch fixture.';
 
+/** The prefix marks added and removed screen lines. */
+function changeColor(line: string): string {
+  if (line.startsWith('+')) return 'text-status-passed';
+  if (line.startsWith('-')) return 'text-status-failed';
+  return '';
+}
+
 function StepRow({
   step,
   depth,
@@ -381,7 +388,7 @@ function StepRow({
             <Detail label={`screen${step.screen.location === undefined ? '' : ` · ${step.screen.location}`}`}>
               <pre className="type-code-s overflow-x-auto text-shade-300">
                 {step.screen.changes.map((line) => (
-                  <span key={line} className={`block ${line.startsWith('+') ? 'text-status-passed' : line.startsWith('-') ? 'text-status-failed' : ''}`}>
+                  <span key={line} className={`block ${changeColor(line)}`}>
                     {line}
                   </span>
                 ))}

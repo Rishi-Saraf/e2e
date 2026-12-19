@@ -84,8 +84,8 @@ function outline(source: string): { headings: string[]; elements: string[]; ids:
 /** The first position two lists differ at, described for the report, or undefined when they match. */
 function difference(kind: string, english: string[], translated: string[]): string | undefined {
   const index = english.findIndex((item, i) => item !== translated[i]);
-  const at = index === -1 ? (english.length === translated.length ? -1 : english.length) : index;
-  if (at === -1) return undefined;
+  if (index === -1 && english.length === translated.length) return undefined;
+  const at = index === -1 ? english.length : index;
   return `${kind} #${at + 1} is ${translated[at] ?? 'missing'}, the English page has ${english[at] ?? 'none'} (${english.length} vs ${translated.length} in all)`;
 }
 

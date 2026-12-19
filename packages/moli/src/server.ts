@@ -95,7 +95,8 @@ async function waitForMoliVersion(url: string, timeoutMs: number, signal: AbortS
       const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(Math.min(PROBE_TIMEOUT_MS, remaining))]) });
       if (response.ok) {
         const body: unknown = await response.json();
-        if (typeof body === 'object' && body !== null && 'webSocketDebuggerUrl' in body && typeof body.webSocketDebuggerUrl === 'string' && body.webSocketDebuggerUrl !== '') {
+        const hasDebugger = typeof body === 'object' && body !== null && 'webSocketDebuggerUrl' in body;
+        if (hasDebugger && typeof body.webSocketDebuggerUrl === 'string' && body.webSocketDebuggerUrl !== '') {
           return 'Moli-Version' in body && typeof body['Moli-Version'] === 'string' ? body['Moli-Version'] : 'unknown';
         }
       }

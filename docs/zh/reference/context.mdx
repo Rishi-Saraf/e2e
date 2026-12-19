@@ -267,47 +267,6 @@ await agent.act('Pay with the saved card');
 
 移动端测试目标只有一个屏幕。Electron 和桌面端引擎不保存会话。
 
-## 类型
-
-```ts
-export interface Context {
-  readonly name: string;
-  readonly target: string;
-  readonly app: App;
-  readonly agent: Agent;
-  readonly screen: Screen;
-  create(options: ContextOptions): Promise<this>;
-  close(): Promise<void>;
-}
-
-export interface ContextOptions {
-  name: string;
-  session?: string;
-}
-
-export interface WindowContext<S extends WindowScreen = WindowScreen> extends Context {
-  readonly screen: S;
-  screens(match?: ScreenMatcher): Promise<readonly S[]>;
-  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
-  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
-}
-
-export interface WindowScreen extends Screen {
-  title(): Promise<string>;
-  isClosed(): Promise<boolean>;
-  isActive(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface ScreenMatcher {
-  title?: string | RegExp;
-  url?: string | RegExp;
-}
-```
-
-`@e2e-dev/web` 导出 `WebContext` 和 `WebScreen`，`@e2e-dev/electron` 导出 `ElectronContext` 和 `ElectronScreen`，`@e2e-dev/desktop` 导出 `DesktopContext`，`@e2e-dev/mobile` 导出 `MobileContext`、`MobileScreen` 和 `MobileKeyboard`。
-
 ## 相关内容
 
 [`screen`](/reference/screen) 介绍了所有屏幕通用的查询与操作。[标签页](/reference/web#tabs) 介绍了 `browser` 测试夹具的标签页方法，[身份验证](/authentication#two-users-in-one-test) 演示了在同一测试中使用第二个用户。

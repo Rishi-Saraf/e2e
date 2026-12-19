@@ -59,7 +59,9 @@ function splitUrl(url: string): { host: 'github.com' | 'gitlab.com'; project: st
   if (!match) return undefined;
   const host = match[1] as 'github.com' | 'gitlab.com';
   const segments = match[2]!.split('/').filter(Boolean);
-  const end = host === 'github.com' ? 2 : segments.includes('-') ? segments.indexOf('-') : segments.length;
+  const separator = segments.indexOf('-');
+  const gitlabEnd = separator === -1 ? segments.length : separator;
+  const end = host === 'github.com' ? 2 : gitlabEnd;
   const rest = segments.slice(host === 'github.com' ? end : end + 1);
   return { host, project: segments.slice(0, end).join('/'), rest };
 }

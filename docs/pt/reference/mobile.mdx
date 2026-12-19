@@ -888,7 +888,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, screen, context
 Todo método assíncrono é um passo registrado chamado `context.<method>`,
 limitado por `config.actionTimeout`. Os métodos que mudam a tela contam como
 ações para o orçamento de [`transition`](#transition); essa entrada lista
-quais são. Os tipos que as entradas usam estão em [Tipos](#mobile-context).
+quais são.
 
 | Lança | Quando |
 | --- | --- |
@@ -1197,7 +1197,7 @@ A maioria dos controles remotos de Android TV tem um só botão Play, que
 alterna entre reproduzir e pausar: esse é `play-pause`. `play` é a tecla Play
 dedicada.
 
-[`RemoteKey`](#mobile-context) lista os botões. Em uma Apple TV, `back` e
+`RemoteKey` lista os botões. Em uma Apple TV, `back` e
 `menu` são o mesmo botão do Siri Remote.
 
 | Lança | Quando |
@@ -1653,144 +1653,6 @@ await agent.act('Open About and read the iOS version');
 - Troque de app entre os passos.
 - Um passo gravado depois de [`screen.navigate(url)`](#navigate) é reproduzido
   quando o link leva de novo à mesma tela.
-
-## Tipos
-
-### Opções da engine
-
-Cada membro de `MobileOptions` é declarado na entrada correspondente em
-[Engine](#engine).
-
-```ts
-export type PermissionState = 'grant' | 'deny' | 'reset';
-
-export type LaunchPermissions = Readonly<Partial<Record<DevicePermission, PermissionState>>> | 'all';
-```
-
-<a id="device-fixture" />
-
-### Contexto mobile
-
-`MobileContext` inclui os [métodos de dispositivo](#device) de
-`MobileContextMembers`. Os campos `metadata`, `app` e `screen` dele têm os tipos
-`MobileMetadata`, `MobileApp` e `MobileScreen`.
-
-```ts
-export interface MobileMetadata {
-  readonly deviceId: string;
-  readonly deviceName: string;
-  readonly session: string;
-}
-
-export interface MobileAppOpenOptions extends AppOpenOptions {
-  readonly app?: string;
-  readonly launchArguments?: LaunchArguments;
-  readonly permissions?: LaunchPermissions;
-}
-
-export interface MobileApp extends App<MobileAppOpenOptions> {
-  install(appPath?: string, options?: InstallAppOptions): Promise<InstalledApp>;
-  uninstall(app?: string): Promise<boolean>;
-  isInstalled(app?: string): Promise<boolean>;
-}
-
-export interface MobileNavigateOptions extends ActionOptions {
-  readonly app?: string;
-}
-
-export type DevicePermission =
-  | 'camera'
-  | 'microphone'
-  | 'photos'
-  | 'contacts'
-  | 'notifications'
-  | 'calendar'
-  | 'location'
-  | 'reminders'
-  | 'motion'
-  | 'siri'
-  | 'media-library';
-
-export type RemoteKey =
-  | 'up'
-  | 'down'
-  | 'left'
-  | 'right'
-  | 'select'
-  | 'back'
-  | 'menu'
-  | 'home'
-  | 'play'
-  | 'pause'
-  | 'play-pause'
-  | 'stop'
-  | 'rewind'
-  | 'fast-forward'
-  | 'next'
-  | 'previous';
-
-export type HardwareButton = 'volume-up' | 'volume-down' | 'power';
-
-export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
-
-export type FoldPose = 'closed' | 'half-open' | 'open';
-
-export interface InstallAppOptions {
-  readonly app?: string;
-  readonly reinstall?: boolean;
-}
-
-export interface InstalledApp {
-  readonly app: string;
-  readonly bundleId?: string;
-}
-
-export interface ForegroundApp {
-  readonly name: string;
-  readonly bundleId?: string;
-}
-
-export type BiometricSensor = 'faceid' | 'touchid' | 'fingerprint';
-
-export interface DeviceSession {
-  readonly platform: MobilePlatform;
-  readonly session: string;
-  readonly deviceId: string;
-  readonly deviceName: string;
-  readonly selection: DeviceSelection;
-  readonly client: DeviceSessionClient;
-}
-
-export interface DeviceSelection {
-  readonly platform: MobilePlatform;
-  readonly device?: string;
-  readonly udid?: string;
-  readonly serial?: string;
-}
-```
-
-| Campo | Descrição |
-| --- | --- |
-| `DeviceSession.session` | `e2e-h<host>-p<pid>-<run id>-t<target>-<worker slot>`, ou `<session>-h<host>-p<pid>-<run id>-t<target>-<worker slot>` com a opção [`session`](#session). |
-| `DeviceSession.deviceId` | Um UDID de simulador ou um serial do Android. |
-| `DeviceSession.selection` | Espalhe essa seleção em uma chamada que pode rodar antes da inicialização do app. |
-| `DeviceSelection` | A plataforma e, depois, um entre `device` (um nome), `udid` (um UDID de simulador) ou `serial` (um serial do Android). |
-
-### Tipos exportados
-
-`MobileEngine`, `MobileOptions`, `MobileLaunchOptions`, `MobilePlatform`, `DevicePermission`, `LaunchPermissions`,
-`PermissionState`, `DeviceClientConfig`, `DeviceConnection`, `DeviceDaemon`,
-`DeviceProvider`, `DeviceLease`, `DeviceReleaseContext`, `DeviceRequest`,
-`ProviderRecordContext`, `ProviderRecording`, `ProviderRecordingResult`, `ProviderRecordingStopContext`,
-`MobileContextMembers`, `DeviceSession`, `DeviceSessionClient`, `DeviceSelection`, `DeviceOrientation`, `BiometricSensor`, `ForegroundApp`,
-`FoldPose`, `InstallAppOptions`, `InstalledApp`, `MobileApp`, `MobileAppOpenOptions`,
-`MobileNavigateOptions`, `MobileContext`, `MobileFixtures`, `MobileMetadata`, `MobileScreen` e `MobileKeyboard` são exportados de
-`@e2e-dev/mobile`. As exportações de tempo de execução são `mobile` e `test`,
-`describe`, `beforeEach`, `afterEach`, `beforeAll` e `afterAll`. `test`,
-`beforeEach` e `afterEach` são tipados com os métodos de dispositivo em
-`context`; `beforeAll` e `afterAll` não recebem `context`, então prepare o
-dispositivo em `beforeEach`. `mobileTools`, `tvTools` e `foldTools` vêm de
-`@e2e-dev/mobile/tools`.
 
 ## Relacionados
 

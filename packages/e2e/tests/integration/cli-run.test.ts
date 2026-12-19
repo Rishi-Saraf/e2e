@@ -435,6 +435,45 @@ test('records worker flags', () => writeFileSync('flags', process.execArgv.join(
     expect(report.run.results.map((result) => result.attempts[0]?.error?.code)).toEqual(['WORKER_CRASH']);
   });
 
+  it('lists and runs a JSON selection with its required setup from another file', () => {
+    const project = fixture({
+      'e2e.config.ts': fakeConfig('{ storage: true }'),
+      'ci/selection.json': '\uFEFF{"include":["tests/cart.e2e.ts"]}',
+      'tests/auth.e2e.ts': `import { test } from 'e2e';
+test.setup('sign in', { sessions: ['member'] }, async ({ app, session }) => { await app.open(); await session.save('member'); });
+test('other', async () => { throw new Error('not selected'); });`,
+      'tests/cart.e2e.ts': "import { test } from 'e2e'; test('cart', { session: 'member' }, async () => {});",
+    });
+    const flags = ['--selection', 'ci/selection.json'];
+    const listed = rerun(project, ['list', ...flags, '--reporter', 'json']);
+    expect(listed.exitCode, listed.output).toBe(0);
+    const { pairs } = JSON.parse(listed.stdout) as { pairs: { title: string }[] };
+    expect(pairs.map((pair) => pair.title)).toEqual(['sign in', 'cart']);
+    const ran = rerun(project, ['run', ...flags]);
+    expect(ran.exitCode, ran.output).toBe(0);
+    const executed = reportOf(project).run.results.filter((result) => result.attempts.length > 0);
+    expect(executed.map((result) => result.titlePath)).toEqual([['sign in'], ['cart']]);
+  });
+
+  it('rejects a broken JSON selection without printing its contents or falling back to a full run', () => {
+    const project = fixture({
+      'e2e.config.ts': fakeConfig(),
+      'tests/cart.e2e.ts': test('cart'),
+      'broken.json': '{"include":[private-selection-value]}',
+      'typo.json': '{"include":["tests/cart.e2e.ts"],"exclude":["tests/cart.e2e.ts"]}',
+      'wrong-type.json': '{"include":"tests/cart.e2e.ts"}',
+      'non-string.json': '{"include":[null]}',
+      'stale.json': '{"include":["tests/cart.e2e.ts","private-selection-value"]}',
+    });
+    for (const file of ['missing.json', 'broken.json', 'typo.json', 'wrong-type.json', 'non-string.json', 'stale.json']) {
+      const ran = rerun(project, ['run', '--selection', file, '--pass-with-no-tests']);
+      expect(ran.exitCode, ran.output).toBe(2);
+      expect(ran.output).toContain('INVALID_CONFIG');
+      expect(ran.output).toContain(file);
+      expect(ran.output).not.toContain('private-selection-value');
+    }
+  });
+
   it('splits one selection into shards that cover every test once, each with the setup its tests need', () => {
     const files: Record<string, string> = {
       'e2e.config.ts': fakeConfig('{ storage: true }'),

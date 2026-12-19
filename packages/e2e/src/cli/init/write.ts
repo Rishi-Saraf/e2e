@@ -109,7 +109,8 @@ function writeSkill(cwd: string, skill: SkillInstall): void {
     return;
   }
   writeSkillCopy(cwd, skill);
-  const verb = skill.links.length > 0 ? 'Replaced' : skill.existing ? 'Updated' : 'Created';
+  const copyVerb = skill.existing ? 'Updated' : 'Created';
+  const verb = skill.links.length > 0 ? 'Replaced' : copyVerb;
   clack.log.success(`${verb} ${skill.relative}/ (${describeCopy(skill)})`);
 }
 

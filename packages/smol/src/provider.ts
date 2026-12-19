@@ -12,7 +12,7 @@ import { smolMachines, type SmolMachine, type SmolMachines } from './machines.ts
  * published that port too. A TCP relay listens here before the browser is
  * ready and stays alive in every branch of the warm machine.
  */
-const IMAGE = 'mcr.microsoft.com/playwright:v1.65.2-noble';
+const IMAGE = 'mcr.microsoft.com/playwright:v1.66.0-noble';
 const GUEST_PORT = 80;
 /** Chromium's new headless mode binds DevTools to loopback whatever it is told, hence the relay. */
 const CHROMIUM_CDP_PORT = 9229;
@@ -204,7 +204,8 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Refuses a port the machine cannot give the browser's `localhost`: out of range, or one the browser itself uses. */
 function checkPort(what: string, port: unknown): void {
-  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65_535 || port === GUEST_PORT || port === CHROMIUM_CDP_PORT) {
+  const valid = typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65_535;
+  if (!valid || port === GUEST_PORT || port === CHROMIUM_CDP_PORT) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
       `smol: ${what} must be a port from 1 to 65535 other than ${GUEST_PORT} and ${CHROMIUM_CDP_PORT}, which the browser uses; got ${JSON.stringify(port)}`,

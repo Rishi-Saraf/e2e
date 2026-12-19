@@ -290,11 +290,12 @@ entradas desse agente.
 Use `ctx.actions` em um executor personalizado. O `ctx` dele descreve o passo
 do agente e não expõe uma página do Playwright.
 
-Para acessar o Playwright diretamente em um teste, passe o `context` do teste
-para [`surfaceOf(context)`](/reference/web#surfaceof). Uma engine pode atender
-vários contextos ao mesmo tempo, então a engine sozinha não consegue
-identificar a página certa. Chamadas diretas ao Playwright pulam a autorização
-de ações e o replay.
+Para acessar o Playwright diretamente em um teste no Firefox ou no WebKit,
+passe o `context` do teste para [`surfaceOf(context)`](/reference/web#surfaceof)
+(retorna `undefined` no Chromium, que a engine controla diretamente por CDP).
+Uma engine pode atender vários contextos ao mesmo tempo, então a engine
+sozinha não consegue identificar a página certa. Chamadas diretas ao
+Playwright pulam a autorização de ações e o replay.
 
 ## Chaves de provedor
 

@@ -228,7 +228,8 @@ export function mergeShardReports(shards: readonly ShardInput[], ci?: CiInfo): M
     if (row.shard !== undefined) return interruptions.get(row.shard)?.has(row.id) === true;
     return inputs.some((input) => input.carriedInterruptions.has(row.id));
   });
-  const resultExitCode = interruptedHistory ? 130 : summary.failed > 0 ? 1 : 0;
+  const testExitCode = summary.failed > 0 ? 1 : 0;
+  const resultExitCode = interruptedHistory ? 130 : testExitCode;
   const exitCode = combineExitCodes([...runs.map((run) => run.exitCode), resultExitCode]);
   const status = mergedStatus(exitCode, runs, errors.length > 0);
   const usage = runs.slice(1).reduce((total, run) => combineReportUsage(total, run.usage, results.length), { ...first.usage, discoveredResults: results.length });

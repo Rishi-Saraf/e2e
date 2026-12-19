@@ -261,7 +261,7 @@ test('quits and reopens', async ({ app, desktop, screen }) => {
 Setiap anggota async adalah langkah yang direkam bernama `desktop.<method>`,
 dibatasi oleh [`actionTimeout`](/reference/config#actiontimeout).
 `waitForWindow` dan `window` menerima opsi `timeout`, dalam milidetik, yang
-menggantikannya. Tipe yang dipakai entri ada di bawah [Tipe](#types).
+menggantikannya.
 
 | Melempar | Kapan |
 | --- | --- |
@@ -428,7 +428,6 @@ expect(await main.isActive()).toBe(true);
 - Dialog Siri yang dapat ditaruh macOS 27 di atas aplikasi hanya dibaca bila
   tes menjadikannya aktif.
 - Jendela di Space macOS lain tetap dapat dibaca.
-- [`DesktopWindow`](#types) memuat deklarasinya.
 
 | Melempar | Kapan |
 | --- | --- |
@@ -600,40 +599,6 @@ gagal dengan pesan yang menyatakannya.
 - State sementara dibersihkan ketika eksekusi berakhir. Jika aplikasi atau
   worker dimatikan di tengah eksekusi, eksekusi desktop berikutnya
   membersihkan sisa proses aplikasi secara otomatis.
-
-## Tipe
-
-`DesktopEngine`, `DesktopOptions`, `DesktopPlatform`, `Desktop`,
-`DesktopFixtures`, `DesktopWindow`, dan `WindowMatcher` diekspor dari
-`@e2e-dev/desktop`. Ekspor runtime-nya adalah `desktop`, juga ekspor bawaan,
-dan `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, dan
-`afterAll`, bertipe dengan fixture `desktop`.
-
-`@e2e-dev/desktop/engine` mengekspor `desktop` dan tipenya tanpa `test`, untuk
-program yang menggerakkan aplikasi desktop dengan
-[`@e2e-dev/core`](/reference/core). Tanpa `e2e` terpasang, `desktop()` tetap
-dimuat, dan `test` dari entri utama melempar `RUNNER_NOT_INSTALLED` bila
-dipakai.
-
-Setiap anggota `DesktopOptions` dideklarasikan di entri
-[Opsi](#options)-nya, dan setiap anggota `Desktop` di entri
-[fixture](#context-members)-nya.
-
-```ts
-export type DesktopPlatform = 'macos';
-
-export interface DesktopWindow {
-  title(): Promise<string>;
-  isActive(): Promise<boolean>;
-  isClosed(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface WindowMatcher {
-  readonly title: string | RegExp;
-}
-```
 
 ## Terkait
 

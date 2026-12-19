@@ -109,6 +109,33 @@ describe('visibility where Playwright reads a range box alone', () => {
   });
 });
 
+describe('a display: contents element around a slot', () => {
+  it('is shown when a node assigned to the slot is, where Playwright reads only the slot\'s own children', async () => {
+    await page.setContent(`
+      <x-tools id="tools"><button>Invite</button></x-tools>
+      <script>
+        document.getElementById('tools').attachShadow({ mode: 'open' }).innerHTML = '<div id="toolbar" role="toolbar" aria-label="Actions" style="display:contents"><slot></slot></div>';
+      </script>
+    `);
+    expect(await hiddenOf('#toolbar')).toEqual({ reader: false, playwright: true });
+    expect((await captureTree()).map((node) => [node.role, node.name])).toContainEqual(['toolbar', 'Actions']);
+  });
+
+  it('keeps a slot\'s fallback text hidden while content is assigned to the slot', async () => {
+    await page.setContent(`
+      <x-list id="inline"><span>Apples</span></x-list>
+      <x-list id="block"><div>Pears</div></x-list>
+      <x-list id="empty"></x-list>
+      <script>
+        for (const host of document.querySelectorAll('x-list')) host.attachShadow({ mode: 'open' }).innerHTML = '<p><slot>No items yet</slot></p>';
+      </script>
+    `);
+    expect(await hiddenOf('#inline slot')).toEqual({ reader: true, playwright: true });
+    expect(await hiddenOf('#empty slot')).toEqual({ reader: false, playwright: false });
+    expect((await captureTree()).filter((node) => node.role === undefined).map((node) => node.text)).toEqual(['Apples', 'Pears', 'No items yet']);
+  });
+});
+
 describe('the bounding box', () => {
   /** The reader's rect for one element next to Playwright's `boundingBox()`. */
   async function boxOf(selector: string) {
@@ -261,6 +288,38 @@ describe('an open modal dialog', () => {
       </script>
     `);
     expect(await buttonNames()).toEqual(['Page button', 'Plain dialog']);
+  });
+
+  it('shows a dialog rendered inside an inert ancestor, which a modal dialog escapes as Chrome lets it take focus', async () => {
+    await page.setContent(`
+      <main inert><h2>Behind</h2><dialog id="inside"><button>Confirm</button></dialog></main>
+      <script>document.getElementById('inside').showModal();</script>
+    `);
+    const names = (await captureTree()).map((node) => node.name).filter((name) => name !== undefined);
+    expect(names).toContain('Confirm');
+    expect(names).not.toContain('Behind');
+    await page.setContent('<!doctype html><html inert><body><dialog id="root"><button>Whole page</button></dialog><script>document.getElementById("root").showModal();</script></body></html>');
+    expect(await buttonNames()).toEqual(['Whole page']);
+  });
+
+  it('shows a dialog slotted through an inert shadow wrapper, and light controls slotted into a dialog under one', async () => {
+    await page.setContent(`
+      <slot-wrapper id="wrapper"><button>Behind</button><dialog id="slotted"><button>Confirm</button></dialog></slot-wrapper>
+      <script>
+        document.getElementById('wrapper').attachShadow({ mode: 'open' }).innerHTML = '<div inert><slot></slot></div>';
+        document.getElementById('slotted').showModal();
+      </script>
+    `);
+    expect(await buttonNames()).toEqual(['Confirm']);
+    await page.setContent(`
+      <dialog-host id="host"><button>Light</button></dialog-host>
+      <script>
+        const root = document.getElementById('host').attachShadow({ mode: 'open' });
+        root.innerHTML = '<div inert><dialog id="shadow"><button>Shadow</button><slot></slot></dialog></div>';
+        root.getElementById('shadow').showModal();
+      </script>
+    `);
+    expect((await buttonNames()).toSorted()).toEqual(['Light', 'Shadow']);
   });
 });
 

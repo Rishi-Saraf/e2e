@@ -13,6 +13,7 @@ import type { SessionEvent } from '../engine/session.ts';
 import { tell } from '../engine/session-routes.ts';
 import { preparedBrand as prepared } from '../internal/brands.ts';
 import { classifyErrors, ConfigurationError, E2EError, isE2EError, TestError } from '../internal/errors.ts';
+import { describeType } from '../internal/objects.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import { MAX_TIMER_MS, NEVER_ABORTS, cancelledError, waitAtMost, withAbort } from '../internal/time.ts';
 import { localArtifacts } from '../run/artifacts.ts';
@@ -169,7 +170,7 @@ export async function launch(engine: LaunchEngine | PreparedEngine<LaunchEngine>
 
 function checkEngine(engine: unknown, api: 'launch' | 'prepare'): void {
   if (typeof engine !== 'object' || engine === null) {
-    const got = typeof engine === 'function' ? 'a function' : engine === null ? 'null' : typeof engine;
+    const got = typeof engine === 'function' ? 'a function' : describeType(engine);
     throw new TestError('INVALID_ARGUMENT', `${api} takes an engine as its first argument and got ${got}: call the engine's factory, such as ${api}(web()) with web from @e2e-dev/web/engine`);
   }
   const problem = engineProblem(engine);
@@ -194,7 +195,7 @@ function checkClient(options: ContextOptions): ContextOptions {
 /** Standalone launches leave app startup to the caller. */
 function checkLaunchApp(app: unknown): void {
   if (typeof app !== 'object' || app === null || Array.isArray(app)) {
-    throw new TestError('INVALID_ARGUMENT', `launch app must be an object, got ${app === null ? 'null' : Array.isArray(app) ? 'an array' : typeof app}`);
+    throw new TestError('INVALID_ARGUMENT', `launch app must be an object, got ${describeType(app)}`);
   }
   const refused = ['command', 'readyUrl'].find((key) => Object.hasOwn(app, key));
   if (refused !== undefined) throw new TestError('INVALID_ARGUMENT', `launch app does not take ${refused}: launch runs no app process, so start the app before launch()`);

@@ -21,7 +21,7 @@
 
 import path from 'node:path';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
-import { builtin } from './builtin-id.ts';
+import { builtinFile } from './builtin-id.ts';
 import type { Report1Document, ReportChanges, ReportError, ReportExplore, ReportExploreFinding, ReportFilter, ReportResult, ReportStep, ReportTarget } from './build.ts';
 import { ENDED_TEXT, orderFindings, SEVERITY_WORDS, stepCountParts } from './explore-text.ts';
 import { filterDecision, formatCost, formatTokens, repeatSuffix, shortCommit, statusBucket, tally, type Counters } from './format.ts';
@@ -288,13 +288,10 @@ function evidence(artifacts: readonly ReportArtifact[], options: MarkdownReportO
   if (local.length === 0) return hosted.join(', ');
   const sorted = local.toSorted((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind]);
   const kinds = [...new Set(sorted.map((artifact) => artifact.kind))];
-  const url = options.artifactsUrl;
-  const shown = url !== undefined
-    ? kinds.map((kind) => link(kind, url))
-    : options.artifactsDir === undefined
-      ? []
-      : evidencePaths(sorted, options.artifactsDir);
-  return [...(shown.length === 0 ? kinds : shown), ...hosted].join(', ');
+  const { artifactsUrl, artifactsDir } = options;
+  if (artifactsUrl !== undefined) return [...kinds.map((kind) => link(kind, artifactsUrl)), ...hosted].join(', ');
+  const paths = artifactsDir === undefined ? [] : evidencePaths(sorted, artifactsDir);
+  return [...(paths.length === 0 ? kinds : paths), ...hosted].join(', ');
 }
 
 // --- a test that did not pass ---
@@ -476,17 +473,20 @@ function row(cells: readonly string[]): string {
   return `| ${cells.join(' | ')} |`;
 }
 
+/** A skip or expected failure explains the result before any retry count. */
+function testNote(result: ReportResult, final: Outcome): string {
+  if (result.status === 'skipped') return `skipped: ${cell(result.skip?.reason ?? 'skipped', MAX_CELL_CHARS, IN_TABLE)}`;
+  const expected = result.attempts.at(-1)?.expectedFailure;
+  if (expected?.error !== undefined) {
+    return `failed as expected: ${cell(expected.reason, MAX_CELL_CHARS, IN_TABLE)}, ${cell(expected.error.code, MAX_CELL_CHARS, IN_TABLE)}: ${cell(expected.error.message, MAX_CELL_CHARS, IN_TABLE)}`;
+  }
+  return result.status === 'flaky' ? `${plural(final.failedAttempts, 'failed attempt')} first` : '';
+}
+
 /** `⚠️ | title (1 failed attempt first) | 1 step · 4 calls | 3.4s`: one test's row, how it ended noted when it did not simply pass or failed as `test.fail` expected. The file's row above names the target. */
 function testRow({ result, final }: Entry, withAgent: boolean): string {
   const skipped = result.status === 'skipped';
-  const expected = result.attempts.at(-1)?.expectedFailure;
-  const note = skipped
-    ? `skipped: ${cell(result.skip?.reason ?? 'skipped', MAX_CELL_CHARS, IN_TABLE)}`
-    : expected?.error !== undefined
-      ? `failed as expected: ${cell(expected.reason, MAX_CELL_CHARS, IN_TABLE)}, ${cell(expected.error.code, MAX_CELL_CHARS, IN_TABLE)}: ${cell(expected.error.message, MAX_CELL_CHARS, IN_TABLE)}`
-      : result.status === 'flaky'
-        ? `${plural(final.failedAttempts, 'failed attempt')} first`
-        : '';
+  const note = testNote(result, final);
   const name = `${testName(result, IN_TABLE)}${note === '' ? '' : ` (${note})`}`;
   return row([ICON[statusBucket(result.status)], name, ...(withAgent ? [agentCell(final.final.steps)] : []), skipped ? '' : formatDuration(final.durationMs)]);
 }
@@ -550,20 +550,18 @@ function footer(run: ReportRun, targets: readonly ReportTarget[], options: Markd
 // --- the exploration record ---
 
 function exploreHeadline(run: ReportRun, results: readonly ReportResult[], explore: ReportExplore, options: MarkdownReportOptions): string {
+  return `### ${runIcon(run, results)} ${pageName(options)} explore: ${exploreSummary(run, explore)}`;
+}
+
+/** Findings take precedence over how the exploration ended. */
+function exploreSummary(run: ReportRun, explore: ReportExplore): string {
   const issues = explore.findings.filter((finding) => finding.kind === 'issue').length;
   const warnings = explore.findings.length - issues;
   const counts = [...(issues > 0 ? [plural(issues, 'issue')] : []), ...(warnings > 0 ? [plural(warnings, 'warning')] : [])];
-  const summary =
-    counts.length > 0
-      ? counts.join(', ')
-      : explore.ended === 'skipped'
-        ? 'nothing to explore'
-        : run.status === 'blocked'
-          ? 'explored nothing'
-          : run.status === 'passed'
-            ? 'no findings'
-            : 'did not finish';
-  return `### ${runIcon(run, results)} ${pageName(options)} explore: ${summary}`;
+  if (counts.length > 0) return counts.join(', ');
+  if (explore.ended === 'skipped') return 'nothing to explore';
+  if (run.status === 'blocked') return 'explored nothing';
+  return run.status === 'passed' ? 'no findings' : 'did not finish';
 }
 
 /** `3 of 8 steps · 2 passed · 1 failed · the agent covered the goal`. */
@@ -731,17 +729,9 @@ export interface MarkdownReporterOptions {
  * written.
  */
 export function markdown(options: MarkdownReporterOptions = {}): Reporter {
-  return builtin('markdown', {
-    name: 'markdown',
-    reportFiles: (run) =>
-      run.reportPath === undefined
-        ? []
-        : [
-            {
-              path: options.outputFile ?? path.join(run.outputDir, 'summary.md'),
-              content: renderMarkdownReport(run.report, { artifactsDir: posixRelative(run.projectRoot, run.artifactsRoot), traces: run.traces }),
-              label: 'Markdown',
-            },
-          ],
-  });
+  return builtinFile('markdown', (run) => ({
+    path: options.outputFile ?? path.join(run.outputDir, 'summary.md'),
+    content: renderMarkdownReport(run.report, { artifactsDir: posixRelative(run.projectRoot, run.artifactsRoot), traces: run.traces }),
+    label: 'Markdown',
+  }));
 }

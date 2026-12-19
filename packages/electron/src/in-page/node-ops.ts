@@ -30,8 +30,8 @@ export interface NodeOps {
    * reaches the control through. Null for any other node.
    */
   labelPoint(): { readonly x: number; readonly y: number } | null;
-  /** Focuses the element: `held` when it holds focus after, `moved` when the app sent focus elsewhere, `none` when it cannot take focus and focus stayed where it was. */
-  focus(): 'held' | 'moved' | 'none';
+  /** Focuses the element: `held` when it holds focus after, `moved` when the app sent focus elsewhere, `none` when it cannot take focus and focus stayed where it was, `closed` when the app closed the window as it took focus. */
+  focus(): 'held' | 'moved' | 'none' | 'closed';
   blur(): void;
   /** A text field or editing host that is enabled and not read-only. */
   checkEditable(): Readiness;
@@ -58,6 +58,16 @@ export interface NodeOps {
   readChecked(): boolean | null;
   /** A native checkbox's or radio's checked state, read whether or not it is still in the document; null for any other node. */
   readCheckedAsLeft(): boolean | null;
+  /**
+   * Calls the `binding` this world has with `id` once the native box's
+   * checked state becomes `want` on its change event (which a click the app
+   * cancels never fires) after a trusted click that landed before the window
+   * started to close. It reports once, unless `ms` passes or the stop it
+   * keeps under `id` in the map at `Symbol.for(watches)` runs first. A
+   * control that is no native checkbox or radio holds no listener and never
+   * reports. True when the watch was set up.
+   */
+  watchChecked(binding: string, watches: string, id: string, want: boolean, ms: number): boolean;
   /** A `<select>` that is enabled and holds the option, enabled. */
   checkSelect(wanted: WantedOption): Readiness;
   selectOption(wanted: WantedOption): Readiness;
@@ -77,8 +87,6 @@ export interface NodeOps {
   isFileInput(): boolean;
   /** Whether the node, the focused element, takes typed text, typed keys as a widget's typeahead, or keys the app handles itself. */
   takesText(): boolean;
-  /** How much of the element's box is inside the window, past what its scrolling ancestors clip. */
-  viewportIntersection(): { readonly intersects: boolean; readonly ratio: number };
 }
 
 /** Runs one of `NodeOps` on `node`. */
@@ -141,7 +149,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const fileInput = (inDocument: boolean): HTMLInputElement => {
     if (inDocument) live();
     if (owner instanceof HTMLInputElement && owner.type === 'file') return owner;
-    throw new Error(`the input no longer takes files: it is ${owner instanceof HTMLInputElement ? `a ${owner.type} input` : owner === null ? 'no element' : `a <${owner.tagName.toLowerCase()}>`}`);
+    if (owner === null) throw new Error('the input no longer takes files: it is no element');
+    const description = owner instanceof HTMLInputElement ? `a ${owner.type} input` : `a <${owner.tagName.toLowerCase()}>`;
+    throw new Error(`the input no longer takes files: it is ${description}`);
   };
   /** An input's type as the browser reads it (an unknown type is `text`); another element's type attribute. */
   const typeOf = (target: Element): string => (target instanceof HTMLInputElement ? target.type : (target.getAttribute('type') ?? '').toLowerCase());
@@ -189,6 +199,15 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const root = target.getRootNode();
     return (root instanceof Document || root instanceof ShadowRoot) && root.activeElement === target;
   };
+  /** Prefer an explicit index or value. A label match wins over a trimmed text match. */
+  const optionIndex = (options: readonly HTMLOptionElement[], wanted: WantedOption): number => {
+    if (wanted.index !== undefined) return wanted.index >= 0 && wanted.index < options.length ? wanted.index : -1;
+    if (wanted.value !== undefined) return options.findIndex((option) => option.value === wanted.value);
+    const byLabel = options.findIndex((option) => option.label === wanted.label);
+    if (byLabel >= 0) return byLabel;
+    return options.findIndex((option) => !option.hasAttribute('label') && option.text.trim() === wanted.label);
+  };
+
   /**
    * The index of the option `wanted` names, or a reason it cannot be chosen. A
    * label matches an option's label, which is its text unless it has a label
@@ -196,11 +215,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
    */
   const findOption = (select: HTMLSelectElement, wanted: WantedOption): { readonly index: number } | Readiness => {
     const options = [...select.options];
-    const byLabel = options.findIndex((option) => option.label === wanted.label);
-    let index: number;
-    if (wanted.index !== undefined) index = wanted.index >= 0 && wanted.index < options.length ? wanted.index : -1;
-    else if (wanted.value !== undefined) index = options.findIndex((option) => option.value === wanted.value);
-    else index = byLabel >= 0 ? byLabel : options.findIndex((option) => !option.hasAttribute('label') && option.text.trim() === wanted.label);
+    const index = optionIndex(options, wanted);
     const option = options[index];
     if (option === undefined) {
       const byValue = wanted.label !== undefined && options.some((each) => each.value === wanted.label) ? `; an option has the value ${JSON.stringify(wanted.label)}: pass { value: ${JSON.stringify(wanted.label)} }` : '';
@@ -233,8 +248,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const hit = (root instanceof ShadowRoot ? root : document).elementFromPoint(x, y);
       if (hit === null) return { ok: false, reason: 'its centre is outside the window' };
       // Walk up from the hit through slots, parents, and shadow hosts: Node.contains stops at a slot and a shadow root.
-      for (let at: Node | null = hit; at !== null; at = at instanceof Element && at.assignedSlot !== null ? at.assignedSlot : (at.parentNode ?? (at instanceof ShadowRoot ? at.host : null))) {
+      let at: Node | null = hit;
+      while (at !== null) {
         if (at === element) return { ok: true };
+        if (at instanceof Element && at.assignedSlot !== null) at = at.assignedSlot;
+        else at = at.parentNode ?? (at instanceof ShadowRoot ? at.host : null);
       }
       // A click inside the label of the element reaches it, unless it presses another control the label holds. Only
       // the control the label activates: a link in the same label, covered, is not what the click would press.
@@ -268,6 +286,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       target.addEventListener('focus', onFocus, { once: true });
       if (target instanceof HTMLElement || target instanceof SVGElement) target.focus();
       target.removeEventListener('focus', onFocus);
+      if (window.closed) return 'closed';
       if (holdsFocus(target)) return 'held';
       // A composite widget hands focus to a part of itself (a grid row to its editor): the element holds it through
       // that part, and what is typed next goes where a person who tabbed here would type.
@@ -358,10 +377,67 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (!CHECKED_ROLES.has(target.getAttribute('role')?.trim().split(/\s+/)[0]?.toLowerCase() ?? '')) return null;
       const aria = target.getAttribute('aria-checked')?.toLowerCase();
       // A mixed checkbox is not checked: check() clicks it.
-      return aria === 'true' ? true : aria === 'false' || aria === 'mixed' ? false : null;
+      if (aria === 'true') return true;
+      return aria === 'false' || aria === 'mixed' ? false : null;
     },
     readCheckedAsLeft() {
       return owner instanceof HTMLInputElement && (owner.type === 'checkbox' || owner.type === 'radio') ? owner.checked : null;
+    },
+    watchChecked(binding, watches, id, want, ms) {
+      const target = live();
+      if (!(target instanceof HTMLInputElement) || (target.type !== 'checkbox' && target.type !== 'radio')) return false;
+      const report: unknown = Reflect.get(globalThis, binding);
+      if (typeof report !== 'function') throw new Error(`this world has no ${binding} binding to report through`);
+      const registry = Symbol.for(watches);
+      const stops: Map<string, () => void> = Reflect.get(globalThis, registry) ?? new Map();
+      Reflect.set(globalThis, registry, stops);
+      // A change in the document bubbles on to its window, the last stop. One in a shadow root stops at that root: the
+      // event is not composed.
+      const root = target.getRootNode();
+      const last = root instanceof Document ? (root.defaultView ?? root) : root;
+      // A window already closing as the click landed closed first, as on a box that closes it on mousedown: the click
+      // still lands, since the window closes only after it. A click from script, as a label handler's that cancels the
+      // engine's click, says nothing of the engine's click: every change waits for a trusted click on an open window.
+      let landedOpen = false;
+      const clicked = (event: Event): void => {
+        landedOpen = event.isTrusted && !window.closed;
+      };
+      // The change event fires after the click's own handlers and the input event, which can close the window as they
+      // take the change. It is read as it bubbles to its last stop, after the app's own change handlers, which can
+      // take the change back and close the window in one go. Only the browser's own change of the box counts: one a
+      // click handler dispatches itself reads the box before a click it then cancels is rolled back. An app that
+      // stops it on the way leaves no report, so a box whose window then closes is not taken as checked.
+      // A change handler can dispatch a change of its own on another control, as a "select all" box does on the boxes
+      // it sets, which bubbles past this listener before the box's own change does: the listener stays until the box's
+      // own change reports.
+      const changed = (event: Event): void => {
+        if (!landedOpen || !event.isTrusted || event.target !== target || target.checked !== want) return;
+        report(id);
+        stop();
+      };
+      // The DOM copies a target's listener list at the start of each phase on it, so a bubble listener added as the
+      // change arrives runs after every listener added before then, such as one a click handler adds to undo the box
+      // and close the window. It is removed first: adding a listener already there keeps its place, which a change
+      // that a second click sets off inside the first would leave ahead of a listener that click's handler adds. One a
+      // change handler adds during this same event still runs after it.
+      const arriving = (event: Event): void => {
+        if (!event.isTrusted || event.target !== target) return;
+        last.removeEventListener('change', changed);
+        last.addEventListener('change', changed);
+      };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stop = (): void => {
+        clearTimeout(timer);
+        stops.delete(id);
+        target.removeEventListener('click', clicked, true);
+        last.removeEventListener('change', arriving, true);
+        last.removeEventListener('change', changed);
+      };
+      target.addEventListener('click', clicked, true);
+      last.addEventListener('change', arriving, true);
+      stops.set(id, stop);
+      timer = setTimeout(stop, Math.min(Math.max(1, ms), 2 ** 31 - 1));
+      return true;
     },
     checkSelect(wanted) {
       const element = live();
@@ -421,33 +497,6 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     isFileInput() {
       const target = live();
       return target instanceof HTMLInputElement && target.type === 'file';
-    },
-    // Measured from the boxes rather than with an IntersectionObserver, which answers at the page's next frame: a
-    // window the app keeps hidden draws none.
-    viewportIntersection() {
-      const target = live();
-      const box = target.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) return { intersects: false, ratio: 0 };
-      let { left, top, right, bottom } = box;
-      const clip = (by: { left: number; top: number; right: number; bottom: number }, x: boolean, y: boolean): void => {
-        if (x) [left, right] = [Math.max(left, by.left), Math.min(right, by.right)];
-        if (y) [top, bottom] = [Math.max(top, by.top), Math.min(bottom, by.bottom)];
-      };
-      // A fixed box is clipped by the window alone; an absolute one by the scrollers that position it.
-      let position = getComputedStyle(target).position;
-      for (let parent = target.parentElement ?? (target.getRootNode() as ShadowRoot).host ?? null; parent !== null && position !== 'fixed'; parent = parent.parentElement ?? (parent.getRootNode() as ShadowRoot).host ?? null) {
-        const style = getComputedStyle(parent);
-        if (position !== 'absolute' || style.position !== 'static') {
-          const inner = parent.getBoundingClientRect();
-          const edge = { left: inner.left + parent.clientLeft, top: inner.top + parent.clientTop, right: inner.left + parent.clientLeft + parent.clientWidth, bottom: inner.top + parent.clientTop + parent.clientHeight };
-          if (parent !== document.documentElement && parent !== document.body) clip(edge, style.overflowX !== 'visible', style.overflowY !== 'visible');
-          position = style.position;
-        }
-      }
-      clip({ left: 0, top: 0, right: innerWidth, bottom: innerHeight }, true, true);
-      const inside = Math.max(0, right - left) * Math.max(0, bottom - top);
-      const ratio = Math.min(1, inside / (box.width * box.height));
-      return { intersects: inside > 0, ratio };
     },
     takesText() {
       const active = live();

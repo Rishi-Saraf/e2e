@@ -1,7 +1,7 @@
 ---
 title: Migrar para o e2e
 sidebarTitle: Visão geral
-description: "Migre uma suíte de testes de Playwright, Cypress, Selenium, Appium, Detox, Espresso, Maestro, XCUITest ou TesterArmy para o e2e, um teste por vez, manualmente ou com um agente de código."
+description: "Migre uma suíte de testes de Playwright, Cypress, Selenium, Appium, Detox, Espresso, Maestro, XCUITest ou TesterArmy para o e2e, um teste por vez. Escolha uma assinatura existente, outro provedor ou só localizadores antes da configuração."
 ---
 
 Um guia de migração mapeia a configuração, a API e os comandos de um runner de
@@ -10,6 +10,16 @@ planejado, o que está sem data e o que o e2e deixa de fora de propósito, com
 uma alternativa quando existe uma. Um teste sem alternativa fica no runner
 antigo. Mantenha a suíte antiga instalada enquanto você move um teste por
 vez, para que as duas suítes continuem verdes.
+
+Para os passos do agente, você pode usar uma [assinatura](/subscriptions)
+existente, como Claude Code, Codex ou GitHub Copilot, sem uma chave de API
+separada. Um modelo local ou uma chave de API também funcionam.
+
+Se você está migrando com um agente de código, peça para ele manter o
+provedor que você escolheu ou que já está configurado. Se você ainda não
+escolheu um, o agente deve perguntar qual login usar e esperar sua resposta
+antes de escrever a configuração ou os testes. Para pular a configuração
+do agente, peça explicitamente para usar só localizadores.
 
 ## Escolha seu runner
 

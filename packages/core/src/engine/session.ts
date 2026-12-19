@@ -42,7 +42,7 @@ import type {
   EngineRuntime,
   VideoSegment,
 } from './index.ts';
-import { FIRST_SCREEN, type EngineCall, type LocatorAction } from './contract.ts';
+import { FIRST_SCREEN, type EngineCall } from './contract.ts';
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreenSteps } from './results.ts';
 import { acceptLogEvent, appLogEntry, logEventEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell, type LogEvent } from './session-routes.ts';
@@ -258,7 +258,9 @@ function declaredVerbs(engine: EngineSessionHandle): ReadonlySet<GrammarVerb> {
 function observedTabs(screens: EngineSnapshot['screens']): { readonly count: number; readonly active: number } | undefined {
   if (typeof screens !== 'object' || screens === null) return undefined;
   const { count, active } = screens;
-  return Number.isSafeInteger(count) && count >= 2 && Number.isSafeInteger(active) && active >= 0 && active < count ? { count, active } : undefined;
+  if (!Number.isSafeInteger(count) || count < 2) return undefined;
+  if (!Number.isSafeInteger(active) || active < 0 || active >= count) return undefined;
+  return { count, active };
 }
 
 /** A label as a file name: the filename alphabet only, at most 64 characters. */
@@ -831,14 +833,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       if (action.kind === 'dragTo') rejectSupersededLocate(action.target, operation);
       await performRaw(operation, ref, action);
     },
-    async swipe(direction, momentum, operation, continuation) {
+    async swipe(swipe, operation) {
       if (!declared.actions.has('swipe')) unsupported('swipe gestures');
-      const swipe: LocatorAction = {
-        kind: 'swipe',
-        direction,
-        ...(momentum === undefined ? {} : { momentum }),
-        ...(continuation ? { continuation: true } : {}),
-      };
       const { root } = memory(operation);
       if (root !== undefined) return performRaw(operation, root, swipe);
       const startedMs = Date.now();
@@ -874,7 +870,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         if (handle?.screens?.title !== undefined) return screenTitle(operation);
         const listed = await listWindows(operation);
         const { screenId } = operation;
-        const id = screenId === undefined ? listed.activeId : screenId === FIRST_SCREEN ? listed.primaryId : screenId;
+        const id = screenId === FIRST_SCREEN ? listed.primaryId : screenId ?? listed.activeId;
         const found = listed.screens.find((each) => each.id === id);
         if (found === undefined) throw new TestError('ACTION_FAILED', 'the screen has closed; context.screens() lists the open ones');
         return found.title;

@@ -1,0 +1,4 @@
+{
+  "include": ["tests/login.e2e.ts"],
+  "exclude": ["tests/checkout.e2e.ts"]
+}

@@ -123,12 +123,13 @@ export function parallelPlacements(registration: ModuleRegistration): (groups: r
     if (first !== undefined && !declaredIn(groups)) inOrder.add(first);
   }
   const names = new Map<GroupNode | string, string>();
-  const nameOf = (scope: GroupNode | string): string => {
-    let name = names.get(scope);
-    if (name === undefined) {
-      name = `group-${names.size}`;
-      names.set(scope, name);
-    }
+  const orderedUnit = (scope: GroupNode | string | undefined): string | undefined => {
+    if (registration.parallel === false) return 'file';
+    if (scope === undefined) return undefined;
+    const existing = names.get(scope);
+    if (existing !== undefined) return existing;
+    const name = `group-${names.size}`;
+    names.set(scope, name);
     return name;
   };
   return (groups) => {
@@ -136,7 +137,7 @@ export function parallelPlacements(registration: ModuleRegistration): (groups: r
     const unit = scope === undefined ? undefined : unitOf(scope);
     return {
       declared: unit === undefined ? declaredIn(groups) : !inOrder.has(unit),
-      ordered: registration.parallel === false ? 'file' : unit === undefined ? undefined : nameOf(unit),
+      ordered: orderedUnit(unit),
       suiteHooks: hooked.has(undefined) || groups.some((group) => hooked.has(group)),
     };
   };

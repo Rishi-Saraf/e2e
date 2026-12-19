@@ -77,6 +77,12 @@ function missNotice(pc: Colors, outcome: StepOutcome): string {
   return missesEveryRun(cache) ? `${pc.dim(' · ')}${pc.yellow(`not replayed: ${cache.reason}`)}` : '';
 }
 
+/** A step stays open until it has an outcome. */
+function stepGlyph(pc: Colors, outcome: StepOutcome | undefined): string {
+  if (outcome === undefined) return pc.dim(F_RUNNING);
+  return outcome.status === 'passed' ? pc.green(F_CHECK) : pc.red(F_CROSS);
+}
+
 /**
  * One listed step: outcome glyph, api, quoted label, then duration, model
  * calls, a truncated recording, and a non-passed status. A `test.step` is
@@ -84,7 +90,7 @@ function missNotice(pc: Colors, outcome: StepOutcome): string {
  */
 export function stepLine(pc: Colors, step: Pick<ListedStep, 'api' | 'label' | 'kind' | 'actor' | 'outcome'>, options: StepLineOptions = {}): string {
   const { outcome } = step;
-  const glyph = outcome === undefined ? pc.dim(F_RUNNING) : outcome.status === 'passed' ? pc.green(F_CHECK) : pc.red(F_CROSS);
+  const glyph = stepGlyph(pc, outcome);
   const titled = step.kind === 'step';
   const call = titled ? '' : `${pc.dim(withActor(step.actor, step.api))} `;
   const head = `${DEPTH_INDENT.repeat(options.depth ?? 0)}${glyph} ${options.context ?? ''}${call}`;
@@ -146,10 +152,8 @@ const KEYS_ON_ONE_ROW = 3;
 
 /** Formats the heading and keys below the live summary in the style of the watch prompt. */
 export function stepPromptRows(pc: Colors, paused: Paused): string[] {
-  const [first, ...rest] = paused.steps;
-  const at = paused.reason === 'pause'
-    ? 'screen.pause()'
-    : rest.length === 0 ? `step ${first.number}` : `steps ${paused.steps.map(({ number }) => number).join(', ')}`;
+  const label = paused.steps.length === 1 ? 'step' : 'steps';
+  const at = paused.reason === 'pause' ? 'screen.pause()' : `${label} ${paused.steps.map(({ number }) => number).join(', ')}`;
   const keys = paused.keys.map(({ key, does }) => `${pc.dim('press')} ${pc.bold(key)} ${pc.dim(`to ${does}`)}`);
   const rows = keys.length > KEYS_ON_ONE_ROW ? keys : [keys.join(`${pc.dim(',')} `)];
   return [pc.dim(`Paused (${paused.attachId}) at ${at}`), ...rows.map((line) => `  ${line}`)];

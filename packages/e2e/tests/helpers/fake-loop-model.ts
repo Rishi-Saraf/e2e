@@ -106,12 +106,7 @@ export function installFakeLoopModel(respond: LoopResponder): ModelInstance {
         .filter((message) => message.role === 'system')
         .map(userText)
         .join('\n'),
-      toolChoice:
-        options.toolChoice === undefined
-          ? 'auto'
-          : options.toolChoice.type === 'tool'
-            ? `tool:${options.toolChoice.toolName ?? ''}`
-            : options.toolChoice.type,
+      toolChoice: options.toolChoice?.type === 'tool' ? `tool:${options.toolChoice.toolName ?? ''}` : options.toolChoice?.type ?? 'auto',
       ...(options.providerOptions === undefined ? {} : { providerOptions: options.providerOptions }),
       toolCallOptions: options.prompt.flatMap((message) =>
         message.role === 'assistant' && typeof message.content !== 'string'
@@ -126,13 +121,11 @@ export function installFakeLoopModel(respond: LoopResponder): ModelInstance {
             : 0),
         0,
       ),
-      assistantText: options.prompt.flatMap((message) =>
-        message.role !== 'assistant'
-          ? []
-          : typeof message.content === 'string'
-            ? [message.content]
-            : message.content.flatMap((part) => ((part.type === 'text' || part.type === 'reasoning') && part.text !== undefined ? [part.text] : [])),
-      ),
+      assistantText: options.prompt.flatMap((message) => {
+        if (message.role !== 'assistant') return [];
+        if (typeof message.content === 'string') return [message.content];
+        return message.content.flatMap((part) => ((part.type === 'text' || part.type === 'reasoning') && part.text !== undefined ? [part.text] : []));
+      }),
     };
     loopCalls.push(call);
     const answer = respond(call);

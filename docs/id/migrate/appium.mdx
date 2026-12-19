@@ -50,7 +50,7 @@ Untuk migrasi yang berlangsung lintas beberapa sesi, pasang [skill `e2e`](/migra
 | `appium:app` | `app: { appPath }`. Pasang build itu sendiri, lihat [Arahkan ke aplikasi Anda](/mobile#point-at-your-app) |
 | `appium:bundleId`, `appium:appPackage` | `app: { bundleId }`, aplikasi yang diluncurkan `app.open()` |
 | `appium:processArguments`, `appium:optionalIntentArguments` | `app.launchArguments`, daftar string atau objek berisi nama argumen ke nilai |
-| `appium:permissions` | `app.permissions: { camera: 'grant' }`. Setiap nama [`DevicePermission`](/reference/mobile#device-fixture) menerima `grant`, `deny`, atau `reset` |
+| `appium:permissions` | `app.permissions: { camera: 'grant' }`. Setiap nama [`DevicePermission`](/reference/mobile#launch-arguments-and-permissions) menerima `grant`, `deny`, atau `reset` |
 | `appium:autoGrantPermissions` (Android) | `app.permissions: 'all'`, yang memberikan setiap izin runtime yang dideklarasikan aplikasi |
 | `appium:noReset` | `true` adalah bawaan, jadi tidak ada yang menghapus data aplikasi. Untuk `false`, panggil `context.storage.clear()` di awal tes, lalu `app.open()`. Pada iPhone fisik, yang tidak punya reset data, instal ulang dengan `app.install(path, { reinstall: true })` |
 | `appium:fullReset` | `app.install(path, { reinstall: true })` |

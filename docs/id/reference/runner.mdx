@@ -321,17 +321,3 @@ if (isE2EError(error) && error.code === 'NO_TESTS') process.exitCode = 0;
 `instanceof` mungkin tidak mengenali error e2e dari salinan paket lain, jadi
 gunakan `isE2EError`. `ConfigurationError` dan `isE2EError` sama-sama diekspor
 dari `e2e/runner`.
-
-
-## Tipe
-
-`e2e/runner` mengekspor tipe berikut bersama fungsinya.
-
-| Tipe | Keterangan |
-| --- | --- |
-| `RunOptions`, `RunResult` | Opsi dan hasil [`run`](#run) |
-| `ExploreOptions`, `ExploreResult` | Opsi dan hasil [`explore`](#explore) |
-| `RunEventSink` | Callback `onEvent` |
-| `ListOptions`, `ListResult`, `ListedPair` | Opsi dan hasil [`list`](#list), serta satu pasangan |
-| `StepProgress` | Payload progres langkah yang dikirim melalui `onEvent` |
-| `SerializedError` | Payload error terserialisasi yang dikirim melalui `onEvent` atau laporan |

@@ -10,7 +10,7 @@ import { readRecordedModel } from '../cache/trace-fields.ts';
 import { bound } from '../internal/text.ts';
 import { markAbandonedRejection, relocateStack } from '../internal/abandoned.ts';
 import { withAiTraceStep } from '../internal/ai-trace.ts';
-import { asEngineError, classifyError, serializeError, TestError, withHint, type E2EError, type SerializedError } from '../internal/errors.ts';
+import { asEngineError, classifyError, reportedCause, serializeError, TestError, withHint, type E2EError, type SerializedError } from '../internal/errors.ts';
 import { timestamp } from '../internal/ids.ts';
 import { abortError, cancelledError, withAbort } from '../internal/time.ts';
 import { sourceLocation, type SourceLocation } from '../internal/source.ts';
@@ -487,8 +487,9 @@ class FailedSources {
    */
   get(thrown: unknown): SourceLocation | undefined {
     const own = this.of(thrown);
-    if (own !== undefined || !isWeakKey(thrown) || !('cause' in thrown)) return own;
-    return isWeakKey(thrown.cause) ? this.objects.get(thrown.cause) : undefined;
+    if (own !== undefined || !isWeakKey(thrown)) return own;
+    const cause = reportedCause(thrown);
+    return isWeakKey(cause) ? this.objects.get(cause) : undefined;
   }
 
   /** The line reported for `thrown` itself. */
@@ -578,8 +579,10 @@ export class StepRecorder {
   /** The promises of abandoned steps, for the wait before teardown. */
   private readonly abandonedPromises: Promise<unknown>[] = [];
   /** Latest verification boundary, or -1 when no check has passed. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read and written through `this.report`, another StepRecorder
   private lastVerified = -1;
   /** A failure and an action can finish in either order without another step starting between them. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read and written through `this.report`, another StepRecorder
   private completedAgents = 0;
   /** What the app logged this attempt, within `APP_LOG_LIMITS`: redacted when it arrived, and cut only to `KEPT_APP_LOG_CHARS`, so `appLog` can redact it again before its own cut. */
   private readonly logged: AppLogRecord[] = [];
@@ -601,6 +604,7 @@ export class StepRecorder {
   private readonly redactThrown: boolean;
   private retainSteps: number | undefined;
   /** Steps opened so far, the next step's index: `steps` may have dropped its oldest. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read and written through `this.report`, another StepRecorder
   private opened = 0;
   private readonly hold: RecorderHold | undefined;
   /** The recorder whose record this one files its steps in: itself, but for a context's (`forContext`). */
@@ -1102,9 +1106,9 @@ export class StepRecorder {
       record.status = failedStatus(error, cause);
       // A test catching a handle failure must see the same public code as the step report.
       // A cut is built here with a stack of its own, so it is copied even over a model failure that is already redacted.
-      const onward = this.redactThrown && (failure === undefined || cut !== undefined)
-        ? redactedCopy(cut ?? cause, this.redact ?? redactError)
-        : cut ?? failure ?? (asEngineError(cause) !== undefined ? error : cause);
+      const needsRedaction = this.redactThrown && (failure === undefined || cut !== undefined);
+      const safeFailure = needsRedaction ? redactedCopy(cut ?? cause, this.redact ?? redactError) : cut ?? failure;
+      const onward = safeFailure ?? (asEngineError(cause) !== undefined ? error : cause);
       this.recordError(step, error, cause, onward);
       if (reading?.aborted === true && (error.code === 'CANCELLED' || thrown === reading.reason)) {
         markAbandonedRejection(onward);
@@ -1300,7 +1304,7 @@ export class StepRecorder {
         // A step takes no more events than this, so no more wait for one.
         if (this.earlyNavigations.length < this.maxEventsPerStep) this.earlyNavigations.push({ line: event.line, at });
       }
-      else this.fileNavigation(target, event.line, at);
+      else {this.fileNavigation(target, event.line, at);}
       return;
     }
     const { entry } = event;

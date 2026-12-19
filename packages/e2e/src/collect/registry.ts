@@ -16,7 +16,7 @@ import { setRunningTestTimeout, slowRunningTest } from '../internal/test-timeout
 import { runTestStep } from '../internal/test-step.ts';
 import { fixmeReason, parseModifierCall, skipRunningTest } from '../internal/skip.ts';
 import { formatEachTitle, readRows } from './each.ts';
-import { unknownKeyMessage } from '@e2e-dev/core/lib/internal/options';
+import { isPlainObject, unknownKeyMessage } from '@e2e-dev/core/lib/internal/options';
 import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
 import { fixtureNames, type FixtureUserFn } from './fixture-names.ts';
 import { checkDeclaredFixtures, describeFixture, describeUser } from './fixture-plan.ts';
@@ -834,13 +834,7 @@ function validateFixtureDefinitions(
   definitions: unknown,
   chain: readonly FixtureDefinition[],
 ): FixtureDefinition[] {
-  if (
-    typeof definitions !== 'object' ||
-    definitions === null ||
-    Array.isArray(definitions) ||
-    (Object.getPrototypeOf(definitions) !== Object.prototype &&
-      Object.getPrototypeOf(definitions) !== null)
-  ) {
+  if (Array.isArray(definitions) || !isPlainObject(definitions)) {
     throw new CollectionError(
       'test.extend() takes a plain object of fixture definitions, one function per fixture name',
     );
@@ -877,6 +871,18 @@ function fixtureDefinition(name: string, entry: unknown): Pick<FixtureDefinition
     throw new CollectionError(`test.extend(): fixture "${name}" auto must be true or false, got ${describeValue(auto)}`);
   }
   return { fn: entry[0] as FixtureFn<object, unknown>, scope: scope as FixtureScope | undefined, auto };
+}
+
+/** Explicit modifiers override the test's own skip setting, preserving its reason for a conditional skip. */
+function registrationMode(skip: boolean | 'fixme' | 'todo' | undefined, given: TestOptions): { mode: TestMode; options: TestOptions } {
+  if (typeof skip === 'string') {
+    return { mode: skip, options: { ...given, skip: skip === 'fixme' ? fixmeReason() : 'todo' } };
+  }
+  if (skip === true) {
+    const reason = typeof given.skip === 'string' && given.skip !== '' ? given.skip : true;
+    return { mode: 'skip', options: { ...given, skip: reason } };
+  }
+  return { mode: given.skip ? 'skip' : 'normal', options: given };
 }
 
 /**
@@ -917,14 +923,7 @@ function createTestAPI(
           'set skip on the serial describe instead',
       );
     }
-    const options = typeof skip === 'string'
-      ? { ...given, skip: skip === 'fixme' ? fixmeReason() : 'todo' }
-      : skip === true
-        ? { ...given, skip: typeof given.skip === 'string' && given.skip !== '' ? given.skip : true }
-        : given;
-    const mode: TestMode = typeof skip === 'string'
-      ? skip
-      : options.skip ? 'skip' : 'normal';
+    const { mode, options } = registrationMode(skip, given);
     return collector.registerTest('test', mode, title, options, [], fn, chain, namedBy, frames);
   };
   /** The `test()` call forms. */

@@ -6,6 +6,7 @@
 
 import {
   EngineError,
+  isE2EError,
   keyLabel,
   rejectUnknownOptions,
   TestError,
@@ -37,7 +38,9 @@ function raced(cause: unknown, page: CdpPage, generation: number): boolean {
 
 /** A tab that closes under test code is the browser's failure, not the test's, as it is under any other engine. */
 function evaluationFailure(cause: unknown, label: string): Error {
+  if (cause instanceof EngineError || isE2EError(cause)) return translateCdpError(cause, label);
   if (isDisconnectedError(cause)) return new EngineError('ENGINE_FAILURE', `${label} failed: ${cause instanceof Error ? cause.message : String(cause)}`, { retryable: false, cause });
+  if (isNavigationRaceError(cause)) return new EngineError('ENGINE_FAILURE', `${label} failed: the page navigated during evaluation`, { retryable: false, cause });
   return translateCdpError(cause, label);
 }
 
@@ -100,7 +103,11 @@ function tabInput(surface: ChromiumSurface, step: EngineStepFactory) {
   return <Args extends unknown[]>(name: string, { label, timeout, check, send }: TabInput<Args>) =>
     step<Args, void>({ name: `screen.${name}`, ...(label === undefined ? {} : { label }), ...(timeout === undefined ? {} : { timeout }) }, async (call, ...args) => {
       check?.(...args);
-      await surface.acted(call, surface.guard(call, name, (operation) => surface.onTab(operation, (tab) => send(tab, operation.signal, ...args)), (cause, failed) => classifyCdpInputError(cause, failed, true)));
+      await surface.acted(call, surface.guard(call, name, (operation) => surface.onTab(operation, (tab) => {
+        // A crashed renderer never answers input: the input fails before any goes out.
+        tab.page.throwIfCrashed();
+        return send(tab, operation.signal, ...args);
+      }), (cause, failed) => classifyCdpInputError(cause, failed, true)));
     });
 }
 
@@ -201,10 +208,17 @@ export function chromiumScreenHooks(surface: ChromiumSurface, resolveUrl: (url: 
       forward: historyStep(surface, step, 'screen.forward', (page, call) => page.forward({ waitUntil: 'load', timeoutMs: call.timeoutMs, signal: call.signal })),
       mouse: tabMouse(surface, step),
       webMcp: webMcpOf(step, {
-        run: (call, label, work, translate) => surface.guard(call, label, (operation) => surface.onTab(operation, ({ page }) => work({
-          list: (listLabel) => listTools(page, operation, listLabel),
-          call: (callLabel, pageCall) => callTool(page, operation, callLabel, pageCall),
-        }, operation)), translate),
+        run: (call, label, work, translate) => surface.guard(call, label, (operation) => surface.onTab(operation, async (tab) => {
+          try {
+            return await work({
+              list: (listLabel) => listTools(tab.page, operation, listLabel),
+              call: (callLabel, pageCall) => callTool(tab.page, operation, callLabel, pageCall),
+            }, operation);
+          } catch (cause) {
+            if (tab.closed()) throw new TestError('ACTION_FAILED', `${label}: the tab closed`, { cause });
+            throw cause;
+          }
+        }), translate),
         translate: translateCdpError,
         isNavigationRace: isNavigationRaceError,
       }),

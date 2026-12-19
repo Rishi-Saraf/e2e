@@ -113,6 +113,8 @@ export class Connection {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly sessions = new Map<string, Session>();
+  /** The session each auto-attached child session attached under, by child session id. */
+  private readonly parents = new Map<string, string>();
   private closed = false;
   private readonly closeListeners = new Set<() => void>();
 
@@ -193,6 +195,10 @@ export class Connection {
     }
     if (message.method === undefined) return;
     const session = message.sessionId === undefined ? this.root : this.sessions.get(message.sessionId);
+    if (message.method === 'Target.attachedToTarget' && message.sessionId !== undefined) {
+      const id = (message.params as { sessionId?: unknown } | undefined)?.sessionId;
+      if (typeof id === 'string') this.parents.set(id, message.sessionId);
+    }
     if (message.method === 'Target.detachedFromTarget') {
       const id = (message.params as { sessionId?: unknown } | undefined)?.sessionId;
       if (typeof id === 'string') this.detachSession(id);
@@ -200,17 +206,28 @@ export class Connection {
     session?.emit(message.method, message.params ?? {});
   }
 
-  /** Drops a detached session. The browser never answers its pending commands, so they fail here rather than hang. */
+  /**
+   * Drops a detached session and every session attached under it, which
+   * Chromium does not report detached on their own. The browser never
+   * answers their pending commands, so they fail here rather than hang.
+   */
   detachSession(sessionId: string): void {
     if (sessionId === '') return;
+    this.parents.delete(sessionId);
+    for (const [child, parent] of Array.from(this.parents)) if (parent === sessionId) this.detachSession(child);
     const session = this.sessions.get(sessionId);
     this.sessions.delete(sessionId);
+    this.failPending(sessionId, (method) => new ProtocolError(method, 'session detached'));
+    session?.markDetached();
+  }
+
+  /** Fails every command pending in a session with the error `reason` makes for its method, for a target that will never answer them. */
+  failPending(sessionId: string, reason: (method: string) => Error): void {
     for (const [id, pending] of this.pending) {
       if (pending.sessionId !== sessionId) continue;
       this.pending.delete(id);
-      pending.reject(new ProtocolError(pending.method, 'session detached'));
+      pending.reject(reason(pending.method));
     }
-    session?.markDetached();
   }
 
   /** Rejects outstanding work before reporting the disconnect. */
@@ -221,6 +238,7 @@ export class Connection {
     this.pending.clear();
     for (const session of this.sessions.values()) session.markDetached();
     this.sessions.clear();
+    this.parents.clear();
     this.root.markDetached();
     for (const handler of this.closeListeners) handler();
     this.closeListeners.clear();
@@ -244,6 +262,11 @@ export class Session {
     if (this.connection.isClosed()) return Promise.reject(new ProtocolError(method, 'connection closed'));
     if (this.detached) return Promise.reject(new ProtocolError(method, 'session detached'));
     return this.connection.send(method, params[0], this.sessionId) as Promise<Commands[M]['returnType']>;
+  }
+
+  /** Fails the commands pending in this session with the error `reason` makes for each method; the session stays usable. */
+  failPending(reason: (method: string) => Error): void {
+    this.connection.failPending(this.sessionId, reason);
   }
 
   /** Listens for a protocol event of this session; returns the unsubscribe. */

@@ -50,10 +50,10 @@ export const NO_FILTERS: WatchFilters = { file: undefined, title: undefined };
  * runs whole, inside every other filter of the command line, in place of
  * the positionals; the keys and a config change keep the positionals, or
  * the `p` filter over them, except `a`, which runs the command line's
- * selection whole, as `a` and enter do in vitest, and `f`, which runs what
- * the last report has failing wherever it is, since a saved file ran in
- * place of the positionals. A rerun that selects nothing passes empty: the
- * session goes on waiting, as vitest's does.
+ * selection whole, as `a` and enter do in vitest. Since a saved file can
+ * replace the positionals, `f` drops them and the `p` filter when retrying
+ * failures. It still respects the current JSON selection and other filters.
+ * A rerun that selects nothing passes empty and the session keeps waiting.
  * Each rerun reads the project's files afresh (`freshGraph`), so a saved
  * helper is what the next run collects.
  */
@@ -413,16 +413,24 @@ function helpText(pc: ReturnType<typeof picocolors.createColors>, full: boolean)
   return HELP_LINES.map(([key, meaning]) => `  ${press(key, meaning)}`).join('\n') + '\n';
 }
 
+/** Names the event that caused this run. */
+function triggerLabel(trigger: WatchTrigger): string {
+  switch (trigger.kind) {
+    case 'files':
+    case 'source':
+      return trigger.files.join(', ');
+    case 'config':
+      return 'config changed';
+    case 'key':
+      return { a: 'all tests', r: 'current pattern', f: 'failed tests', u: 'update snapshot' }[trigger.key];
+    case 'start':
+      return 'start';
+  }
+}
+
 /** The banner above a rerun: why it runs, and how many runs the session has made. */
 export function bannerText(pc: ReturnType<typeof picocolors.createColors>, trigger: WatchTrigger, filters: WatchFilters, count: number): string {
-  const why =
-    trigger.kind === 'files' || trigger.kind === 'source'
-      ? trigger.files.join(', ')
-      : trigger.kind === 'config'
-        ? 'config changed'
-        : trigger.kind === 'key'
-          ? { a: 'all tests', r: 'current pattern', f: 'failed tests', u: 'update snapshot' }[trigger.key]
-          : 'start';
+  const why = triggerLabel(trigger);
   const applied = [
     ...(filters.file === undefined ? [] : [`files: ${filters.file}`]),
     ...(filters.title === undefined ? [] : [`title: ${titlePatternText(filters.title)}`]),

@@ -10,11 +10,8 @@ import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
 export const migrationPrompt = `Migre os testes do Cypress deste projeto para o e2e, uma spec por vez. Documentação: \`https://e2e.com/docs/migrate/cypress.md\`
 
 1. Leia o guia de migração.
-2. Se eu escolhi só localizadores, pule a configuração do agente. Caso contrário, mantenha meu provedor ou pergunte sobre Claude Code, Codex, GitHub Copilot ou outra assinatura antes de oferecer um modelo local, acesso por API ou só localizadores.
-3. Para uma configuração nova, rode \`npx e2e init --yes\` no projeto de testes
-   (ou o equivalente em pnpm ou bun). Escolha um \`--gateway <id>\` entre os
-   listados em \`e2e init --help\`, ou \`--gateway none\` para usar só
-   localizadores.
+2. Mantenha o provedor que eu escolhi ou que já está configurado. Se eu não escolhi, pergunte qual login usar (Claude Code, Codex, GitHub Copilot ou outra assinatura) antes de oferecer um modelo local ou acesso por API. Pare e espere minha resposta antes de configurar ou de escrever testes. Use só localizadores quando eu pedir explicitamente, mesmo sem uma chave de API.
+3. Para uma configuração nova, rode \`npx e2e init --yes --gateway <id>\` no projeto de testes (ou o equivalente em pnpm ou bun). Escolha o \`<id>\` entre os listados em \`e2e init --help\`, ou \`--gateway none\` para usar só localizadores.
 4. Siga a skill do e2e (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` ou \`node_modules/e2e/skills/e2e/SKILL.md\`). Para um provedor novo, configure-o e mostre o comando de login, se algum for necessário. Espere eu fazer login se isso for pedido.
 5. Porte \`cypress.config.*\` para a configuração do e2e: \`baseUrl\` e o comando do servidor de desenvolvimento viram o \`app\` do alvo e, se as specs selecionam por \`data-cy\`, defina \`web({ testIdAttribute: 'data-cy' })\` para que \`screen.getByTestId\` leia esse atributo. Mantenha o Cypress instalado enquanto as duas suítes rodam.
 6. Instale as dependências.

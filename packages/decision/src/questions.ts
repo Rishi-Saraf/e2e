@@ -219,8 +219,10 @@ function recentLines(recent: readonly HistoryEntry[]): string {
       const typed = entry.text === undefined ? '' : ` = ${JSON.stringify(entry.text)}`;
       const error = entry.error === undefined ? '' : ` (error: ${entry.error})`;
       const note = entry.note === undefined ? '' : ` (${entry.note})`;
-      const changed = entry.pageChanged === undefined ? '' : entry.pageChanged ? ' (page changed)' : ' (page unchanged)';
-      const replayed = entry.replayed === true ? (entry.uncertain === true ? ' (replayed, uncertain)' : ' (replayed)') : '';
+      const page = entry.pageChanged ? ' (page changed)' : ' (page unchanged)';
+      const replay = entry.uncertain === true ? ' (replayed, uncertain)' : ' (replayed)';
+      const changed = entry.pageChanged === undefined ? '' : page;
+      const replayed = entry.replayed === true ? replay : '';
       return `${index + 1}. ${entry.action}${typed}${error}${note}${changed}${replayed}`;
     })
     .join('\n');

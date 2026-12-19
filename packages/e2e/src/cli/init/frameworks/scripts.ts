@@ -57,7 +57,8 @@ function launched(command: string[]): string[] {
   let start = 0;
   for (;;) {
     const word = command[start];
-    if (word === 'npx' || word === 'bunx' || word === 'yarn' || word === 'cross-env' || /^[A-Za-z_][A-Za-z0-9_]*=/u.test(word ?? '')) start += 1;
+    const wrapper = word === 'npx' || word === 'bunx' || word === 'yarn' || word === 'cross-env';
+    if (wrapper || /^[A-Za-z_][A-Za-z0-9_]*=/u.test(word ?? '')) start += 1;
     else if ((word === 'pnpm' || word === 'npm') && command[start + 1] === 'exec') start += 2;
     else return command.slice(start);
   }

@@ -4,7 +4,10 @@
  * (`waitForDebuggerOnStart`), so the handle whose browser context it is sets
  * the page up (its init scripts, emulation, routes, app log) before the
  * page's first document runs: a tab the engine opens, and one the app opens.
- * A page no handle owns runs at once and is let go.
+ * A page no handle owns runs at once and is let go. A target of a context
+ * another connection to the browser created is only let go: that
+ * connection sets it up and lets it run, and a worker runs on the first
+ * resume any connection sends.
  */
 
 import type { Protocol } from 'devtools-protocol';
@@ -15,16 +18,18 @@ type AttachHandler = (event: Protocol.Target.AttachedToTargetEvent) => void;
 
 const routers = new WeakMap<Connection, TargetRouter>();
 
-/** Lets a held target run and detaches from it; never throws. */
-export function releaseTarget(connection: Connection, sessionId: string): void {
-  void connection.session(sessionId).send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
-  void connection.root.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
+/** Lets a held target run, unless `resume` is false, and detaches from it; never throws. */
+export function releaseTarget(connection: Connection, sessionId: string, resume = true): void {
+  // A detach sent with the resume can drop it, and a worker held on start then never runs.
+  const resumed = resume ? connection.session(sessionId).send('Runtime.runIfWaitingForDebugger').catch(() => undefined) : Promise.resolve();
+  void resumed.then(() => connection.root.send('Target.detachFromTarget', { sessionId })).catch(() => undefined);
 }
 
 export class TargetRouter {
   private readonly owners = new Map<string, AttachHandler>();
   private readonly background = new Map<Promise<Protocol.Target.CreateTargetResponse>, { contextId: string | undefined; accept: AttachHandler }>();
   private enabled: Promise<void> | undefined;
+  private defaultContext: Promise<string | undefined> | undefined;
 
   private constructor(private readonly connection: Connection) {
     connection.root.on('Target.attachedToTarget', (event) => void this.route(event));
@@ -52,6 +57,7 @@ export class TargetRouter {
 
   /** Turns auto-attach on, once per connection: every page already open attaches now, each new one as it opens. */
   enable(): Promise<void> {
+    this.defaultContext ??= this.connection.root.send('Target.getBrowserContexts').then(({ defaultBrowserContextId }) => defaultBrowserContextId, () => undefined);
     this.enabled ??= this.connection.root.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }).catch((cause: unknown) => {
       this.enabled = undefined;
       throw cause;
@@ -80,7 +86,7 @@ export class TargetRouter {
     }
     const owner = (targetInfo.type === 'page' || targetInfo.type === 'service_worker') && targetInfo.browserContextId !== undefined ? this.owners.get(targetInfo.browserContextId) : undefined;
     if (owner === undefined) {
-      releaseTarget(this.connection, sessionId);
+      releaseTarget(this.connection, sessionId, await this.mayResume(targetInfo.browserContextId));
       return;
     }
     try {
@@ -88,5 +94,13 @@ export class TargetRouter {
     } catch {
       releaseTarget(this.connection, sessionId);
     }
+  }
+
+  /** Whether a target of `contextId` that no handle takes may run: not in a context another connection created, which sets it up first. */
+  private async mayResume(contextId: string | undefined): Promise<boolean> {
+    if (contextId === undefined || this.owners.has(contextId)) return true;
+    // Unknown default context: resume, as a held target nobody resumes never runs.
+    const defaultContext = await this.defaultContext;
+    return defaultContext === undefined || defaultContext === contextId;
   }
 }

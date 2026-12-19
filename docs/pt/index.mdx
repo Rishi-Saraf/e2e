@@ -45,7 +45,8 @@ test('a member upgrades to Pro', async ({ agent, screen }) => {
 
 - **Alvos.** Escreva um teste uma vez e rode-o no Chromium, no Firefox, no
   WebKit, em simuladores iOS ou em emuladores Android. A [engine web](/web)
-  controla navegadores com o Playwright, a [engine mobile](/mobile) controla
+  controla o Chromium por CDP (e o Firefox e o WebKit com o Playwright), a
+  [engine mobile](/mobile) controla
   dispositivos com o agent-device, e você pode
   [conectar sua própria engine](/writing-an-engine).
 - **Passos do agente.** `agent.act` cumpre um objetivo; `agent.assert`,

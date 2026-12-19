@@ -68,7 +68,6 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
   `appPath`, `launchArguments`) को मना कर देता है। इसका `app.permissions` सिर्फ़
   `'grant'` लेता है, उन नामों के लिए जिन्हें इसका ब्राउज़र ग्रांट करता है, या सबके लिए
   `'all'`; [`permissions`](/reference/config#permissions) देखें।
-- JSDoc के साथ पूरा डिक्लेरेशन नीचे टाइप सेक्शन में [`WebOptions`](#weboptions) में है।
 
 | थ्रो करता है | कब |
 | --- | --- |
@@ -86,7 +85,7 @@ web({ browser: 'firefox' }); // default: 'chromium'
 
 - `'chromium'`, `'firefox'`, या `'webkit'`।
 - इसकी जगह `BrowserProvider` होस्टेड ब्राउज़र लीज़ पर देता है: पूरे रन के लिए हर
-  वर्कर स्लॉट पर एक, या हर अटेम्प्ट के लिए एक ([`WebOptions`](#weboptions))।
+  वर्कर स्लॉट पर एक, या हर अटेम्प्ट के लिए एक।
   इंजन हर एक को CDP पर chromium की तरह चलाता है, चाहे वह Chromium हो या कोई और
   CDP सर्वर जैसे [Lightpanda](/integrations/lightpanda) या [Moli](/integrations/moli)।
 - `scope: 'attempt'` वाला प्रोवाइडर एक पर्सिस्टेंट कॉन्टेक्स्ट पर चलता है, जिसकी
@@ -127,8 +126,7 @@ web({ chromiumSandbox: true }); // default: true on macOS and Windows, false on 
 web({ viewport: { width: 390, height: 844 } }); // default: { width: 1280, height: 720 }
 ```
 
-`null` कोई साइज़ एमुलेट नहीं करता, इसलिए पेज ब्राउज़र विंडो में भर जाता है
-([`WebOptions`](#weboptions))। [`browser.setViewport`](#setviewport) फिर भी
+`null` कोई साइज़ एमुलेट नहीं करता, इसलिए पेज ब्राउज़र विंडो में भर जाता है। [`browser.setViewport`](#setviewport) फिर भी
 कोई साइज़ फ़िक्स कर सकता है।
 
 | थ्रो करता है | कब |
@@ -458,7 +456,6 @@ await app.open('/raffle');
 - कोई फ़ंक्शन टेस्ट के वेरिएबल को क्लोज़ ओवर नहीं कर सकता। उसकी जगह JSON `arg` पास करें।
 - पेज खुलने के बाद जोड़ी गई स्क्रिप्ट अगले नेविगेशन या रीलोड से चलती है।
 - `browser.addInitScript` वही तीनों रूप लेता है, या अपने JSON `arg` के साथ एक फ़ंक्शन।
-  इसके ओवरलोड [`Browser`](#browser-interface) पर हैं।
 
 ```ts
 /** JavaScript source, a file relative to the project root, or a function. */
@@ -728,7 +725,7 @@ const title = await browser.evaluate<string>('document.title');
 
 | थ्रो करता है | कब |
 | --- | --- |
-| `INVALID_ARGUMENT` | `arg` या रिटर्न वैल्यू [`JsonValue`](#jsonvalue) नहीं है। कोई क्लास इंस्टेंस, जैसे `DOMRect` या कोई एलिमेंट, यह नहीं होता: `rect.toJSON()` या जो फ़ील्ड चाहिएँ वे लौटाएँ। |
+| `INVALID_ARGUMENT` | `arg` या रिटर्न वैल्यू `JsonValue` नहीं है। कोई क्लास इंस्टेंस, जैसे `DOMRect` या कोई एलिमेंट, यह नहीं होता: `rect.toJSON()` या जो फ़ील्ड चाहिएँ वे लौटाएँ। |
 | `EVALUATE_FAILED` | चलाए गए कोड ने एरर थ्रो किया, या पेज ने कोई JavaScript बिल्ट-इन जैसे `Map` बदल दिया जिसकी इंजन को ज़रूरत होती है। एरर में मैसेज होता है। |
 | `ACTION_FAILED` | Playwright टाइमआउट। |
 | `ENGINE_FAILURE` | पेज बंद हो गया या कॉन्टेक्स्ट खो गया। |
@@ -1288,7 +1285,6 @@ await browser.keyboard.type('hello');
 
 - `type(text)` सिर्फ़ सादा टेक्स्ट टाइप करता है, कभी `Secret` नहीं।
 - जब टारगेट मौजूद हो, तो `locator.press` और `locator.fill` को प्राथमिकता दें।
-- [`Browser`](#browser-interface) में हर मेथड के बारे में बताया गया है।
 
 #### `mouse`
 
@@ -1300,8 +1296,6 @@ await browser.mouse.down();
 await browser.mouse.move(320, 240);
 await browser.mouse.up();
 ```
-
-[`Browser`](#browser-interface) में हर मेथड के बारे में बताया गया है, `wheel` समेत।
 
 #### WebMCP
 
@@ -1536,314 +1530,6 @@ live!.context();                  // its BrowserContext
 | थ्रो करता है | कब |
 | --- | --- |
 | `INVALID_STATE` | एक्टिव अटेम्प्ट के बाहर किसी एक्सेसर को कॉल करना, या ऐसे हैंडल पर जो इस प्रोसेस में शुरू नहीं हुआ, जैसे दूसरा `web()`। |
-
-## टाइप
-
-कॉन्फ़िग हेल्पर और फ़िक्स्चर को टाइप करने के लिए यह पैकेज ये टाइप एक्सपोर्ट करता है:
-`WebEngine`, `WebOptions`, `WebMedia`, `WebScreencastOptions`, `WebConnectOptions`,
-`WebBasicAuth`, `WebInitScript`, `BrowserName`, `BrowserProvider`,
-`BrowserProviderScope`, `BrowserRequest`, `BrowserLease`,
-`BrowserReleaseContext`, `BrowserProviderDownloads`,
-`BrowserDownloadContext`, `PlaywrightLiveSurface`, `Browser`, `FrameScreen`,
-`BrowserExpectation`, `BrowserClock`, `ClockTime`, `ClockTicks`, `WebRoute`,
-`RouteFulfillResponse`, `RouteContinueOverrides`, `RouteMatcher`, `WebRequest`,
-`WebResponse`, `PageResponse`, `Cookie`, `CookieFields`, `CookieFilter`, `Dialog`,
-और `DialogHandler`।
-
-रनटाइम एक्सपोर्ट्स हैं `web`, [`surfaceOf`](#surfaceof), और `browser` फ़िक्स्चर के साथ
-टाइप किए गए `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, और `afterAll`।
-
-### `WebOptions`
-
-```ts
-/**
- * Options of the browser engine: how it drives the app. The app itself
- * (its `url`, `environment`, `identity`, and the command that starts it) is
- * the target's `app`.
- */
-export interface WebOptions {
-  /**
-   * Browser to launch, `chromium` by default. A `BrowserProvider` leases
-   * hosted browsers instead: one per worker slot at `prepare`, or one per
-   * attempt, each attached to over CDP and released when its scope ends. A
-   * provider implies chromium and excludes `connect`.
-   */
-  readonly browser?: BrowserName | BrowserProvider;
-  /**
-   * Initial viewport of every attempt's page; default 1280 by 720. `null`
-   * emulates no size: the page fills the browser window, whatever size the
-   * window has (a hosted browser's live view, a headed run), and
-   * `browser.setViewport` still fixes one for the rest of the attempt.
-   */
-  readonly viewport?: ViewportSize | null;
-  /**
-   * Device pixels per CSS pixel on every attempt's page, as
-   * `window.devicePixelRatio` reads it; default 1. At 2 the page renders as
-   * on a high-density display, and every saved screenshot
-   * (`app.screenshot()`, a failure's, an `agent.assert`'s) is twice the
-   * viewport's size on each side. The factor does not change the image the
-   * model reads or the one `toHaveScreenshot` compares. It needs a viewport
-   * size, so `viewport: null` refuses it, and a persistent context
-   * (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`)
-   * refuses it.
-   */
-  readonly deviceScaleFactor?: number;
-  /**
-   * How the engine's own screencast records an attempt that records video.
-   * A browser provider that records (`BrowserProvider.record`) records in
-   * its place, and ignores these. Which attempts record is the config's
-   * `video`, not an engine option.
-   */
-  readonly screencast?: WebScreencastOptions;
-  /**
-   * Attach to a remote browser over CDP instead of launching locally. Requires
-   * the chromium browser (the default). Wired by a hosted-browser engine.
-   */
-  readonly connect?: WebConnectOptions;
-  /**
-   * Headers added to every request that starts at the app's origin (the
-   * scheme, host, and port of `app.url`) or one in `credentialOrigins`.
-   * Useful for preview-protection tokens. A request that starts at another
-   * origin goes without them; a redirect keeps them, to any origin.
-   * Names are case-insensitive and replace existing headers of the same name.
-   * This enables request routing, disables the browser's HTTP cache, and
-   * blocks service workers.
-   */
-  readonly headers?: Readonly<Record<string, string>>;
-  /**
-   * HTTP basic authentication. The browser answers a `401` challenge from the
-   * app's origin, or one in `credentialOrigins`, with these credentials.
-   */
-  readonly basicAuth?: WebBasicAuth;
-  /**
-   * More origins that receive `headers` and `basicAuth`, such as
-   * `https://api.example.com`; requires `headers` or `basicAuth`.
-   */
-  readonly credentialOrigins?: readonly string[];
-  /**
-   * The attribute that carries an element's test id: what the `testId` query
-   * (`screen.getByTestId`) resolves and what `SemanticNode.testId` reports.
-   * Defaults to `data-testid`.
-   */
-  readonly testIdAttribute?: string;
-  /**
-   * The `User-Agent` every attempt's context sends and `navigator.userAgent`
-   * reports, for an app that switches into a test mode on a marker in the
-   * agent string. Defaults to the browser's own. A `user-agent` entry in
-   * `headers` beside it is `INVALID_CONFIG`, and so is a persistent context
-   * (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`).
-   */
-  readonly userAgent?: string;
-  /**
-   * The locale every attempt's context runs in, a BCP 47 tag such as
-   * `de-DE`: what `navigator.language`, `Intl` formatting, and the
-   * `Accept-Language` header report. Defaults to the browser's own. An
-   * `accept-language` entry in `headers` beside it is `INVALID_CONFIG`, and
-   * so is a persistent context.
-   */
-  readonly locale?: string;
-  /**
-   * The IANA time zone every attempt's context runs in, such as
-   * `Europe/Berlin`: what `Date` and `Intl` resolve local time against.
-   * Defaults to the machine's. A persistent context is `INVALID_CONFIG`.
-   */
-  readonly timezoneId?: string;
-  /** The `prefers-color-scheme` every page reports. See [Media emulation](#media-emulation). */
-  readonly colorScheme?: WebMedia['colorScheme'];
-  /** The `prefers-reduced-motion` every page reports. See [Media emulation](#media-emulation). */
-  readonly reducedMotion?: WebMedia['reducedMotion'];
-  /** Scripts every document runs before the page's own. See [Init scripts](#init-scripts). */
-  readonly initScripts?: readonly WebInitScript[];
-  /** Launches Chromium or Firefox with WebMCP, for `browser.webmcp`. See [WebMCP](#webmcp). */
-  readonly webmcp?: boolean;
-}
-```
-
-### `Browser` इंटरफ़ेस
-
-```ts
-/**
- * The browser the attempt drives, showing one active tab. Navigation, reads,
- * `locator`, `frameLocator`, `evaluate`, `waitForResponse`, `waitForRequest`,
- * `waitForDownload`, the keyboard and mouse, `expect(browser)`, and `screen` act on the active
- * tab; cookies, routes, and dialog handlers cover the whole browser, every
- * tab included. A tab the app opens (a `target="_blank"` link,
- * `window.open`) joins `tabs()` but does not become active on its own:
- * `waitForPopup` makes the tab its trigger opens active, and `activate`
- * any other. When the active tab closes, the tab that opened it is active
- * again.
- */
-export interface Browser extends Expectable<BrowserExpectation> {
-  /**
-   * The browser the attempt drives, as the driver names it: the
-   * `web({ browser })` value, and `chromium` for every browser the engine
-   * attaches to over CDP (`connect`, a provider), whatever it is.
-   */
-  readonly name: BrowserName;
-  /**
-   * The version the running browser reports, such as `159.0.8154.6`: for
-   * an attached or hosted one, what its CDP endpoint reports. The target's
-   * `userAgent` does not change it.
-   */
-  readonly version: string;
-  /** Navigates to an allowed URL. */
-  goto(
-    url: string,
-    options?: {
-      waitUntil?: 'load' | 'domcontentloaded' | 'networkidle';
-      timeout?: number;
-    },
-  ): Promise<void>;
-  /** Reloads the current document. */
-  reload(options?: ActionOptions): Promise<void>;
-  /** Navigates browser history back once. */
-  back(options?: ActionOptions): Promise<void>;
-  /** Navigates browser history forward once. */
-  forward(options?: ActionOptions): Promise<void>;
-  /** Returns the current URL. */
-  url(): Promise<string>;
-  /** Returns the current title. */
-  title(): Promise<string>;
-  /** Waits for the current URL to match. */
-  waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
-  /** Creates a web-only CSS or XPath locator. */
-  locator(selector: string): Locator;
-  /** Creates a screen query scope inside one iframe. */
-  frameLocator(selector: string): FrameScreen;
-  /** Evaluates trusted test code in the page: a function, or a string expression whose value is returned, called first if it is a function. */
-  evaluate<T extends JsonValue>(fn: string | (() => T | Promise<T>)): Promise<T>;
-  /** Evaluates trusted test code with one required JSON-safe argument. */
-  evaluate<T extends JsonValue, Arg extends JsonValue>(
-    fn: string | ((arg: Arg) => T | Promise<T>),
-    arg: Arg,
-  ): Promise<T>;
-  /** Adds a script every document runs before the page's own, from the next navigation on. */
-  addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
-  /** Adds an init script function called with one JSON argument. */
-  addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
-  /** Adds an attempt-scoped network route, optionally narrowed to one HTTP method. */
-  route(
-    pattern: string | RegExp | RouteMatcher,
-    handler: (route: WebRoute) => void | Promise<void>,
-  ): Promise<void>;
-  /**
-   * Removes the routes registered with the same pattern: the same string or
-   * `RegExp` source and flags, and the same method for a `{ method, url }`
-   * pattern. It does not URL-match registered routes.
-   */
-  unroute(pattern: string | RegExp | RouteMatcher): Promise<void>;
-  /** Removes all routes registered by this browser fixture, preserving the configured headers. */
-  unrouteAll(): Promise<void>;
-  /**
-   * Waits for a response on the active tab matching a URL pattern, a
-   * `{ method, url }` matcher, or a predicate. The predicate runs per response
-   * until one returns or resolves to a truthy value; throwing fails the wait
-   * with the predicate's own error.
-   */
-  waitForResponse(
-    pattern: string | RegExp | RouteMatcher | ((response: PageResponse) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<PageResponse>;
-  /**
-   * Waits for a request on the active tab matching a URL pattern, a
-   * `{ method, url }` matcher, or a predicate, and resolves when the page sends
-   * it before any response arrives. Predicate matching and errors work the
-   * same way as in `waitForResponse`.
-   */
-  waitForRequest(
-    pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<WebRequest>;
-  /**
-   * Returns every cookie of the browser, or only those a request to `urls`
-   * (one URL or several) would carry. A relative URL resolves against the
-   * base URL.
-   */
-  cookies(urls?: string | readonly string[]): Promise<Cookie[]>;
-  /** Sets cookies after URL validation. */
-  setCookies(cookies: readonly Cookie[]): Promise<void>;
-  /** Removes matching cookies only; without filters removes every cookie, preserving other storage. */
-  clearCookies(options?: CookieFilter): Promise<void>;
-  /** Sets the viewport size. */
-  setViewport(size: { width: number; height: number }): Promise<void>;
-  /** Emulates CSS media features on every open tab and every tab opened after them. */
-  emulateMedia(media: WebMedia): Promise<void>;
-  /** Takes the browser offline or back online for the rest of the attempt: every tab and the page's service workers. */
-  setNetwork(state: 'online' | 'offline'): Promise<void>;
-  /** Registers an attempt-scoped dialog handler and returns an unsubscribe function. */
-  onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
-  /** Returns the open tabs, in the order they opened. */
-  tabs(): readonly BrowserTab[];
-  /**
-   * Runs a trigger and waits for the tab it opens, then resolves with that
-   * tab once it is the active tab. The wait takes the first tab the app
-   * opens after it starts, which can be one an earlier action opened whose
-   * page loaded only now. Rejects with `ACTION_FAILED` when no tab opens
-   * within the timeout, naming the page when a tab was still loading it.
-   */
-  waitForPopup(trigger: () => Promise<void>, options?: { timeout?: number }): Promise<BrowserTab>;
-  /** Opens a blank tab in the same browser context, sharing its cookies and storage, and makes it the active tab. */
-  newTab(): Promise<BrowserTab>;
-  /** Runs a trigger and waits for its download. */
-  waitForDownload(
-    trigger: () => Promise<void>,
-    options?: { timeout?: number },
-  ): Promise<{ path: string; absolutePath: string; suggestedFilename: string }>;
-  /** Runs one trigger and waits for the requested number of completed downloads. */
-  waitForDownloads(
-    trigger: () => Promise<void>,
-    options: { count: number; timeout?: number },
-  ): Promise<readonly { path: string; absolutePath: string; suggestedFilename: string }[]>;
-  /** Viewport-level keyboard, for whatever has focus. */
-  readonly keyboard: {
-    /** Sends one key. */
-    press(key: string): Promise<void>;
-    /** Holds one key until up; repeated down calls send a repeat event. */
-    down(key: string): Promise<void>;
-    /** Releases a held key. */
-    up(key: string): Promise<void>;
-    /** Types plain text. */
-    type(text: string): Promise<void>;
-  };
-  /**
-   * Direct pointer input from test code, independent of agent observations.
-   * After CDP recovery, test code can read current geometry with `evaluate`
-   * before starting a pointer sequence.
-   */
-  readonly mouse: {
-    /** Moves the pointer. */
-    move(x: number, y: number): Promise<void>;
-    /** Scrolls the pointer wheel. */
-    wheel(deltaX: number, deltaY: number): Promise<void>;
-    /** Presses the primary pointer button. */
-    down(): Promise<void>;
-    /** Releases the primary pointer button. */
-    up(): Promise<void>;
-  };
-  /** The tools the active tab's page registers through WebMCP. See [WebMCP](#webmcp). */
-  readonly webmcp: {
-    /** Returns the tools the page has registered now. */
-    tools(): Promise<readonly WebMcpTool[]>;
-    /** Calls one tool and resolves with what its `execute` resolved to. */
-    callTool(name: string, input?: { readonly [key: string]: JsonValue } | null): Promise<JsonValue>;
-  };
-  /** Controls time in the attempt's pages. See [clock](#clock). */
-  readonly clock: BrowserClock;
-}
-```
-
-### JsonValue
-
-```ts
-/** A JSON scalar. */
-export type JsonPrimitive = string | number | boolean | null;
-
-/** Data that survives JSON serialization. */
-export type JsonValue =
-  | JsonPrimitive
-  | { readonly [key: string]: JsonValue }
-  | readonly JsonValue[];
-```
 
 ## संबंधित
 

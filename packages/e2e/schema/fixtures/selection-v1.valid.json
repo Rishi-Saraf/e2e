@@ -1,0 +1,3 @@
+{
+  "include": ["tests/login.e2e.ts", "tests/checkout.e2e.ts"]
+}

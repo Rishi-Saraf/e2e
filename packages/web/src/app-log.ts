@@ -46,6 +46,17 @@ const HELD_LOG_CHARS = 1_048_576;
  */
 type PageLogKind = 'pageError' | 'errorOrWarning' | 'infoOrDebug';
 
+/** Both browser backends buffer page errors separately from console messages. */
+export function pageLogSize(event: Extract<EngineEvent, { type: 'console' | 'pageError' }>): { kind: PageLogKind; chars: number } {
+  if (event.type === 'pageError') {
+    const { error } = event;
+    const details = error === undefined ? 0 : error.name.length + error.message.length + error.stack.length;
+    return { kind: 'pageError', chars: (event.text?.length ?? 0) + details };
+  }
+  const kind = event.level === 'error' || event.level === 'warning' ? 'errorOrWarning' : 'infoOrDebug';
+  return { kind, chars: event.text.length + (event.location?.url.length ?? 0) };
+}
+
 /** Hands on one console message or error with the screen of the tab it came from. */
 type DeliverLog = (screen: PageScreen | undefined) => void;
 
@@ -313,10 +324,7 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
       report(event);
       return;
     }
-    const kind = event.type === 'pageError' ? 'pageError' : event.level === 'error' || event.level === 'warning' ? 'errorOrWarning' : 'infoOrDebug';
-    const chars =
-      event.type === 'pageError' ? (event.text?.length ?? 0) + (event.error === undefined ? 0 : event.error.name.length + event.error.message.length + event.error.stack.length)
-      : event.text.length + (event.location?.url.length ?? 0);
+    const { kind, chars } = pageLogSize(event);
     navigation.withScreen(page, kind, chars, (known) => {
       report(known === undefined ? event : { ...event, screenId: known.id, ...(known.first ? { firstScreen: true } : {}) });
     });

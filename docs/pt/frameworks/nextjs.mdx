@@ -7,9 +7,8 @@ import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
 
 export const setupPrompt = `Configure testes end-to-end com o e2e neste app Next.js. Documentação: \`https://e2e.com/docs/frameworks/nextjs.md\`
 
-1. Se eu escolhi só localizadores, pule a configuração do agente. Caso contrário, mantenha meu provedor ou pergunte sobre Claude Code, Codex, GitHub Copilot ou outro plano antes de oferecer modelos locais, acesso por API ou só localizadores.
-2. Para uma configuração nova, rode \`npx e2e init --yes --gateway <id>\` (use
-   \`none\` para ficar só com localizadores). Siga o \`SKILL.md\` do e2e.
+1. Mantenha o provedor que eu escolhi ou que já está configurado. Se eu não escolhi, pergunte qual login usar (Claude Code, Codex, GitHub Copilot ou outra assinatura) antes de oferecer um modelo local ou acesso por API. Pare e espere minha resposta antes de configurar ou de escrever testes. Use só localizadores quando eu pedir explicitamente, mesmo sem uma chave de API.
+2. Para uma configuração nova, rode \`npx e2e init --yes --gateway <id>\` (use \`--gateway none\` para ficar só com localizadores). Siga o \`SKILL.md\` do e2e.
 3. Confira o \`next dev\` localmente e o \`next start\` na CI com a porta e o gerenciador de pacotes deste app.
 4. Instale as dependências. Se eu precisar fazer login, mostre o comando e espere.
 5. Rode o exemplo e teste o fluxo principal. Corrija as falhas com a seção “Corrija problemas do Next.js”.`;

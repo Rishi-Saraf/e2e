@@ -165,41 +165,6 @@ ditunjukkan [Request dengan sesi masuk](/api-testing#signed-in-requests).
 `request` adalah fixture tes. Isi tes, `beforeEach`, dan `afterEach`
 mendapatkannya. `beforeAll`, `afterAll`, dan fixture worker tidak.
 
-## Tipe
-
-```ts
-export interface APIRequest {
-  fetch(url: string, options?: APIRequestFetchOptions): Promise<WebResponse>;
-  get(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  post(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  put(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  patch(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  delete(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  head(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-}
-
-export interface APIRequestOptions {
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly json?: unknown;
-  readonly body?: string;
-  readonly timeout?: number;
-  readonly redirect?: 'follow' | 'manual' | 'error';
-}
-
-export interface APIRequestFetchOptions extends APIRequestOptions {
-  readonly method?: string;
-}
-
-export interface WebResponse {
-  readonly url: string;
-  readonly status: number;
-  readonly headers: Readonly<Record<string, string>>;
-  body(): Promise<Buffer>;
-  json<T = unknown>(): Promise<T>;
-  text(): Promise<string>;
-}
-```
-
 ## Terkait
 
 <CardGroup cols={2}>

@@ -478,7 +478,6 @@ const items = await app.menu.items();
 - Funciona só no macOS, com a permissão de Acessibilidade para o app que
   inicia o e2e, pelo driver nativo da engine desktop, como faz um
   [pressionamento nativo](#keyboard).
-- [`ElectronMenu`](#types) traz a declaração.
 
 | Lança | Quando |
 | --- | --- |
@@ -671,7 +670,6 @@ await screen.keyboard.type('hello');
 - Cada chamada é um passo `screen.keyboard.<method>` limitado por
   `actionTimeout`, ou pelo próprio `timeout`. `type` com um `delay` é limitado
   pelo tempo limite do teste.
-- [`ElectronKeyboard`](#types) traz a declaração.
 
 | Lança | Quando |
 | --- | --- |
@@ -723,7 +721,6 @@ await screen.mouse.up();
   janela desenhando durante esse gesto. O limite de taxa de quadros do Chromium
   continua valendo.
 - `button` é `'left'`, `'right'` ou `'middle'`. Padrão: `'left'`.
-- [`ElectronMouse`](#types) traz a declaração.
 
 | Lança | Quando |
 | --- | --- |
@@ -939,92 +936,6 @@ e `screen.errors`](/reference/context#screen-logs-and-screen-errors).
 - **Segredos:** `app.open`, `app.evaluate`, `keyboard` e o `evaluate` de uma
   tela recusam um segredo com `POLICY_DENIED`. Preencha um segredo em um campo com
   `locator.fill()`.
-
-## Tipos
-
-`ElectronEngine`, `ElectronOptions`, `ElectronApp`, `ElectronAppOpenOptions`,
-`ElectronFixtures`, `ElectronContext`, `ElectronContextMembers`,
-`ElectronMetadata`, `ElectronScreen`, `ElectronKeyboard`, `ElectronPressOptions`,
-`ElectronTypeOptions`, `ElectronMouse`, `ElectronMenu`, `ElectronMenuItem`, `ElectronMainModule`, `Dialog` e
-`DialogHandler` são exportados de `@e2e-dev/electron`. As exportações de
-runtime são `electron`, que também é a exportação padrão, e `test`,
-`describe`, `beforeEach`, `afterEach`, `beforeAll` e `afterAll`, tipados com
-`context` e `screen` como
-[`ElectronContext` e `ElectronScreen`](/reference/context#types).
-
-`@e2e-dev/electron/engine` exporta `electron` e os tipos de automação, sem
-`test` nem `ElectronFixtures`, para um programa que controla um app Electron com
-[`@e2e-dev/core`](/reference/core). Sem o `e2e` instalado, `electron()`
-carrega mesmo assim, e `test` da entrada principal lança
-`RUNNER_NOT_INSTALLED` quando é usado.
-
-Cada membro de `ElectronOptions` é declarado na entrada dele em
-[Opções](#options), e cada membro de `app`, de `context` e de uma tela, na
-entrada dele em [App](#app), [Membros de contexto](#context-members) ou
-[Membros de tela](#screen-members). `ElectronContextMembers` adiciona
-`onDialog` e `waitForDownload` a `context`.
-
-```ts
-export type ElectronMainModule = typeof import('electron');
-
-export interface ElectronAppOpenOptions extends AppOpenOptions {
-  readonly launchArguments?: readonly string[] | undefined;
-  readonly env?: Readonly<Record<string, string>> | undefined;
-  readonly cwd?: string | undefined;
-}
-
-export interface ElectronApp extends App<ElectronAppOpenOptions> {
-  readonly userDataDir: string;
-  readonly menu: ElectronMenu;
-  evaluate<R>(fn: (electron: ElectronMainModule) => R | Promise<R>): Promise<R>;
-  evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A): Promise<R>;
-}
-
-export interface ElectronPressOptions extends ActionOptions {
-  readonly native?: boolean;
-}
-
-export interface ElectronTypeOptions extends ActionOptions {
-  readonly delay?: number;
-}
-
-export interface ElectronKeyboard {
-  press(key: string, options?: ElectronPressOptions): Promise<void>;
-  down(key: string): Promise<void>;
-  up(key: string): Promise<void>;
-  type(text: string, options?: ElectronTypeOptions): Promise<void>;
-  insertText(text: string): Promise<void>;
-}
-
-export interface ElectronMouse {
-  move(x: number, y: number): Promise<void>;
-  down(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  up(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  wheel(deltaX: number, deltaY: number): Promise<void>;
-}
-
-export interface ElectronMenuItem {
-  readonly label: string;
-  readonly enabled: boolean;
-  readonly checked: boolean;
-  readonly shortcut?: string;
-  readonly submenu?: readonly ElectronMenuItem[];
-}
-
-export interface ElectronMenu {
-  items(): Promise<readonly ElectronMenuItem[]>;
-  click(path: readonly (string | RegExp)[], options?: { readonly timeout?: number }): Promise<void>;
-}
-
-export interface Dialog {
-  readonly type: 'alert' | 'confirm';
-  readonly message: string;
-  accept(): Promise<void>;
-  dismiss(): Promise<void>;
-}
-
-export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | Promise<void>);
-```
 
 ## Relacionados
 

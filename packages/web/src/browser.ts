@@ -39,7 +39,7 @@ import {
 } from './clock.ts';
 import { cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls, validateCookies } from './cookies.ts';
 import type { DialogHandler } from './dialogs.ts';
-import { onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
+import { downloadTimeout, onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
 import { message as causeMessage, sanitizeFilename, translatePwError } from './support.ts';
 import { callTimedOut } from './operation-budget.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
@@ -137,7 +137,7 @@ export interface RouteMatcher {
   readonly url: string | RegExp;
 }
 
-/** The response type `request` returns too, defined in core so the shapes cannot drift. */
+/** Browser response returned by `route.fetch()` and `context.waitForResponse()`. */
 export type { WebResponse } from '@e2e-dev/core/engine';
 
 /**
@@ -424,14 +424,7 @@ async function collectDownloads(
   let triggerMs: number | undefined;
   let finished = false;
   let stopListening = (): void => {};
-  const timedOut = (): TestError => new TestError(
-    'ACTION_FAILED',
-    triggerMs === undefined
-      ? `${api} exceeded its timeout of ${waitMs}ms`
-      : started.length < count
-        ? `${count === 1 ? 'no download' : `${started.length} of ${count} downloads`} started within ${waitMs}ms; the trigger resolved after ${triggerMs}ms`
-        : `${count === 1 ? 'the download' : `${count} downloads`} did not finish within ${waitMs}ms`,
-  );
+  const timedOut = (): TestError => downloadTimeout(api, waitMs, triggerMs, started.length, count);
   const requireOpen = (): void => {
     if (scope.signal.aborted || deadline.expired()) throw timedOut();
   };

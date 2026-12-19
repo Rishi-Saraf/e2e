@@ -28,6 +28,7 @@ import { describeTarget } from '@e2e-dev/core/lib/agent/actions';
 import type { ExecutorNode, ExecutorObservation, ExecutorObserveOptions, PointHit, ActionContext } from '@e2e-dev/core/lib/agent/executor';
 import { isFailedResult } from '@e2e-dev/core/lib/agent/loop-guards';
 import { typedThroughKeyboard } from '@e2e-dev/core/lib/agent/primitives';
+import { CLI_SKILL_GUIDE, type SessionGateway } from './surface.ts';
 import { SAMPLE_PREFIX } from '@e2e-dev/core/lib/agent/sample-files';
 import type { ScreenOutput } from '@e2e-dev/core/lib/agent/screen-update';
 import type { LocatorExpression, SemanticNode, ViewportPoint } from '@e2e-dev/core/lib/engine/surface';
@@ -90,6 +91,8 @@ export interface TestLineOptions {
   readonly query: (query: LineQuery) => Located;
   /** Every node an expression matches on the live screen now, without waiting (`LocatorEngine.readAllNow`). */
   readonly resolve: (expression: LocatorExpression) => Promise<readonly SemanticNode[]>;
+  /** Whether the action targets the test's pinned screen, if the engine addresses screens. */
+  readonly isPrimary?: () => Promise<boolean | undefined>;
   /** The attempt's secret ledger, for what a read node says before it goes into a line. */
   readonly redact: (text: string) => string;
   /**
@@ -108,6 +111,8 @@ export interface TestLineOptions {
   readonly attached?: boolean | undefined;
   /** Whether the session's agent has a model or custom executor, so tests can call `agent.act`. */
   readonly hasAgent?: boolean | undefined;
+  /** Which gateway serves the session, for where the guide pointer directs the reader. */
+  readonly gateway?: SessionGateway | undefined;
 }
 
 /** The names a test fills values from, as the config declares them. */
@@ -227,9 +232,9 @@ export class SessionTestLines {
     this.entries.push({ tool: 'open_session', line });
   }
 
-  /** Records the lines `run_code` ran and passed, as its recorder wrote them. */
-  ran(lines: readonly string[]): void {
-    for (const line of lines) this.entries.push({ tool: 'run_code', line });
+  /** Records what `run_code` ran, as its recorder wrote it: the lines that passed, and why reads a test needs have none. */
+  ran(lines: readonly (string | { readonly reason: string })[]): void {
+    for (const line of lines) this.entries.push(typeof line === 'string' ? { tool: 'run_code', line } : { tool: 'run_code', ...line });
   }
 
   /** The grammar tools, each that has a line answering with it after its lead. */
@@ -239,19 +244,25 @@ export class SessionTestLines {
     );
   }
 
+  /** CLI sessions point to the skill, MCP sessions to their guide resource. */
+  private get guide(): string {
+    return this.options.gateway === 'cli' ? CLI_SKILL_GUIDE : 'e2e://guide';
+  }
+
+  /** Lines from a resumed or attached test belong at its stopping point. */
+  private guidance(): string {
+    if (this.options.testRan !== undefined) return "Use these lines to continue the existing test where it stopped. Keep the test's outcome checks together at the end.";
+    if (this.options.attached === true) return "Use these lines at the pause point of the held test. Keep the test's outcome checks together at the end.";
+    return 'Split the draft into tests, one behavior each. Arrange the starting state, act, then check the outcome at the end. A check of a screen the flow later leaves belongs to its own test. Name a locator a test repeats.';
+  }
+
   /** The read-only `test_lines` catalog tool. */
   tool(): ToolSet[string] {
-    const guidance =
-      this.options.testRan !== undefined
-        ? "Use these lines to continue the existing test where it stopped. Keep the test's outcome checks together at the end."
-        : this.options.attached === true
-          ? "Use these lines at the pause point of the held test. Keep the test's outcome checks together at the end."
-          : 'Split the draft into tests, one behavior each. Arrange the starting state, act, then check the outcome at the end. A check of a screen the flow later leaves belongs to its own test. Name a locator a test repeats.';
     return {
       description:
-        "The test lines this session's actions printed so far, in order, as a draft test body. They are the screen.* and app.* calls that repeat each action, with a comment where an action has none, and the lines run_code passed. " +
-        guidance +
-        ' See e2e://guide.',
+        "The test lines this session's actions printed so far, in order, as a draft test body. They are the screen.* and app.* calls that repeat each action, with a comment where an action has none, and the lines run_code passed, with a comment where it read a stream in chunks. " +
+        this.guidance() +
+        ` See ${this.guide}.`,
       inputSchema: z.object({}).strict(),
       execute: async () => this.draft(),
     };
@@ -268,27 +279,7 @@ export class SessionTestLines {
       ? ' For screen.frameLocator(), import test from your web engine package.'
       : '';
     const count = `in order (${String(this.entries.filter((entry) => 'line' in entry).length)} lines)`;
-    const { testRan, attached, hasAgent } = this.options;
-    const agentGuidance =
-      hasAgent === true
-        ? ' Prefer agent.act for user flows, with agent among the test fixtures (keep screen lines for low-level mechanics under test or a sign-in setup). Give the agent the steps for one test goal, and split into calls when a later step needs a known screen state, risks maxSteps or maxModelCalls budgets, or needs a middle step boundary. Wait for the intermediate screen state before continuing.'
-        : '';
-    // A session that ran a test, or attached to a held one, holds only lines from that point onward.
-    const [lead, place] =
-      testRan !== undefined
-        ? [
-            `Test lines from this session's actions after test ${testRan} stopped, ${count}:`,
-            "Put them in that test where it stopped, in place of the line that failed or after its last step. Keep the test's checks together at its end, with one that checks its outcome. See e2e://guide.",
-          ]
-        : attached === true
-          ? [
-              `Test lines from this session's actions while the test was held, ${count}:`,
-              "Put them in the held test at the pause point. Keep the test's checks together at its end, with one that checks its outcome. See e2e://guide.",
-            ]
-          : [
-              `Draft test body from this session's actions, ${count}:`,
-              `Split these lines into tests, one behavior each: its arrange lines, the act under test, then its checks together at the end. Each test body is async ({ ${fixturesIn(body).join(', ')} }) => { ... }. Every test needs a check of its outcome; add one where none is here. A check of a screen the flow later leaves belongs to its own test. Name a locator a test uses twice.${agentGuidance} See e2e://guide.`,
-            ];
+    const { lead, place } = this.placement(count, body);
     return [
       lead,
       '',
@@ -296,6 +287,31 @@ export class SessionTestLines {
       '',
       `${place}${frameImport}${imports.length === 0 ? '' : ` Import ${imports.join(' and ')} from 'e2e'.`}`,
     ].join('\n');
+  }
+
+  /** Only a fresh draft needs fixture declarations and suggestions for splitting the lines. */
+  private placement(count: string, body: readonly string[]): { lead: string; place: string } {
+    const { testRan, attached, hasAgent } = this.options;
+    if (testRan !== undefined) {
+      return {
+        lead: `Test lines from this session's actions after test ${testRan} stopped, ${count}:`,
+        place: `Put them in that test where it stopped, in place of the line that failed or after its last step. Keep the test's checks together at its end, with one that checks its outcome. See ${this.guide}.`,
+      };
+    }
+    if (attached === true) {
+      return {
+        lead: `Test lines from this session's actions while the test was held, ${count}:`,
+        place: `Put them in the held test at the pause point. Keep the test's checks together at its end, with one that checks its outcome. See ${this.guide}.`,
+      };
+    }
+    const agentGuidance =
+      hasAgent === true
+        ? ' Prefer agent.act for user flows, with agent among the test fixtures (keep screen lines for low-level mechanics under test or a sign-in setup). Give the agent the steps for one test goal, and split into calls when a later step needs a known screen state, risks maxSteps or maxModelCalls budgets, or needs a middle step boundary. Wait for the intermediate screen state before continuing.'
+        : '';
+    return {
+      lead: `Draft test body from this session's actions, ${count}:`,
+      place: `Split these lines into tests, one behavior each: its arrange lines, the act under test, then its checks together at the end. Each test body is async ({ ${fixturesIn(body).join(', ')} }) => { ... }. Every test needs a check of its outcome; add one where none is here. A check of a screen the flow later leaves belongs to its own test. Name a locator a test uses twice.${agentGuidance} See ${this.guide}.`,
+    };
   }
 
   /**
@@ -362,21 +378,30 @@ export class SessionTestLines {
     return {
       ...tool,
       execute: async (input: unknown, options: Parameters<typeof execute>[1]) => {
-        // Read before the action: it ran on the tab shown then, which a `switch_tab` leaves.
-        const tab = this.tab;
         const planned = await this.plan(name, isRecord(input) ? input : {}).catch(
           (cause: unknown): Plan => ({ reason: `trying its locator failed: ${codedMessage(cause)}` }),
         );
-        // A test's `screen` and `app` stay on the first tab, so a line for an action on another would run on the wrong one.
-        const plan: Plan =
-          planned !== undefined && 'line' in planned && tab !== undefined && tab > 1
-            ? { reason: `it ran on tab ${String(tab)}, and a test's screen and app stay on the first tab; take that tab from context.screens() and call it on that screen` }
-            : planned;
+        const plan = await this.forActiveScreen(planned);
         if (options.abortSignal?.aborted === true) throw new InfrastructureError('CANCELLED', 'the tool call was cancelled');
         const output = (await execute(input, options)) as ScreenOutput;
         return this.annotate(name, output, plan);
       },
     } as ToolSet[string];
+  }
+
+  /** Check before the action can move focus. A surviving tab can be number one without being the pinned screen. */
+  private async forActiveScreen(planned: Plan): Promise<Plan> {
+    if (planned === undefined || 'reason' in planned) return planned;
+    const tab = this.tab;
+    try {
+      const primary = await this.options.isPrimary?.();
+      if (primary ?? (tab ?? 1) === 1) return planned;
+    } catch {
+      return { reason: 'could not confirm which screen was active; check context.screens()' };
+    }
+    if (tab === undefined) return { reason: "it ran on another screen, not the test's pinned screen. Find the screen with context.screens()" };
+    if (tab === 1) return { reason: "it ran on tab 1, which may not be the test's pinned screen. Find the tab with context.screens()" };
+    return { reason: `it ran on tab ${String(tab)}, and a test's screen and app stay on the first tab; take that tab from context.screens() and call it on that screen` };
   }
 
   /** Records a performed action's line and puts it after the result's lead; a failed action gets none. */
@@ -621,11 +646,12 @@ export class SessionTestLines {
       const probe = await attempt(located.expression);
       if (probe === undefined) break;
       if (probe.count === 1 && probe.index === 0) return located;
-      if (probe.index >= 0 && (match === undefined || (probe.certain && !matchCertain))) {
+      if (probe.index < 0) continue;
+      if (match === undefined || (probe.certain && !matchCertain)) {
         match = probe.matches[probe.index];
         matchCertain = probe.certain;
       }
-      if (probe.count > 1 && probe.index >= 0 && (twins === undefined || (probe.certain && !twins.probe.certain))) twins = { located, probe };
+      if (probe.count > 1 && (twins === undefined || (probe.certain && !twins.probe.certain))) twins = { located, probe };
     }
     // The tree an observation hands over carries no test id; the node the
     // locator engine read does, found among the matches of its role.

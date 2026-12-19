@@ -30,6 +30,13 @@ function retryDelay(value: string | null, retry: number): number {
   return 1_000 * 2 ** retry + Math.floor(Math.random() * 250);
 }
 
+/** Actions the caller can take once a failed request will no longer be retried. */
+function responseHint(status: number): string {
+  if (status === 401 || status === 403) return '; check the account and Browser Rendering - Edit token permission';
+  if (status === 429) return '; browser acquisition rate or concurrency limit reached, lower workers or retry later';
+  return '';
+}
+
 /** A single 30-second budget covers all four possible requests and their waits. */
 export async function request(url: string, method: 'POST' | 'DELETE', headers: Record<string, string>, caller: AbortSignal, body?: string): Promise<Response> {
   const deadline = Date.now() + 30_000;
@@ -56,12 +63,7 @@ export async function request(url: string, method: 'POST' | 'DELETE', headers: R
 
     if (!response.ok && !(method === 'DELETE' && response.status === 404)) {
       await response.body?.cancel().catch(() => undefined);
-
-      const hint = response.status === 401 || response.status === 403
-        ? '; check the account and Browser Rendering - Edit token permission'
-        : response.status === 429 ? '; browser acquisition rate or concurrency limit reached, lower workers or retry later' : '';
-
-      throw new Error(`Cloudflare Browser Run ${method} failed (HTTP ${response.status})${hint}`);
+      throw new Error(`Cloudflare Browser Run ${method} failed (HTTP ${response.status})${responseHint(response.status)}`);
     }
 
     return response;

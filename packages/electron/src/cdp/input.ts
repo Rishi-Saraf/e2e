@@ -36,7 +36,8 @@ function buttonsMask(buttons: ReadonlySet<MouseButton>): number {
 
 /** `ControlOrMeta` is Meta on macOS and Control elsewhere. */
 function platformKey(key: string): string {
-  return key === 'ControlOrMeta' ? (IS_MAC ? 'Meta' : 'Control') : key;
+  if (key !== 'ControlOrMeta') return key;
+  return IS_MAC ? 'Meta' : 'Control';
 }
 
 /** Whether the keyboard has a key by this name: a key code (`Enter`, `Space`) or a character of the US layout. */

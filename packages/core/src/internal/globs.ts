@@ -239,17 +239,13 @@ export function discoverFiles(root: string, patterns: readonly string[]): string
         if (include.some((glob, i) => isMatch(glob, next[i]!)) && !exclude.some((glob, i) => isMatch(glob, nextExcluded[i]!))) {
           matched.push(relative);
         }
-      } else if (
-        entry.isDirectory() &&
-        entry.name !== 'node_modules' &&
-        include.some((glob, i) => canMatchBeneath(glob, next[i]!)) &&
-        !(
-          exclude.some((glob, i) => matchesAllBeneath(glob, nextExcluded[i]!)) &&
-          !include.some((glob, i) => reachesDotBeneath(glob, next[i]!))
-        )
-      ) {
-        visit(path.join(dir, entry.name), relative, next, nextExcluded);
+        continue;
       }
+      if (!entry.isDirectory() || entry.name === 'node_modules') continue;
+      if (!include.some((glob, i) => canMatchBeneath(glob, next[i]!))) continue;
+      const excludedBelow = exclude.some((glob, i) => matchesAllBeneath(glob, nextExcluded[i]!));
+      if (excludedBelow && !include.some((glob, i) => reachesDotBeneath(glob, next[i]!))) continue;
+      visit(path.join(dir, entry.name), relative, next, nextExcluded);
     }
   };
   visit(

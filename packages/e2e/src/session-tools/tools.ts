@@ -26,6 +26,8 @@ import { codedMessage, ConfigurationError, errorMessage, InfrastructureError } f
 import { describeIssue } from '@e2e-dev/core/lib/internal/standard-schema';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import type { StandardSchemaV1 } from '@e2e-dev/core/lib/types';
+import { sessionHints, type SessionGateway } from './surface.ts';
+import type { ToolContract } from './tool-contract.ts';
 
 /** One MCP content part this server emits. */
 export type McpContent =
@@ -80,16 +82,38 @@ export function errorResult(cause: unknown): McpToolResult {
  * testing agent, so the result keeps it; its lead (`tap #n9 failed:
  * LOCATOR_NOT_FOUND: …`) carries the code.
  */
-export function actionResult(name: string, result: McpToolResult): McpToolResult {
+export function actionResult(name: string, result: McpToolResult, recordedFailure: boolean): McpToolResult {
+  if (!GRAMMAR_TOOL_NAMES.has(name)) return result;
+  if (recordedFailure) return { ...result, isError: true };
   const lead = result.content.find((part) => part.type === 'text');
   return lead !== undefined && isFailedResult(name, lead.text) ? { ...result, isError: true } : result;
 }
 
-/** The same result with every text part passed through `redact`; image parts pass through unchanged. */
+/** Valid `image/*` MIME base type (no parameters). */
+const SAFE_IMAGE_MIME = /^image\/[a-z0-9][a-z0-9.+-]*$/;
+
+/**
+ * Strips MIME parameters (which could smuggle secrets) while keeping valid
+ * `image/*` base types (including `image/svg+xml` and `image/avif`). Falls
+ * back to `application/octet-stream` if invalid or if `redact` flags the subtype.
+ */
+function normalizeImageMimeType(mimeType: string, redact?: (text: string) => string): string {
+  const base = mimeType.toLowerCase().split(';')[0]?.trim() ?? '';
+  const normalized = base === 'image/jpg' ? 'image/jpeg' : base;
+  if (!SAFE_IMAGE_MIME.test(normalized)) return 'application/octet-stream';
+  if (redact !== undefined && redact(normalized) !== normalized) return 'application/octet-stream';
+  return normalized;
+}
+
+/** The same result with every text part passed through `redact` and every image MIME type normalized. */
 export function redactResult(result: McpToolResult, redact: (text: string) => string): McpToolResult {
   return {
     ...result,
-    content: result.content.map((part) => (part.type === 'text' ? { type: 'text', text: redact(part.text) } : part)),
+    content: result.content.map((part) =>
+      part.type === 'text'
+        ? { type: 'text', text: redact(part.text) }
+        : { type: 'image', data: part.data, mimeType: normalizeImageMimeType(part.mimeType, redact) },
+    ),
   };
 }
 
@@ -110,10 +134,15 @@ export function sessionScreen(): ScreenPresenter {
  * What a session's opening says of its first screen: which one it is, that
  * later results are changes against it, and the tool that shows it.
  */
-export function firstScreenLine(screen: Pick<ScreenPresenter, 'unlisted'>, observation: ExecutorObservation): string {
+export function firstScreenLine(
+  screen: Pick<ScreenPresenter, 'unlisted'>,
+  observation: ExecutorObservation,
+  gateway: SessionGateway = 'mcp',
+): string {
+  const hints = sessionHints(gateway);
   const named = `Screen: ${screen.unlisted(observation)}`;
-  if (observation.treeUnavailable === true) return `${named}; call {tool: "screenshot"} shows it.`;
-  return `${named}, not listed. Action results report changes against it; call {tool: "observe"} lists its nodes.`;
+  if (observation.treeUnavailable === true) return `${named}; ${hints.callExample('screenshot')} shows it.`;
+  return `${named}, not listed. Action results report changes against it; ${hints.callExample('observe')} lists its nodes.`;
 }
 
 /** How much of a description the catalog shows per tool: its first sentence, bounded. */
@@ -184,15 +213,107 @@ export function catalogTool(catalog: { readonly tools: ToolSet }, name: string):
 }
 
 /** Explains why a name cannot be called on this target. */
-export function unavailableSessionTool(target: string, catalog: { readonly tools: ToolSet }, name: string): ConfigurationError {
+export function unavailableSessionTool(
+  target: string,
+  catalog: { readonly tools: ToolSet },
+  name: string,
+  gateway: SessionGateway = 'mcp',
+): ConfigurationError {
   if (GRAMMAR_TOOL_NAMES.has(name)) {
     return new ConfigurationError(
       'UNSUPPORTED_CAPABILITY',
-      `tool "${name}" is not available in this session: the engine of target "${target}" declares no such action; tools lists what it can do`,
+      `tool "${name}" is not available in this session: the engine of target "${target}" declares no such action; ${sessionHints(gateway).toolsName} lists what it can do`,
     );
   }
 
   return new ConfigurationError('UNKNOWN_TOOL', `tool "${name}" is not available in this session; tools: ${Object.keys(catalog.tools).join(', ')}`);
+}
+
+/** Builds the structured contract of one catalog tool from a single schema conversion. */
+export function toolContract(
+  name: string,
+  tool: ToolSet[string],
+  readOnly: boolean,
+  project: boolean,
+  redact: (text: string) => string = (text) => text,
+): ToolContract {
+  const schema = toolJsonSchema(tool);
+  const required = new Set(schema.required ?? []);
+  const args = Object.keys(schema.properties ?? {}).map((key) => (required.has(key) ? key : `${key}?`));
+  const signature = args.length === 0 ? name : `${name} {${args.join(', ')}}`;
+  return {
+    name: redact(name),
+    description: redact(toolDescription(name, tool)),
+    signature: redact(signature),
+    readOnly,
+    project,
+    inputSchema: redactSchema(schema, redact) as JSONSchema7,
+  };
+}
+
+const SCHEMA_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependentRequired', 'dependencies']);
+const SCHEMA_VALUES = new Set(['default', 'const', 'enum', 'examples', 'example']);
+const SCHEMA_KEYWORDS = new Set([
+  '$id', '$ref', '$schema', 'type', 'title', 'description', 'format', 'pattern', 'required',
+  'items', 'additionalItems', 'contains', 'additionalProperties', 'propertyNames',
+  'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else',
+  'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
+  'minLength', 'maxLength', 'minItems', 'maxItems', 'uniqueItems',
+  'minProperties', 'maxProperties', 'readOnly', 'writeOnly',
+  'contentEncoding', 'contentMediaType', 'nullable',
+]);
+const JSON_SCHEMA_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']);
+
+function isSchemaTypeToken(value: unknown): boolean {
+  if (typeof value === 'string') return JSON_SCHEMA_TYPES.has(value);
+  return Array.isArray(value) && value.every((item) => typeof item === 'string' && JSON_SCHEMA_TYPES.has(item));
+}
+
+/** Redacts literal data inside a schema (`default`, `const`, `enum`, `examples`, custom `x-*` extensions), including numeric PINs. */
+function redactSchemaData(value: unknown, redact: (text: string) => string): unknown {
+  if (typeof value === 'string') return redact(value);
+  if (typeof value === 'number') {
+    const text = String(value);
+    const redacted = redact(text);
+    return redacted === text ? value : redacted;
+  }
+  if (Array.isArray(value)) return value.map((item) => redactSchemaData(item, redact));
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [redact(k), redactSchemaData(v, redact)]));
+  }
+  return value;
+}
+
+/**
+ * Redacts user-defined strings, property names, and literal data inside a
+ * JSON Schema while keeping standard keywords and `type` tokens intact.
+ * Numeric constraint keywords matching a secret are omitted rather than turned
+ * into invalid strings.
+ */
+export function redactSchema(value: unknown, redact: (text: string) => string): unknown {
+  if (typeof value === 'string') return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactSchema(item, redact));
+  if (typeof value !== 'object' || value === null) return value;
+
+  const entries: [string, unknown][] = [];
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (key === 'type' && isSchemaTypeToken(child)) {
+      entries.push([key, child]);
+    } else if (SCHEMA_MAPS.has(key) && typeof child === 'object' && child !== null && !Array.isArray(child)) {
+      const mapped = Object.fromEntries(
+        Object.entries(child as Record<string, unknown>).map(([prop, sub]) => [redact(prop), redactSchema(sub, redact)]),
+      );
+      entries.push([key, mapped]);
+    } else if (SCHEMA_VALUES.has(key)) {
+      entries.push([key, redactSchemaData(child, redact)]);
+    } else if (SCHEMA_KEYWORDS.has(key)) {
+      if (typeof child === 'number' && redact(String(child)) !== String(child)) continue;
+      entries.push([key, redactSchema(child, redact)]);
+    } else {
+      entries.push([redact(key), redactSchemaData(child, redact)]);
+    }
+  }
+  return Object.fromEntries(entries);
 }
 
 /** The full contract of one tool: its description and the JSON Schema of its arguments. */
@@ -233,28 +354,29 @@ export async function invokeTool(
   tool: ToolSet[string],
   args: Record<string, unknown>,
   extra: McpToolCallExtra,
+  gateway: SessionGateway = 'mcp',
 ): Promise<McpToolResult> {
   if (tool.execute === undefined) {
     throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `tool "${name}" has no execute function`);
   }
-  const input = await validateArgs(name, tool, args);
+  const input = await validateArgs(name, tool, args, gateway);
   if (extra.signal.aborted) throw new InfrastructureError('CANCELLED', 'the tool call was cancelled');
   const options: ToolExecutionOptions<unknown> = {
-    toolCallId: `mcp-${Date.now().toString(36)}`,
+    toolCallId: `${gateway}-${Date.now().toString(36)}`,
     messages: [],
     abortSignal: extra.signal,
     context: undefined,
   };
-  return resultFromOutput(tool, await resolveOutput(await tool.execute(input, options)), input);
+  return resultFromOutput(tool, await resolveOutput(await tool.execute(input, options)), input, options.toolCallId);
 }
 
-async function validateArgs(name: string, tool: ToolSet[string], args: Record<string, unknown>): Promise<unknown> {
+async function validateArgs(name: string, tool: ToolSet[string], args: Record<string, unknown>, gateway: SessionGateway): Promise<unknown> {
   const sdk = await loadAiSdkIfInstalled();
   const standard = standardSchemaOf(tool.inputSchema);
   if (sdk === undefined && standard !== undefined) {
     const result = await standard['~standard'].validate(args);
     if (result.issues === undefined) return result.value;
-    throw invalidArgs(name, result.issues.map(describeIssue).join('; '));
+    throw invalidArgs(name, result.issues.map(describeIssue).join('; '), gateway);
   }
   // A schema the SDK built (`jsonSchema()`, a lazy schema) only exists with the SDK installed.
   const { asSchema } = sdk ?? (await loadAiSdk());
@@ -262,14 +384,15 @@ async function validateArgs(name: string, tool: ToolSet[string], args: Record<st
   if (schema.validate === undefined) return args;
   const result = await schema.validate(args);
   if (result.success) return result.value;
-  throw invalidArgs(name, describeValidationError(result.error));
+  throw invalidArgs(name, describeValidationError(result.error), gateway);
 }
 
 /** The failure a `call` with arguments its tool's schema rejects gets. */
-function invalidArgs(name: string, issues: string): ConfigurationError {
+function invalidArgs(name: string, issues: string, gateway: SessionGateway): ConfigurationError {
+  const hints = sessionHints(gateway);
   return new ConfigurationError(
     'INVALID_ARGUMENT',
-    `call ${name}: ${issues}; tools {tool: ${JSON.stringify(name)}} shows its arguments`,
+    `call ${name}: ${issues}; ${hints.toolDetailExample(name)} shows its arguments`,
   );
 }
 
@@ -313,9 +436,9 @@ type ModelOutput = Awaited<ReturnType<NonNullable<Tool['toModelOutput']>>>;
  * text, and a `toModelOutput` that yields file parts as images. Anything
  * else is JSON, so a structured output is never lost.
  */
-export async function resultFromOutput(tool: ToolSet[string], output: unknown, input: unknown = undefined): Promise<McpToolResult> {
+export async function resultFromOutput(tool: ToolSet[string], output: unknown, input: unknown = undefined, toolCallId = 'mcp'): Promise<McpToolResult> {
   if (tool.toModelOutput !== undefined) {
-    const rendered = await tool.toModelOutput({ toolCallId: 'mcp', input, output });
+    const rendered = await tool.toModelOutput({ toolCallId, input, output });
     const content = contentFromModelOutput(rendered);
     if (content !== undefined) {
       return { content, ...(rendered.type === 'error-text' || rendered.type === 'error-json' ? { isError: true } : {}) };

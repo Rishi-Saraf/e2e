@@ -109,9 +109,35 @@ export function hasCause(
   let current: unknown = cause;
   for (let depth = 0; depth < MAX_CAUSE_CHAIN && typeof current === 'object' && current !== null; depth += 1) {
     if (test(current as { code?: unknown; message?: unknown })) return true;
-    current = (current as { cause?: unknown }).cause;
+    current = reportedCause(current);
   }
   return false;
+}
+
+// A test and the runner can load different copies of this module.
+const CALLER_CAUSE = Symbol.for('e2e.caller-cause.v1');
+
+/**
+ * Expose the caller's exact reason without making it part of the report.
+ * An accessor also keeps generic inspection and assertion diffs, which
+ * display an Error's own data properties, from printing the reason.
+ */
+export function withCallerCause<T extends Error>(error: T, reason: unknown): T {
+  Object.defineProperties(error, {
+    [CALLER_CAUSE]: { value: true },
+    cause: { get: () => reason },
+  });
+  return error;
+}
+
+/** Whether the cause belongs to the caller alone, even when a matcher reads through it. */
+export function hasCallerCause(error: object): boolean {
+  return CALLER_CAUSE in error;
+}
+
+/** Skip caller-owned reasons when following a cause chain for reporting or redaction. */
+export function reportedCause(error: object): unknown {
+  return hasCallerCause(error) || !('cause' in error) ? undefined : error.cause;
 }
 
 /** How deep a `cause` chain is followed when an error is described. */
@@ -126,11 +152,11 @@ const MAX_CAUSE_DEPTH = 3;
  */
 export function messageWithCauses(error: Error): string {
   const parts = [error.message];
-  let current: unknown = error.cause;
+  let current: unknown = reportedCause(error);
   for (let depth = 0; current !== undefined && depth < MAX_CAUSE_DEPTH; depth += 1) {
     const text = describeCause(current);
     if (text !== '' && !parts.includes(text)) parts.push(text);
-    current = current instanceof Error ? current.cause : undefined;
+    current = current instanceof Error ? reportedCause(current) : undefined;
   }
   return parts.join(': ');
 }
@@ -213,6 +239,14 @@ export function asEngineError(
 function isEngineErrorCode(value: unknown): value is EngineErrorCode {
   return typeof value === 'string' && (ENGINE_ERROR_CODES as readonly string[]).includes(value);
 }
+
+/**
+ * Maximum retries after the engine reports a node as stale. The first retry
+ * covers a re-render between reading and acting, and the second covers another
+ * render tick right before the retry lands. A node that disappears faster than
+ * that is reported as gone.
+ */
+export const MAX_STALE_RELOCATIONS = 2;
 
 /** Every error category, for checking one read off the wire. */
 export const ERROR_CATEGORIES: ReadonlySet<unknown> = new Set<ErrorCategory>([
@@ -414,7 +448,8 @@ export function serializeError(
     const details = boundedDetails(error.details, redact);
     if (details !== undefined) serialized.details = details;
   }
-  const causeStack = error.cause instanceof Error ? error.cause.stack : undefined;
+  const cause = reportedCause(error);
+  const causeStack = cause instanceof Error ? cause.stack : undefined;
   const stack = causeStack ?? error.stack;
   if (stack !== undefined) serialized.stack = recordedText(stack, redact, 65536);
   const root = extras.projectRoot;

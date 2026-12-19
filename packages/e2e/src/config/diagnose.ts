@@ -206,9 +206,8 @@ function nearestManifest(dir: string): Manifest | undefined {
         const dependencies = new Set<string>();
         for (const block of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
           const section = parsed[block];
-          if (typeof section === 'object' && section !== null) {
-            for (const name of Object.keys(section)) dependencies.add(name);
-          }
+          if (typeof section !== 'object' || section === null) continue;
+          for (const name of Object.keys(section)) dependencies.add(name);
         }
         return {
           path: manifestPath,

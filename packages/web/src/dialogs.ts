@@ -89,8 +89,8 @@ export class DialogRouter {
       },
     };
     try {
-      if (handler === 'accept') await dialog.accept();
-      else if (handler === 'dismiss') await dialog.dismiss();
+      if (handler === 'accept') {await dialog.accept();}
+      else if (handler === 'dismiss') {await dialog.dismiss();}
       else {
         await handler(publicDialog);
         // A dialog left open blocks the page, and the failure would surface

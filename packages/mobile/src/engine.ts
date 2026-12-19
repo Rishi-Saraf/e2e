@@ -12,12 +12,14 @@ import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
 import { ConfigurationError, defineEngine, raceAbort, type Engine, type EngineExtensionOf } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import { mobileApp, validateApp } from './app.ts';
+import { attachTarget, prepareAttached } from './attach.ts';
 import type { MobileResource } from './bindings.ts';
 import type { MobileContext } from './fixtures.ts';
 import { mobileDoctor } from './doctor.ts';
 import { prepareLeased } from './leased.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
 import { ambientDaemonIsLocal, DevicePool } from './pool.ts';
+import { pruneDirtySlotLedger, receiptDirectory } from './state/lifecycle.ts';
 import { surfaceSettings } from './surface.ts';
 import { startWorker, type MobileRuntime } from './worker.ts';
 
@@ -52,16 +54,12 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
       runtime.pool.launchDevice(options.overrides);
       return validateApp(app, options.fileApp === true, platform);
     },
-    // Under the `session` option or a session of its own: the checks bind no worker's device.
-    doctor: async (options) => {
-      if (runtime.pool.drivesLocalDevices) await runtime.ensureDaemon(options.signal);
-      return mobileDoctor(runtime.options, runtime.createClient, runtime.options.session ?? 'e2e-doctor', {
-        app: mobileApp(options.app.declared),
-        projectRoot: options.projectRoot,
-        signal: options.signal,
-        log: (message) => options.onEvent({ type: 'notice', message }),
-      });
-    },
+    doctor: async (options) => mobileDoctor(runtime, {
+      app: mobileApp(options.app.declared),
+      projectRoot: options.projectRoot,
+      signal: options.signal,
+      log: (message) => options.onEvent({ type: 'notice', message }),
+    }),
     provision: async (options) => {
       const info = {
         runId: options.runId,
@@ -76,11 +74,33 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
         log: (message: string) => options.onEvent({ type: 'notice', message }),
       };
       const { provider } = runtime.pool;
-      // A provider's lease brings its own daemon.
-      if (provider !== undefined) return prepareLeased(runtime, provider, info);
-      // With no devices requested, there is no daemon to start.
-      if (options.demand > 0) await runtime.ensureDaemon(options.signal);
-      return runtime.pool.prepareLocal(info);
+      let provisioned;
+      if (provider !== undefined) {
+        // A provider's lease brings its own daemon.
+        provisioned = await prepareLeased(runtime, provider, info);
+      } else {
+        if (options.demand <= 0) return runtime.pool.prepareLocal(info);
+        const attached = await attachTarget(runtime, info.signal, info);
+        if (attached !== undefined) {
+          provisioned = prepareAttached(runtime, attached, info);
+        } else {
+          await runtime.ensureDaemon(options.signal);
+          provisioned = await runtime.pool.prepareLocal(info);
+        }
+      }
+      if (!provisioned.resources?.length) return provisioned;
+      const receiptDir = receiptDirectory();
+      return {
+        ...provisioned,
+        resources: provisioned.resources.map((resource) => ({ ...resource, receiptDir })),
+        dispose: async (call) => {
+          try {
+            await provisioned.dispose?.(call);
+          } finally {
+            pruneDirtySlotLedger(receiptDir);
+          }
+        },
+      };
     },
     start: (options) => startWorker(runtime, options),
   });

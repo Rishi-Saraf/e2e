@@ -328,9 +328,12 @@ class Step {
       const note = await perform(this.ctx, action);
       this.history.push(note === undefined ? entry : { ...entry, note });
     } catch (error) {
-      if (isAgentError(error) && RUNTIME_CODES.has(error.code)) throw error;
-      const code = isAgentError(error) ? error.code : error instanceof Error ? error.name : 'unknown';
-      this.history.push({ ...entry, error: code });
+      if (isAgentError(error)) {
+        if (RUNTIME_CODES.has(error.code)) throw error;
+        this.history.push({ ...entry, error: error.code });
+        return;
+      }
+      this.history.push({ ...entry, error: error instanceof Error ? error.name : 'unknown' });
     }
   }
   /**

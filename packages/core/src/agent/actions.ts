@@ -287,18 +287,25 @@ export function actionEvent(action: RecordableAction, fields: ActionEventFields)
   return isDetailed(action) ? detailedEvent(action.name, action, fields) : { ...fields, action: action.name };
 }
 
+type ActionEnd = PlacedPoint | (Placement & { readonly node?: RedactedNode });
+
+/** Pair each endpoint with its own placement before describing a node or point action. */
+function actionEnds(action: RecordableAction): { target?: ActionEnd; destination?: ActionEnd } {
+  if (action.name === 'drag') return { target: action, destination: action.destination };
+  if ('from' in action) return { target: action.from, destination: action.to };
+  if ('node' in action || 'point' in action) return { target: action };
+  return {};
+}
+
 /**
  * Describes one committed action for recording and for the live event. Its
  * nodes pass the ledger again as it is now: a secret resolved after the
  * capture (inside the action itself) masks what the capture still shows.
  */
 export function describeAction(action: RecordableAction, redaction: NodeRedaction): DescribedAction {
-  const [targetNode, targetPlace] =
-    'node' in action ? [action.node, action] : 'point' in action ? [action.under, action] : 'from' in action ? [action.from.under, action.from] : [];
-  const [destinationNode, destinationPlace] =
-    action.name === 'drag' ? [action.destination.node, action.destination] : 'to' in action ? [action.to.under, action.to] : [];
-  const target = targetPlace === undefined ? undefined : describePlaced(targetNode, targetPlace, redaction);
-  const destination = destinationPlace === undefined ? undefined : describePlaced(destinationNode, destinationPlace, redaction);
+  const { target: targetPlace, destination: destinationPlace } = actionEnds(action);
+  const target = describePlaced(targetPlace, redaction);
+  const destination = describePlaced(destinationPlace, redaction);
   // Compared as replay compares keys: a secret past the cut leaves the key, and so the twins counted on it, as they were.
   const regrouped = [targetPlace, destinationPlace].some(
     (place) => place?.within !== undefined && withinKey(redaction.redact(place.within)) !== withinKey(place.within),
@@ -374,11 +381,9 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
 }
 
 /** A node's durable descriptor with the placement it was acted on in; undefined for no node or nothing durable. */
-function describePlaced(
-  node: RedactedNode | undefined,
-  placement: Placement,
-  redaction: NodeRedaction,
-): TraceTargetDescriptor | undefined {
+function describePlaced(placement: ActionEnd | undefined, redaction: NodeRedaction): TraceTargetDescriptor | undefined {
+  if (placement === undefined) return undefined;
+  const node = 'point' in placement ? placement.under : placement.node;
   if (node === undefined) return undefined;
   const { children: _children, ...fields } = node;
   const described = describeTarget(redactNode(fields, redaction));

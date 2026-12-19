@@ -247,8 +247,6 @@ test('opens on saved settings', async ({ electron, screen }) => {
 - `userDataDir`、`windows`、`activeWindow` 和 `locator` 不记录为步骤。
 - 所有 `timeout` 选项均以毫秒为单位。
 
-相关类型定义见[类型](#types)。
-
 | 抛出错误 | 触发条件 |
 | --- | --- |
 | `APP_NOT_OPEN` | 应用未运行、没有打开的窗口或自行退出。请调用 `app.open()` 打开应用。 |
@@ -518,7 +516,6 @@ await electron.keyboard.type('hello', { delay: 20 });
 - `press` 接受带修饰键的单个按键。`down` 会按住单个按键直到 `up` 释放；两者均接受不带修饰键的单个按键，且按住的修饰键会影响随后的按键和鼠标事件（跨窗口同样生效）。`up` 会向活动窗口发送抬起事件；当某个按键按下过的所有窗口均关闭或崩溃时，该按键也会被释放。所有窗口共享同一键盘：再次按下已被按住的按键会释放它（无论在哪个窗口）。释放 `ShiftLeft` 时如果 `ShiftRight` 仍被按住，则 `Shift` 保持按下；释放普通的 `Shift` 会同时释放左右两侧。按住 `Shift` 不会自动转换传给 `press` 或 `type` 的字符：请直接传入 `'A'` 或 `'!'`，而不是 `'a'` 或 `'1'`。
 - `type` 按键逐字输入纯文本，每两个字符间隔 `delay` 毫秒（默认为 `0`）。`insertText` 仅发送输入事件而不发送键盘事件，类似于输入法提交文本。
 - 页面处理的快捷键可以正常工作。菜单快捷键不会触发，且 `before-input-event` 不会收到这些按键。请使用 [`evaluate`](#evaluate) 触发菜单项。
-- 声明见 [`ElectronKeyboard`](#types)。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -548,7 +545,6 @@ await electron.mouse.up();
 
 - 坐标单位为视口 CSS 像素。`down`、`up` 和 `wheel` 在当前指针位置执行。按住的鼠标按键跨窗口生效，直到 `up` 向活动窗口发送释放事件，或直到所有按下该按键的窗口均关闭或崩溃。即使窗口在事件发出前关闭，`up` 仍会完成释放。所有窗口共享同一鼠标：点击、长按、拖拽等会按下鼠标键的操作在检测到该键已被按住时会释放它（无论在哪个窗口）。
 - `button` 可选 `'left'`、`'right'` 或 `'middle'`，默认为 `'left'`。
-- 声明见 [`ElectronMouse`](#types)。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -635,7 +631,6 @@ await window.reload();
 - 当活动窗口关闭时，打开它的窗口会重新成为活动窗口；否则恢复为之前处于活动状态且仍打开的窗口；若均已关闭，则选择最新打开的窗口。
 - 智能体会将窗口视作标签页，并在需要时自行切换。
 - 所有异步方法都会记录为名为 `window.<method>` 的步骤，受 `actionTimeout` 限制。
-- 声明见 [`ElectronWindow`](#types)。
 - 来自 `context.screens()` 的窗口屏幕也具有这些方法，并且接受 `screen` 查询。窗口关闭后，其 `title`、`url`、`evaluate` 和 `reload` 会以 `ACTION_FAILED` 失败；当应用没有打开的窗口或未运行时，在 `screen` 上调用这些方法也会以 `ACTION_FAILED` 失败。
 
 | 抛出错误 | 触发条件 |
@@ -676,66 +671,6 @@ await window.reload();
 - **本地文件边界**：如果窗口导航到应用目录之外的 `file:` 路径，智能体不会获得任何观察结果，该窗口的截图和视频帧会被拒绝，且 `context.screens()` 会以空标题列出它。应用目录优先取主进程报告的路径，其次取 `app.appPath`，再次取应用首个本地页面所在的目录或 `.asar` 归档。当 `app.appPath` 指向主脚本时，以该脚本在项目内所属的包目录为准。若均无法确定，则所有 `file:` 页面均视为越界。
 - **调试器端口**：窗口自动化通过私有管道运行，而主进程在每次测试期间会监听一个未鉴权的回环端口，供 [`electron.evaluate()`](#evaluate) 使用。
 - **机密值**：`launch`、`evaluate`、`keyboard` 和窗口的 `evaluate` 遇到机密值时都会以 `POLICY_DENIED` 拒绝。请使用 `locator.fill()` 将机密值填入输入框。
-
-## 类型
-
-`@e2e-dev/electron` 导出 `ElectronEngine`、`ElectronOptions`、`Electron`、`ElectronFixtures`、`ElectronWindow`、`ElectronContext`、`ElectronScreen`、`ElectronKeyboard`、`ElectronMouse`、`ElectronExpectation`、`ElectronLaunchOptions`、`ElectronMainModule`、`WindowMatcher`、`Dialog` 和 `DialogHandler`。运行时导出包括 `electron`（也是默认导出）以及带有 `electron` 测试夹具类型、并将 `context` 和 `screen` 类型化为 [`ElectronContext` 和 `ElectronScreen`](/reference/context#types) 的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。
-
-`@e2e-dev/electron/engine` 仅导出 `electron` 和类型定义（不含 `test`），供使用 [`@e2e-dev/core`](/reference/core) 驱动 Electron 应用的程序使用。未安装 `e2e` 时，`electron()` 仍可正常加载，但使用主入口导出的 `test` 会抛出 `RUNNER_NOT_INSTALLED`。
-
-`ElectronOptions` 的各个成员声明见[选项](#options)，`Electron` 的各个成员声明见 [electron 测试夹具](#context-members)。
-
-```ts
-export interface ElectronWindow {
-  title(): Promise<string>;
-  url(): Promise<string>;
-  isActive(): boolean;
-  isClosed(): boolean;
-  activate(): Promise<void>;
-  evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
-  evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A): Promise<R>;
-  reload(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface WindowMatcher {
-  readonly title?: string | RegExp;
-  readonly url?: string | RegExp;
-}
-
-export type ElectronMainModule = typeof import('electron');
-
-export interface ElectronLaunchOptions {
-  readonly launchArguments?: readonly string[] | undefined;
-  readonly env?: Readonly<Record<string, string>> | undefined;
-  readonly cwd?: string | undefined;
-  readonly timeout?: number | undefined;
-}
-
-export interface ElectronKeyboard {
-  press(key: string): Promise<void>;
-  down(key: string): Promise<void>;
-  up(key: string): Promise<void>;
-  type(text: string, options?: { readonly delay?: number }): Promise<void>;
-  insertText(text: string): Promise<void>;
-}
-
-export interface ElectronMouse {
-  move(x: number, y: number): Promise<void>;
-  down(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  up(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  wheel(deltaX: number, deltaY: number): Promise<void>;
-}
-
-export interface Dialog {
-  readonly type: 'alert' | 'confirm';
-  readonly message: string;
-  accept(): Promise<void>;
-  dismiss(): Promise<void>;
-}
-
-export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | Promise<void>);
-```
 
 ## 相关内容
 

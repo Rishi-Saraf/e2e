@@ -47,6 +47,19 @@ target's `app`, documented under
 web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 ```
 
+- A `web()` target needs `app.url` and refuses the device keys (`bundleId`,
+  `appPath`, `launchArguments`). Its `app.permissions` takes `'grant'` only,
+  for names its browser grants, or `'all'` for every one; see
+  [`permissions`](/reference/config#permissions).
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | An option `web()` does not take (`url`, `basicAuth`, or any other app key included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
+| `INVALID_CONFIG` | A browser provider, `connect`, `headers`, or `app.basicAuth` on a target whose [`app.url` is a file](/reference/config#a-file-as-the-app). |
+| `INVALID_CONFIG` | `headers`, `app.basicAuth`, `touchscreen: true`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
+
+<Fold>
+
 | Option | Type | Default |
 | --- | --- | --- |
 | [`browser`](#browser) | `BrowserName \| BrowserProvider` | `'chromium'` |
@@ -59,6 +72,7 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | [`headers`](#headers) | `Record<string, string>` | - |
 | [`credentialOrigins`](#credentialorigins) | `string[]` | - |
 | [`testIdAttribute`](#testidattribute) | `string` | `'data-testid'` |
+| [`touchscreen`](#touchscreen) | `boolean` | `false` |
 | [`userAgent`](#useragent) | `string` | the browser's own |
 | [`locale`](#locale) | `string` | the browser's own |
 | [`timezoneId`](#timezoneid) | `string` | the machine's |
@@ -66,18 +80,6 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | [`reducedMotion`](#media-emulation) | `'reduce' \| 'no-preference'` | the browser's own |
 | [`initScripts`](#init-scripts) | `WebInitScript[]` | - |
 | [`webMcp`](#webmcp) | `boolean` | `false` |
-
-- A `web()` target needs `app.url` and refuses the device keys (`bundleId`,
-  `appPath`, `launchArguments`). Its `app.permissions` takes `'grant'` only,
-  for names its browser grants, or `'all'` for every one; see
-  [`permissions`](/reference/config#permissions).
-- The full declaration is [`WebOptions`](#weboptions) under Types.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_CONFIG` | An option `web()` does not take (`url`, `basicAuth`, or any other app key included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
-| `INVALID_CONFIG` | A browser provider, `connect`, `headers`, or `app.basicAuth` on a target whose [`app.url` is a file](/reference/config#a-file-as-the-app). |
-| `INVALID_CONFIG` | `headers`, `app.basicAuth`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
 
 #### Per-context options
 
@@ -115,7 +117,7 @@ web({ browser: 'firefox' }); // default: 'chromium'
 
 - `'chromium'`, `'firefox'`, or `'webkit'`.
 - A `BrowserProvider` leases hosted browsers instead: one per worker slot for
-  the run, or one per attempt ([`WebOptions`](#weboptions)). The engine
+  the run, or one per attempt. The engine
   drives each one as chromium over CDP, whether it is Chromium or another CDP
   server such as [Lightpanda](/integrations/lightpanda) or [Moli](/integrations/moli).
 - A provider with `scope: 'attempt'` rides a persistent context, with the
@@ -179,8 +181,8 @@ The initial viewport of every attempt's page.
 web({ viewport: { width: 390, height: 844 } }); // default: { width: 1280, height: 720 }
 ```
 
-`null` emulates no size, so the page fills the browser window
-([`WebOptions`](#weboptions)). [`context.setViewport`](#setviewport) still
+`null` emulates no size, so the page fills the browser window.
+[`context.setViewport`](#setviewport) still
 fixes one. [Viewports](/web#viewports) shows a suite at several sizes.
 
 | Throws | When |
@@ -330,10 +332,10 @@ To reuse one sign-in across files, keep isolated contexts (no
 [sign in once in a setup test](/authentication#reuse-authenticated-sessions).
 
 <Note>
-A persistent context does not support `headers`, `basicAuth`, `userAgent`,
-`locale`, `timezoneId`, `deviceScaleFactor` (see [Options](#options)),
-`context.storage`, or session state capture and restore.
-`context.storage.clear()` fails with `UNSUPPORTED_CAPABILITY`. With
+A persistent context does not support `headers`, `basicAuth`,
+`touchscreen: true`, `userAgent`, `locale`, `timezoneId`, `deviceScaleFactor`
+(see [Options](#options)), `context.storage`, or session state capture and
+restore. `context.storage.clear()` fails with `UNSUPPORTED_CAPABILITY`. With
 `reconnectEndpoint`, [`launch({ name })`](/reference/context#launch) does
 too; a provider with `scope: 'attempt'` leases a fresh browser for each
 context instead. `app.open({ restart: true })` remains available.
@@ -436,6 +438,60 @@ The attribute that carries an element's test id: what the `testId` query
 web({ testIdAttribute: 'data-test' }); // default: 'data-testid'
 ```
 
+#### `touchscreen`
+
+Emulates a touchscreen in every attempt's context so pages see a touch device,
+with `navigator.maxTouchPoints > 0`, `'ontouchstart' in window`, and media
+queries matching `(pointer: coarse)` and `(hover: none)`. This turns on touch
+only; it doesn't emulate a phone's viewport, user agent, or scale factor.
+
+```ts
+web({ touchscreen: true }); // default: false
+```
+
+- Chromium only (including Chromium-based CDP providers). Setting
+  `touchscreen: true` with `browser: 'firefox'` or `'webkit'` fails when the
+  config loads with `UNSUPPORTED_CAPABILITY`.
+- `tap()`, `doubleTap()`, `check()`, `uncheck()`, `longPress()`, `dragTo()`,
+  `swipe()`, `screen.tapAt()`, `screen.doubleTapAt()`, `screen.swipe()`,
+  file-chooser button taps in `setInputFiles()`, and agent or MCP taps, long
+  presses, drags, and scrolls send touch input.
+- `click()`, `dblclick()`, `hover()`, `secondaryTap()`, and `screen.mouse`
+  stay mouse input, so one test can mix both.
+- A menu shown only under `@media (hover: hover)` stays hidden, even though
+  `hover()` still moves the mouse.
+- Touch events include any modifier keys held with `screen.keyboard.down()`.
+  Passing `modifiers` on a tap temporarily replaces any other held modifiers for
+  that tap and restores them afterward, matching `click({ modifiers })`.
+- Touch actions on an element, including `tap()`, `doubleTap()`, `longPress()`,
+  `check()`, `uncheck()`, `dragTo()`, and `swipe()`, wait for the element and
+  any containing frame to stop moving on screen, and fail if another element
+  covers the target or its frame. `tap({ position })` still waits for its
+  element to appear and scrolls it into view, but `tap({ position })`,
+  `screen.tapAt()`, and `screen.doubleTapAt()` don't wait for movement to stop
+  or check for covering elements.
+- Touch taps and `click({ position })` both wait for a navigation they start.
+- For a touch `swipe()` or `screen.swipe({ direction })`, each drag covers at
+  most `0.65` of the element (or of the scroll container under the screen's
+  center, or the viewport if none is there), so larger `distance` values split
+  into equal drags. An element taller than the viewport takes more drags, as
+  each drag stops at the viewport's edge. Each drag takes `duration`, content
+  can coast past `distance`, and a shorter `duration` scrolls further. If the
+  remaining timeout can't fit every drag, the swipe fails before touching the
+  screen. If a drag removes, moves, or covers the swiped element, or the page
+  leaves no clear point to start the next drag, the swipe ends there without the
+  remaining drags.
+- A touch `dragTo()` sends touch events and doesn't trigger HTML drag-and-drop
+  on `draggable="true"` elements.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | `touchscreen` isn't a boolean, or `touchscreen: true` is set on a persistent context such as `connect.reconnectEndpoint` or a `scope: 'attempt'` provider. |
+| `UNSUPPORTED_CAPABILITY` | `touchscreen: true` with `browser: 'firefox'` or `'webkit'`, when the config loads. |
+| `ACTION_FAILED` | A touch swipe is too short to pan, lacks visible room, or, for a swipe on an element, starts under another element. A swipe between two points checks distance only. |
+| `ACTION_FAILED` | A touch `dragTo()` whose target is off screen or covered once the source is in view, since `dragTo()` doesn't scroll to the target. |
+| `ACTION_FAILED` | A tap, long press, drag, or swipe cut short by the action's `timeout`. The active touch is cancelled before the action fails. |
+
 #### `userAgent`
 
 The `User-Agent` every attempt's context sends and `navigator.userAgent`
@@ -519,11 +575,13 @@ await screen.navigate('/raffle');
 - A script added after the page opened runs from the next navigation or
   reload.
 - `context.addInitScript` takes the same three forms, or a function with its
-  JSON `arg`. Its overloads are on [`BrowserMembers`](#browser-interface).
+  JSON `arg`.
 
 ```ts
 export type WebInitScript = string | { readonly path: string } | (() => unknown);
 ```
+
+</Fold>
 
 ### App
 
@@ -542,6 +600,8 @@ expect(await screen.isClosed()).toBe(true);
 await screen.navigate('/orders'); // the same screen, open again
 ```
 
+<Fold>
+
 #### `baseUrl`
 
 `app.baseUrl` returns the target's required `app.url` with the run's port
@@ -551,6 +611,8 @@ and no trailing slash. To access it on `WebApp`, import `test` from
 ```ts
 const response = await request.get(`${app.baseUrl}/api/users`);
 ```
+
+</Fold>
 
 ### Screen members
 
@@ -562,6 +624,8 @@ neither. `expect(screen)` takes the
 [browser matchers](/reference/expect#browser-matchers) `toHaveURL` and
 `toHaveTitle` on that tab, and `expect(locator)` takes
 [`toHaveClass`](/reference/expect#tohaveclass).
+
+<Fold>
 
 | Member | Returns |
 | --- | --- |
@@ -598,11 +662,11 @@ const conditions = screen.locator(
 
 In Chromium, an unnarrowed locator read that collects more than 50,000
 candidate elements (or an unfiltered scoped `:scope`/relative-XPath read on a
-document with more than 50,000 elements) fails immediately with a non-retryable
-`ENGINE_FAILURE` instead of returning partial matches. Main-frame selector
-chains narrowed with `.first()`, `.last()`, `.nth()`, or
+document with more than 50,000 elements) fails without retrying as
+`ENGINE_FAILURE` instead of returning partial matches. Main-frame
+selector chains narrowed with `.first()`, `.last()`, `.nth()`, or
 `.filter({ hasText / hasNotText })` narrow in-page before the limit applies. On
-large pages, narrow other queries to at most 50,000 matching candidates.
+large pages, narrow other queries to at most 50,000 candidate elements.
 
 Pass `within` to run the selector inside another locator, as Playwright's
 `within.locator(selector)` does:
@@ -672,6 +736,14 @@ for its steps:
 - An `agent.act` whose only change is in that frame never records a
   [replay](/cache#when-a-recording-is-written).
 
+Inside iframes moved or scaled by CSS transforms, `boundingBox()`,
+`tap({ position })`, `click({ position })`, and `locator.screenshot()` match
+where elements appear on screen. For other transforms, `boundingBox()` returns
+`null`, and positioned actions and `locator.screenshot()` fail with
+`LOCATOR_NOT_FOUND`. Chromium supports any transform that keeps the frame
+upright and unmirrored, while Firefox and WebKit support 2D moves and positive
+scales.
+
 ```ts
 export interface FrameScreen extends ScreenQueries {
   locator(selector: string): Locator;
@@ -715,7 +787,8 @@ await screen.navigate('/dashboard', { waitUntil: 'load', timeout: 10_000 });
 | `POLICY_DENIED` | A URL whose scheme is not `http:` or `https:`. `about:blank` is admitted. On a target whose [`app.url` is a file](/reference/config#a-file-as-the-app), a `file:` URL outside that file's directory, or of a directory. |
 | `APP_URL_REQUIRED` | A relative URL, on a target that declares no `app.url`. |
 | `INVALID_ARGUMENT` | An unknown `waitUntil` event or an option other than `timeout` and `waitUntil`. |
-| `ACTION_FAILED` | The navigation failed. |
+| `APP_UNREACHABLE` | The browser could not connect to the server. |
+| `ACTION_FAILED` | The response is `204 No Content` or starts a download, or the navigation otherwise fails. |
 
 <a id="url-title" />
 
@@ -730,7 +803,8 @@ const url = await screen.url();
 #### `waitForURL`
 
 Waits for the tab's URL to match, within the test's timeout or its own
-`timeout`.
+`timeout`. Resolves as soon as the URL matches without waiting for `load`
+(unlike Playwright's `page.waitForURL` default).
 
 ```ts
 await screen.waitForURL('**/checkout');
@@ -782,7 +856,7 @@ const title = await screen.evaluate<string>('document.title');
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | `arg` or the return value is not a [`JsonValue`](#jsonvalue). A class instance, such as a `DOMRect` or an element, is not: return `rect.toJSON()` or the fields you need. |
+| `INVALID_ARGUMENT` | `arg` or the return value is not JSON: a string, number, boolean, `null`, or an array or plain object of those. A class instance, such as a `DOMRect` or an element, is not: return `rect.toJSON()` or the fields you need. |
 | `EVALUATE_FAILED` | The evaluated code threw, or the page replaced a JavaScript built-in such as `Map` that the engine needs. The error carries the message. |
 | `ACTION_FAILED` | The evaluation timed out. |
 | `ENGINE_FAILURE` | The page closed or the context was lost. |
@@ -810,6 +884,11 @@ In Chromium and WebKit, a new tab keeps `about:blank` in its history, so
 `back` from the first loaded page goes there instead of failing. Firefox
 doesn't, and neither does a tab opened to a URL with `target="_blank"` or
 `window.open(url)`.
+
+In Chromium, when a tab's renderer crashes, calls on the tab fail at once
+with `ENGINE_FAILURE` until `screen.reload()` or `screen.navigate()` loads a
+new page in it. An action whose input already went out fails with
+`ACTION_FAILED`, since the input may have reached the app.
 
 | Throws | When |
 | --- | --- |
@@ -859,7 +938,8 @@ and `up` press and release the primary button.
 
 [WebMCP](https://github.com/webmachinelearning/webmcp) is an experimental
 browser API a page registers tools through, on `document.modelContext`
-(`navigator.modelContext` in Firefox). `screen.webMcp` lists the tools
+(`navigator.modelContext` in Firefox). `webMcp` defaults to `false`; enable
+it in `web({ webMcp: true })`. `screen.webMcp` lists the tools
 registered by this tab's page and calls them from test code, with no model
 involved, even when the tab is in the background.
 
@@ -948,6 +1028,8 @@ export interface WebMcpTool {
 | `INVALID_ARGUMENT` | `callTool`: `name` is not a non-empty string, or `input` is not a JSON object. |
 | `INVALID_CONFIG` | `web({ webMcp: true })` with `connect`, a browser provider, or WebKit. |
 
+</Fold>
+
 ### The browser
 
 A web target's `context` holds the operations shared by its tabs. Use
@@ -971,6 +1053,16 @@ A web target's `context` holds the operations shared by its tabs. Use
   that uses these members, so the runner skips it on devices, or check
   `context.platform === 'web'` first.
 
+The [config](/reference/config) sets each member's budget:
+[`actionTimeout`](/reference/config#actiontimeout). `metadata` touches no
+page and takes none.
+
+A `{ timeout }` option overrides the budget on `waitForResponse`, `waitForRequest`, `waitForDownload`, and `waitForDownloads`, capped
+by the test deadline (`cleanupTimeout` in `afterEach`); `0` waits until it.
+No other member takes an override.
+
+<Fold>
+
 | Member | Returns |
 | --- | --- |
 | [`metadata`](#metadata) | `WebMetadata` |
@@ -990,14 +1082,6 @@ A web target's `context` holds the operations shared by its tabs. Use
 | [`waitForDownload`](#waitfordownload) | `Promise<{ path, suggestedFilename }>` |
 | [`waitForDownloads`](#waitfordownloads) | `Promise<{ path, suggestedFilename }[]>` |
 | [`clock`](#clock) | `BrowserClock` |
-
-The [config](/reference/config) sets each member's budget:
-[`actionTimeout`](/reference/config#actiontimeout). `metadata` touches no
-page and takes none.
-
-A `{ timeout }` option overrides the budget on `waitForResponse`, `waitForRequest`, `waitForDownload`, and `waitForDownloads`, capped
-by the test deadline (`cleanupTimeout` in `afterEach`); `0` waits until it.
-No other member takes an override.
 
 #### `metadata`
 
@@ -1224,8 +1308,8 @@ expect(ready.request.method).toBe('GET');
 export interface WebResponse {
   readonly url: string;
   readonly status: number;
-  readonly ok?: boolean;
-  readonly statusText?: string;
+  readonly ok: boolean;
+  readonly statusText: string;
   readonly headers: Readonly<Record<string, string>>;
   body(): Promise<Buffer>;
   json<T = unknown>(): Promise<T>;
@@ -1237,10 +1321,12 @@ export interface PageResponse extends WebResponse {
 }
 ```
 
+Upgrade `@e2e-dev/web` with `e2e`. Older engines may omit `ok` and `statusText`.
+
 | `WebResponse` field | Description |
 | --- | --- |
-| `ok` | `true` for a 2xx status, from 200 to 299. Older engines may omit this property. |
-| `statusText` | The text the server sent with the status. Empty over HTTP/2. Older engines may omit this property. |
+| `ok` | `true` for a 2xx status, from 200 to 299. |
+| `statusText` | The text the server sent with the status. Empty over HTTP/2. |
 | `headers` | Lower-cased names. `waitForResponse` leaves cookie headers out. |
 
 #### `waitForRequest`
@@ -1314,6 +1400,8 @@ await context.setCookies([{ url: 'http://localhost:3000', name: 'tz', value: 'UT
 ```
 
 - A relative `url` resolves against the base URL, as `screen.navigate` resolves it.
+- A `url` cookie's path is the URL's directory without its final slash (the RFC 6265
+  default): `https://example.com/api/login` sets path `/api`.
 - For the `domain` form the scheme follows the base URL, and a leading `.` is
   stripped.
 - `expires` is a Unix timestamp in whole seconds.
@@ -1602,6 +1690,8 @@ export interface BrowserClock {
 | `INVALID_ARGUMENT` | A time that is not a finite number, a parsable non-empty string, or a valid `Date`; ticks that are negative or outside `'hh:mm:ss'`; an unknown `install` option; `pauseAt` before the clock's current time. |
 | `EVALUATE_FAILED` | A timer the page ran during `runFor`, `fastForward`, or `pauseAt` threw. The message carries the page's error. |
 | `ACTION_FAILED` | The call ran past `actionTimeout`. |
+
+</Fold>
 
 ## Installing browsers
 
@@ -1988,7 +2078,8 @@ of reach.
 The agent doesn't see inert content, so it never aims at a control that
 takes no input:
 
-- An element with the `inert` attribute, and everything under it.
+- An element with the `inert` attribute, and everything under it, except a
+  modal `<dialog>` open inside it, which the browser keeps interactive.
 - Everything outside a modal `<dialog>`, opened with `showModal()` or a
   `show-modal` command. With several open, only the one shown last stays.
   When e2e can't tell which one that is, it leaves out nothing.
@@ -2056,120 +2147,6 @@ live!.context();                   // its BrowserContext
 | --- | --- |
 | `INVALID_CONFIG` | You passed a `web()` engine. Pass the context instead. An engine can serve several clients at once. |
 | `INVALID_STATE` | An accessor called after the context has closed, or `page()` before a page is open. |
-
-## Types
-
-The package exports these types for typing config helpers and fixtures:
-`WebEngine`, `WebOptions`, `WebLaunchOptions`, `WebMedia`, `WebScreencastOptions`, `WebConnectOptions`,
-`WebInitScript`, `BrowserName`, `BrowserProvider`,
-`BrowserProviderScope`, `BrowserRequest`, `BrowserLease`,
-`BrowserReleaseContext`, `BrowserProviderDownloads`,
-`BrowserDownloadContext`, `ProviderRecordContext`, `ProviderRecording`,
-`ProviderRecordingResult`, `ProviderRecordingStopContext`,
-`PlaywrightLiveSurface`, `BrowserMembers`, `NavigationEvent`, `FrameScreen`,
-`BrowserClock`, `ClockTime`, `ClockTicks`, `WebRoute`, `RouteFulfillResponse`,
-`RouteContinueOverrides`, `RouteMatcher`, `WebRequest`, `WebResponse`,
-`PageResponse`, `Cookie`, `CookieFields`,
-`CookieFilter`, `Dialog`, `DialogHandler`, `WebContext`, `WebContextMembers`, `WebKeyboard`, `WebMouse`, `WebMcp`, `WebMcpTool`, `WebTypeOptions`,
-`WebMetadata`, `WebScreen`, and `WebScreenMembers`.
-
-The runtime exports are `web`, [`surfaceOf`](#surfaceof), and `test`,
-`describe`, `beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed
-with `context` and `screen` as
-[`WebContext` and `WebScreen`](/reference/context#types).
-
-### `WebOptions`
-
-```ts
-export type WebLaunchOptions = Pick<WebOptions, 'dedicatedProcess' | 'viewport' | 'locale' | 'timezoneId'>;
-
-export interface WebOptions {
-  readonly dedicatedProcess?: boolean;
-  readonly browser?: BrowserName | BrowserProvider;
-  readonly chromiumSandbox?: boolean;
-  readonly viewport?: ViewportSize | null;
-  readonly deviceScaleFactor?: number;
-  readonly screencast?: WebScreencastOptions;
-  readonly connect?: WebConnectOptions;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly credentialOrigins?: readonly string[];
-  readonly testIdAttribute?: string;
-  readonly userAgent?: string;
-  readonly locale?: string;
-  readonly timezoneId?: string;
-  readonly colorScheme?: WebMedia['colorScheme'];
-  readonly reducedMotion?: WebMedia['reducedMotion'];
-  readonly initScripts?: readonly WebInitScript[];
-  readonly webMcp?: boolean;
-}
-```
-
-<a id="browser-interface" />
-
-### Web context types
-
-`WebContextMembers` lists the methods and properties that web adds to
-`context`. Read browser identity from `context.metadata`. Page operations,
-keyboard and mouse input belong to each [screen](#screen-members).
-
-```ts
-export type WebContextMembers = BrowserMembers;
-
-export interface WebApp extends App {
-  readonly baseUrl: string;
-}
-
-export interface WebMetadata {
-  readonly browser: BrowserName;
-  readonly version: string;
-}
-
-export interface BrowserMembers {
-  addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
-  addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
-  route(
-    pattern: string | RegExp | RouteMatcher,
-    handler: (route: WebRoute) => void | Promise<void>,
-  ): Promise<void>;
-  unroute(pattern: string | RegExp | RouteMatcher): Promise<void>;
-  unrouteAll(): Promise<void>;
-  waitForResponse(
-    pattern: string | RegExp | RouteMatcher | ((response: PageResponse) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<PageResponse>;
-  waitForRequest(
-    pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<WebRequest>;
-  cookies(urls?: string | readonly string[]): Promise<Cookie[]>;
-  setCookies(cookies: readonly Cookie[]): Promise<void>;
-  clearCookies(options?: CookieFilter): Promise<void>;
-  setViewport(size: { width: number; height: number }): Promise<void>;
-  emulateMedia(media: WebMedia): Promise<void>;
-  setNetwork(state: 'online' | 'offline'): Promise<void>;
-  onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
-  waitForDownload(
-    trigger: () => Promise<void>,
-    options?: { timeout?: number },
-  ): Promise<{ path: string; suggestedFilename: string }>;
-  waitForDownloads(
-    trigger: () => Promise<void>,
-    options: { count: number; timeout?: number },
-  ): Promise<readonly { path: string; suggestedFilename: string }[]>;
-  readonly clock: BrowserClock;
-}
-```
-
-### JsonValue
-
-```ts
-export type JsonPrimitive = string | number | boolean | null;
-
-export type JsonValue =
-  | JsonPrimitive
-  | { readonly [key: string]: JsonValue }
-  | readonly JsonValue[];
-```
 
 ## Related
 

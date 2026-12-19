@@ -131,6 +131,7 @@ export interface SelectionFilters {
  */
 const FILTERED_REASON = {
   file: 'file not selected by a positional argument',
+  selection: 'file not in selection.include',
   line: 'not declared at a line a positional named',
   focus: 'not focused by .only',
   tags: 'tag filter did not match',
@@ -369,8 +370,7 @@ export function select(
   const tagMode = filters.tagMode ?? 'any';
   const targets = selectTargets(config.targets, filters.targetIds);
 
-  // Focus is decided among the tests positionals selected: a `.only` left in
-  // a file the run did not name neither runs nor silences the named files.
+  // A `.only` outside the selected files and lines must not silence the selected tests.
   const focused = collection.tests.filter((test) => test.focused && test.selected);
   if (focused.length > 0 && config.ci) {
     throw new ConfigurationError(
@@ -383,7 +383,10 @@ export function select(
   for (const test of collection.tests) {
     optionsByTest.set(test.id, resolveOptions(test, config));
   }
-  const selectedFiles = new Set(collection.files.filter((file) => file.selected).map((file) => file.file));
+  const excludedFiles = new Map<string, string>();
+  for (const { file, selected } of collection.files) {
+    if (!selected) excludedFiles.set(file, collection.includedFiles?.has(file) === false ? FILTERED_REASON.selection : FILTERED_REASON.file);
+  }
 
   assertSerialAgentsAgree(collection.tests, optionsByTest);
   const sessionProducers = collectSessionProducers(collection.tests);
@@ -399,7 +402,7 @@ export function select(
     for (const test of collection.tests) {
       const options = optionsByTest.get(test.id)!;
       for (const agent of options.agents) {
-        pairs.push(classifyPair(test, target, agent, options, focused, selectedFiles, pairFilters, tagMode));
+        pairs.push(classifyPair(test, target, agent, options, focused, excludedFiles, pairFilters, tagMode));
       }
     }
   }
@@ -676,21 +679,20 @@ function classifyPair(
   agent: string,
   options: ResolvedTestOptions,
   focused: readonly CollectedTest[],
-  selectedFiles: ReadonlySet<string>,
+  excludedFiles: ReadonlyMap<string, string>,
   filters: SelectionFilters,
   tagMode: TagMode,
 ): TestTargetPair {
   const base = { test, target, agent, repeat: 0, options };
 
   if (test.kind === 'test') {
-    // A file no positional named is collected for its setup tests only; its
-    // ordinary tests are unselected, exactly as a tag filter leaves them. In
-    // a file named as `file:line`, so are the tests at other lines.
+    // An unselected file is collected for its setup tests only. Within a
+    // selected file, only a file:line argument can leave a test out here.
     if (!test.selected) {
       return {
         ...base,
         disposition: 'filtered',
-        skip: { cause: 'filtered', reason: selectedFiles.has(test.file) ? FILTERED_REASON.line : FILTERED_REASON.file },
+        skip: { cause: 'filtered', reason: excludedFiles.get(test.file) ?? FILTERED_REASON.line },
       };
     }
     if (focused.length > 0 && !test.focused) {

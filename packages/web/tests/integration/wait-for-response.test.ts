@@ -425,10 +425,15 @@ describe('context.waitForResponse and waitForRequest', () => {
     expect(byPredicate.headers['content-type']).toBe('text/plain;charset=UTF-8');
   });
 
-  it("sees the requests and responses of a page a service worker controls, and not the worker's own fetches", async () => {
+  it("routes the fetches a service worker forwards, and sees the requests and responses of its page, not the worker's own fetches", async () => {
     page = await testPage(surface);
     await page.goto(`${origin}/pwa`);
     await page.evaluate('window.controlled');
+    let routed = 0;
+    await browser.route('**/api/full', (route) => {
+      routed += 1;
+      return route.fulfill({ json: { routed: true } });
+    });
     const requests: string[] = [];
     const responses: string[] = [];
     const last = (candidate: { readonly url: string }): boolean => candidate.url === `${origin}/api/empty`;
@@ -440,7 +445,8 @@ describe('context.waitForResponse and waitForRequest', () => {
     ]);
     // The page's response is the worker's; the one the worker got from the network came first and is not it.
     expect(byGlob.headers['x-via']).toBe('worker');
-    await expect(byGlob.text()).resolves.toBe('{"ok":true}');
+    await expect(byGlob.text()).resolves.toBe('{"routed":true}');
+    expect(routed).toBe(1);
     expect(requests).toEqual([`${origin}/api/full`, `${origin}/api/empty`]);
     expect(responses).toEqual([`${origin}/api/full`, `${origin}/api/empty`]);
   });

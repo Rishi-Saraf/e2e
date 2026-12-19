@@ -105,8 +105,6 @@ export function defineConfig<const Config extends E2EConfig>(config: Config): Co
 | [`telemetry`](#telemetry) | `boolean` | `true` |
 | [`ignoreSnapshots`](#ignoresnapshots) | `boolean` | `false` |
 
-A declaração completa é [`E2EConfig`](#e2econfig).
-
 - Uma chave desconhecida em qualquer nível é `INVALID_CONFIG`. Não existe a
   chave `app` no nível superior: cada alvo declara [o app que testa](#the-app-under-test).
 - Todo valor numérico precisa ser um inteiro seguro, exceto as frações em
@@ -517,8 +515,6 @@ targets: [
   [`targets`](/reference/test#targets) deixa de fora o nome do alvo, é pulado
   nesse alvo. Um `test.setup` do qual um teste selecionado depende precisa poder
   rodar ali, ou a seleção falha com `COLLECTION_ERROR`.
-
-A declaração completa é [`Target`](#target).
 
 #### `name`
 
@@ -947,8 +943,6 @@ command: {
 diretório ignorado.
 </Warning>
 
-A declaração completa é [`CommandConfig`](#commandconfig).
-
 #### `readyUrl`
 
 A URL consultada repetidamente até `command` ficar pronto, o que acontece
@@ -1120,8 +1114,6 @@ artifacts: {
 As formas removidas (uma lista de tipos, `artifacts.kinds`, `artifacts.trace`
 e `artifacts.video`) falham com um `INVALID_CONFIG` que nomeia o modo `trace`
 ou a opção `video` que as substituiu.
-
-As declarações estão em [`ArtifactsConfig`](#artifactsconfig).
 
 #### `put`
 
@@ -1392,8 +1384,7 @@ export default {
 | `COLLECTION_ERROR` | Um nome de agente desconhecido em um teste ou grupo. |
 | `INVALID_ARGUMENT` | Um nome de agente desconhecido em uma chamada. |
 
-Veja [Agentes e personas](/agents). As declarações estão em
-[`AgentConfig`](#agentconfig).
+Veja [Agentes e personas](/agents).
 
 #### `model`
 
@@ -1422,7 +1413,7 @@ use os [modelos `e2e/oauth/*`](/subscriptions).
 - Um agente nunca recorre ao modelo de `default`. Veja
   [Ordem de resolução](#resolution-order).
 
-Veja [Modelos](/models) e [`ModelInstance`](#modelinstance).
+Veja [Modelos](/models) e `ModelInstance`.
 
 #### `judge`
 
@@ -1638,8 +1629,6 @@ nome de alvo, tem no máximo 256 caracteres e é único entre os `filters`.
 | --- | --- |
 | `INVALID_CONFIG` | Um `name` inválido, um item que não é `{ name, filter }`, ou uma função não chamada, como `decisionFilter`, no lugar de `decisionFilter({ model })`. |
 
-As declarações estão em [`TestFilter`](#testfilter), exportado de `e2e`.
-
 ### services
 
 Dependências do app em teste (como uma API de email ou um banco de dados), por
@@ -1670,8 +1659,7 @@ export default defineConfig({
 uma vez com o valor que quer que os testes recebam e encerra a dependência
 depois do `yield`. O código depois do `yield` roda quando os serviços não são
 mais necessários. `{ signal }` é passado para `start`. O sinal é abortado
-quando a inicialização ou o encerramento demora demais (veja
-[`ServiceStartContext`](#service)).
+quando a inicialização ou o encerramento demora demais.
 
 Em um serviço, `startupTimeout` e `shutdownTimeout` são os tempos limite em
 milissegundos para iniciar (padrão 60000) e para encerrar (padrão 10000).
@@ -1716,8 +1704,6 @@ valores ficam disponíveis nos testes pela
 | `INVALID_SERVICE_VALUE` | O valor do yield não é um objeto simples, contém um valor que não pode ser copiado, como uma instância de uma classe personalizada, ou contém uma função dentro de um map ou de um set. Veja [O que um serviço pode entregar no yield](/services#what-a-service-can-yield). |
 | `SERVICE_STOP_FAILED` | O código depois do `yield` lança um erro, faz yield uma segunda vez, ou não termina dentro do `shutdownTimeout` do serviço. |
 
-As declarações estão em [`Service`](#service), exportado de `e2e`.
-
 ### credentials
 
 Contas nomeadas. Cada entrada é um nome de usuário e uma senha que o modelo
@@ -1748,8 +1734,7 @@ credentials: {
 | `INVALID_CONFIG` | Uma entrada de `secrets` chamada exatamente `admin.password` ao lado de uma credencial `admin`. |
 | `INVALID_CONFIG` | Duas credenciais cujos nomes correspondem a uma mesma substituição `E2E_USER_<NAME>_*`, como `svc-a` e `svc_a` (veja [Variáveis de ambiente](/reference/environment)). |
 
-Veja [Autenticação](/authentication). As declarações estão em
-[`CredentialConfig`](#credentialconfig).
+Veja [Autenticação](/authentication).
 
 #### `username`
 
@@ -1820,7 +1805,7 @@ secrets: {
 - Duas entradas cujos nomes correspondem a uma mesma variável, como `api-key`
   e `api_key`, são `INVALID_CONFIG`.
 
-As declarações estão em [`SecretConfig`](#secretconfig). Veja
+Veja
 [Segredos que não são senhas](/authentication#secrets-that-are-not-passwords).
 
 #### `secrets.get()`
@@ -1885,7 +1870,7 @@ cache: { mode: 'read-write', dir: '.e2e/cache', strict: true },
 | [`strict`](#strict) | `boolean` | `false` |
 
 Uma string sozinha é a forma curta de `{ mode }`: `cache: 'read-only'`. Veja
-[Cache](/cache). As declarações estão em [`CacheConfig`](#cacheconfig).
+[Cache](/cache).
 
 #### `mode`
 
@@ -2149,364 +2134,3 @@ desses é resolvido da mesma forma que o TypeScript o resolve:
   conteúdo já interpretado como export padrão.
 - Stack traces e locais de falha apontam para o código-fonte TypeScript, também
   através do source map de outro loader (`NODE_OPTIONS=--import tsx`).
-
-## Tipos
-
-### `E2EConfig`
-
-```ts
-export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
-  projectId?: string;
-  targets: readonly Target<Services>[];
-  tests?: string | readonly string[];
-  timeout?: number;
-  launchTimeout?: number;
-  actionTimeout?: number;
-  expect?: {
-    timeout?: number;
-    toPass?: PassOptions;
-    toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio' | 'scale'>;
-  };
-  /** @deprecated Use `expect.timeout`. */
-  assertionTimeout?: number;
-  /** @deprecated Use `expect.toPass`. */
-  toPass?: PassOptions;
-  cleanupTimeout?: number;
-  retries?: number;
-  failOnSkippedFailure?: boolean;
-  maxDuration?: number;
-  workers?: number;
-  fullyParallel?: boolean;
-  artifacts?: ArtifactsConfig;
-  trace?: RecordingMode;
-  video?: RecordingMode;
-  output?: string;
-  snapshotPathTemplate?: string;
-  reporters?: readonly (BuiltinReporter | Reporter)[];
-  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
-  filters?: readonly TestFilter[];
-  services?: ServiceMap;
-  cache?: CacheMode | CacheConfig;
-  credentials?: Readonly<Record<string, CredentialConfig | undefined>>;
-  secrets?: Readonly<Record<string, SecretConfig | undefined>>;
-  telemetry?: boolean;
-  ignoreSnapshots?: boolean;
-}
-```
-
-### `Target`
-
-```ts
-export interface Target<Services = Readonly<Record<string, unknown>>> {
-  name?: string;
-  engine: Engine;
-  app?: TargetApp<Services>;
-  needs?: readonly string[];
-  trace?: RecordingMode;
-  video?: RecordingMode;
-  fullyParallel?: boolean;
-}
-```
-
-### `CommandConfig`
-
-```ts
-export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
-  executable: string;
-  args?: readonly string[];
-  cwd?: string;
-  env?:
-    | Readonly<Record<string, string>>
-    | ((context: { readonly services: Services }) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);
-  inheritEnv?: readonly string[];
-  startupTimeout?: number;
-  shutdownTimeout?: number;
-  log?: string;
-  reuseExisting?: boolean;
-}
-```
-
-### `Service`
-
-```ts
-export type Service<Value extends object = object, AutoStart extends boolean = true> = {
-  autoStart?: AutoStart;
-  startupTimeout?: number;
-  shutdownTimeout?: number;
-  start(context: ServiceStartContext): AsyncGenerator<Value, void, undefined>;
-};
-
-export type ServiceStartContext = {
-  readonly signal: AbortSignal;
-};
-
-export type ServiceMap = Readonly<Record<string, Service<object, boolean> | undefined>>;
-
-// Simplified
-export function defineService<Value extends object, AutoStart extends boolean = true>(
-  service: Service<Value, AutoStart> & {
-    start(context: ServiceStartContext): AsyncGenerator<CopyableServiceValue<Value>, void, undefined>;
-  },
-): Service<Value, AutoStart>;
-```
-
-| Campo | Descrição |
-| --- | --- |
-| `ServiceStartContext.signal` | É abortado quando a inicialização é cancelada ou o serviço não faz yield dentro do `startupTimeout`, quando o código depois do `yield` não termina dentro do `shutdownTimeout`, e quando Ctrl+C é pressionado uma segunda vez no `e2e run` ou no `e2e explore`, durante os testes ou enquanto os serviços estão sendo encerrados. |
-
-`defineService` retorna o serviço sem alterações. Cada função em um valor do
-yield vira uma função assíncrona nos testes e nas funções `env`
-(`ServiceValue<Value>`), e qualquer outro valor é copiado. Um valor do yield
-que não pode ser copiado para os testes é um erro de tipo. Quando `autoStart` é
-omitido, `AutoStart` assume o padrão `true`, então o serviço é sempre tipado
-como definido. Serviços tipados como `Service<Value>`, escritos diretamente em
-`services` ou verificados com `satisfies Service<Value>` também assumem o padrão
-`autoStart: true`.
-
-### `ArtifactsConfig`
-
-```ts
-export interface ArtifactsConfig {
-  store?: ArtifactStore;
-}
-
-export interface ArtifactStore {
-  put(artifact: StoredArtifact, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
-  putLink?(link: StoredArtifactLink, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
-}
-
-export interface ArtifactStoreCallOptions {
-  readonly signal: AbortSignal;
-}
-
-export interface StoredArtifact {
-  readonly kind: 'screenshot' | 'video' | 'download' | 'log';
-  readonly mediaType: string;
-  readonly file: string;
-  readonly bytes: Uint8Array;
-  readonly size: number;
-  readonly sha256: string;
-  readonly path: string;
-  readonly redaction: 'complete' | 'incomplete';
-  readonly runId: string;
-  readonly testId: string;
-  readonly attemptId: string;
-  readonly stepId?: string;
-  readonly startedAt?: string;
-}
-
-export interface StoredArtifactLink {
-  readonly kind: 'video';
-  readonly url: string;
-  readonly mediaType: string;
-  readonly redaction: 'incomplete';
-  readonly runId: string;
-  readonly testId: string;
-  readonly attemptId: string;
-  readonly startedAt: string;
-  readonly stepId?: string;
-}
-```
-
-| Campo | Descrição |
-| --- | --- |
-| `ArtifactStoreCallOptions.signal` | Aborta quando a tentativa deixa de esperar pela chamada, depois de 5 minutos. |
-| `StoredArtifact.file` | O caminho absoluto do arquivo, que existe até a chamada terminar ou o tempo acabar. |
-| `StoredArtifact.bytes` | Obsoleto: o arquivo inteiro, lido de forma síncrona no primeiro acesso. Use `file`. |
-| `StoredArtifact.path` | Relativo ao relatório, com separadores `/`, e estável entre execuções do mesmo teste. |
-| `StoredArtifact.redaction` | Quanto do arquivo o runner mascarou, como o relatório registra. |
-| `StoredArtifact.stepId` | O passo que produziu o artefato, quando havia um rodando. |
-| `StoredArtifact.startedAt` | Quando um artefato baseado em tempo, como um segmento de vídeo, começou a ser gravado. |
-| `StoredArtifactLink.url` | A URL `http(s)` de onde o serviço serve a gravação. |
-| `StoredArtifactLink.redaction` | Sempre `incomplete`: uma gravação não mascara nada. |
-| `StoredArtifactLink.startedAt` | Quando a gravação começou, como um timestamp ISO. |
-| `StoredArtifactLink.stepId` | O passo que estava rodando quando a gravação foi registrada, se houver. |
-
-### `AgentConfig`
-
-```ts
-export interface AgentTool {
-  readonly tool: object;
-  readonly annotations: { readonly mutates: boolean; readonly platforms?: readonly string[] };
-}
-
-export interface AgentOptions {
-  model?: ModelInstance;
-  judge?: ModelInstance;
-  context?: string;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  judgmentTimeout?: number;
-  maxObservationBytes?: number;
-  maxInputTokens?: number;
-  maxContextBytes?: number;
-  providerOptions?: Readonly<Record<string, ProviderOptions[string] | undefined>>;
-}
-
-export type AgentToolFactory<Services = Readonly<Record<string, unknown>>> = (
-  context: { readonly services: Services },
-) => AgentTool;
-
-export type AgentToolEntry<Services = Readonly<Record<string, unknown>>> =
-  | AgentTool
-  | AgentToolFactory<Services>;
-
-export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentOptions &
-  (
-    | {
-        system?: string;
-        tools?: Readonly<Record<string, AgentToolEntry<Services> | undefined>>;
-      }
-    | {
-        executor: StepExecutor;
-      }
-  );
-```
-
-### `ModelInstance`
-
-Uma instância LanguageModelV2+ do AI SDK. O provedor dela cuida do transporte
-e das credenciais.
-
-```ts
-export interface ModelInstance {
-  readonly specificationVersion: string;
-  readonly provider: string;
-  readonly modelId: string;
-  readonly doGenerate: (...args: never[]) => unknown;
-}
-```
-
-### `TestFilter`
-
-```ts
-interface TestFilter {
-  readonly name: string;
-  readonly filter: (tests: readonly TestFilterCandidate[], context: TestFilterContext) => TestFilterResult | Promise<TestFilterResult>;
-}
-
-interface TestFilterCandidate {
-  readonly id: string;
-  readonly file: string;
-  readonly titlePath: readonly string[];
-  readonly tags: readonly string[];
-  readonly setupFile?: string;
-  readonly setupFiles?: readonly string[];
-}
-
-interface TestFilterContext {
-  readonly projectRoot: string;
-  readonly changes: TestFilterChanges;
-  readonly configFile?: string | undefined;
-  readonly signal: AbortSignal;
-  log(line: string): void;
-  redact(text: string): string;
-}
-
-interface TestFilterChanges {
-  readonly base: string;
-  readonly root: string;
-  readonly files: readonly string[];
-}
-
-interface TestFilterResult {
-  readonly exclude: Readonly<Record<string, string>>;
-  readonly relevance?: Readonly<Record<string, number>>;
-  readonly note?: string;
-}
-```
-
-| Campo | Descrição |
-| --- | --- |
-| `TestFilter.name` | Nomeia o filtro no relatório e nos erros. |
-| `TestFilterCandidate.id` | O `testId` do relatório, e a chave que `exclude` e `relevance` usam. |
-| `TestFilterCandidate.file` | Caminho do arquivo de teste, relativo ao projeto. |
-| `TestFilterCandidate.titlePath` | Os títulos dos describes, depois o título do teste. |
-| `TestFilterCandidate.tags` | As tags da cadeia de describes, depois as do próprio teste. |
-| `TestFilterCandidate.setupFile` | Caminho, relativo ao projeto, do arquivo do teste de preparação que salva a sessão do teste. Ausente quando não há um. |
-| `TestFilterCandidate.setupFiles` | Caminhos, relativos ao projeto, dos arquivos dos testes de preparação que salvam a `session` do teste e cada uma das suas [`sessions`](/reference/test#sessions). Ausente quando não há nenhum. |
-| `TestFilterContext.projectRoot` | Raiz absoluta do projeto, escrita como no disco, assim como `changes.root`. |
-| `TestFilterContext.configFile` | O arquivo de configuração que a execução carregou, relativo a `changes.root`, assim como `changes.files`. `undefined` para um objeto de configuração ou um arquivo fora do repositório. |
-| `TestFilterContext.signal` | É abortado quando a execução é interrompida, ou com um `TimeoutError` depois de 5 minutos. |
-| `TestFilterContext.log` | Imprime uma linha de progresso. |
-| `TestFilterContext.redact` | Substitui em `text` cada segredo de valor fixo e cada senha de credencial, e qualquer sequência de 8 ou mais caracteres consecutivos de um deles. |
-| `TestFilterChanges.base` | A base de merge entre a ref de `--changed-since` e `HEAD`. |
-| `TestFilterChanges.root` | Caminho absoluto da raiz do repositório, escrito como no disco, assim como `projectRoot`. |
-| `TestFilterChanges.files` | Caminhos POSIX, relativos ao repositório, de cada arquivo alterado, incluindo os arquivos não commitados e os não rastreados. A lista é ordenada e nunca vazia. |
-| `TestFilterResult.exclude` | Os testes a deixar de fora, por `id`, cada um com um motivo não vazio que o relatório mostra. Um `id` de um teste coletado que este filtro não recebeu é ignorado; qualquer outro faz o filtro falhar. |
-| `TestFilterResult.relevance` | A probabilidade de cada teste falhar com esta mudança, por `id` como em `exclude`, de 0 a 1; qualquer outra pontuação faz o filtro falhar. Cada alvo começa pelos arquivos dos testes mais prováveis, em faixas de 75%, 50% e 25%, e os alvos seguem a faixa do seu melhor arquivo, com os empates resolvidos pela ordem da configuração. Um teste que nenhum filtro pontua conta como 0, e um teste que vários filtros pontuam fica com a maior pontuação. |
-| `TestFilterResult.note` | Uma linha sobre a decisão como um todo. |
-
-`TestFilter`, `TestFilterCandidate`, `TestFilterContext`,
-`TestFilterChanges` e `TestFilterResult` são exportados de `e2e`.
-
-Um filtro que lança um erro, retorna um resultado inválido ou roda por mais de
-5 minutos não deixa nada de fora, e um aviso informa isso. Um erro que ele
-lança pode trazer `relevance`, no formato de `TestFilterResult`: a execução
-ainda começa pelos mais prováveis. Veja
-[Filtros de testes](/filters#write-your-own).
-
-### `CredentialConfig`
-
-```ts
-export interface CredentialConfig {
-  username: string;
-  password: string | SecretProvider;
-}
-
-type SecretProvider = () => string | Promise<string>;
-
-export interface Credential {
-  readonly name: string;
-  readonly username: string;
-  readonly password: Secret;
-  readonly [credentialBrand]: true;
-}
-```
-
-### `SecretConfig`
-
-```ts
-export type SecretConfig = string | SecretProvider;
-
-export type SecretPurpose = 'password' | 'generic-secret';
-
-export interface Secret {
-  readonly name: string;
-  readonly purpose: SecretPurpose;
-  readonly [secretBrand]: true;
-}
-```
-
-| Campo | Descrição |
-| --- | --- |
-| `Secret.name` | O nome da entrada em `secrets`, ou `<credential>.password` para a senha de uma credencial. |
-| `Secret.purpose` | Onde um agente pode preencher o valor: uma `password` só em um campo de senha, um `generic-secret` (uma chave de API, um token, qualquer valor do ambiente) em qualquer campo editável. `locator.fill` não verifica isso. |
-
-### `CacheConfig`
-
-```ts
-export interface CacheConfig {
-  mode?: CacheMode;
-  store?: CacheStore;
-  dir?: string;
-  strict?: boolean;
-}
-
-export interface CacheStore {
-  readonly writable: boolean;
-  read(keyHash: string): Promise<CacheReadResult>;
-  write(keyHash: string, payload: ActionTrace): Promise<{ bytes: number } | undefined>;
-  delete?(keyHash: string): Promise<void>;
-}
-
-export type CacheReadResult =
-  | { readonly status: 'hit'; readonly entry: TraceEntry; readonly bytes: number }
-  | { readonly status: 'miss' }
-  | { readonly status: 'invalid'; readonly reason: string; readonly bytes?: number };
-```
-
-| Campo | Descrição |
-| --- | --- |
-| `CacheStore.write` | Salva um trace e retorna o tamanho dele, ou `undefined` quando não o escreve. |
-| `CacheStore.delete` | Opcional. Remove uma entrada, com o melhor esforço. Chamado quando um fluxo reproduzido ou recém-gravado está envolvido em uma tentativa que falhou, para que a entrada seja gravada de novo na próxima rodada. Um armazenamento sem esse método fica desatualizado até a próxima escrita confirmada. |

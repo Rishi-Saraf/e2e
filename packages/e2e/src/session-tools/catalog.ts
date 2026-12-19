@@ -25,9 +25,10 @@ import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { grammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
-import type { LocatorExpression, SemanticNode, TargetSession } from '@e2e-dev/core/lib/engine/surface';
+import { diagnosticCall, type LocatorExpression, type SemanticNode, type TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { projectEntry } from '@e2e-dev/core/lib/internal/paths';
+import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { artifactFile, requireScreenshot } from '@e2e-dev/core/lib/run/artifacts';
 import { describeExpression, roleQuery, testIdQuery, textQuery } from '@e2e-dev/core/lib/locator/expression';
 import type { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
@@ -35,6 +36,7 @@ import type { AgentTool, Role } from '@e2e-dev/core/lib/types';
 import { recordingTools, type RecordingControls } from './recording.ts';
 import { SessionTestLines, type TestLineFills } from './test-lines.ts';
 import { runCodeTool, type RunCodeSession } from './run-code.ts';
+import { sessionHints, type SessionGateway } from './surface.ts';
 
 /** How many matching nodes `locate` describes. */
 const MAX_LOCATE_NODES = 10;
@@ -57,11 +59,14 @@ export interface SessionCatalog {
 }
 
 export interface CatalogOptions {
+  /** Which gateway serves the session, for the phrasing of hints and warnings. */
+  readonly gateway?: SessionGateway | undefined;
   readonly context: ActionContext;
   readonly screen: ScreenPresenter;
   readonly locator: Pick<LocatorEngine, 'readAllNow' | 'operation'>;
   readonly session: {
     readonly artifacts: Pick<TargetSession['artifacts'], 'screenshot'>;
+    readonly windows: Pick<TargetSession['windows'], 'addressable' | 'list'>;
   };
   /** The agent's project tools (`agents.<name>.tools`), served beside the built-in ones. */
   readonly tools: Readonly<Record<string, AgentTool>>;
@@ -86,8 +91,8 @@ export interface CatalogOptions {
   readonly warn: (message: string) => void;
   /** Told the cause of every grammar action that failed into a result. */
   readonly onActionFailed?: ((cause: unknown) => void) | undefined;
-  /** Told the code a `run_code` call failed with: its result is rendered text, which carries no code of its own. */
-  readonly onRunCodeFailed?: ((code: string) => void) | undefined;
+  /** Told the code and cause a `run_code` call failed with: its result is rendered text, which carries no code of its own. */
+  readonly onRunCodeFailed?: ((code: string, cause: unknown) => void) | undefined;
   /** The attempt's fixtures and what guards them, for `run_code`; without them the catalog has no `run_code`. */
   readonly runCode?: RunCodeSession | undefined;
 }
@@ -95,9 +100,18 @@ export interface CatalogOptions {
 /** Builds the session's catalog from the step context and the target. */
 export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const { screen, locator, attemptDir } = options;
+  const gateway = options.gateway ?? 'mcp';
   const lines = new SessionTestLines({
     query: locateQuery,
     resolve: (expression) => locator.readAllNow(expression),
+    isPrimary: async () => {
+      const { windows } = options.session;
+      if (!windows.addressable) return undefined;
+      const { screens, activeId, primaryId } = await windows.list(diagnosticCall(locator.operation()));
+      // A windowless desktop app or a navigation with no open screens targets the pinned screen; failed actions on closed web tabs already emit no line.
+      if (screens.length === 0) return true;
+      return primaryId !== undefined && primaryId === activeId;
+    },
     redact: options.redaction.redact,
     // The point tools read their points off the screenshot the presenter last sent.
     pointOf: (x, y) => {
@@ -109,6 +123,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     testRan: options.testRan,
     attached: options.attached,
     hasAgent: options.hasAgent,
+    gateway,
   });
   const context = lines.watch(options.context);
   // The grammar's own observe reports a diff for the model loop; the
@@ -123,7 +138,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     observe: fullObserveTool(context, screen),
     ...lines.wrap(verbs),
     locate: locateTool(locator, options.redaction),
-    ...(options.runCode === undefined ? {} : { run_code: runCodeTool({ ...options.runCode, context, screen, record: (passed) => lines.ran(passed), onFailed: options.onRunCodeFailed }) }),
+    ...(options.runCode === undefined ? {} : { run_code: runCodeTool({ ...options.runCode, gateway, context, screen, record: (passed) => lines.ran(passed), onFailed: options.onRunCodeFailed }) }),
     test_lines: lines.tool(),
     ...recording,
   };
@@ -132,7 +147,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const project: ToolSet = {};
   for (const [name, tool] of Object.entries(createProjectTools(context, defined))) {
     if (Object.hasOwn(builtIn, name)) {
-      options.warn(`project tool "${name}" is not served over MCP: the name belongs to a built-in session tool`);
+      options.warn(`project tool "${name}" is not served ${sessionHints(gateway).servedIn}: the name belongs to a built-in session tool`);
       continue;
     }
     project[name] = tool;
@@ -166,13 +181,19 @@ async function saveScreenshot(
     throw new ConfigurationError('POLICY_DENIED', 'screenshot paths cannot contain a secret value');
   }
 
+  const operation = options.locator.operation();
+  if (operation.signal.aborted) throw abortError(operation.signal, cancelledError);
   const source = artifactFile(
     attemptDir,
     await requireScreenshot(options.session.artifacts, 'the screenshot tool')(
       path.basename(destination, path.extname(destination)),
-      options.locator.operation(),
+      operation,
     ),
   );
+  if (operation.signal.aborted) {
+    rmSync(source, { force: true });
+    throw abortError(operation.signal, cancelledError);
+  }
   mkdirSync(path.dirname(destination), { recursive: true });
   copyFileSync(source, destination);
   rmSync(source, { force: true });

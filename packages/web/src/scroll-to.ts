@@ -35,6 +35,16 @@ const DETACHED = 'e2e: scrollTo start node is not in the document';
  */
 const MIN_JUMP_MS = 50;
 
+/** Explain whether the first jump, a moving edge or the final confirmation ran out of time. */
+export function scrollTimeout(edge: ScrollEdge, jumps: number, grew: boolean): EngineError {
+  if (jumps === 0) return new EngineError('OPERATION_TIMEOUT', `the budget ran out before the first jump toward the ${edge} edge`, { retryable: false });
+  const done = `${jumps} ${jumps === 1 ? 'jump' : 'jumps'}`;
+  const reason = grew
+    ? `more content kept loading at the ${edge} edge after ${done}, until the budget ran out`
+    : `the budget ran out after ${done}, before a jump confirmed the ${edge} edge`;
+  return new EngineError('OPERATION_TIMEOUT', reason, { retryable: false });
+}
+
 /**
  * Scrolls the container of `target` (the node, or its nearest ancestor that
  * scrolls along the edge's axis), or with no target the page, else (an app
@@ -57,16 +67,7 @@ export async function scrollToEdge(page: Page, target: ActionTarget | undefined,
   let jumps = 0;
   let firstExtent: number | undefined;
   let grew = false;
-  // Three causes, three reasons: no jump fit the budget, the end kept moving, or the budget ended before a jump confirmed it.
-  const outOfBudget = (): EngineError => {
-    const done = `${jumps} ${jumps === 1 ? 'jump' : 'jumps'}`;
-    const reason = jumps === 0
-      ? `the budget ran out before the first jump toward the ${edge} edge`
-      : grew
-        ? `more content kept loading at the ${edge} edge after ${done}, until the budget ran out`
-        : `the budget ran out after ${done}, before a jump confirmed the ${edge} edge`;
-    return new EngineError('OPERATION_TIMEOUT', reason, { retryable: false });
-  };
+  const outOfBudget = (): EngineError => scrollTimeout(edge, jumps, grew);
   const stale = (what: string): EngineError => new EngineError('NODE_STALE', `${what} left the page during scrollTo; re-resolve`, { retryable: true });
   let container: JSHandle<Element | null> | undefined;
   let found = false;

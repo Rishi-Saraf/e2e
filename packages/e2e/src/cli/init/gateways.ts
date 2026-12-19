@@ -109,7 +109,8 @@ interface FetchedEntry {
 function isPlainEntry(entry: FetchedEntry): boolean {
   const [, binding, specifier] = /^import \{ (\w+) \} from '([^']+)';$/u.exec(entry.import) ?? [];
   const call = /^(\w+)\((?:\{model\})?\)$/u.exec(entry.expression)?.[1];
-  if (binding === undefined || specifier === undefined || call !== binding || !IDENTIFIER.test(binding) || RESERVED.has(binding)) return false;
+  if (binding === undefined || specifier === undefined || call !== binding) return false;
+  if (!IDENTIFIER.test(binding) || RESERVED.has(binding)) return false;
   if (entry.signIn !== undefined || entry.login !== undefined || SCAFFOLD_NAMES.has(binding) || getEnginePresets().some((engine) => engine.imports.some((line) => line.startsWith(`import { ${binding} }`)))) return false;
   const packages = Object.entries(entry.dependencies);
   const siblings = packages.filter(([name]) => name.startsWith('@e2e-dev/'));
@@ -118,7 +119,8 @@ function isPlainEntry(entry: FetchedEntry): boolean {
   if (ours ? entry.since === undefined : siblings.length > 0) return false;
   if (!siblings.every(([name, range]) => range === 'sibling' && recordedSiblingRange(name) !== undefined)) return false;
   if (specifier.startsWith('@e2e-dev/') && !Object.hasOwn(entry.dependencies, specifier)) return false;
-  if (ours ? others.length > 1 : others.length !== (specifier === 'ai' ? 0 : 1)) return false;
+  const requiredDependencies = specifier === 'ai' ? 0 : 1;
+  if (ours ? others.length > 1 : others.length !== requiredDependencies) return false;
   return others.every(([name, range]) => (ours || name === specifier) && PACKAGE.test(name) && !PINNED_PACKAGE.test(name) && typeof range === 'string' && RANGE.test(range))
     && entry.keys.every((key) => PROVIDER_KEY_VARIABLES.includes(key));
 }
@@ -139,7 +141,8 @@ function parsePreset(entry: unknown, fetched: boolean): GatewayPreset | undefine
   const { dependencies, keys } = entry;
   const field = entry['field'] ?? 'model';
   const [login, provider, defaultModel, models, since, signIn] = ['login', 'provider', 'defaultModel', 'models', 'since', 'signIn'].map(text);
-  if (id === undefined || label === undefined || hint === undefined || comment === undefined || expression === undefined || importLine === undefined) return undefined;
+  if (id === undefined || label === undefined || hint === undefined) return undefined;
+  if (comment === undefined || expression === undefined || importLine === undefined) return undefined;
   if (!/^[a-z0-9][a-z0-9-]*$/u.test(id) || id === 'none' || !IMPORT_LINE.test(importLine)) return undefined;
   // Each is written on one line: the label and hint in the prompt, the comment behind `//` in the config, the model id in a string.
   if ([label, hint, comment].some((line) => LINE_BREAK.test(line))) return undefined;

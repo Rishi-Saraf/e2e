@@ -167,7 +167,8 @@ export function attemptsLine(result: ReportResult, final: Outcome): string | und
   const [first] = failed;
   if (first === undefined || final.attempts.length < 2 || failed.length < 2) return undefined;
   const where = (step: number | undefined): string => (step === undefined ? '' : ` at step ${step + 1}`);
-  const count = failed.length === final.attempts.length ? (failed.length === 2 ? 'both attempts' : `all ${failed.length} attempts`) : plural(failed.length, 'attempt');
+  const allAttempts = failed.length === 2 ? 'both attempts' : `all ${failed.length} attempts`;
+  const count = failed.length === final.attempts.length ? allAttempts : plural(failed.length, 'attempt');
   // Consecutive attempts that failed alike are one run: `at step 8, then at step 20 (3 times)`.
   const runs: { code: string; step: number | undefined; count: number }[] = [];
   for (const attempt of failed) {
@@ -365,7 +366,7 @@ function importantThenLatest(items: readonly PageItem[], max: number): { readonl
 
 /** One app log line with a source and level, in Markdown or plain text. */
 function appLogLine(entry: AppLogRecord, format: 'markdown' | 'text' = 'markdown'): string {
-  const glyph = entry.level === 'error' ? '✗' : entry.level === 'warning' ? '⚠' : 'ℹ';
+  const glyph = { error: '✗', warning: '⚠', info: 'ℹ' }[entry.level];
   const detail = shortenLoopback(entry.text);
   const text = format === 'markdown' ? code(detail, MAX_DETAIL_CHARS) : ellipsize(collapseText(detail), MAX_DETAIL_CHARS);
   const source = APP_SOURCE_TEXT[entry.source];
@@ -424,17 +425,18 @@ export function numberedAppLogLines(
   });
 }
 
+/** Explains how far replay got and whether the agent took over. */
+function replaySummary(cache: StepCacheRecord): string {
+  const total = plural(cache.totalActions, 'recorded action');
+  if (cache.mode === 'self-finalized') return `replayed all ${total}, no model call`;
+  if (cache.mode !== 'agent-concluded' && cache.replayedActions === 0) return `no replay: ${CACHE_REASON_TEXT[cache.reason ?? 'no-entry']}`;
+  const outcome = cache.mode === 'agent-concluded' ? 'the agent took over' : 'stopped with no hand-off to the agent';
+  return `replayed ${cache.replayedActions} of ${total}, then ${outcome}: ${CACHE_REASON_TEXT[cache.reason ?? 'action-failed']}`;
+}
+
 function cacheLine(cache: StepCacheRecord, cacheDir: string | undefined): string {
-  const how =
-    cache.mode === 'self-finalized'
-      ? `replayed all ${plural(cache.totalActions, 'recorded action')}, no model call`
-      : cache.mode === 'agent-concluded'
-        ? `replayed ${cache.replayedActions} of ${plural(cache.totalActions, 'recorded action')}, then the agent took over: ${CACHE_REASON_TEXT[cache.reason ?? 'action-failed']}`
-        : cache.replayedActions > 0
-          ? `replayed ${cache.replayedActions} of ${plural(cache.totalActions, 'recorded action')}, then stopped with no hand-off to the agent: ${CACHE_REASON_TEXT[cache.reason ?? 'action-failed']}`
-          : `no replay: ${CACHE_REASON_TEXT[cache.reason ?? 'no-entry']}`;
   const parts = [
-    `cache: ${how}`,
+    `cache: ${replaySummary(cache)}`,
     ...(cache.recordedBy === undefined ? [] : [`recorded with ${code(modelLabel({ provider: cache.recordedBy.provider, id: cache.recordedBy.model }), MAX_DETAIL_CHARS)}`]),
     ...(cache.detail === undefined ? [] : [cell(cache.detail, MAX_DETAIL_CHARS)]),
     ...(cache.write === undefined ? [] : [CACHE_WRITE_TEXT[cache.write]]),
@@ -538,7 +540,8 @@ function artifactPath(artifact: ReportArtifact, options: TracePageOptions, label
   // A video a hosted service keeps is its own link, wherever the run's files are.
   if (artifact.url !== undefined) return link(kind, artifact.url);
   const fromPage = artifact.path === undefined ? undefined : pageHref(artifact.path, options);
-  const named = options.artifactsUrl !== undefined ? link(kind, options.artifactsUrl) : fromPage !== undefined ? link(kind, fromPage) : kind;
+  const url = options.artifactsUrl ?? fromPage;
+  const named = url === undefined ? kind : link(kind, url);
   if (artifact.path === undefined) return named;
   const shown = options.artifactsDir === undefined ? artifact.path : `${options.artifactsDir}/${artifact.path}`;
   return `${named} ${code(shown, MAX_PATH_CHARS)}`;

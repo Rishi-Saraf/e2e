@@ -11,11 +11,11 @@ import type { RecordedAction } from './cache/trace.ts';
 import type { PROJECT_TOOL_EVENT_PREFIX } from './agent/action-names.ts';
 import type { StepCacheInfo } from './run/steps.ts';
 import type { EngineBasicAuth } from './engine/index.ts';
-import type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
+import type { KeyModifier, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
 import type { CacheStore } from './cache/store.ts';
 import type { AgentConfig as CoreAgentConfig, AgentsConfig as CoreAgentsConfig } from './types/agent-config.ts';
 
-export type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption } from './engine/contract.ts';
+export type { KeyModifier, ScrollDirection, ScrollEdge, SelectOption } from './engine/contract.ts';
 export type { CacheReadResult, CacheStore } from './cache/store.ts';
 export type { DerivedReason } from './cache/trace.ts';
 export type { StepCacheInfo } from './run/steps.ts';
@@ -517,27 +517,51 @@ export interface PressSequentiallyOptions extends ActionOptions {
   delay?: number;
 }
 
-/** A swipe in a direction. */
+/** Options for a directional swipe. */
 export interface SwipeOptions {
-  /** Swipe direction. */
+  /** Direction the content scrolls. */
   direction: ScrollDirection;
-  /** Fling strength; default `none`. */
-  momentum?: Momentum;
+  /**
+   * Fraction of the target box to scroll along `direction`, greater than `0`
+   * and up to `1`. On a locator, the box is the node itself. On `screen`, web
+   * and mobile engines target the scroll container under the screen's center.
+   * Default `0.5`.
+   */
+  distance?: number;
+  /**
+   * Duration of each touch drag in milliseconds, an integer from `16` to
+   * `10000`. Wheel engines ignore this option. Default `400`.
+   */
+  duration?: number;
   from?: never;
   to?: never;
-  duration?: never;
 }
 
-/** A swipe along a path between two viewport points: a touch swipe on a device, a pointer drag on a document platform. */
+/** Options for `scrollUntilVisible`. */
+export interface ScrollUntilVisibleOptions {
+  /** Direction the content scrolls. Default `down`. */
+  direction?: ScrollDirection;
+  /** Fraction of the scroll container to scroll per step, greater than `0` and up to `1`. Default `0.65`. */
+  distance?: number;
+  /**
+   * Duration of each touch drag in milliseconds, an integer from `16` to
+   * `10000`. Wheel engines ignore this option. Default `800`.
+   */
+  duration?: number;
+  /** Maximum time in milliseconds for the whole search. Default `30000`. */
+  timeout?: number;
+}
+
+/** Options for a swipe between two viewport points. Runs as a touch swipe on a device and a pointer drag on a document platform. */
 export interface SwipePathOptions {
-  /** Where the finger goes down. */
+  /** Starting point of the swipe. */
   from: ScreenPoint;
-  /** Where it lifts. */
+  /** Ending point of the swipe. */
   to: ScreenPoint;
-  /** Gesture duration, an integer from 16 through 10000 ms; omitted = the engine's default. */
+  /** Gesture duration in milliseconds, an integer from `16` to `10000`. Omit to use the engine's default. */
   duration?: number;
   direction?: never;
-  momentum?: never;
+  distance?: never;
 }
 
 /**
@@ -583,13 +607,12 @@ export interface Screen extends ScreenQueries {
   /** Performs a viewport-level swipe: in a direction, or along a path from one point to another. */
   swipe(options: SwipeOptions | SwipePathOptions): Promise<void>;
   /**
-   * Scrolls the viewport until a locator resolves visibly or times out.
-   * `momentum` is the stride of each step, `slow` unless told otherwise.
+   * Scrolls until `target` becomes visible or the search times out. On web
+   * and mobile, each step scrolls the container under the screen's center.
+   * Once found, the engine brings the node into view if it supports
+   * `scrollIntoView`.
    */
-  scrollUntilVisible(
-    target: Locator,
-    options?: { direction?: ScrollDirection; momentum?: Momentum; timeout?: number },
-  ): Promise<void>;
+  scrollUntilVisible(target: Locator, options?: ScrollUntilVisibleOptions): Promise<void>;
   /**
    * Scrolls the screen's main scrolling content to an edge, as far as it
    * goes, else the content under its center. Resolves at once when it is
@@ -733,11 +756,11 @@ export interface ScreenMatcher {
 export interface Locator extends ScreenQueries {
   /** Taps exactly one matching actionable node, `count` times in a row; with `position`, taps that point of its box once it is in view, with no other actionability check. */
   tap(options?: TapOptions): Promise<void>;
-  /** Alias of tap. */
+  /** Clicks exactly one matching actionable node: sends a mouse click even on a touchscreen target; otherwise the same as `tap`. */
   click(options?: TapOptions): Promise<void>;
   /** Double-taps exactly one matching actionable node. */
   doubleTap(options?: ClickOptions): Promise<void>;
-  /** Alias of doubleTap. */
+  /** Double-clicks exactly one matching actionable node: sends a mouse double-click even on a touchscreen target; otherwise the same as `doubleTap`. */
   dblclick(options?: ClickOptions): Promise<void>;
   /** Secondary-taps exactly one matching actionable node: a right click, a two-finger tap. */
   secondaryTap(options?: ClickOptions): Promise<void>;
@@ -777,13 +800,10 @@ export interface Locator extends ScreenQueries {
   swipe(options: SwipeOptions & ActionOptions): Promise<void>;
   /**
    * Swipes this node until `target` resolves visibly or times out, so a
-   * scroll container pages without the pointer hovering it first.
-   * `momentum` is the stride of each step, `slow` unless told otherwise.
+   * scroll container pages without the pointer hovering it first. Once found,
+   * the engine brings the node into view if it supports `scrollIntoView`.
    */
-  scrollUntilVisible(
-    target: Locator,
-    options?: { direction?: ScrollDirection; momentum?: Momentum; timeout?: number },
-  ): Promise<void>;
+  scrollUntilVisible(target: Locator, options?: ScrollUntilVisibleOptions): Promise<void>;
   /**
    * Scrolls this node to an edge, as far as it goes, or its nearest ancestor
    * that scrolls along that axis (on a device, whatever scrolls under a drag
@@ -940,34 +960,35 @@ export interface RecordedVideoLink {
 /**
  * The `request` fixture: HTTP calls from a test. A path resolves against the
  * app URL; an absolute http(s) URL goes where it names. Each call is a step,
- * bounded by the action timeout and the running test's or hook's budget, and
- * returns once the whole body is read. It does not send the browser's
- * cookies or keep cookies between calls.
+ * bounded by the action timeout and the running test's or hook's budget.
+ * It resolves at headers unless Fetch must verify `integrity`. Read the body once, or
+ * clone it before reading. The fixture neither sends the browser's cookies
+ * nor keeps cookies between calls.
  */
 export interface APIRequest {
   /** Sends a request with `options.method`, GET by default. */
-  fetch(url: string, options?: APIRequestFetchOptions): Promise<WebResponse>;
+  fetch(url: string, options?: APIRequestFetchOptions): Promise<Response>;
   /** Sends a GET request. */
-  get(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  get(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a POST request. */
-  post(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  post(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a PUT request. */
-  put(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  put(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a PATCH request. */
-  patch(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  patch(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a DELETE request. */
-  delete(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  delete(url: string, options?: APIRequestOptions): Promise<Response>;
   /** Sends a HEAD request. */
-  head(url: string, options?: APIRequestOptions): Promise<WebResponse>;
+  head(url: string, options?: APIRequestOptions): Promise<Response>;
 }
 
-type RequestHeaderValue = string | number | boolean | bigint | null | undefined;
+type RequestHeaderValue = string | number | boolean | bigint;
 
 /** What one `request` call sends beside its URL. */
 export interface APIRequestOptions {
   /**
    * Request headers as a plain object, a `Headers` instance, or an iterable of `[name, value]` pairs.
-   * Values become strings, including `null` and `undefined`. Omit a key to leave it out.
+   * Non-string values become strings at runtime, including `null` and `undefined` from JavaScript. Omit a key to leave it out.
    * Header names are case-insensitive. Fetch joins repeated values in order with `, `
    * or with `; ` for `cookie`.
    */
@@ -978,46 +999,63 @@ export interface APIRequestOptions {
   readonly json?: unknown;
   /**
    * A body sent as is: text, a form (`URLSearchParams`), a multipart form (`FormData`), or
-   * bytes (a `Blob`, an `ArrayBuffer`, a `DataView`, or a typed array such as a `Buffer`). Not with `json`.
+   * bytes (a `Blob`, an `ArrayBuffer`, a `DataView`, or a typed array such as a `Buffer`).
+   * To stream bytes or text, set `duplex` to `'half'`. Mutually exclusive with `json`.
    */
-  readonly body?: string | URLSearchParams | FormData | Blob | ArrayBuffer | ArrayBufferView;
-  /** Timeout in milliseconds; defaults to `actionTimeout`. 0 sets none of its own, so only the running test's or hook's budget bounds the call. */
+  readonly body?: string | URLSearchParams | FormData | Blob | ArrayBuffer | ArrayBufferView
+    | ReadableStream<Uint8Array | string> | AsyncIterable<Uint8Array | string>;
+  /** Milliseconds to wait for headers and any `integrity` check of the full body. Defaults to `actionTimeout`. Use 0 for only the test or hook budget. */
   readonly timeout?: number;
-  /** How redirects are handled; `'follow'` by default. `'manual'` returns the 3xx response as is; `'error'` fails the call with `ACTION_FAILED`. */
+  /**
+   * Defaults to `'follow'`. Streamed uploads fail on 301, 302, 307, and 308. Only 303 redirects to GET.
+   * `'manual'` returns the 3xx response as is. `'error'` fails the call with `ACTION_FAILED`.
+   */
   readonly redirect?: 'follow' | 'manual' | 'error';
-  /** Ends the call when it aborts: the call fails with `ACTION_FAILED`. The timeout and the running test's or hook's budget still bound the call. */
+  /** Cancels the request, including reading the body after the headers arrive. */
   readonly signal?: AbortSignal;
+  /** Stream uploads require `'half'`. */
+  readonly duplex?: 'half';
+  /** An absolute URL, `'about:client'`, or an empty string to omit the referrer. */
+  readonly referrer?: string;
+  /** How much of the referrer Fetch sends. */
+  readonly referrerPolicy?: NonNullable<RequestInit['referrerPolicy']>;
+  /** Fetch cache behavior. The `'only-if-cached'` mode requires a same-origin client. */
+  readonly cache?: Exclude<RequestInit['cache'], 'only-if-cached' | undefined>;
+  /** A digest such as `sha256-<base64>` that the response must match. */
+  readonly integrity?: string;
+  /** Passed to Fetch. Incompatible with a streaming body. */
+  readonly keepalive?: boolean;
+  /** Fetch's request priority hint. */
+  readonly priority?: 'high' | 'low' | 'auto';
+}
+
+/** A request that failed after validation, including a failed integrity check. */
+export interface APIRequestError extends Error {
+  readonly code: 'ACTION_FAILED';
+  /** When `kind` is `'aborted'`, `cause` holds the original `signal.reason`. e2e omits it when formatting the failure. */
+  readonly kind: 'network' | 'redirect' | 'timeout' | 'aborted';
 }
 
 /** `request.fetch` options: the method beside the rest. */
 export interface APIRequestFetchOptions extends APIRequestOptions {
-  /** The HTTP method; GET by default. */
+  /** Defaults to GET. Fetch uppercases DELETE, GET, HEAD, OPTIONS, POST, and PUT and preserves the case of other methods. */
   readonly method?: string;
 }
 
 /**
- * An HTTP response: what `request` calls, the web engine's
- * `context.waitForResponse`, and `route.fetch()` return.
- *
- * `request` reads the body before returning and rejects the call with
- * `ACTION_FAILED` if the body cannot be read. For `route.fetch()` and
- * `context.waitForResponse()`, the returned response's body readers reject
- * with `ACTION_FAILED` if the body cannot be read. `context.waitForResponse()`
- * can return before the body finishes, so its readers may wait for it.
+ * A response from the web engine's `context.waitForResponse` or `route.fetch`.
+ * Its body readers are repeatable and may wait for the body to finish.
  */
 export interface WebResponse {
   /** Response URL. */
   readonly url: string;
   /** HTTP status. */
   readonly status: number;
-  /**
-   * Whether the status is 2xx (200 to 299), the statuses `toBeOK` passes on. `request` always sets it.
-   * Optional in the type because an `@e2e-dev/web` from before this field sets none on what it returns.
-   */
-  readonly ok?: boolean;
-  /** The status text the server sent, such as `Not Found`; empty when it sent none, as over HTTP/2. Set where `ok` is. */
-  readonly statusText?: string;
-  /** Response headers, lower-cased names; `request` and `route.fetch()` join several `set-cookie` values with `\n`, `waitForResponse` leaves cookie headers out. */
+  /** Whether the status is 2xx (200 to 299). */
+  readonly ok: boolean;
+  /** The status text the server sent, or an empty string if it sent none. */
+  readonly statusText: string;
+  /** Lowercase names. `route.fetch()` joins set-cookie values with a newline. `waitForResponse` omits cookie headers. */
   readonly headers: Readonly<Record<string, string>>;
   /**
    * Returns the body bytes. For responses from `route.fetch()` or

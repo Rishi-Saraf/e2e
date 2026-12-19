@@ -48,7 +48,7 @@ test('void an invoice', async ({ app, screen }) => {
 
 #### `getByRole`
 
-नोड को [रोल](#types) से मैच करता है, और चाहें तो ऐक्सेसिबल नाम और स्टेट तक सीमित
+नोड को रोल से मैच करता है, और चाहें तो ऐक्सेसिबल नाम और स्टेट तक सीमित
 करता है।
 
 ```ts
@@ -66,7 +66,7 @@ screen.getByRole('heading', /welcome/i, { level: 1 });
 ```
 
 ऐक्सेसिबल नाम (स्ट्रिंग या `RegExp`) दूसरे स्थान पर आता है, और बाकी ऑप्शन उसके
-बाद। ऑब्जेक्ट रूप `{ name: 'Save' }` वही क्वेरी है। ऑप्शन [`RoleOptions`](#types)
+बाद। ऑब्जेक्ट रूप `{ name: 'Save' }` वही क्वेरी है। ऑप्शन `RoleOptions`
 में हैं।
 बिना लेबल वाले लिस्ट आइटम या स्टेटस के अंदर दिखने वाला कंटेंट ढूँढना हो, तो टेक्स्ट
 से फ़िल्टर करें, जैसे `screen.getByRole('listitem').filter({ hasText: 'Invoice 42' })`।
@@ -81,7 +81,7 @@ screen.getByRole('heading', /welcome/i, { level: 1 });
 
 ##### `img` उपनाम
 
-`img` एक उपनाम है, रोल नहीं ([`RoleAlias`](#types))। `getByRole('img', { name })`
+`img` एक उपनाम है, रोल नहीं (`RoleAlias`)। `getByRole('img', { name })`
 वही क्वेरी बनाता है जो `getByRole('image', { name })` बनाता है, ताकि Playwright
 से पोर्ट किया टेस्ट अपनी स्पेलिंग बनाए रखे। वेब पर `image` alt टेक्स्ट वाले
 `<img>` और `role="img"` वाले किसी भी एलिमेंट को कवर करता है। `<img alt="">`
@@ -704,7 +704,7 @@ await row.click({ modifiers: ['Shift'] });
 await screen.getByText('Shipping address').tap({ count: 3 });
 ```
 
-ऑप्शन [`TapOptions`](#types) में हैं:
+ऑप्शन `TapOptions` में हैं:
 
 - `count`: लगातार कितने टैप, पॉज़िटिव सेफ़ इंटीजर, डिफ़ॉल्ट 1। ब्राउज़र में
   क्लिक एक मल्टी-क्लिक के रूप में आते हैं, इसलिए ट्रिपल क्लिक पैराग्राफ़ सिलेक्ट
@@ -1357,219 +1357,6 @@ await screen.getByTestId('spinner').waitFor({ state: 'hidden' }); // default sta
 | `isVisible()`, `isHidden()` | `false`, `true` | `LOCATOR_AMBIGUOUS` |
 | असर्शन | टाइमआउट तक पोल, फिर `ASSERTION_FAILED` | `LOCATOR_AMBIGUOUS` |
 | डॉक्यूमेंट में न होने वाले फ़्रेम के नीचे इनमें से कोई भी | `count()`, `all()`, `allTextContents()`, `isVisible()`, और `isHidden()` के लिए शून्य मैच जैसा; एक्शन और रीड टाइमआउट तक फ़्रेम के लिए पोल करते हैं फिर `LOCATOR_NOT_FOUND`; असर्शन में `ASSERTION_FAILED` | कई फ़्रेम मैच होने पर `LOCATOR_AMBIGUOUS` |
-
-## टाइप
-
-```ts
-/**
- * The closed role vocabulary; an unsupported role is a type error. Every
- * engine maps its platform's element types onto these names, so a role query
- * reads the same against a browser and a device. A role the platform has no
- * widget for matches nothing there; it is never a type error.
- */
-export type Role =
-  | 'button'
-  | 'link'
-  | 'textbox'
-  | 'searchbox'
-  | 'combobox'
-  | 'listbox'
-  | 'option'
-  | 'checkbox'
-  | 'radio'
-  | 'radiogroup'
-  | 'switch'
-  | 'slider'
-  | 'spinbutton'
-  | 'progressbar'
-  | 'meter'
-  | 'image'
-  | 'heading'
-  | 'tab'
-  | 'tablist'
-  | 'tabpanel'
-  | 'menu'
-  | 'menubar'
-  | 'menuitem'
-  | 'menuitemcheckbox'
-  | 'menuitemradio'
-  | 'toolbar'
-  | 'tooltip'
-  | 'tree'
-  | 'treeitem'
-  | 'list'
-  | 'listitem'
-  | 'table'
-  | 'grid'
-  | 'row'
-  | 'rowgroup'
-  | 'rowheader'
-  | 'cell'
-  | 'gridcell'
-  | 'columnheader'
-  | 'separator'
-  | 'group'
-  | 'article'
-  | 'figure'
-  | 'form'
-  | 'status'
-  | 'alert'
-  | 'dialog'
-  | 'alertdialog'
-  | 'main'
-  | 'navigation'
-  | 'banner'
-  | 'contentinfo'
-  | 'complementary'
-  | 'region';
-
-/**
- * Spellings `getByRole` accepts beside the vocabulary and rewrites to a `Role`
- * before the query is built: `img` is the ARIA name of `image`. An alias never
- * reaches an engine, the replay cache, or a report; a `Role` is what they see.
- */
-export type RoleAlias = 'img';
-
-/** A string matches exactly; a RegExp uses its own source and flags. */
-export type TextMatch = string | RegExp;
-
-export interface TextMatchOptions {
-  /** Exact match, the default. `false` is case-insensitive substring matching; a RegExp ignores it. */
-  exact?: boolean;
-  /**
-   * When true, nodes the platform reports as hidden are excluded before the
-   * exactly-one rule is applied, so a visible node with a hidden twin (a
-   * prerendered copy kept after navigation, a closed drawer) still resolves.
-   * Omitted or false keeps every match, hidden ones included.
-   */
-  visible?: boolean;
-}
-
-/**
- * Role query options. A role query never matches a node hidden from the
- * accessibility tree, on every engine; `visible` (inherited) is the one knob
- * that narrows the other query kinds, to the nodes `toBeVisible()` accepts.
- */
-export interface RoleOptions extends TextMatchOptions {
-  /** Accessible name filter. */
-  name?: TextMatch;
-  /** Requires the checked state. */
-  checked?: boolean;
-  /** Requires the disabled state. */
-  disabled?: boolean;
-  /** Requires the selected state. */
-  selected?: boolean;
-  /** Requires the expanded state. */
-  expanded?: boolean;
-  /** Requires the pressed state of a toggle button. */
-  pressed?: boolean;
-  /** Requires a heading level, 1 through 6. */
-  level?: number;
-}
-
-export interface ActionOptions {
-  /** Deadline in milliseconds; defaults to `config.actionTimeout`. */
-  timeout?: number;
-}
-
-/** `longPress` options: the hold time in milliseconds, 100 through 10000, default the engine's own. */
-export interface LongPressOptions extends ActionOptions {
-  /** Hold time in milliseconds, 100 through 10000; unset, the engine's default. */
-  duration?: number;
-}
-
-/** `pressSequentially` options: an optional pause between characters. */
-export interface PressSequentiallyOptions extends ActionOptions {
-  /** Milliseconds to wait between characters; omitted types the whole text in one call. */
-  delay?: number;
-}
-
-export interface SwipeOptions {
-  /** Swipe direction. */
-  direction: ScrollDirection;
-  /** Fling strength; default `none`. The three values are defined under screen.swipe. */
-  momentum?: Momentum;
-  from?: never;
-  to?: never;
-  duration?: never;
-}
-
-/** A swipe along a path between two viewport points: a touch swipe on a device, a pointer drag on a document platform. */
-export interface SwipePathOptions {
-  /** Where the finger goes down. */
-  from: ScreenPoint;
-  /** Where it lifts. */
-  to: ScreenPoint;
-  /** Gesture duration, an integer from 16 through 10000 ms; omitted = the engine's default. */
-  duration?: number;
-  direction?: never;
-  momentum?: never;
-}
-
-/**
- * A point in CSS pixels. For `tap({ position })` the origin is the node's own
- * top-left corner, inside its border on a document platform. A `Point` is
- * also a `ScreenPoint`, whose origin is the viewport's top-left corner, the
- * space `boundingBox()` reports in.
- */
-export type Point = ViewportPoint; // { x: number; y: number }
-
-/** CSS pixels, or a percentage of the viewport's width (`x`) or height (`y`), `'0%'` through `'100%'`. */
-export type ScreenCoordinate = number | `${number}%`;
-
-/** A viewport point in pixels, percentages, or both: `{ x: '50%', y: 120 }`. */
-export interface ScreenPoint {
-  readonly x: ScreenCoordinate;
-  readonly y: ScreenCoordinate;
-}
-
-/** `tap`, `click`, `doubleTap`, `dblclick`, and `secondaryTap` options: the action timeout and the keys held for the click. */
-export interface ClickOptions extends ActionOptions {
-  /**
-   * Keys held while the pointer clicks, as a Shift-click extends a selection:
-   * `Shift`, `Control`, `Alt`, `Meta`, or `ControlOrMeta` (Control on Windows
-   * and Linux, Meta on macOS). Needs an engine that declares `tapModifiers`,
-   * `UNSUPPORTED_CAPABILITY` otherwise.
-   */
-  modifiers?: readonly KeyModifier[];
-}
-
-/** A modifier key, for `modifiers` and the `press` key grammar. */
-export type KeyModifier = 'Shift' | 'Control' | 'Alt' | 'Meta' | 'ControlOrMeta';
-
-/** `tap` and `click` options. */
-export interface TapOptions extends ClickOptions {
-  /**
-   * Where to tap, relative to the node's top-left corner, inside its border
-   * on a document platform. Without it the platform picks a point of the
-   * node, usually its center, behind its own actionability checks; with it
-   * the pointer is dispatched at that point once the node is in view and has
-   * a box, which needs the engine's `tap` pointer action.
-   */
-  position?: Point;
-  /**
-   * How many taps in a row, a positive safe integer, default 1. `2` is the
-   * same as `doubleTap()`; 3 or more needs an engine that declares the
-   * `multiTap` action, `UNSUPPORTED_CAPABILITY` otherwise. A count above the
-   * engine's own limit (200 on the mobile engine) is also
-   * `UNSUPPORTED_CAPABILITY`. A count above 1 is not combined with `position`.
-   */
-  count?: number;
-}
-
-/** One option of a select: its label (a bare string too), its `value` attribute, or its zero-based index. */
-export type SelectOption =
-  | string
-  | { label: string; value?: never; index?: never }
-  | { value: string; label?: never; index?: never }
-  | { index: number; label?: never; value?: never };
-
-/** A swipe or scroll direction. */
-export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
-
-/** Fling strength of a swipe; defined under screen.swipe. */
-export type Momentum = 'none' | 'slow' | 'fast';
-```
 
 ## संबंधित
 

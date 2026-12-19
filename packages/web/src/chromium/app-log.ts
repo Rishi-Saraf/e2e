@@ -1,4 +1,5 @@
 import type { EngineEvent } from '@e2e-dev/core/engine';
+import { pageLogSize } from '../app-log.ts';
 import type { Session } from './cdp/connection.ts';
 import { consoleText, exceptionEvent, levelOf, locationOf } from './console-text.ts';
 import type { CdpPage } from './page.ts';
@@ -126,10 +127,7 @@ export function installCdpAppLog(
     }
   };
   const reportFrom = (event: Extract<EngineEvent, { type: 'console' | 'pageError' }>): void => {
-    const kind = event.type === 'pageError' ? 'pageError' : event.level === 'error' || event.level === 'warning' ? 'errorOrWarning' : 'infoOrDebug';
-    const chars = event.type === 'pageError'
-      ? (event.text?.length ?? 0) + (event.error === undefined ? 0 : event.error.name.length + event.error.message.length + event.error.stack.length)
-      : event.text.length + (event.location?.url.length ?? 0);
+    const { kind, chars } = pageLogSize(event);
     tracker.withScreen(targetId, kind, chars, (screen) => report(
       screen === undefined ? event : { ...event, screenId: screen.id, ...(screen.first ? { firstScreen: true } : {}) },
     ));
@@ -157,8 +155,16 @@ export function installCdpAppLog(
       went(`${navigation.testPage() === targetId ? '' : 'a background tab '}navigated to ${url}`);
     }
   };
+  /** A remote object handed to an event stays alive in the page until released, so release each one as soon as the event is read. */
+  const release = (args: readonly { objectId?: string }[] | undefined): void => {
+    for (const arg of args ?? []) {
+      if (arg.objectId !== undefined) void session.send('Runtime.releaseObject', { objectId: arg.objectId }).catch(() => undefined);
+    }
+  };
   const off = [
     session.on('Runtime.consoleAPICalled', ({ args, type, stackTrace, timestamp }) => {
+      // The text reads only the event's previews, so the objects can go before it is built.
+      release(args);
       if (!live(timestamp)) return;
       const text = consoleText(args);
       if (!text.trim()) return;
@@ -166,11 +172,7 @@ export function installCdpAppLog(
       reportFrom({ type: 'console', text, level: levelOf(type), ...(location === undefined ? {} : { location }) });
     }),
     session.on('Log.entryAdded', ({ entry }) => {
-      if (entry.args !== undefined) {
-        for (const arg of entry.args) {
-          if (arg.objectId !== undefined) void session.send('Runtime.releaseObject', { objectId: arg.objectId }).catch(() => undefined);
-        }
-      }
+      release(entry.args);
       if (entry.source === 'worker' || (entry.source === 'network' && entry.text.startsWith('Failed to load resource:')) || !live(entry.timestamp)) return;
       const { text, url, lineNumber } = entry;
       if (!text.trim()) return;

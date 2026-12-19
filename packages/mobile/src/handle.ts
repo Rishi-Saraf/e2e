@@ -1,11 +1,11 @@
 /**
- * The handle `worker.open()` returns: every operation of the contract on one
+ * The handle `runtime.launch()` returns: every operation of the contract on one
  * app on one device, each run against the surface the handle drives until
  * its first dispose revokes it. The worker's own surface outlives the handle
  * and carries the next one, so a stale handle must never reach it again.
  */
 
-import { customLocator, type EngineCall, type EngineSessionHandle, type RevocableHandle } from '@e2e-dev/core/engine';
+import { customLocator, type EngineCall, type EngineSessionHandle, type EngineStorageData, type RevocableHandle } from '@e2e-dev/core/engine';
 import { DEVICE_ACTIONS, DEVICE_POINTER_ACTIONS } from './actions.ts';
 import { contextMembers, deviceMetadata } from './device.ts';
 import type { MobileExtension } from './engine.ts';
@@ -15,7 +15,7 @@ import { navigateOptions, openOptions } from './launch-options.ts';
 import type { AgentDeviceSurface, InstallAppOptions } from './surface.ts';
 import type { InputBudget } from './support.ts';
 
-/** One open handle on a mobile target: an app on one device, as `worker.open()` returns it. */
+/** One open handle on a mobile target: an app on one device, as `runtime.launch()` returns it. */
 export type MobileHandle = EngineSessionHandle<MobileExtension>;
 
 /** The surface behind each handle this package opened, for the unit tests that inspect it. */
@@ -84,6 +84,15 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
       startVideo: (call) => operate(held, 'start video', call, (surface) => surface.startVideo(call)),
       stopVideo: (call) => operate(held, 'stop video', call, (surface) => surface.stopVideo(call)),
     },
+    ...(held.value.supportsStorage
+      ? {
+          storage: {
+            get: (call: EngineCall) => operate(held, 'storage read', call, (surface) => surface.captureState(call)),
+            set: (storage: EngineStorageData, call: EngineCall) =>
+              operate(held, 'storage write', call, (surface) => surface.restoreState(storage, call), true),
+          },
+        }
+      : {}),
     extend: (step) => {
       const appId = (app?: string): string => appLabel(app ?? held.current?.pinnedApp ?? 'app');
       return {

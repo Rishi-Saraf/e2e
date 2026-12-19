@@ -333,7 +333,9 @@ export interface ProjectedLocator {
 }
 
 function positioned(locator: PwLocator, index: 'first' | 'last' | number): PwLocator {
-  return index === 'first' ? locator.first() : index === 'last' ? locator.last() : locator.nth(index);
+  if (index === 'first') return locator.first();
+  if (index === 'last') return locator.last();
+  return locator.nth(index);
 }
 
 /** A projection whose matches are exactly `locator`'s, with nothing left for the surface to apply. */

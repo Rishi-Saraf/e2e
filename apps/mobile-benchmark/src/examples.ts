@@ -22,6 +22,7 @@ import ProductCatalog from "./Examples/ProductCatalog";
 import SequentialOnboarding from "./Examples/SequentialOnboarding";
 import StickyChrome from "./Examples/StickyChrome";
 import StripePaymentSheet from "./Examples/StripePaymentSheet";
+import TapAfterScroll from "./Examples/TapAfterScroll";
 import TextInputs from "./Examples/TextInputs";
 import VisionOnly from "./Examples/VisionOnly";
 import WebViewAccessibility from "./Examples/WebViewAccessibility";
@@ -186,5 +187,11 @@ export const examples: Example[] = [
     name: "Control Inventory",
     description:
       "The deterministic contract surface: plain controls with every state exposed, one exercise per runner verb. Not a hard surface.",
+  },
+  {
+    component: TapAfterScroll,
+    name: "Tap After Scroll",
+    description:
+      "A long list for the deterministic suite: a fixed header shows the last pressed row and the press count. Not a hard surface.",
   },
 ];

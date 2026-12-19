@@ -85,7 +85,7 @@ export function parseModifierCall(first: unknown, second: unknown): ModifierCall
   return {
     kind: 'runtime',
     condition: typeof first === 'boolean' ? first : true,
-    reason: typeof first === 'string' ? first : typeof second === 'string' ? second : undefined,
+    reason: [first, second].find((value) => typeof value === 'string'),
   };
 }
 

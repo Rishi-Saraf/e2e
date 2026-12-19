@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://e2e.dev/schema/selection-v1.schema.json",
+  "title": "e2e test file selection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["include"],
+  "properties": {
+    "include": {
+      "description": "Exact project-relative file paths from e2e list --reporter json. An empty array selects no tests.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

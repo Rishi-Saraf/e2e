@@ -294,8 +294,9 @@ export function describeLinks(install: SkillInstall): string {
 
 /** What a link takes the place of, for the summary (`replacing`) and the success line (`replaced`); empty when nothing is there. */
 export function linkReplaces(install: SkillInstall, verb: 'replacing' | 'replaced'): string {
-  const what = install.links.length > 0 ? 'the symlink' : install.existing ? 'the copy' : undefined;
-  return what === undefined ? '' : ` (${verb} ${what})`;
+  if (install.links.length === 0 && !install.existing) return '';
+  const what = install.links.length > 0 ? 'the symlink' : 'the copy';
+  return ` (${verb} ${what})`;
 }
 
 /** The install's obstacles for a message: the directory, then each entry and what it is in parentheses. */

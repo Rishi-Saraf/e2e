@@ -47,7 +47,7 @@ iOS シミュレーター、Android エミュレーター、接続された実�
 | `appium:app` | `app: { appPath }`。ビルドは自分でインストールします。[対象アプリの指定](/mobile#point-at-your-app)を参照 |
 | `appium:bundleId`, `appium:appPackage` | `app: { bundleId }`。`app.open()` が起動するアプリ |
 | `appium:processArguments`, `appium:optionalIntentArguments` | 文字列のリストである `app.launchArguments` |
-| `appium:permissions` | `app.permissions: { camera: 'grant' }`。各 [`DevicePermission`](/reference/mobile#device-fixture) 名に `grant`、`deny`、`reset` を指定 |
+| `appium:permissions` | `app.permissions: { camera: 'grant' }`。各 [`DevicePermission`](/reference/mobile#launch-arguments-and-permissions) 名に `grant`、`deny`、`reset` を指定 |
 | `appium:noReset` | デフォルトは `true` で、アプリのデータは消去しません。`false` に相当する動作には、テスト開始時に `app.clearState()` を呼ぶ |
 | `appium:fullReset` | `device.installApp(path, { reinstall: true })` |
 | `appium:newCommandTimeout`、WebDriverAgent のタイムアウト | 不要。操作には `actionTimeout`、アサーションには `assertionTimeout`、テストには `timeout` |

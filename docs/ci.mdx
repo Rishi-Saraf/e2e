@@ -76,7 +76,8 @@ other than empty, `0`, or `false`. To test CI behavior locally, run
 `CI=1 npx e2e run`.
 
 By default, e2e uses one worker, retries failed tests once, and reads the
-cache without writing. CI also rejects focused tests (`.only`) and ignores
+cache without writing. CI rejects focused tests (`.only`) in the files and
+lines selected by file arguments and `--selection`. It also ignores
 `command.reuseExisting`. See [CI defaults](/reference/config#ci) for details.
 
 To change the worker and retry defaults, use flags:

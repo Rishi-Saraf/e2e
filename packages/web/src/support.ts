@@ -3,10 +3,11 @@
 import { statSync, type Stats } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 import type { ElementHandle, Frame, FrameLocator, Locator as PwLocator, Mouse, Page } from 'playwright-core';
-import { EngineError, withinCleanupBudget, type EngineCall, type Momentum, type ScrollDirection, type ViewportPoint, type ViewportSize } from '@e2e-dev/core/engine';
+import { EngineError, withinCleanupBudget, type EngineCall, type ScrollDirection, type ViewportPoint, type ViewportSize } from '@e2e-dev/core/engine';
 import { ConfigurationError, InfrastructureError, TestError } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
 import type { ClockHost } from './clock.ts';
+import { CLOSED_SHADOW_ROOTS_KEY } from './closed-shadow.ts';
 
 export const DEFAULT_VIEWPORT = { width: 1280, height: 720 } as const;
 
@@ -538,17 +539,27 @@ export function staleOr(cause: unknown, operation: string): Error {
   return translatePwError(cause, operation);
 }
 
-export async function performViewportSwipe(
+/**
+ * Sends a wheel event at `point` for `distance` of the nearest element under
+ * `point` that scrolls in `direction`, or the viewport if none does. Sends no
+ * further input once `signal` aborts. `onInputSent` runs as the wheel goes
+ * out.
+ */
+export async function performPointSwipe(
   page: Page,
+  point: ViewportPoint,
   direction: ScrollDirection,
-  momentum: Momentum,
+  distance: number,
+  signal?: AbortSignal,
+  onInputSent?: () => void,
 ): Promise<void> {
-  const viewport = await currentViewport(page);
-  const distance = swipeDistance(
-    direction === 'up' || direction === 'down' ? viewport.height : viewport.width,
-    momentum,
-  );
-  const [deltaX, deltaY] = wheelDelta(direction, distance);
+  signal?.throwIfAborted();
+  await page.mouse.move(point.x, point.y);
+  signal?.throwIfAborted();
+  const { extent } = await page.evaluate(scrollExtent, { direction, at: point, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY });
+  signal?.throwIfAborted();
+  const [deltaX, deltaY] = scrollDelta(direction, Math.max(1, Math.round(extent * distance)));
+  onInputSent?.();
   await wheelRendered(page, deltaX, deltaY);
 }
 
@@ -599,7 +610,7 @@ export async function performPointDrag(
 export async function performElementSwipe(
   target: ActionTarget,
   direction: ScrollDirection,
-  momentum: Momentum,
+  distance: number,
   timeout: number,
 ): Promise<void> {
   // A node the pointer already hovers takes the wheel where it is; one hit at
@@ -616,11 +627,8 @@ export async function performElementSwipe(
       retryable: false,
     });
   }
-  const distance = swipeDistance(
-    direction === 'up' || direction === 'down' ? box.height : box.width,
-    momentum,
-  );
-  const [deltaX, deltaY] = wheelDelta(direction, distance);
+  const extent = direction === 'up' || direction === 'down' ? box.height : box.width;
+  const [deltaX, deltaY] = scrollDelta(direction, Math.max(1, Math.round(extent * distance)));
   const page = await targetPage(target);
   if (aimed.aim === 'centre') await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await wheelRendered(page, deltaX, deltaY);
@@ -670,12 +678,144 @@ function wheelAim(element: Element): WheelAim {
   return hit !== null && element.contains(hit) ? { aim: 'centre', box } : { aim: 'blocked' };
 }
 
-function swipeDistance(extent: number, momentum: Momentum): number {
-  const ratio = momentum === 'fast' ? 1.5 : momentum === 'slow' ? 0.75 : 0.5;
-  return Math.round(extent * ratio);
+/**
+ * Runs in the page and returns the client size along the swipe axis of the
+ * container a wheel event at `at` will scroll, and the part of that
+ * container's box the viewport shows. Walks up from the hit element to the
+ * nearest overflowing ancestor that scrolls on that axis. Skips containers
+ * within 1 px of their end in `direction` so fractional zoomed offsets don't
+ * block wheel chaining, unless `overscroll-behavior` stops the chain.
+ *
+ * Pierces open and closed shadow roots to find the hit element, and walks
+ * across slots and shadow hosts on the way up, matching `scrollTo`. Falls back
+ * to the viewport size, with no box, when nothing scrolls, when the target is
+ * inside an iframe, or when the viewport shows none of the container.
+ *
+ * With `touch`, it also picks where a touch swipe that scrolls `touch.share`
+ * of the extent starts, a finger that moves `touch.slop` further before the
+ * content follows: centred on the shown box (or the viewport), else the
+ * first point on the way back to `at` that lands on the same container, in
+ * the same frame, with a `touch-action` that pans in the swipe's direction. It
+ * falls back to `at`. With `page`, it measures the viewport whatever is under
+ * `at`, and picks a start in the page's own document, with no fallback.
+ */
+export function scrollExtent({ direction, at, closedRootsKey, touch, page = false }: {
+  direction: ScrollDirection;
+  at: ViewportPoint;
+  closedRootsKey: string;
+  touch?: { readonly share: number; readonly slop: number };
+  page?: boolean;
+}): { extent: number; box?: { x: number; y: number; width: number; height: number }; start?: ViewportPoint; inFrame?: boolean } {
+  const vertical = direction === 'up' || direction === 'down';
+  const axis = vertical ? 'overflowY' : 'overflowX';
+  const closedRoots = (globalThis as Record<symbol, unknown>)[Symbol.for(closedRootsKey)] as WeakMap<Element, ShadowRoot> | undefined;
+  const hitAt = (point: ViewportPoint): Element | null => {
+    let node = document.elementFromPoint(point.x, point.y);
+    while (node !== null) {
+      const root: ShadowRoot | null | undefined = node.shadowRoot ?? closedRoots?.get(node);
+      const inner = root?.elementFromPoint(point.x, point.y) ?? null;
+      if (inner === null || inner === node) break;
+      node = inner;
+    }
+    return node;
+  };
+
+  // The root element scrolls the viewport, and `body` does too unless the root
+  // sets non-`visible` overflow on either axis (CSS Overflow 3, section 3.3)
+  // or either element has containment, which makes `body` scroll on its own.
+  // Any `containerType` other than `normal` or `scroll-state` implies
+  // containment without appearing in `contain`, and older browsers lack
+  // `containerType`.
+  const contained = (style: CSSStyleDeclaration): boolean =>
+    style.contain !== 'none' || (style.containerType ?? 'normal').split(' ').some((type) => type !== 'normal' && type !== 'scroll-state');
+  const rootStyle = getComputedStyle(document.documentElement);
+  const bodyScrollsViewport = document.body !== null && rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible'
+    && !contained(rootStyle) && !contained(getComputedStyle(document.body));
+
+  // Closed shadow roots hide slots from `assignedSlot`, so look them up in the closed-roots registry.
+  const slotOf = (element: Element): Element | null => {
+    if (element.assignedSlot !== null) return element.assignedSlot;
+    const root = element.parentElement === null ? undefined : closedRoots?.get(element.parentElement);
+    return root === undefined ? null : [...root.querySelectorAll('slot')].find((slot) => slot.assignedNodes().includes(element)) ?? null;
+  };
+  const parentOf = (element: Element): Element | null => {
+    const slot = slotOf(element);
+    if (slot !== null) return slot;
+    if (element.parentElement !== null) return element.parentElement;
+    const parent = element.parentNode;
+    // Check nodeType instead of `instanceof ShadowRoot` because pages can overwrite the global.
+    return parent !== null && parent.nodeType === 11 && 'host' in parent ? (parent as ShadowRoot).host : null;
+  };
+
+  const containerOf = (start: Element | null): Element | null => {
+    for (let node = start; node !== null && node !== document.documentElement; node = parentOf(node)) {
+      const clientExtent = vertical ? node.clientHeight : node.clientWidth;
+      const scrollSize = vertical ? node.scrollHeight : node.scrollWidth;
+      const style = getComputedStyle(node);
+      const scrolls = !(node === document.body && bodyScrollsViewport) && /auto|scroll|overlay/.test(style[axis]);
+      if (scrollSize > clientExtent && scrolls && clientExtent > 0) {
+        // A right-to-left container's `scrollLeft` runs from 0 at its right
+        // edge to negative values, so its end is to the left.
+        const offset = Math.abs(vertical ? node.scrollTop : node.scrollLeft);
+        const towardEnd = (direction === 'down' || direction === 'right') !== (!vertical && style.direction === 'rtl');
+        const room = towardEnd ? scrollSize - clientExtent - offset : offset;
+        if (room > 1 || style[vertical ? 'overscrollBehaviorY' : 'overscrollBehaviorX'] !== 'auto') return node;
+      }
+    }
+    return null;
+  };
+
+  const centre = hitAt(at);
+  const container = page ? null : containerOf(centre);
+  const extent = vertical ? (container?.clientHeight ?? window.innerHeight) : (container?.clientWidth ?? window.innerWidth);
+  let box: { x: number; y: number; width: number; height: number } | undefined;
+  if (container !== null) {
+    const rect = container.getBoundingClientRect();
+    const x = Math.max(0, rect.left);
+    const y = Math.max(0, rect.top);
+    const width = Math.max(0, Math.min(window.innerWidth, rect.right) - x);
+    const height = Math.max(0, Math.min(window.innerHeight, rect.bottom) - y);
+    if (width > 0 && height > 0) box = { x, y, width, height };
+  }
+  if (touch === undefined) return box === undefined ? { extent } : { extent, box };
+
+  // A finger pans what it lands on only if every element from there up to the container lets it pan in the swipe's
+  // direction: `pan-down` is a scroll down, which a finger moving up makes (Pointer Events 3, `touch-action`).
+  const pans = (start: Element): boolean => {
+    const limit = container ?? document.documentElement;
+    for (let node: Element | null = start; node !== null; node = parentOf(node)) {
+      const tokens = getComputedStyle(node).touchAction.split(/\s+/);
+      const allowed = tokens.includes('auto') || tokens.includes('manipulation') || tokens.includes(vertical ? 'pan-y' : 'pan-x') || tokens.includes(`pan-${direction}`);
+      if (!allowed) return false;
+      if (node === limit) return true;
+    }
+    return true;
+  };
+  // Content scrolls down as the finger moves up, so the finger starts on the far side of the area's centre.
+  const area = box ?? { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
+  const travel = Math.max(1, Math.round(extent * touch.share)) + touch.slop;
+  const offset = (direction === 'down' || direction === 'right' ? travel : -travel) / 2;
+  const inside = (value: number, start: number, size: number): number => Math.min(start + size - 1, Math.max(start + 1, value));
+  const ideal = {
+    x: inside(area.x + area.width / 2 + (vertical ? 0 : offset), area.x, area.width),
+    y: inside(area.y + area.height / 2 + (vertical ? offset : 0), area.y, area.height),
+  };
+  // A frame takes the touch for its own document, which the container was not measured in: a start must be in the
+  // frame `at` is in, or out of every frame as it is.
+  const frameOf = (hit: Element | null): Element | null => (hit?.tagName === 'IFRAME' ? hit : null);
+  const centreFrame = page ? null : frameOf(centre);
+  const inFrame = centreFrame === null ? {} : { inFrame: true };
+  for (const share of [1, 0.75, 0.5, 0.25, 0]) {
+    const candidate = { x: Math.round(at.x + (ideal.x - at.x) * share), y: Math.round(at.y + (ideal.y - at.y) * share) };
+    const hit = hitAt(candidate);
+    if (hit === null || containerOf(hit) !== container || !pans(hit) || frameOf(hit) !== centreFrame) continue;
+    return { extent, ...(box === undefined ? {} : { box }), start: candidate, ...inFrame };
+  }
+  return { extent, ...(box === undefined ? {} : { box }), ...(page ? {} : { start: at }), ...inFrame };
 }
 
-function wheelDelta(direction: ScrollDirection, distance: number): [number, number] {
+/** A wheel follows the scroll direction, a finger moves the opposite way. */
+export function scrollDelta(direction: ScrollDirection, distance: number): [number, number] {
   switch (direction) {
     case 'down':
       return [0, distance];

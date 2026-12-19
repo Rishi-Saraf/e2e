@@ -250,8 +250,7 @@ test('quits and reopens', async ({ app, desktop, screen }) => {
 | [`keyboard`](#keyboard) | `{ press, type }` |
 | [`closeApp`](#closeapp) | `Promise<void>` |
 
-すべての非同期メンバーは `desktop.<method>` という名前のステップとして記録され、[`actionTimeout`](/reference/config#actiontimeout) で制限されます。`waitForWindow` と `window` はそれを上書きする `timeout` オプション（ミリ秒）を受け取ります。各エントリーで使用する型は
-[型定義](#types) にあります。
+すべての非同期メンバーは `desktop.<method>` という名前のステップとして記録され、[`actionTimeout`](/reference/config#actiontimeout) で制限されます。`waitForWindow` と `window` はそれを上書きする `timeout` オプション（ミリ秒）を受け取ります。
 
 | 送出エラー | 条件 |
 | --- | --- |
@@ -401,7 +400,6 @@ expect(await main.isActive()).toBe(true);
 - アクティブウィンドウが閉じると、再びフォーカス中ウィンドウがアクティブになります。
 - macOS 27 がアプリの上に表示することがある Siri ダイアログは、テストが明示的にアクティブにした場合のみ読み取られます。
 - 別の macOS 操作スペース（Space）にあるウィンドウも読み取れます。Windows では、別の仮想デスクトップ上にあるウィンドウは一覧に含まれません。
-- 型宣言は [`DesktopWindow`](#types) を参照してください。
 
 | 送出エラー | 条件 |
 | --- | --- |
@@ -522,30 +520,6 @@ Windows では UI Automation のコントロール種別からロールが決ま
 - パスワードフィールドの値は決して公開されず、スクリーンショットでは黒く塗りつぶされます。
 - スクリーンショットでパスワードフィールドを覆い隠せない場合や、ウィンドウが `maxDepth` より深い・読み取り上限を超える場合は、画像を保存せず `POLICY_DENIED` で失敗します。
 - 一時状態はテスト実行終了時にクリーンアップされます。実行途中でアプリやワーカーが強制終了された場合でも、次回のデスクトップ実行時に残留したアプリプロセスが自動でクリーンアップされます。
-
-## 型定義
-
-`@e2e-dev/desktop` からは `DesktopEngine`、`DesktopOptions`、`DesktopPlatform`、`Desktop`、`DesktopFixtures`、`DesktopContext`、`DesktopWindow`、`WindowMatcher` がエクスポートされます。ランタイムのエクスポートは `desktop`（デフォルトエクスポートも兼ねる）と、`desktop` フィクスチャおよび [`WindowContext` と `WindowScreen`](/reference/context#types) としての `context`・`screen` で型付けされた `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。
-
-`@e2e-dev/desktop/engine` は [`@e2e-dev/core`](/reference/core) でデスクトップアプリを操作するプログラム向けに、`test` を除いた `desktop` と型定義をエクスポートします。`e2e` がインストールされていなくても `desktop()` は読み込め、メインエントリーの `test` は使用時に `RUNNER_NOT_INSTALLED` を投げます。
-
-`DesktopOptions` の各メンバーは [オプション](#options) に、`Desktop` の各メンバーは [フィクスチャ](#context-members) にそれぞれ宣言があります。
-
-```ts
-export type DesktopPlatform = 'macos' | 'windows';
-
-export interface DesktopWindow {
-  title(): Promise<string>;
-  isActive(): Promise<boolean>;
-  isClosed(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface WindowMatcher {
-  readonly title: string | RegExp;
-}
-```
 
 ## 関連ページ
 

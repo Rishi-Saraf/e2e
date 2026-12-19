@@ -75,7 +75,7 @@ function claimVersion(): void {
   }
   const slot = realmSlot<LoadedCopy>('e2e.loadedVersion.v1');
   const first = slot.get(process);
-  if (first === undefined) slot.set(process, loaded);
+  if (first === undefined) {slot.set(process, loaded);}
   else if (first.version !== loaded.version) {
     const error = new ConfigurationError(
       'INVALID_CONFIG',

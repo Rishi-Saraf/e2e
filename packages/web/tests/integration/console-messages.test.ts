@@ -137,6 +137,23 @@ describe('console messages and uncaught errors', () => {
     ]);
   });
 
+  it('lets the page collect an object it logged once Chromium\'s console history drops it', async () => {
+    const started = await start();
+    await screen.navigate('/console');
+    const { page } = chromiumOf(started).target(undefined);
+    await page.evaluateMainWorld(page.mainFrame, () => {
+      const record = { id: 1 };
+      console.debug('record', record);
+      Reflect.set(window, 'logged', new WeakRef(record));
+      // Chromium keeps the last 1000 console calls and their arguments; push the record out of them.
+      for (let line = 0; line < 1000; line += 1) console.debug('filler');
+    });
+    await expect.poll(() => texts(entries()).filter((text) => text === 'filler')).toHaveLength(1000);
+
+    await page.session.send('HeapProfiler.collectGarbage');
+    expect(await page.evaluateMainWorld(page.mainFrame, () => (Reflect.get(window, 'logged') as WeakRef<object>).deref() === undefined)).toBe(true);
+  });
+
   it('reports thrown errors and unhandled rejections with their name, message, and stack', async () => {
     const started = await start();
     await screen.navigate('/page-errors');
@@ -163,6 +180,32 @@ describe('console messages and uncaught errors', () => {
       { name: '', message: ':ready', stack: '' },
       { name: '', message: 'UI:', stack: '' },
     ]));
+  });
+
+  it('reports a plain object or array by its properties and any other object as the browser describes it', async () => {
+    await start();
+    await screen.navigate('/');
+    const date = await screen.evaluate(() => {
+      const at = new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
+      console.log('plain', { id: 7 }, [1, 'two']);
+      console.log('at', at);
+      console.log('pattern', /^\d+$/g);
+      console.log('cache', new Map([['user', 1]]), new Set(['a', 'b']));
+      console.log('request', new URL('https://api.example.test/v1/orders?id=7'));
+      console.log('clicked', document.body);
+      console.log('pending', Promise.resolve(1));
+      return String(at);
+    });
+
+    await expect.poll(() => texts(entries())).toEqual([
+      `at ${date}`,
+      'cache Map(1) Set(2)',
+      'clicked body',
+      'pattern /^\\d+$/g',
+      'pending Promise',
+      'plain {id: 7} [1, two]',
+      'request URL',
+    ]);
   });
 
   it('reports an Error with no stack frames in Chromium at once', async () => {

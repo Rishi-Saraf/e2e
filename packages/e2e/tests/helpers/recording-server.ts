@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 
 /** One request a recording server received. */
 export interface Received {
@@ -72,5 +72,27 @@ export function useServers(afterEach: (fn: () => Promise<void>) => void) {
     const server = await startServer(handler);
     servers.push(server);
     return server;
+  };
+}
+
+/** Node's HTTP parser rejects mixed-case methods before a request handler can see them. */
+export async function startMethodServer() {
+  const methods: string[] = [];
+  const server = createTcpServer((socket) => {
+    let head = '';
+    socket.setEncoding('latin1');
+    socket.on('data', (chunk: string) => {
+      head += chunk;
+      if (!head.includes('\r\n\r\n')) return;
+      const [method, path] = head.split(' ');
+      if (path === '/items') methods.push(method!);
+      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/items`,
+    methods,
+    [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
   };
 }

@@ -38,15 +38,9 @@ export interface AppLifecycle extends App {
 }
 
 function unreachableApp(cause: unknown, url: string, hint = 'check that the app is running at this URL'): InfrastructureError | undefined {
-  const engineUnreachable = asEngineError(cause);
-  const reason =
-    isE2EError(cause) && cause.code === 'APP_UNREACHABLE'
-      ? cause.message
-      : engineUnreachable?.code === 'APP_UNREACHABLE'
-        ? engineUnreachable.message
-        : undefined;
-  if (reason === undefined) return undefined;
-  const trimmed = reason.trim();
+  const error = isE2EError(cause) && cause.code === 'APP_UNREACHABLE' ? cause : asEngineError(cause);
+  if (error?.code !== 'APP_UNREACHABLE') return undefined;
+  const trimmed = error.message.trim();
   // Only echo a bare network error token (never free-form messages or relative paths that could carry query tokens).
   const detail = /^[A-Za-z0-9_.-]{1,64}$/.test(trimmed) ? trimmed : '';
   return new InfrastructureError(
@@ -88,6 +82,17 @@ function causeHasSensitiveUrl(cause: unknown, seen = new WeakSet<object>()): boo
   return false;
 }
 
+/** A setup error may include the raw input or only its query or fragment. */
+function echoesNavigation(message: string, input: string): boolean {
+  if (message.includes(input)) return true;
+  return ['?', '#'].some((delimiter) => {
+    const start = input.indexOf(delimiter);
+    return start !== -1 && message.includes(input.slice(start));
+  });
+}
+
+const SETUP_DIAGNOSTICS = new Set(['APP_URL_REQUIRED', 'TEST_SETUP_FAILED', 'POLICY_DENIED', 'INVALID_ARGUMENT']);
+
 /** Preserve the error category and scrubbed diagnostic without carrying a credential-bearing driver stack or nested cause into the report. */
 function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unknown): unknown {
   const { base } = target.app;
@@ -100,22 +105,13 @@ function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unk
   const trimmed = url.trim();
   const resolvedSensitive =
     resolved !== null && (resolved.username !== '' || resolved.password !== '' || resolved.search !== '' || resolved.hash !== '');
-  if (label === trimmed && !resolvedSensitive && !causeHasSensitiveUrl(cause)) return cause;
-  // Keep URL-free configuration/setup diagnostics (e.g. APP_URL_REQUIRED, TEST_SETUP_FAILED) when they never echo the raw input.
-  if (
-    isE2EError(cause) &&
-    (cause.code === 'APP_URL_REQUIRED' || cause.code === 'TEST_SETUP_FAILED' || cause.code === 'POLICY_DENIED' || cause.code === 'INVALID_ARGUMENT') &&
-    !cause.message.includes(trimmed) &&
-    !causeHasSensitiveUrl(cause) &&
-    (trimmed.indexOf('?') === -1 || !cause.message.includes(trimmed.slice(trimmed.indexOf('?')))) &&
-    (trimmed.indexOf('#') === -1 || !cause.message.includes(trimmed.slice(trimmed.indexOf('#'))))
-  ) {
-    return cause;
-  }
+  const sensitiveInput = label !== trimmed || resolvedSensitive;
+  const setupDiagnostic = isE2EError(cause) && SETUP_DIAGNOSTICS.has(cause.code) && !echoesNavigation(cause.message, trimmed);
+  if ((!sensitiveInput || setupDiagnostic) && !causeHasSensitiveUrl(cause)) return cause;
   const { category, code, retryable } = classifyError(cause);
   const fallback = label === '' ? 'navigation failed' : `navigation to ${label} failed`;
   // When the caller's own input or base URL carried sensitive parts, never echo driver text (prevents partial-match leaks on malformed/spaced inputs).
-  if (label !== trimmed || resolvedSensitive) return new E2EError(category, code, fallback, { retryable });
+  if (sensitiveInput) return new E2EError(category, code, fallback, { retryable });
   // For clean inputs whose driver error quoted a sensitive redirect URL, keep the scrubbed diagnostic if no residual query/fragment/userinfo remains; otherwise fail closed.
   const scrubbed = redactUrlsInText(errorMessage(cause));
   const safe = scrubbed.trim() === '' || hasResidualSensitiveUrl(scrubbed) ? fallback : scrubbed;
@@ -157,13 +153,9 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
           return true;
         } catch (cause) {
           // An engine with no configured app.url and no pinned app has nothing to open yet (APP_URL_REQUIRED on browsers, UNSUPPORTED_CAPABILITY on unpinned devices).
-          if (
-            base === undefined &&
-            isE2EError(cause) &&
-            (cause.code === 'APP_URL_REQUIRED' || (target.app.appIdentity === undefined && cause.code === 'UNSUPPORTED_CAPABILITY'))
-          ) {
-            return false;
-          }
+          if (base !== undefined || !isE2EError(cause)) throw cause;
+          if (cause.code === 'APP_URL_REQUIRED') return false;
+          if (target.app.appIdentity === undefined && cause.code === 'UNSUPPORTED_CAPABILITY') return false;
           throw cause;
         }
       }

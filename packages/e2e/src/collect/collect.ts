@@ -8,6 +8,7 @@ import { isVersionSkewError } from '@e2e-dev/core/lib/internal/realm-slot';
 import { setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
 import { explainModuleError } from '../config/diagnose.ts';
 import { collectFile } from './collect-file.ts';
+import { includedFiles, type FileSelection } from './selection.ts';
 import { realPath } from './real-path.ts';
 import type { ResolvedConfig } from '../config/project.ts';
 import { staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
@@ -30,8 +31,8 @@ export interface CollectedTest extends RegisteredTest, TestIdentity {
   /** Where the test sits among its file's parallel scopes; the planner reads it and no record carries it. */
   readonly parallel: ParallelPlacement;
   /**
-   * Whether the positionals selected this test (always, with none): its
-   * file, and its declaration line when the file was named as `file:line`.
+   * Whether the file selection and positionals selected this test, including
+   * its declaration line when the file was named as `file:line`.
    * An unselected ordinary test is reported as unselected; an unselected
    * setup test still runs when a selected test consumes its session, which
    * is why the file was collected at all.
@@ -62,7 +63,7 @@ export interface CollectedFile {
   readonly absolutePath: string;
   readonly registration: ModuleRegistration;
   readonly tests: readonly CollectedTest[];
-  /** Whether the positionals selected this file; a test in it is selected too unless `lines` leaves it out. */
+  /** Whether this file was selected. A test in it is selected too unless `lines` leaves it out. */
   readonly selected: boolean;
   /**
    * The declaration lines `file:line` positionals named, when every
@@ -80,12 +81,14 @@ export interface CollectedFile {
 
 export interface Collection {
   /**
-   * Every file the config globs discovered, collected. Positionals mark
+   * Every file the config globs discovered, collected. File filters mark
    * files `selected` rather than dropping the rest: a setup test that
    * produces a session a selected test consumes runs wherever it lives, so
    * `e2e run login.e2e.ts` works without also naming `auth.setup.e2e.ts`.
    */
   readonly files: readonly CollectedFile[];
+  /** Exact paths from the selection document, before positional arguments narrow them. */
+  readonly includedFiles?: ReadonlySet<string>;
   readonly tests: readonly CollectedTest[];
   /**
    * Files that look like tests but match no config glob, gathered only when
@@ -100,7 +103,7 @@ export interface Collection {
    */
   readonly unmatchedPositionals: readonly string[];
   /**
-   * Files positionals left unselected that failed to collect. Only a narrowed
+   * Unselected files that failed to collect. Only a narrowed
    * run keeps going past one. A selected test whose session has no setup test
    * gets these files named in its error, since the setup may be in one.
    */
@@ -476,26 +479,26 @@ export async function collectSetups(config: ResolvedConfig): Promise<Collection>
 
 /**
  * Runs collection: resolves globs, sorts matched files by code point, imports
- * each module once in the collection realm, and records which files any
- * positional arguments selected. Every discovered file is imported even when
- * positionals name a few, because selection needs the whole picture: the
- * setup test a selected test's session depends on may live in a file no
- * positional named. A collection error in a selected file, or anywhere in an
- * unnarrowed run, fails the run; one in a file positionals left out is kept
- * in `uncollected`, so a half-written file elsewhere in the suite does not
- * stop `e2e run tests/one.e2e.ts`.
+ * each module once in the collection realm, and intersects any selection
+ * document with positional arguments. An unselected file can still hold a
+ * setup test a selected test needs. Its collection errors go in `uncollected`
+ * so a half-written file elsewhere does not stop a narrowed run.
  */
 export async function collect(
   config: ResolvedConfig,
   positionals: readonly string[] = [],
   graph?: string,
+  selection?: FileSelection,
 ): Promise<Collection> {
   const discovered = discoverFiles(config.projectRoot, config.tests);
+  const included = selection === undefined ? undefined : await includedFiles(selection, config.projectRoot, discovered);
   const { files: selectedFiles, unmatched, lines } = selectPositionals(config.projectRoot, discovered, positionals);
   const selected = new Set(selectedFiles);
-  const { files, uncollected } = await collectFiles(config, discovered, (file) => selected.has(file), positionals.length > 0, lines, graph);
+  const isSelected = (file: string): boolean => selected.has(file) && (included === undefined || included.has(file));
+  const { files, uncollected } = await collectFiles(config, discovered, isSelected, positionals.length > 0 || included !== undefined, lines, graph);
   return {
     files,
+    ...(included === undefined ? {} : { includedFiles: included }),
     tests: files.flatMap((file) => file.tests),
     nearMisses: discovered.length === 0 ? findNearMissTestFiles(config.projectRoot, config.tests) : [],
     unmatchedPositionals: unmatched,

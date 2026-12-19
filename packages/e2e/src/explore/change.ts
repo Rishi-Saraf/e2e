@@ -295,7 +295,11 @@ function listedFiles(files: readonly ChangedFile[]): ChangedFile[] {
 function sharePatches(read: ReadonlyMap<string, ReadPatch>): Map<string, Patch> {
   const order = [...read]
     .map(([file, { head, bytes }]) => ({ file, head, bytes }))
-    .toSorted((a, b) => a.bytes - b.bytes || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    .toSorted((a, b) => {
+      if (a.bytes !== b.bytes) return a.bytes - b.bytes;
+      if (a.file === b.file) return 0;
+      return a.file < b.file ? -1 : 1;
+    });
   const patches = new Map<string, Patch>();
   let left = PATCH_BUDGET_BYTES;
   order.forEach(({ file, head }, index) => {

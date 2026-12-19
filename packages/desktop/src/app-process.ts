@@ -179,7 +179,11 @@ export class AppProcess {
     } catch (cause) {
       // A launch the driver refused started nothing; any other may have started the app, which the next quit looks for.
       if (started !== undefined && !(cause instanceof DriverFailure && cause.notDelivered)) {
-        this.pending = { target: target.label, token, settled: started.then((answer: Envelope<Launched>) => (answer.ok ? answer.data : answer.error.disposition?.delivery === 'not_delivered' ? 'not_started' : undefined), () => undefined) };
+        const settled = started.then((answer: Envelope<Launched>) => {
+          if (answer.ok) return answer.data;
+          return answer.error.disposition?.delivery === 'not_delivered' ? 'not_started' : undefined;
+        }, () => undefined);
+        this.pending = { target: target.label, token, settled };
       }
       throw this.launchFailure(cause, target, spec.arguments.length > 0);
     }
@@ -215,8 +219,8 @@ export class AppProcess {
       throw translate(cause, `look for a running copy of ${target.label}`, false);
     });
     if (copies.length === 0) return undefined;
-    const active = copies.filter((copy) => copy.active);
-    const copy = copies.length === 1 ? copies[0] : active.length === 1 ? active[0] : undefined;
+    const candidates = copies.length === 1 ? copies : copies.filter((copy) => copy.active);
+    const copy = candidates.length === 1 ? candidates[0] : undefined;
     if (copy === undefined) {
       throw new EngineError(
         'INVALID_STATE',
@@ -303,8 +307,8 @@ export class AppProcess {
       }
       const owned = new Set(carriers);
       // The process the launch answered with, while it is still that process: its id may be another's by now.
-      if (settled !== 'timeout' && settled !== undefined && (carriers.includes(settled.pid) || (settled.started !== undefined && this.host.requireDriver().processStarted(settled.pid) === settled.started))) {
-        owned.add(settled.pid);
+      if (settled !== 'timeout' && settled !== undefined && !owned.has(settled.pid) && settled.started !== undefined) {
+        if (this.host.requireDriver().processStarted(settled.pid) === settled.started) owned.add(settled.pid);
       }
       // A launch that answered without a process may have started the app a moment later: look again, within the budget.
       if (owned.size === 0 && settled !== 'timeout') {

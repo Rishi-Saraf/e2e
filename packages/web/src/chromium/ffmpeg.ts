@@ -38,9 +38,11 @@ function cachedFfmpeg(env: Env): string {
   return path.join(cacheDirectory(env), `ffmpeg-${BUILD}`, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
 }
 
+const PLAYWRIGHT_BINARIES: Partial<Record<NodeJS.Platform, string>> = { darwin: 'ffmpeg-mac', win32: 'ffmpeg-win64.exe' };
+
 /** Locates Playwright's already-installed VP9 ffmpeg binary without eagerly importing `playwright-core`. */
 async function playwrightFfmpeg(env: Env, signal: AbortSignal): Promise<string | undefined> {
-  const binary = process.platform === 'darwin' ? 'ffmpeg-mac' : process.platform === 'win32' ? 'ffmpeg-win64.exe' : 'ffmpeg-linux';
+  const binary = PLAYWRIGHT_BINARIES[process.platform] ?? 'ffmpeg-linux';
   const revOf = (name: string): number => Number(name.slice('ffmpeg-'.length));
   const findIn = async (root: string): Promise<string | undefined> => {
     if (!existsSync(root)) return undefined;

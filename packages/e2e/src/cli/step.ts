@@ -255,7 +255,8 @@ export class StepGate {
 
 /** The keys a prompt lists: Enter, then `h` and `q`, or every key once `h` asked for them. */
 export function stepPromptKeys(prompt: { pause: boolean; steps: number; help: boolean; holdSteps: boolean; viewer: boolean }): PausedKey[] {
-  const enter = { key: 'enter', does: prompt.pause ? 'resume' : prompt.steps === 1 ? 'run this step' : `run these ${prompt.steps} steps` };
+  const run = prompt.steps === 1 ? 'run this step' : `run these ${prompt.steps} steps`;
+  const enter = { key: 'enter', does: prompt.pause ? 'resume' : run };
   if (!prompt.help) return [enter, { key: 'h', does: 'show help' }, { key: 'q', does: 'quit' }];
   const offered = STEP_KEYS.filter(({ needs }) => needs === undefined || (needs === 'viewer' ? prompt.viewer : prompt.holdSteps));
   return [enter, ...offered.map(({ key, does }) => ({ key, does }))];

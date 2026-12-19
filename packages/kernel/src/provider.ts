@@ -73,7 +73,8 @@ export function kernel(options: KernelOptions = {}): BrowserProvider {
     return client;
   };
   // Kernel replays headful browsers only; without `record` the engine records the screencast.
-  const replayParams = replay === false || params.headless === true ? undefined : replay === true ? {} : replay;
+  const requestedReplay = replay === true ? {} : replay;
+  const replayParams = requestedReplay === false || params.headless === true ? undefined : requestedReplay;
   /** Records each attempt as a Kernel replay of the lease's screen, started with `body` and saved as `replay.mp4`. */
   const replays = (body: KernelReplayParams) => async (lease: BrowserLease, context: ProviderRecordContext): Promise<ProviderRecording> => {
     const client = clientFor(context.env);

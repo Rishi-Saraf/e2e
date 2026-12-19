@@ -61,7 +61,6 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | [`webmcp`](#webmcp) | `boolean` | `false` |
 
 - `web()` 测试目标需要 `app.url`，且拒绝设备配置键（`bundleId`、`appPath`、`launchArguments`）。它的 `app.permissions` 只接受 `'grant'`（仅限该浏览器支持授予的权限名称），或使用 `'all'` 授予全部权限；参阅 [`permissions`](/reference/config#permissions)。
-- 完整声明见类型章节下的 [`WebOptions`](#weboptions)。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -78,7 +77,7 @@ web({ browser: 'firefox' }); // default: 'chromium'
 ```
 
 - `'chromium'`、`'firefox'` 或 `'webkit'`。
-- `BrowserProvider` 则租用托管浏览器：每次运行中每个工作进程槽位一个，或每次尝试一个（[`WebOptions`](#weboptions)）。引擎通过 CDP 将它们作为 chromium 驱动，无论实际是 Chromium，还是 [Lightpanda](/integrations/lightpanda)、[Moli](/integrations/moli) 等其他 CDP 服务器。
+- `BrowserProvider` 则租用托管浏览器：每次运行中每个工作进程槽位一个，或每次尝试一个。引擎通过 CDP 将它们作为 chromium 驱动，无论实际是 Chromium，还是 [Lightpanda](/integrations/lightpanda)、[Moli](/integrations/moli) 等其他 CDP 服务器。
 - `scope: 'attempt'` 的提供方使用持久化上下文，限制见[恢复 CDP 传输连接](#recovering-a-cdp-transport)。
 - [托管浏览器](#hosted-browsers)介绍了 `BrowserProvider` 契约和提供方示例。
 - 对同一个应用测试两个浏览器需要配置两个测试目标，参见[每个测试目标一种尺寸](/web#one-size-per-target)。在 CI 中，请使用[安装命令](#installing-browsers)按名称安装每个额外的浏览器。
@@ -117,7 +116,7 @@ web({ chromiumSandbox: true }); // default: true on macOS and Windows, false on 
 web({ viewport: { width: 390, height: 844 } }); // default: { width: 1280, height: 720 }
 ```
 
-`null` 不模拟任何尺寸，让页面填满浏览器窗口（[`WebOptions`](#weboptions)）。[`browser.setViewport`](#setviewport) 仍可将其设为固定尺寸。[视口](/web#viewports)展示了在多种尺寸下运行测试套件的方法。
+`null` 不模拟任何尺寸，让页面填满浏览器窗口。[`browser.setViewport`](#setviewport) 仍可将其设为固定尺寸。[视口](/web#viewports)展示了在多种尺寸下运行测试套件的方法。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -369,7 +368,7 @@ await app.open('/raffle');
 - 脚本可以是 JavaScript 源码、相对于项目根目录的文件 `{ path }`，或一个函数。
 - 函数不能通过闭包引用测试变量。请改为传入 JSON `arg`。
 - 页面打开后添加的脚本，会从下次导航或重新加载开始运行。
-- `browser.addInitScript` 接受相同的三种形式，或函数及其 JSON `arg`。重载见 [`Browser`](#browser-interface)。
+- `browser.addInitScript` 接受相同的三种形式，或函数及其 JSON `arg`。
 
 ```ts
 export type WebInitScript = string | { readonly path: string } | (() => unknown);
@@ -470,7 +469,8 @@ await browser.goto('/dashboard', { waitUntil: 'networkidle' }); // default: 'loa
 | --- | --- |
 | `POLICY_DENIED` | URL 协议不是 `http:` 或 `https:`。允许 `about:blank`。在 [`app.url` 是文件](/reference/config#a-file-as-the-app) 的测试目标上，位于该文件目录之外的 `file:` URL，或指向目录的 URL。 |
 | `APP_URL_REQUIRED` | 在未声明 `app.url` 的测试目标上使用相对 URL。 |
-| `ACTION_FAILED` | 导航失败。 |
+| `APP_UNREACHABLE` | 浏览器无法连接到服务器。 |
+| `ACTION_FAILED` | 响应为 `204 No Content`、触发下载，或因其他原因导致导航失败。 |
 
 #### `reload`、`back`、`forward`
 
@@ -607,7 +607,7 @@ const title = await browser.evaluate<string>('document.title');
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
-| `INVALID_ARGUMENT` | `arg` 或返回值不是 [`JsonValue`](#jsonvalue)。类实例，例如 `DOMRect` 或元素，不符合要求：请返回 `rect.toJSON()` 或所需字段。 |
+| `INVALID_ARGUMENT` | `arg` 或返回值不是 `JsonValue`。类实例，例如 `DOMRect` 或元素，不符合要求：请返回 `rect.toJSON()` 或所需字段。 |
 | `EVALUATE_FAILED` | 被执行的代码抛出错误，或页面替换了引擎所需的 JavaScript 内置对象，例如 `Map`。错误携带具体消息。 |
 | `ACTION_FAILED` | Playwright 超时。 |
 | `ENGINE_FAILURE` | 页面关闭或上下文丢失。 |
@@ -1453,127 +1453,6 @@ live!.context();                  // its BrowserContext
 | 抛出错误 | 触发条件 |
 | --- | --- |
 | `INVALID_STATE` | 在活动尝试之外调用访问器，或在当前进程尚未启动的句柄（例如第二个 `web()`）上调用访问器。 |
-
-## 类型
-
-该包导出以下类型，用于为配置辅助函数和测试夹具提供类型：`WebEngine`、`WebOptions`、`WebMedia`、`WebScreencastOptions`、`WebConnectOptions`、`WebBasicAuth`、`WebInitScript`、`BrowserName`、`BrowserProvider`、`BrowserProviderScope`、`BrowserRequest`、`BrowserLease`、`BrowserReleaseContext`、`BrowserProviderDownloads`、`BrowserDownloadContext`、`PlaywrightLiveSurface`、`Browser`、`FrameScreen`、`BrowserExpectation`、`BrowserClock`、`ClockTime`、`ClockTicks`、`WebRoute`、`RouteFulfillResponse`、`RouteContinueOverrides`、`RouteMatcher`、`WebRequest`、`WebResponse`、`PageResponse`、`Cookie`、`CookieFields`、`CookieFilter`、`Dialog`、`DialogHandler`、`WebContext` 和 `WebScreen`。
-
-运行时导出为 `web`、[`surfaceOf`](#surfaceof)，以及带有 `browser` 测试夹具类型、并将 `context` 和 `screen` 类型化为 [`WebContext` 和 `WebScreen`](/reference/context#types) 的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。
-
-### `WebOptions`
-
-```ts
-export interface WebOptions {
-  readonly browser?: BrowserName | BrowserProvider;
-  readonly chromiumSandbox?: boolean;
-  readonly viewport?: ViewportSize | null;
-  readonly deviceScaleFactor?: number;
-  readonly screencast?: WebScreencastOptions;
-  readonly connect?: WebConnectOptions;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly basicAuth?: WebBasicAuth;
-  readonly credentialOrigins?: readonly string[];
-  readonly testIdAttribute?: string;
-  readonly userAgent?: string;
-  readonly locale?: string;
-  readonly timezoneId?: string;
-  readonly colorScheme?: WebMedia['colorScheme'];
-  readonly reducedMotion?: WebMedia['reducedMotion'];
-  readonly initScripts?: readonly WebInitScript[];
-  readonly webmcp?: boolean;
-}
-```
-
-### `Browser` 接口
-
-```ts
-export interface Browser extends Expectable<BrowserExpectation> {
-  readonly name: BrowserName;
-  readonly version: string;
-  goto(
-    url: string,
-    options?: {
-      waitUntil?: 'load' | 'domcontentloaded' | 'networkidle';
-      timeout?: number;
-    },
-  ): Promise<void>;
-  reload(options?: ActionOptions): Promise<void>;
-  back(options?: ActionOptions): Promise<void>;
-  forward(options?: ActionOptions): Promise<void>;
-  url(): Promise<string>;
-  title(): Promise<string>;
-  waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
-  locator(selector: string, options?: { within?: Locator }): Locator;
-  frameLocator(selector: string): FrameScreen;
-  evaluate<T extends JsonValue>(fn: string | (() => T | Promise<T>)): Promise<T>;
-  evaluate<T extends JsonValue, Arg extends JsonValue>(
-    fn: string | ((arg: Arg) => T | Promise<T>),
-    arg: Arg,
-  ): Promise<T>;
-  addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
-  addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
-  route(
-    pattern: string | RegExp | RouteMatcher,
-    handler: (route: WebRoute) => void | Promise<void>,
-  ): Promise<void>;
-  unroute(pattern: string | RegExp | RouteMatcher): Promise<void>;
-  unrouteAll(): Promise<void>;
-  waitForResponse(
-    pattern: string | RegExp | RouteMatcher | ((response: PageResponse) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<PageResponse>;
-  waitForRequest(
-    pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<WebRequest>;
-  cookies(urls?: string | readonly string[]): Promise<Cookie[]>;
-  setCookies(cookies: readonly Cookie[]): Promise<void>;
-  clearCookies(options?: CookieFilter): Promise<void>;
-  setViewport(size: { width: number; height: number }): Promise<void>;
-  emulateMedia(media: WebMedia): Promise<void>;
-  setNetwork(state: 'online' | 'offline'): Promise<void>;
-  onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
-  tabs(): readonly BrowserTab[];
-  waitForPopup(trigger: () => Promise<void>, options?: { timeout?: number }): Promise<BrowserTab>;
-  newTab(): Promise<BrowserTab>;
-  waitForDownload(
-    trigger: () => Promise<void>,
-    options?: { timeout?: number },
-  ): Promise<{ path: string; absolutePath: string; suggestedFilename: string }>;
-  waitForDownloads(
-    trigger: () => Promise<void>,
-    options: { count: number; timeout?: number },
-  ): Promise<readonly { path: string; absolutePath: string; suggestedFilename: string }[]>;
-  readonly keyboard: {
-    press(key: string): Promise<void>;
-    down(key: string): Promise<void>;
-    up(key: string): Promise<void>;
-    type(text: string): Promise<void>;
-  };
-  readonly mouse: {
-    move(x: number, y: number): Promise<void>;
-    wheel(deltaX: number, deltaY: number): Promise<void>;
-    down(): Promise<void>;
-    up(): Promise<void>;
-  };
-  readonly webmcp: {
-    tools(): Promise<readonly WebMcpTool[]>;
-    callTool(name: string, input?: { readonly [key: string]: JsonValue } | null): Promise<JsonValue>;
-  };
-  readonly clock: BrowserClock;
-}
-```
-
-### JsonValue
-
-```ts
-export type JsonPrimitive = string | number | boolean | null;
-
-export type JsonValue =
-  | JsonPrimitive
-  | { readonly [key: string]: JsonValue }
-  | readonly JsonValue[];
-```
 
 ## 相关内容
 

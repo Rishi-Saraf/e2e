@@ -46,8 +46,8 @@ export class LeaseJournal {
   /** Removes an empty run directory without racing another receipt writer. */
   async prune(): Promise<void> {
     await rmdir(this.dir).catch((cause: unknown) => {
-      if (cause instanceof Error && 'code' in cause &&
-          (cause.code === 'ENOENT' || cause.code === 'ENOTEMPTY' || cause.code === 'EEXIST')) return;
+      const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
+      if (code === 'ENOENT' || code === 'ENOTEMPTY' || code === 'EEXIST') return;
       throw cause;
     });
   }

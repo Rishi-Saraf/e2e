@@ -47,9 +47,8 @@ export function encodeJsonTransfer<T extends object>(value: T, base64: boolean):
     const Encoder = globalThis.TextEncoder;
     const encode: unknown = typeof Encoder === 'function' ? Encoder.prototype.encode : undefined;
     const toBase64: unknown = typeof Uint8Array === 'function' ? (Uint8Array.prototype as { toBase64?: unknown }).toBase64 : undefined;
+    if (typeof encode !== 'function' || typeof toBase64 !== 'function') return json;
     if (
-      typeof encode === 'function' &&
-      typeof toBase64 === 'function' &&
       /^function TextEncoder\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(Encoder)) &&
       /^function encode\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(encode)) &&
       /^function toBase64\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(toBase64))

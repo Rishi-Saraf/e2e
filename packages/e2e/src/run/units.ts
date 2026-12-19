@@ -176,13 +176,13 @@ function splitFile(pairs: readonly TestTargetPair[], fullyParallel: boolean, par
   const hooked = new Map<string, Map<string, TestTargetPair[]>>();
   for (const pair of pairs) {
     const { declared, ordered, suiteHooks } = pair.test.parallel;
-    if (!(declared || fullyParallel) || ordered === 'file') inOrder.push(pair);
-    else if (ordered !== undefined) gather(scopes, agentKey(ordered, pair.agent), pair);
+    if (!(declared || fullyParallel) || ordered === 'file') {inOrder.push(pair);}
+    else if (ordered !== undefined) {gather(scopes, agentKey(ordered, pair.agent), pair);}
     else if (suiteHooks) {
       let tests = hooked.get(pair.agent);
       if (tests === undefined) hooked.set(pair.agent, (tests = new Map()));
       gather(tests, pair.test.id, pair);
-    } else gather(alone, agentKey(pair.test.id, pair.agent), pair);
+    } else {gather(alone, agentKey(pair.test.id, pair.agent), pair);}
   }
   const sharing: TestTargetPair[][] = [];
   for (const tests of hooked.values()) {

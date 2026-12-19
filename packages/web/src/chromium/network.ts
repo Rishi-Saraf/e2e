@@ -15,6 +15,7 @@ import { parseContinue, parseFulfill, requireNoArguments, type ContinueDecision,
 import { routeMethodMatches, routePatternsEqual, toRoutePattern, toWaitPattern, type NormalizedRoutePattern } from '../route-pattern.ts';
 import { message, type BackgroundHandlers } from '../support.ts';
 import { ProtocolError, type Session } from './cdp/connection.ts';
+import { isDisconnectedError } from './errors.ts';
 
 interface Settings {
   readonly resolveUrl: (url: string) => string;
@@ -24,12 +25,14 @@ interface Settings {
   readonly headers?: Readonly<Record<string, string>> | undefined;
   readonly basicAuth?: { readonly username: string; readonly password: string } | undefined;
   readonly step: EngineStepFactory;
+  /** Runs `handler` once the connection to the browser closes, at once if it has; returns the unsubscribe. */
+  readonly onDisconnect: (handler: () => void) => () => void;
 }
 
 type RouteArgs = Parameters<BrowserMembers['route']>;
 type WaitOptions = { timeout?: number } | undefined;
 type HeadersMap = Readonly<Record<string, string>>;
-type AbortListener = (url: string, requestId: string, frameId: string) => void;
+type AbortListener = (url: string, requestId: string, frameId: string, resourceType: Protocol.Network.ResourceType) => void;
 type Body = () => Promise<Buffer>;
 type ReadBody = (start: () => Promise<Body>) => Promise<Body>;
 
@@ -56,6 +59,8 @@ interface InFlight {
 
 interface SessionState {
   readonly worker: boolean;
+  /** A service worker's: routed, but out of the request and response waits, which hear pages only. */
+  readonly serviceWorker: boolean;
   readonly requests: Map<string, InFlight>;
   readonly paused: Map<string, Interception>;
   readonly redirects: Map<string, { headers: HeadersMap; replace: boolean }>;
@@ -131,7 +136,7 @@ function rawHttpRequest(
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const transport = parsed.protocol === 'https:' ? https : http;
-    const bodyBuf = payload === undefined ? undefined : typeof payload === 'string' ? Buffer.from(payload) : payload;
+    const bodyBuf = typeof payload === 'string' ? Buffer.from(payload) : payload;
     const outHeaders: Record<string, string> = { ...headers };
     if (bodyBuf !== undefined && outHeaders['content-length'] === undefined && outHeaders['transfer-encoding'] === undefined) {
       outHeaders['content-length'] = String(bodyBuf.byteLength);
@@ -258,7 +263,11 @@ function responseCandidate(
   return { view, settle: () => { settled = true; void start(); } };
 }
 
-/** Predicates run concurrently, so a streaming response cannot obstruct a later match. */
+/**
+ * Predicates run concurrently, so a streaming response cannot obstruct a
+ * later match. A closed connection delivers no more requests, so the wait
+ * fails then instead of at its timeout.
+ */
 async function waitFor<T>(
   api: 'waitForRequest' | 'waitForResponse',
   listeners: Set<Listener<T>>,
@@ -266,6 +275,7 @@ async function waitFor<T>(
   options: WaitOptions,
   call: EngineCall,
   base: () => string,
+  onDisconnect: Settings['onDisconnect'],
 ): Promise<T> {
   rejectUnknownOptions(`context.${api}`, options, ['timeout']);
   const timeout = timeoutOption(options);
@@ -274,7 +284,9 @@ async function waitFor<T>(
   const scope = new AbortController();
   const signal = AbortSignal.any([scope.signal, call.signal]);
   let listener!: Listener<T>;
+  let offDisconnect: () => void = () => undefined;
   const match = new Promise<Candidate<T>>((resolve, reject) => {
+    offDisconnect = onDisconnect(() => reject(new EngineError('ENGINE_FAILURE', `${api} failed: connection closed`, { retryable: false })));
     listener = (request, make) => {
       if (typeof wanted !== 'function' && (!url?.matches(request.url) || !routeMethodMatches(wanted, request.method))) return;
       const candidate = make(signal);
@@ -295,6 +307,7 @@ async function waitFor<T>(
     return accepted.view;
   } finally {
     listeners.delete(listener);
+    offDisconnect();
     scope.abort();
   }
 }
@@ -337,12 +350,20 @@ function continueHeaders(request: WebRequest, overrides: HeadersMap): Protocol.F
     }
   }
   for (const [name, value] of Object.entries(request.headers)) {
-    if (name === 'origin' || name === 'referer' || name.startsWith('sec-') ||
-      name === 'access-control-request-headers' || name === 'access-control-request-method') {
+    const preflight = name === 'access-control-request-headers' || name === 'access-control-request-method';
+    if (name === 'origin' || name === 'referer' || name.startsWith('sec-') || preflight) {
       headers[name] = value;
     }
   }
   return headerEntries(headers);
+}
+
+/** An explicit media type overrides the default inferred from the response body. */
+function responseContentType({ contentType, json, path }: FulfillDecision): string | undefined {
+  if (contentType !== undefined) return contentType;
+  if (json !== undefined) return 'application/json';
+  if (path !== undefined) return mimeTypeForPath(path) ?? 'application/octet-stream';
+  return undefined;
 }
 
 /** Sends fixture bytes without converting binary bodies through a string. */
@@ -356,8 +377,7 @@ async function fulfill(session: Session, requestId: string, interception: Interc
     headers['access-control-allow-origin'] = origin;
     headers['access-control-allow-credentials'] ??= 'true';
   }
-  const type = decision.contentType ?? (json !== undefined ? 'application/json'
-    : file !== undefined ? mimeTypeForPath(file) ?? 'application/octet-stream' : undefined);
+  const type = responseContentType(decision);
   if (type !== undefined) headers['content-type'] = type;
   if (bytes.length) headers['content-length'] ??= String(bytes.length);
   // Chromium can discard the body before Network.getResponseBody, e.g. for a rejected stylesheet.
@@ -366,6 +386,12 @@ async function fulfill(session: Session, requestId: string, interception: Interc
     requestId, responseCode: status, responsePhrase: STATUS_CODES[status] ?? 'Unknown',
     responseHeaders: headerEntries(headers), body: bytes.toString('base64'),
   });
+}
+
+/** Max-Age takes precedence over Expires. CDP reserves nonpositive timestamps for session cookies. */
+function cookieExpiry(maxAge: number | undefined, expires: number | undefined): number | undefined {
+  if (maxAge !== undefined) return maxAge <= 0 ? 1 : Math.floor(Date.now() / 1000) + maxAge;
+  return expires === undefined ? undefined : Math.max(1, expires);
 }
 
 /** Parses one RFC 6265 `Set-Cookie` header against `url` for CDP `Network.setCookies`; undefined when rejected by cookie rules. */
@@ -428,10 +454,11 @@ function parseSetCookie(header: string, url: URL): Protocol.Network.CookieParam 
   if (domain !== undefined && host !== domain && !host.endsWith(`.${domain}`)) return undefined;
   if (secure && !secureOrigin) return undefined;
   if (name.startsWith('__Secure-') && (!secure || !secureOrigin)) return undefined;
-  if (name.startsWith('__Host-') && (!secure || !secureOrigin || domain !== undefined || cookiePath !== '/')) return undefined;
+  const validHostCookie = secure && secureOrigin && domain === undefined && cookiePath === '/';
+  if (name.startsWith('__Host-') && !validHostCookie) return undefined;
   const lastSlash = url.pathname.lastIndexOf('/');
   const defaultPath = url.pathname.startsWith('/') && lastSlash > 0 ? url.pathname.slice(0, lastSlash) : '/';
-  const finalExpires = maxAge !== undefined ? (maxAge <= 0 ? 1 : Math.floor(Date.now() / 1000) + maxAge) : expires !== undefined ? Math.max(1, expires) : undefined;
+  const finalExpires = cookieExpiry(maxAge, expires);
   const pathValue = cookiePath ?? defaultPath;
   // Chromium forces `secure: true` whenever `url` uses https:, even if `secure: false` is passed.
   const cookieUrl = secure ? url.href : `http://${url.host}${url.pathname}`;
@@ -451,7 +478,6 @@ function parseSetCookie(header: string, url: URL): Protocol.Network.CookieParam 
 /** Routes and waits shared by every attached page and out-of-process frame in one context. */
 export class CdpNetworkManager {
   private readonly sessions = new Map<Session, SessionState>();
-  private readonly serviceWorkers = new Set<Session>();
   private readonly requests = new Set<Listener<WebRequest>>();
   private readonly responses = new Set<Listener<PageResponse>>();
   private readonly abortListeners = new Set<AbortListener>();
@@ -478,10 +504,10 @@ export class CdpNetworkManager {
   }
 
   /** Installs listeners before enabling delivery, including when a popup is paused on startup. */
-  async attachSession(session: Session, type: 'page' | 'worker' = 'page'): Promise<void> {
+  async attachSession(session: Session, type: 'page' | 'worker' | 'service_worker' = 'page'): Promise<void> {
     if (this.sessions.has(session)) return;
     const state: SessionState = {
-      worker: type === 'worker', requests: new Map(), paused: new Map(), redirects: new Map(), fetchIds: new Map(), authAttempts: new Set(),
+      worker: type === 'worker', serviceWorker: type === 'service_worker', requests: new Map(), paused: new Map(), redirects: new Map(), fetchIds: new Map(), authAttempts: new Set(),
       off: [], activeRoutes: 0, intercepting: false, bypassing: false, cacheDisabled: false,
     };
     this.sessions.set(session, state);
@@ -524,12 +550,12 @@ export class CdpNetworkManager {
         const previous = state.requests.get(requestId);
         if (previous && redirectResponse) {
           announce(previous);
-          this.response(session, requestId, previous, redirectResponse);
+          if (!state.serviceWorker) this.response(session, requestId, previous, redirectResponse);
           previous.finish?.('Response body is unavailable for redirect responses');
         }
         const view = requestView(request);
         if (this.aborted.get(view.url) !== requestId) this.aborted.delete(view.url);
-        const sent: InFlight = { request: view, redirected: redirectResponse !== undefined, waiting: [...this.requests] };
+        const sent: InFlight = { request: view, redirected: redirectResponse !== undefined, waiting: state.serviceWorker ? [] : [...this.requests] };
         state.requests.set(requestId, sent);
         // Only Fetch carries cookies added by the browser. Either event can arrive first.
         const fetchState = state.worker && state.intercepting ? ownerOf(requestId, 'fetchIds') : state;
@@ -541,7 +567,7 @@ export class CdpNetworkManager {
         const sent = ownerOf(requestId).requests.get(requestId);
         if (sent) {
           announce(sent);
-          this.response(session, requestId, sent, response);
+          if (!state.serviceWorker) this.response(session, requestId, sent, response);
         }
       }),
       session.on('Network.loadingFinished', ({ requestId }) => finish(requestId)),
@@ -563,10 +589,14 @@ export class CdpNetworkManager {
           if (earlier !== undefined && earlier !== event.requestId) state.authAttempts.delete(earlier);
           state.fetchIds.set(event.networkId, event.requestId);
         }
-        const work = (preflightMatched ? this.preflight(session, event.requestId, paused.request.headers)
-          : isPreflight ? this.continuePreflight(session, event.requestId, paused.request)
-          : redirected ? this.continueRedirect(session, event.networkId ? ownerOf(event.networkId, 'redirects') : state, event, paused.request)
-          : this.route(session, state, event, paused)).catch(() => {
+        const dispatch = (): Promise<void> => {
+          if (preflightMatched) return this.preflight(session, event.requestId, paused.request.headers);
+          if (isPreflight) return this.continuePreflight(session, event.requestId, paused.request);
+          if (!redirected) return this.route(session, state, event, paused);
+          const owner = event.networkId ? ownerOf(event.networkId, 'redirects') : state;
+          return this.continueRedirect(session, owner, event, paused.request);
+        };
+        const work = dispatch().catch(() => {
           // A target can close before an automatic continuation reaches Chromium.
           return session.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'Aborted' }).catch(() => undefined);
         });
@@ -578,10 +608,12 @@ export class CdpNetworkManager {
       }),
     );
     try {
-      await Promise.all([
-        this.configure(session, state), this.emulate(session),
-        ...(type === 'page' && this.headers !== undefined ? [this.blockRegistration(session, state)] : []),
-      ]);
+      const setup = [this.configure(session, state)];
+      // A worker starts online. Refusal of its offline rule must not drop it from request tracking.
+      if (type !== 'worker') setup.push(this.emulate(session));
+      else if (this.offline) setup.push(this.emulate(session).catch(() => undefined));
+      if (type === 'page' && this.headers !== undefined) setup.push(this.blockRegistration(session, state));
+      await Promise.all(setup);
       state.off.push(session.onDetach(() => void this.detachSession(session).catch(() => undefined)));
     } catch (cause) {
       await this.detachSession(session);
@@ -597,12 +629,10 @@ export class CdpNetworkManager {
     state.registrationBlock = identifier;
   }
 
-  /** Apply connectivity before the worker runs, keeping its internal fetches out of page request waits. */
+  /** Apply connectivity and routes before the worker runs, keeping its own fetches out of page request waits. */
   async attachServiceWorker(session: Session): Promise<void> {
-    this.serviceWorkers.add(session);
-    session.onDetach(() => this.serviceWorkers.delete(session));
-    await Promise.all([session.send('Network.enable'), session.send('Runtime.enable')]);
-    await this.emulate(session);
+    const enabled = Promise.all([session.send('Network.enable'), session.send('Runtime.enable')]);
+    await Promise.all([enabled, this.attachSession(session, 'service_worker')]);
     await session.send('Runtime.runIfWaitingForDebugger');
   }
 
@@ -634,12 +664,12 @@ export class CdpNetworkManager {
 
   /** Waits for the first matching page request across this context. */
   waitForRequest(pattern: Parameters<BrowserMembers['waitForRequest']>[0], options: WaitOptions, call: EngineCall): Promise<WebRequest> {
-    return waitFor('waitForRequest', this.requests, pattern, options, call, () => this.settings.resolveUrl(''));
+    return waitFor('waitForRequest', this.requests, pattern, options, call, () => this.settings.resolveUrl(''), this.settings.onDisconnect);
   }
 
   /** Matches at headers and defers the body read until completion. */
   waitForResponse(pattern: Parameters<BrowserMembers['waitForResponse']>[0], options: WaitOptions, call: EngineCall): Promise<PageResponse> {
-    return waitFor('waitForResponse', this.responses, pattern, options, call, () => this.settings.resolveUrl(''));
+    return waitFor('waitForResponse', this.responses, pattern, options, call, () => this.settings.resolveUrl(''), this.settings.onDisconnect);
   }
 
   /** Delivers a response to current waits, sharing the protocol read between them. */
@@ -704,7 +734,8 @@ export class CdpNetworkManager {
   private configure(session: Session, state: SessionState, detach = false): Promise<void> {
     // Fetch.disable would resume a paused request when its own handler removes the last route.
     if (!detach && state.activeRoutes > 0 && !this.routes.length) return Promise.resolve();
-    const bypass = !detach && this.headers !== undefined;
+    // Bypassing service workers is a page's setting.
+    const bypass = !detach && this.headers !== undefined && !state.serviceWorker;
     const disableCache = bypass || (!detach && this.routes.length > 0);
     const handleAuthRequests = !detach && this.settings.basicAuth !== undefined;
     const intercept = disableCache || handleAuthRequests;
@@ -736,13 +767,22 @@ export class CdpNetworkManager {
   /** New targets inherit the current connectivity setting. */
   async setOffline(offline: boolean): Promise<void> {
     this.offline = offline;
-    await Promise.all([...this.sessions.keys(), ...this.serviceWorkers].map((session) => this.emulate(session)));
+    await Promise.all([...this.sessions.keys()].map((session) => this.emulate(session)));
   }
 
   /** Applies the network state to one page or frame. */
   private emulate(session: Session, offline = this.offline): Promise<void> {
-    if (this.sessions.get(session)?.worker) return Promise.resolve();
-    return session.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    const conditions = { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
+    if (this.sessions.get(session)?.worker) {
+      // Chromium 160 stopped carrying a page's offline state into its dedicated workers. Only a worker already gone,
+      // or a Chromium without the per-rule command (which still carries it), leaves nothing to apply.
+      // The top-level `offline` is deprecated, but a Chromium before the per-rule `offline` field requires it.
+      return session.send('Network.emulateNetworkConditionsByRule', { offline, matchedNetworkConditions: [{ urlPattern: '', ...conditions }] }).then(() => undefined, (cause: unknown) => {
+        if (isDisconnectedError(cause) || (cause instanceof ProtocolError && cause.code === -32601)) return;
+        throw cause;
+      });
+    }
+    return session.send('Network.emulateNetworkConditions', conditions);
   }
 
   /** Only an allowed server can receive credentials, once per request, never a proxy. */
@@ -778,12 +818,16 @@ export class CdpNetworkManager {
     }
     if (original.hasPostData && payload === undefined) throw new TestError('ACTION_FAILED', 'route.fetch: request body bytes are unavailable');
     if (payload !== undefined) headers['content-type'] ??= 'application/octet-stream';
+    /** Only retry an unauthenticated challenge from an origin allowed to receive credentials. */
+    const acceptsCredentials = (status: number, challenge: string | null): boolean => {
+      if (status !== 401 || headers['authorization'] !== undefined) return false;
+      return credentialScope.has(new URL(request.url).origin) && challengesBasic(challenge);
+    };
     if (globalThis.fetch === NATIVE_FETCH && /^https?:/i.test(request.url)) {
       const sendRaw = () => raceAbort(() => rawHttpRequest(request.url, request.method, headers, payload, signal), signal, 'route.fetch');
       try {
         let result = await sendRaw();
-        if (result.status === 401 && basicAuth && credentialScope.has(new URL(request.url).origin) &&
-          headers['authorization'] === undefined && challengesBasic(result.headers['www-authenticate'] ?? null)) {
+        if (basicAuth && acceptsCredentials(result.status, result.headers['www-authenticate'] ?? null)) {
           headers['authorization'] = `Basic ${Buffer.from(`${basicAuth.username}:${basicAuth.password}`).toString('base64')}`;
           result = await sendRaw();
         }
@@ -804,8 +848,7 @@ export class CdpNetworkManager {
     }), signal, 'route.fetch');
     try {
       let result = await send();
-      if (result.status === 401 && basicAuth && credentialScope.has(new URL(request.url).origin) &&
-        headers['authorization'] === undefined && challengesBasic(result.headers.get('www-authenticate'))) {
+      if (basicAuth && acceptsCredentials(result.status, result.headers.get('www-authenticate'))) {
         await result.body?.cancel();
         headers['authorization'] = `Basic ${Buffer.from(`${basicAuth.username}:${basicAuth.password}`).toString('base64')}`;
         result = await send();
@@ -904,7 +947,7 @@ export class CdpNetworkManager {
       if (this.aborted.size > 256) this.aborted.delete(this.aborted.keys().next().value!);
       for (const listener of this.abortListeners) {
         try {
-          listener(request.url, id, frameId);
+          listener(request.url, id, frameId, event.resourceType);
         } catch {
           // A failed observer must not leave a paused request hanging.
         }

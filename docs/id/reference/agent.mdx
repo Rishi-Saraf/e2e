@@ -35,7 +35,7 @@ tanpa model; `waitFor` dan `extract` tetap memerlukannya kecuali executor
 | [`agent.waitFor`](#agent-waitfor) | `Promise<void>` |
 | [`agent.extract`](#agent-extract) | `Promise<InferOutput<Schema>>` |
 
-[Tipe](#types) memuat signature-nya. [Anggaran](#budgets) mencantumkan batas
+[Anggaran](#budgets) mencantumkan batas
 waktu bawaan, panggilan model, dan langkah tindakan setiap metode. Setiap
 metode menerima `agent`: nama agent yang dikonfigurasi (`agents.<name>`) yang
 menjalankan satu panggilan itu sebagai pengganti agent milik tes.
@@ -57,7 +57,7 @@ const { summary, cache } = await agent.act('Sign in', {
 ```
 
 - `instruction` panjangnya 1 sampai 8192 byte UTF-8 setelah normalisasi NFC.
-- [`ActResult`](#types) memuat `summary` langkah, `modelCalls` dan `actions`
+- `ActResult` memuat `summary` langkah, `modelCalls` dan `actions`
   yang dipakainya, dan `cache`: bagaimana [cache replay](/cache) ikut serta.
   `summary` adalah milik replay bila cache menyelesaikan langkah, dan
   `modelCalls` menjadi 0. `actions` menghitung tindakan grammar dan panggilan
@@ -73,8 +73,8 @@ const { summary, cache } = await agent.act('Sign in', {
 | `maxModelCalls` | `number` | `agents.<name>.maxModelCalls`, 25 |
 | `agent` | `string` | agent milik tes |
 | [`tools`](/tools#pass-a-tool-to-one-call) | tool dari `defineTool`, berdasarkan nama | tidak ada |
-| `onAction` | [`ActionHook`](#types) | tidak ada |
-| `onBeforeAction` | [`BeforeActionHook`](#types) | tidak ada |
+| `onAction` | `ActionHook` | tidak ada |
+| `onBeforeAction` | `BeforeActionHook` | tidak ada |
 
 Nilai `params` berasal dari kode Anda, tidak pernah dari model. Nilainya aman
 untuk JSON, paling besar 64 KiB dan sedalam 32 tingkat. Bungkus nilai yang
@@ -94,7 +94,7 @@ mengonfirmasi rekaman langkah itu.
 | Field event | Deskripsi |
 | --- | --- |
 | `index` | Posisi berbasis 1 dalam anggaran tindakan langkah. Percobaan yang gagal juga memakai nomor. |
-| `action` | [`ActionName`](#types), atau `tool:<name>` untuk tool proyek yang mengubah. |
+| `action` | `ActionName`, atau `tool:<name>` untuk tool proyek yang mengubah. |
 | `summary` | Apa yang dilakukan tindakan, secret disamarkan. |
 | `source` | `model` bila executor memilih tindakan, `replay` bila cache memutarnya ulang. |
 
@@ -525,150 +525,6 @@ menjelaskan kegagalan pengambilan. Jawaban yang cacat adalah event `schema`
 pada langkah dan mendapat satu putaran perbaikan. Ketika jawaban yang
 diperbaiki juga ditolak, langkah gagal dengan `MODEL_OUTPUT_INVALID`, dan
 `explanation`-nya adalah penolakan itu.
-
-## Tipe
-
-```ts
-export interface Agent {
-  act(instruction: string, options?: ActOptions): Promise<ActResult>;
-  waitFor(condition: string, options?: WaitForOptions): Promise<void>;
-  extract<Schema extends StandardSchemaV1>(
-    instruction: string,
-    options: ExtractOptions<Schema>,
-  ): Promise<StandardSchemaV1.InferOutput<Schema>>;
-  assert(assertion: string, options?: AssertOptions): Promise<void>;
-}
-
-export interface ActOptions extends AgentOption {
-  params?: AgentParams;
-  timeout?: number;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  onAction?: ActionHook;
-  onBeforeAction?: BeforeActionHook;
-}
-
-export type BeforeActionHook = (event: BeforeActionEvent) => void | Promise<void>;
-
-export type ActionHook = (event: ActionEvent) => void | Promise<void>;
-
-export interface AgentOption {
-  agent?: string;
-}
-
-export interface AssertOptions extends VisionOption, AgentOption {
-  explore?: boolean;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  params?: AgentParams;
-  timeout?: number;
-  screenshot?: boolean;
-}
-
-export interface WaitForOptions extends VisionOption, AgentOption {
-  params?: AgentParams;
-  timeout?: number;
-  interval?: number;
-  maxModelCalls?: number;
-}
-
-export interface ExtractOptions<Schema extends StandardSchemaV1> extends VisionOption, AgentOption {
-  schema: Schema;
-  timeout?: number;
-}
-
-export interface VisionOption {
-  vision?: VisionMode;
-}
-
-export type VisionMode = boolean | 'only';
-
-export interface ActResult {
-  readonly summary: string;
-  readonly cache?: StepCacheInfo;
-  readonly modelCalls: number;
-  readonly actions: number;
-}
-
-export type ActionName =
-  | 'tap' | 'doubleTap' | 'longPress' | 'secondaryTap' | 'hover' | 'scrollTo'
-  | 'type' | 'typeSecret' | 'press' | 'select' | 'check' | 'upload' | 'drag'
-  | 'scroll' | 'scrollUntil' | 'navigate' | 'back' | 'resize' | 'typeText'
-  | 'pressKey' | 'dismissKeyboard' | 'tapAt' | 'hoverAt' | 'dragAt'
-  | 'swipeAt' | 'switchTab' | 'closeTab';
-
-export interface ActionDetails {
-  readonly tapAt: { readonly point: Point };
-  readonly hoverAt: { readonly point: Point };
-  readonly dragAt: { readonly from: Point; readonly to: Point };
-  readonly swipeAt: { readonly from: Point; readonly to: Point };
-}
-
-interface ActionEventBase {
-  readonly index: number;
-  readonly summary: string;
-  readonly source: 'model' | 'replay';
-}
-
-export type ActionEvent = ActionEventBase &
-  (
-    | { readonly action: 'tapAt' | 'hoverAt'; readonly point: Point }
-    | { readonly action: 'dragAt' | 'swipeAt'; readonly from: Point; readonly to: Point }
-    | { readonly action: Exclude<ActionName, keyof ActionDetails> | `tool:${string}` }
-  );
-
-export interface BeforeActionEvent {
-  readonly index: number;
-  readonly source: 'model' | 'replay';
-}
-
-export interface StepCacheInfo {
-  mode: 'self-finalized' | 'agent-concluded' | 'missed';
-  reason?: TraceReplayMissReason | ReplayHandOffReason;
-  derived?: DerivedReason;
-  notRecorded?: 'param-collision';
-  replayedActions: number;
-  totalActions: number;
-  entry?: string;
-  detail?: string;
-  recordedBy?: { readonly provider: string; readonly model: string };
-}
-
-type TraceReplayMissReason = 'retry' | 'no-entry' | 'invalid-entry' | 'truncated' | 'wrong-context';
-export type ReplayHandOffReason =
-  | 'gap'
-  | 'target-not-found'
-  | 'target-ambiguous'
-  | 'viewport-changed'
-  | 'action-failed'
-  | 'action-uncertain'
-  | 'end-mismatch';
-export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'tool-output' | 'date';
-
-export type AgentParams = Readonly<Record<string, AgentParam>>;
-
-export type AgentParam =
-  | JsonPrimitive
-  | Secret
-  | Unique
-  | readonly AgentParam[]
-  | { readonly [key: string]: AgentParam };
-```
-
-`StepCacheInfo` menyatakan bagaimana cache replay ikut serta dalam satu
-langkah agent:
-
-| Field | Deskripsi |
-| --- | --- |
-| `mode` | `self-finalized`: trace penuh diputar ulang dan langkah lolos dengan nol panggilan model. `agent-concluded`: prefiks yang diputar ulang menyerahkan langkah ke executor. `missed`: executor menjalankan langkah dari awal, atau di bawah [`cache.strict`](/reference/config#strict), langkah gagal tanpa mencapai executor. |
-| `reason` | Alasan miss atau penyerahan, tidak ada pada `self-finalized`. Masing-masing dijelaskan di [Mengapa langkah tidak diputar ulang](/cache#why-a-step-was-not-replayed). |
-| `derived` | Pada `gap` di nilai yang diketik, aturan yang menjadikan nilai itu data eksekusi ini dan bukan milik alur; `tool-output` bila tool mengembalikan atau gagal dengan nilai itu, atau hasil tool [terlalu besar untuk disimpan utuh](/cache#limits-and-gaps). Tidak ada untuk gap pada tool proyek yang mengubah state. |
-| `notRecorded` | Mengapa langkah yang lolos dan berjalan langsung tidak direkam. `param-collision`: nilai `unique()` sama dengan, dieja di dalam, atau merupakan bentuk terenkode dari nilai param lain. |
-| `entry` | Key cache langkah, yang menamai file entri-nya (`<cache.dir>/<entry>.json` di penyimpanan file). |
-| `detail` | Tindakan terekam tempat replay berhenti dan apa yang salah di sana, atau layar tempat rekaman dimulai dibandingkan dengan yang dikerjakan langkah. |
-| `recordedBy` | Model yang dikonfigurasi ketika entri yang dirujuk direkam. Tidak ada pada entri lama. |
-
-`Unique` adalah yang dikembalikan [`unique()`](#unique).
 
 ## unique
 

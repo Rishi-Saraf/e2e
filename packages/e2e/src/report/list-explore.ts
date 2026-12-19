@@ -95,7 +95,7 @@ export class ExploreView {
   constructor(
     private readonly pc: Colors,
     started: { readonly goal: string; readonly budgets: ExploreBudgets },
-    private readonly now: () => number = Date.now,
+    now: () => number = Date.now,
   ) {
     this.goal = started.goal;
     this.budgets = started.budgets;
@@ -168,6 +168,11 @@ export class ExploreView {
     return error.code === 'ASSERTION_FAILED' && this.issues.length > 0;
   }
 
+  /** An exploration that never concluded counts as a failure even without reported issues. */
+  private verdictGlyph(): string {
+    return this.ended === undefined || this.issues.length > 0 ? this.pc.red(F_CROSS) : this.pc.green(F_CHECK);
+  }
+
   private get issues(): readonly ReportExploreFinding[] {
     return this.findings.filter((finding) => finding.kind === 'issue');
   }
@@ -179,12 +184,7 @@ export class ExploreView {
    */
   header(badge: string, verb: 'Exploring' | 'Explored', maxWidth?: number): string {
     const { pc } = this;
-    const glyph =
-      verb === 'Exploring'
-        ? pc.yellow(F_POINTER)
-        : this.ended === undefined || this.issues.length > 0
-          ? pc.red(F_CROSS)
-          : pc.green(F_CHECK);
+    const glyph = verb === 'Exploring' ? pc.yellow(F_POINTER) : this.verdictGlyph();
     const head = ` ${pc.bold(glyph)} ${badge} ${pc.bold(verb)}  `;
     const goal = collapseText(this.goal);
     return `${head}${maxWidth === undefined ? bounded(goal) : fitColumns(goal, Math.max(24, maxWidth - visibleWidth(head)))}`;
@@ -194,7 +194,8 @@ export class ExploreView {
   stepLines(finished: FinishedStep, indent = ROW_INDENT): string[] {
     const { pc } = this;
     const { step } = finished;
-    const glyph = step.status === 'passed' ? pc.green(F_CHECK) : step.status === 'failed' ? pc.red(F_CROSS) : pc.yellow(F_CROSS);
+    const cross = step.status === 'failed' ? pc.red : pc.yellow;
+    const glyph = step.status === 'passed' ? pc.green(F_CHECK) : cross(F_CROSS);
     const tail = [
       formatTime(step.durationMs),
       ...(finished.actions > 0 ? [`${finished.actions} action${finished.actions === 1 ? '' : 's'}`] : []),
@@ -292,7 +293,10 @@ export class ExploreView {
         .map((event) => ({ at: event.startedAt, row: eventLine(this.pc, event, { maxWidth }) })),
       ...[...this.late, ...(this.open?.findings ?? [])].map((finding) => ({ at: finding.reportedAt, row: this.findingLine(finding, '') })),
     ];
-    return rows.toSorted((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map((entry) => entry.row);
+    return rows.toSorted((a, b) => {
+      if (a.at === b.at) return 0;
+      return a.at < b.at ? -1 : 1;
+    }).map((entry) => entry.row);
   }
 
   /** The summary's `Findings` and `Steps` rows, in place of `Test Files` and `Tests`. */
@@ -419,8 +423,8 @@ function wrap(text: string, width: number): string[] {
   for (const paragraph of text.split('\n')) {
     let line = '';
     for (const word of paragraph.split(/\s+/).filter((part) => part !== '')) {
-      if (line === '') line = word;
-      else if (visibleWidth(line) + 1 + visibleWidth(word) <= width) line = `${line} ${word}`;
+      if (line === '') {line = word;}
+      else if (visibleWidth(line) + 1 + visibleWidth(word) <= width) {line = `${line} ${word}`;}
       else {
         lines.push(line);
         line = word;

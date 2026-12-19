@@ -63,7 +63,8 @@ export async function prune(runId: string, targetName: string): Promise<void> {
   const dir = dirFor(runId, targetName);
   for (const empty of [dir, path.dirname(dir)]) {
     await rmdir(empty).catch((cause: unknown) => {
-      if (isMissing(cause) || (cause instanceof Error && 'code' in cause && (cause.code === 'ENOTEMPTY' || cause.code === 'EEXIST'))) return;
+      const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
+      if (isMissing(cause) || code === 'ENOTEMPTY' || code === 'EEXIST') return;
       throw cause;
     });
   }

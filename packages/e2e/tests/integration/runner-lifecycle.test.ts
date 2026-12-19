@@ -18,6 +18,12 @@ import {
 } from '../helpers/run-project.ts';
 import type { FinishedRun } from '../../src/index.ts';
 
+/** Compare rerun results in file and declaration order, independent of which worker finished first. */
+function byFileAndIndex(a: RunOutcome['results'][number], b: RunOutcome['results'][number]): number {
+  if (a.test.file === b.test.file) return a.test.declarationIndex - b.test.declarationIndex;
+  return a.test.file < b.test.file ? -1 : 1;
+}
+
 describe('runner lifecycle', () => {
   let app: FixtureApp;
 
@@ -1223,7 +1229,7 @@ test('never started either', async () => {});
       writeFileSync(path.join(project.dir, 'tests', 'first.e2e.ts'), sleeping.replace('setTimeout(resolve, 60_000)', 'setTimeout(resolve, 0)'));
       const rerun = await runExistingWithConfigFile(project, { runOptions: { lastFailed: true } });
       expect(rerun.exitCode).toBe(0);
-      const byFile = rerun.results.toSorted((a, b) => (a.test.file === b.test.file ? a.test.declarationIndex - b.test.declarationIndex : a.test.file < b.test.file ? -1 : 1));
+      const byFile = rerun.results.toSorted(byFileAndIndex);
       expect(byFile.map((result) => [result.test.title, result.selected, result.status])).toEqual([
         ['sleeps until interrupted', true, 'passed'],
         ['never started', true, 'passed'],
@@ -1361,7 +1367,7 @@ test('needs the model', async ({ app }) => {
         runOptions: { lastFailed: true },
       });
       expect(rerun.exitCode).toBe(0);
-      const byFile = rerun.results.toSorted((a, b) => (a.test.file === b.test.file ? a.test.declarationIndex - b.test.declarationIndex : a.test.file < b.test.file ? -1 : 1));
+      const byFile = rerun.results.toSorted(byFileAndIndex);
       expect(byFile.map((result) => [result.test.title, result.selected, result.status])).toEqual([
         ['needs the model', true, 'passed'],
         ['queued behind it', true, 'passed'],
@@ -1428,7 +1434,7 @@ test('fails', async () => {
       });
       const selection = (outcome: RunOutcome) =>
         outcome.results
-          .toSorted((a, b) => (a.test.file === b.test.file ? a.test.declarationIndex - b.test.declarationIndex : a.test.file < b.test.file ? -1 : 1))
+          .toSorted(byFileAndIndex)
           .map((result) => [result.test.title, result.selected, result.status]);
       const hookErrors = (outcome: RunOutcome) =>
         outcome.report.run.errors.map((error) => [error.code, error.phase, error.scopeId, error.scope]);

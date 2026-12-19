@@ -10,8 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { readProjectTelemetry, sessionTelemetry } from '../../src/mcp-command.ts';
-import { McpOutput } from '../../src/mcp/output.ts';
+import { sessionTelemetry } from '../../src/mcp-command.ts';
+import { readProjectTelemetry } from '../../src/session/process.ts';
+import { SessionOutput } from '../../src/session/output.ts';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { serveMcp } from '../../src/mcp/server.ts';
 import { EVENT_MCP_SESSION } from '../../src/telemetry/events.ts';
@@ -113,7 +114,7 @@ describe('e2e mcp telemetry', () => {
     stdin.end();
     await served;
     const printed: string[] = [];
-    await readProjectTelemetry({ cwd, config: undefined, loaded: new Set() }, new McpOutput((text) => printed.push(text) > 0, processSecrets), telemetry);
+    await readProjectTelemetry({ cwd, config: undefined, loaded: new Set() }, new SessionOutput((text) => printed.push(text) > 0, processSecrets), telemetry);
     await telemetry.flush();
     expect(telemetry.disabledBy).toBe('config');
     expect(events()).toEqual([]);
@@ -127,10 +128,10 @@ describe('e2e mcp telemetry', () => {
     const { telemetry, stdin, served } = await servedWithTelemetry(cwd);
     stdin.end();
     await served;
-    await readProjectTelemetry({ cwd, config: undefined, loaded: new Set([path.join(cwd, 'e2e.config.mjs')]) }, new McpOutput(() => true, processSecrets), telemetry);
+    await readProjectTelemetry({ cwd, config: undefined, loaded: new Set([path.join(cwd, 'e2e.config.mjs')]) }, new SessionOutput(() => true, processSecrets), telemetry);
     expect(existsSync(marker)).toBe(false);
     // Another project's config a session loaded does not stand in for the server's own.
-    await readProjectTelemetry({ cwd, config: undefined, loaded: new Set([path.join(tempDir(), 'e2e.config.mjs')]) }, new McpOutput(() => true, processSecrets), telemetry);
+    await readProjectTelemetry({ cwd, config: undefined, loaded: new Set([path.join(tempDir(), 'e2e.config.mjs')]) }, new SessionOutput(() => true, processSecrets), telemetry);
     expect(existsSync(marker)).toBe(true);
   });
 
@@ -140,7 +141,7 @@ describe('e2e mcp telemetry', () => {
     const { telemetry, stdin, served, events } = await servedWithTelemetry(cwd);
     stdin.end();
     await served;
-    await readProjectTelemetry({ cwd, config: undefined, loaded: new Set() }, new McpOutput(() => true, processSecrets), telemetry);
+    await readProjectTelemetry({ cwd, config: undefined, loaded: new Set() }, new SessionOutput(() => true, processSecrets), telemetry);
     await telemetry.flush();
     expect(events().map((event) => event.event)).toEqual(['e2e_cli_session']);
   });

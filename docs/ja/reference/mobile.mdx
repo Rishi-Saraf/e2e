@@ -176,6 +176,9 @@ mobile({ platform: 'ios', transition: 800 }); // default: 500
 
 - 移動していないコントロールを即座に操作するのは、キーボードの表示状態が変わっていない場合だけです。キーボードの開閉にも残りの待機時間を使います。
 - テスト内の画面スワイプは、残りの待機時間が過ぎてからスクロールします。
+- テスト内の画面上の点へのアクション（`screen.tapAt`、`screen.doubleTapAt`、`screen.swipe({ from, to })`）も、直前のアクション以降に画面を読み取っていなければ、残りの待機時間が過ぎてから実行します。テストは画面を見ずに点を選んでおり、点には移動を確認できるコントロールがないため、画面を見ない点へのアクションが続くと、画面が静止していてもその間で待機します。
+- 直前のアクションの後の読み取りから決めた点は、すぐに実行します。パーセンテージ（ビューポートを読み取ります）、`tap({ position })`、`click({ position })`、再生された `tap_at` と `swipe_at` が該当します。
+- この待機はアクションのタイムアウトに含まれます。残りの待機時間、またはその後のスワイプの `duration` に足りないタイムアウトは `ACTION_FAILED` で失敗し、何も送信しません。
 
 待機中にコントロールが変わった場合、アクションは自身のタイムアウト内で対象を探し直してから操作します。
 
@@ -352,7 +355,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, device, screen 
 | [`clipboard`](#clipboard) | `Promise<string>` |
 | [`setClipboard`](#setclipboard) | `Promise<void>` |
 
-すべての非同期メソッドは `device.<method>` ステップとして記録し、`config.actionTimeout` で制限します。画面を変えるメソッドは [`transition`](#transition) の待機時間の対象となるアクションとして数えます（その一覧は `transition` の項目にあります）。各項目で使う型は[型](#device-fixture)にあります。
+すべての非同期メソッドは `device.<method>` ステップとして記録し、`config.actionTimeout` で制限します。画面を変えるメソッドは [`transition`](#transition) の待機時間の対象となるアクションとして数えます（その一覧は `transition` の項目にあります）。
 
 | エラー | 発生条件 |
 | --- | --- |
@@ -765,7 +768,7 @@ await device.pressRemote('play-pause');
 
 多くの Android TV リモコンには再生と一時停止を切り替える Play ボタンが 1 つあり、それが `play-pause` です。`play` は専用の再生キーです。
 
-ボタン一覧は [`RemoteKey`](#device-fixture) にあります。Apple TV では、`back` と `menu` は同じ Siri Remote ボタンです。
+ボタン一覧は `RemoteKey` にあります。Apple TV では、`back` と `menu` は同じ Siri Remote ボタンです。
 
 | エラー | 発生条件 |
 | --- | --- |
@@ -1140,115 +1143,6 @@ await agent.act('Open About and read the iOS version');
 - ステップが同じ画面から始まるように、`app.bundleId` を宣言し、先に `app.open()` を呼んでください。
 - アプリの切り替えは、ステップの途中ではなくステップ間に `device` フィクスチャで行います。
 - [`device.openLink`](#openlink) の後に記録したステップは、リンクが再び同じ画面に到達したときにリプレイします。
-
-## 型
-
-### エンジンのオプション
-
-`MobileOptions` の各メンバーは、[エンジン](#engine)の該当項目に宣言されています。
-
-```ts
-export type PermissionState = 'grant' | 'deny' | 'reset';
-
-export type LaunchPermissions = Readonly<Partial<Record<DevicePermission, PermissionState>>> | 'all';
-```
-
-### device フィクスチャ
-
-`Device` の各メンバーは、[デバイス](#device)の該当項目に宣言されています。
-
-```ts
-export interface OpenAppOptions {
-  readonly relaunch?: boolean;
-  readonly launchArguments?: LaunchArguments;
-  readonly permissions?: LaunchPermissions;
-}
-
-export type DevicePermission =
-  | 'camera'
-  | 'microphone'
-  | 'photos'
-  | 'contacts'
-  | 'notifications'
-  | 'calendar'
-  | 'location'
-  | 'reminders'
-  | 'motion'
-  | 'siri'
-  | 'media-library';
-
-export type RemoteKey =
-  | 'up'
-  | 'down'
-  | 'left'
-  | 'right'
-  | 'select'
-  | 'back'
-  | 'menu'
-  | 'home'
-  | 'play'
-  | 'pause'
-  | 'play-pause'
-  | 'stop'
-  | 'rewind'
-  | 'fast-forward'
-  | 'next'
-  | 'previous';
-
-export type HardwareButton = 'volume-up' | 'volume-down' | 'power';
-
-export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
-
-export type FoldPose = 'closed' | 'half-open' | 'open';
-
-export interface InstallAppOptions {
-  readonly app?: string;
-  readonly reinstall?: boolean;
-}
-
-export interface InstalledApp {
-  readonly app: string;
-  readonly bundleId?: string;
-}
-
-export interface ForegroundApp {
-  readonly name: string;
-  readonly bundleId?: string;
-}
-
-export type BiometricSensor = 'faceid' | 'touchid' | 'fingerprint';
-
-export interface DeviceSession {
-  readonly platform: MobilePlatform;
-  readonly session: string;
-  readonly deviceId: string;
-  readonly deviceName: string;
-  readonly selection: DeviceSelection;
-  readonly client: DeviceSessionClient;
-}
-
-export interface DeviceSelection {
-  readonly platform: MobilePlatform;
-  readonly device?: string;
-  readonly udid?: string;
-  readonly serial?: string;
-}
-```
-
-| フィールド | 説明 |
-| --- | --- |
-| `DeviceSession.session` | `e2e-<target>-<worker slot>`、`launch()` ホストでは `e2e-<target>-<hostId>-<worker slot>`、[`session`](#session) オプション指定時は `<session>-<worker slot>`。 |
-| `DeviceSession.deviceId` | シミュレーターの UDID または Android のシリアル。 |
-| `DeviceSession.selection` | `app.open()` より前に実行し得る呼び出しへスプレッドします。 |
-| `DeviceSelection` | プラットフォームと、`device`（名前）、`udid`（シミュレーターの UDID）、`serial`（Android のシリアル）のいずれか 1 つ。 |
-
-### エクスポートされる型
-
-`MobileEngine`、`MobileOptions`、`MobilePlatform`、`DevicePermission`、`LaunchPermissions`、
-`PermissionState`、`DeviceClientConfig`、`DeviceConnection`、`DeviceDaemon`、
-`DeviceProvider`、`DeviceLease`、`DeviceReleaseContext`、`DeviceRequest`、
-`Device`、`DeviceSession`、`DeviceSessionClient`、`DeviceSelection`、`DeviceOrientation`、`BiometricSensor`、`ForegroundApp`、
-`FoldPose`、`InstallAppOptions`、`InstalledApp`、`OpenAppOptions`、`MobileContext`、`MobileScreen`、`MobileKeyboard` を `@e2e-dev/mobile` からエクスポートします。実行時のエクスポートは `mobile` と、`device` フィクスチャの型を持つ `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。デバイスはテスト間で状態を保つため、`device`、`app`、`screen` は[ワーカーフィクスチャ](/reference/test#worker-fixtures)であり、`beforeAll` と `afterAll` も受け取ります。`mobileTools`、`tvTools`、`foldTools` は `@e2e-dev/mobile/tools` からインポートします。
 
 ## 関連項目
 

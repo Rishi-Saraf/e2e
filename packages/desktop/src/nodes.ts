@@ -295,6 +295,70 @@ export interface ProjectOptions {
   readonly priorIdOf?: (identity: string) => string | undefined;
 }
 
+type HiddenAbove = false | 'scrolled' | 'other';
+
+/** Project control state and whether a scroll can reveal this node. */
+function controlState(node: RawNode, id: string, minimized: boolean, hiddenAbove: HiddenAbove) {
+  const rawStates = new Set(node.states ?? []);
+  const secure = rawStates.has('secure');
+  const states: Record<string, boolean> = {};
+  for (const state of STATE_NAMES) if (rawStates.has(state)) states[state] = true;
+  if (rawStates.has('offscreen') || minimized || hiddenAbove !== false) states.hidden = true;
+  // A collapsed control draws nothing, and the driver will not act on it.
+  const drawsNothing = id !== ROOT_ID && collapsed(node);
+  if (drawsNothing) states.hidden = true;
+  const scrolledOut = (rawStates.has('offscreen') || hiddenAbove === 'scrolled') && !minimized && hiddenAbove !== 'other' && !drawsNothing;
+  // A mixed checkbox is neither checked nor unchecked: no state, so check() and uncheck() always reach the control.
+  if (CHECKABLE_ROLES.has(node.role) && !rawStates.has('indeterminate')) states.checked = rawStates.has('checked') || node.value === '1';
+  else if (rawStates.has('checked')) states.checked = true;
+  // A status item with a menu says so while the menu is closed too.
+  if (rawStates.has('collapsed')) states.expanded = false;
+  if (node.role === 'combobox' || node.role === 'disclosure' || node.role === 'menubutton' || node.role === 'treeitem') {
+    if (node.available_actions?.includes('Expand') === true || node.available_actions?.includes('Collapse') === true) states.expanded = rawStates.has('expanded');
+  }
+  // The driver marks a text field whose value cannot be set `readonly`, and offers SetValue on one whose value can. A combo box takes text only when its value can be set; a pop-up menu takes none, which is not read-only, so it gets no state, as on a device.
+  const settable = node.available_actions?.includes('SetValue') === true;
+  if (node.role === 'textfield' && (settable || rawStates.has('readonly'))) states.readonly = !settable;
+  else if (node.role === 'combobox' && settable) states.readonly = false;
+  return { secure, states, scrolledOut };
+}
+
+/** A control shows its name as text, while a field's name labels its value. */
+function controlText(node: RawNode, name: string | undefined, hidden: boolean): string | undefined {
+  if (TEXT_ROLES.has(node.role)) return shownText(node);
+  if (INPUT_ROLES.has(node.role)) return undefined;
+  if (CONTENT_ROLES.has(node.role)) return contentText(node, hidden) ?? name;
+  return name;
+}
+
+/** Checkboxes expose their state through checked. Keep empty fields searchable without exposing secure values. */
+function controlValue(node: RawNode, secure: boolean): string | undefined {
+  if (secure || TEXT_ROLES.has(node.role) || CHECKABLE_ROLES.has(node.role)) return undefined;
+  return node.role === 'textfield' ? (node.value ?? '') : node.value;
+}
+
+/** Keep short labels for locators without copying a paragraph or a secure value into every observation. */
+function nodeAttributes(node: RawNode, name: string | undefined, secure: boolean): Record<string, string> {
+  const attributes: Record<string, string> = {};
+  if (name !== undefined && !secure && !TEXT_ROLES.has(node.role) && name.length <= MAX_LABEL_CHARS) attributes.label = name;
+  if (node.native_id !== undefined) attributes.identifier = node.native_id.value;
+  const placeholder = label(node.placeholder);
+  if (placeholder !== undefined) attributes.placeholder = placeholder;
+  const hint = label(node.hint);
+  if (hint !== undefined) attributes.hint = hint;
+  const description = label(node.description);
+  if (description !== undefined) attributes.description = description;
+  if (node.native_id !== undefined) attributes['native-id-kind'] = node.native_id.kind;
+  return attributes;
+}
+
+/** A hidden wrapper takes precedence over one that merely scrolled out of view. */
+function wrapperVisibility(child: RawNode, inherited: HiddenAbove): HiddenAbove {
+  if (inherited === 'other' || child.states?.includes('hidden') === true) return 'other';
+  if (inherited === 'scrolled' || child.states?.includes('offscreen') === true) return 'scrolled';
+  return false;
+}
+
 /**
  * Projects one snapshot. `idFor` turns a node's identity (its parent's id,
  * and its own role and developer id or name) into the id the harness sees:
@@ -338,55 +402,19 @@ export function projectSnapshot(
 
   // `hiddenAbove`: an ancestor is hidden, a wrapper left out included, so nothing under it is on screen; the resolver reads each node's own state only. `scrolled` when a scroll area is all that hides it, which a scroll into view of the node can undo, else `other`.
   // `prior`: the id the node held before, which a cut gave it a fresh one in place of; look-alikes under it are reported against that id, which their identities are kept under.
-  const project = (node: RawNode, id: string, stable: boolean, likeness: string, hiddenAbove: false | 'scrolled' | 'other', prior: string | undefined): SemanticNode => {
-    const rawStates = new Set(node.states ?? []);
+  const project = (node: RawNode, id: string, stable: boolean, likeness: string, hiddenAbove: HiddenAbove, prior: string | undefined): SemanticNode => {
     const role = ROLE_MAP[node.role] ?? (node.role === 'unknown' ? undefined : node.role);
-    const secure = rawStates.has('secure');
-    const states: Record<string, boolean> = {};
-    for (const state of STATE_NAMES) if (rawStates.has(state)) states[state] = true;
-    if (rawStates.has('offscreen') || minimized || hiddenAbove !== false) states.hidden = true;
-    // A collapsed control draws nothing, and the driver will not act on it.
-    const drawsNothing = id !== ROOT_ID && collapsed(node);
-    if (drawsNothing) states.hidden = true;
-    const scrolledOut = (rawStates.has('offscreen') || hiddenAbove === 'scrolled') && !minimized && hiddenAbove !== 'other' && !drawsNothing;
-    // A mixed checkbox is neither checked nor unchecked: no state, so check() and uncheck() always reach the control.
-    if (CHECKABLE_ROLES.has(node.role) && !rawStates.has('indeterminate')) states.checked = rawStates.has('checked') || node.value === '1';
-    else if (rawStates.has('checked')) states.checked = true;
-    // A status item with a menu says so while the menu is closed too.
-    if (rawStates.has('collapsed')) states.expanded = false;
-    if (node.role === 'combobox' || node.role === 'disclosure' || node.role === 'menubutton' || node.role === 'treeitem') {
-      if (node.available_actions?.includes('Expand') === true || node.available_actions?.includes('Collapse') === true) states.expanded = rawStates.has('expanded');
-    }
-    // The driver marks a text field whose value cannot be set `readonly`, and offers SetValue on one whose value can. A combo box takes text only when its value can be set; a pop-up menu takes none, which is not read-only, so it gets no state, as on a device.
-    const settable = node.available_actions?.includes('SetValue') === true;
-    if (node.role === 'textfield' && (settable || rawStates.has('readonly'))) states.readonly = !settable;
-    else if (node.role === 'combobox' && settable) states.readonly = false;
-    const isText = TEXT_ROLES.has(node.role);
-    const name = label(node.name ?? (isText ? node.value : undefined));
-    // A control shows its name (a button's title) as its text, as on a device; an input's name is a label, not what it holds.
-    const text = isText ? shownText(node) : INPUT_ROLES.has(node.role) ? undefined : ((CONTENT_ROLES.has(node.role) ? contentText(node, states.hidden === true) : undefined) ?? name);
-    // A checkbox's value is its state ("0", "1"), already in `checked`; a secure field's is never reported.
-    // A snapshot may leave out the value of an empty text field; it is the empty string, as inputValue() reads it, so getByDisplayValue('') finds the field.
-    const value = secure || isText || CHECKABLE_ROLES.has(node.role) ? undefined : node.role === 'textfield' ? (node.value ?? '') : node.value;
+    const { secure, states, scrolledOut } = controlState(node, id, minimized, hiddenAbove);
+    const name = label(node.name ?? (TEXT_ROLES.has(node.role) ? node.value : undefined));
+    const text = controlText(node, name, states.hidden === true);
+    const value = controlValue(node, secure);
     const rect = node.bounds === undefined ? undefined : { x: node.bounds.x - window.x, y: node.bounds.y - window.y, width: node.bounds.width, height: node.bounds.height };
     if (secure) {
       // A box with no area masks nothing, so it proves nothing about a field that may still show.
       if (rect === undefined || rect.width <= 0 || rect.height <= 0) unmaskable = true;
       else secureRects.push(rect);
     }
-    const attributes: Record<string, string> = {};
-    // Under the names a device node uses: the accessible name, and the developer's identifier, which is also the test id. A text's
-    // name is its text, which textContent reads, and attributes are not cut as name and text are: a paragraph would ride along whole
-    // in every observation, so text, and a name longer than any control's, get no label.
-    if (name !== undefined && !secure && !isText && name.length <= MAX_LABEL_CHARS) attributes.label = name;
-    if (node.native_id !== undefined) attributes.identifier = node.native_id.value;
-    const placeholder = label(node.placeholder);
-    if (placeholder !== undefined) attributes.placeholder = placeholder;
-    const hint = label(node.hint);
-    if (hint !== undefined) attributes.hint = hint;
-    const description = label(node.description);
-    if (description !== undefined) attributes.description = description;
-    if (node.native_id !== undefined) attributes['native-id-kind'] = node.native_id.kind;
+    const attributes = nodeAttributes(node, name, secure);
     // A swipe on the window scrolls the first node the driver offers Scroll along the swipe's axis, which it scrolls only then and only while visible and enabled: a list with no scroll mechanism, a pane off screen, or a carousel for a swipe down would refuse it.
     if (node.ref_id !== undefined && node.available_actions?.includes('Scroll') === true && states.hidden !== true && states.disabled !== true) {
       const axes = node.scroll_axes ?? [];
@@ -413,10 +441,10 @@ export function projectSnapshot(
     const underHidden = new Map<RawNode, 'scrolled' | 'other'>();
     // Whether a wrapper left out had children the read cut off: its unread children are this node's, and one could be a twin of a listed one.
     let wrapperCut = false;
-    const collect = (child: RawNode, throughHidden: false | 'scrolled' | 'other'): void => {
+    const collect = (child: RawNode, throughHidden: HiddenAbove): void => {
       if (transparent(child)) {
         if (childrenCut(child)) wrapperCut = true;
-        const hiddenWrapper = throughHidden === 'other' || child.states?.includes('hidden') === true ? 'other' : throughHidden === 'scrolled' || child.states?.includes('offscreen') === true ? 'scrolled' : false;
+        const hiddenWrapper = wrapperVisibility(child, throughHidden);
         for (const grandchild of child.children ?? []) collect(grandchild, hiddenWrapper);
       } else {
         kept.push(child);
@@ -427,7 +455,6 @@ export function projectSnapshot(
     // A row read without its content (`unread`) has lost the name its content gives it, so it could take the identity
     // another row held while that one was the scrolled-out row: it gets none. It still counts toward its siblings'
     // look-alikes, so a sibling it shares an identity with does not take that identity over while it is unread.
-    const unread = (child: RawNode): boolean => child.states?.includes('unread') === true;
     const tally = (named: boolean): Map<string, number> => {
       const counts = new Map<string, number>();
       for (const child of kept) counts.set(identityOf(child, named), (counts.get(identityOf(child, named)) ?? 0) + 1);
@@ -439,19 +466,32 @@ export function projectSnapshot(
     // look-alike that still matches has no identity: if the first of two
     // "Delete" buttons goes, the second must not take over its id, so each
     // look-alike gets a new id every snapshot.
+    const uniqueKey = (child: RawNode, key: string, namedKey: string): string | undefined => {
+      if (child.states?.includes('unread')) return undefined;
+      if (plain.get(key) === 1) return key;
+      return named.get(namedKey) === 1 ? namedKey : undefined;
+    };
     // A node whose children the read cut off lists only some of them: one that looks unique may have a twin the read did not reach, so none takes an id.
     const cut = childrenCut(node) || wrapperCut;
+    const previousId = (key: string | undefined): string | undefined => {
+      if (prior === undefined || key === undefined) return undefined;
+      return priorIdOf?.(`${prior}/${key}`);
+    };
+    const hiddenByParent = scrolledOut ? 'scrolled' : 'other';
     const children = kept.map((child) => {
-      const seen = unread(child) ? undefined : plain.get(identityOf(child)) === 1 ? identityOf(child) : named.get(identityOf(child, true)) === 1 ? identityOf(child, true) : undefined;
+      const key = identityOf(child);
+      const namedKey = identityOf(child, true);
+      const seen = uniqueKey(child, key, namedKey);
       const identity = cut ? undefined : seen;
       // An identity two siblings share may pass on to neither, even where their names tell them apart now.
-      if (prior !== undefined && (plain.get(identityOf(child)) ?? 0) > 1) onLookAlike?.(`${prior}/${identityOf(child)}`);
-      if (prior !== undefined && (named.get(identityOf(child, true)) ?? 0) > 1) onLookAlike?.(`${prior}/${identityOf(child, true)}`);
+      if (prior !== undefined && (plain.get(key) ?? 0) > 1) onLookAlike?.(`${prior}/${key}`);
+      if (prior !== undefined && (named.get(namedKey) ?? 0) > 1) onLookAlike?.(`${prior}/${namedKey}`);
       // A child's id is built on its parent's: under a look-alike, whose id is new every snapshot, so is the child's, and no identity is kept for it.
       const childStable = stable && identity !== undefined;
       const childId = idFor(childStable ? `${id}/${identity}` : undefined);
-      const childPrior = childStable ? childId : prior !== undefined && seen !== undefined ? priorIdOf?.(`${prior}/${seen}`) : undefined;
-      return project(child, childId, childStable, `${likeness}/${plain.get(identityOf(child)) ?? 1}`, states.hidden === true ? (scrolledOut ? 'scrolled' : 'other') : (underHidden.get(child) ?? false), childPrior);
+      const childPrior = childStable ? childId : previousId(seen);
+      const hidden = states.hidden === true ? hiddenByParent : (underHidden.get(child) ?? false);
+      return project(child, childId, childStable, `${likeness}/${plain.get(key) ?? 1}`, hidden, childPrior);
     });
     return {
       ref: { id, revision: '' },

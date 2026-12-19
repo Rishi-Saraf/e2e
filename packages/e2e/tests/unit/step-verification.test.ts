@@ -12,7 +12,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { StepRecorder, type StepCacheInfo } from '@e2e-dev/core/lib/run/steps';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
-import { ConfigurationError, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
+import { ConfigurationError, InfrastructureError, TestError, withCallerCause } from '@e2e-dev/core/lib/internal/errors';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 
 const pass = async (): Promise<void> => undefined;
@@ -67,24 +67,18 @@ it('redacts a guest step cache with the host ledger and drops attribution that n
 });
 
 describe('StepRecorder.lastVerifiedStepIndex', () => {
-  it('is -1 until a verification step passes', async () => {
-    const steps = new StepRecorder('attempt');
-    expect(steps.lastVerifiedStepIndex).toBe(-1);
-    await steps.run('agent', 'agent.act', 'add an expense', pass);
-    await steps.run('app', 'app.open', '/', pass);
-    await steps.run('locator', 'locator.click', 'button "Save"', pass);
-    expect(steps.lastVerifiedStepIndex).toBe(-1);
-  });
-
-  it('advances to each passed verification step, whatever its kind', async () => {
+  it('advances only to each passed verification step, whatever its kind', async () => {
     const steps = new StepRecorder('attempt');
     await steps.run('agent', 'agent.act', 'add an expense', pass);
+    expect(steps.lastVerifiedStepIndex).toBe(-1);
     await steps.run('assertion', 'expect.toBeVisible', 'the new row', pass, { verifies: true });
     expect(steps.lastVerifiedStepIndex).toBe(1);
     await steps.run('agent', 'agent.act', 'approve it', pass);
     await steps.run('agent', 'agent.assert', 'the row reads approved', pass, { verifies: true });
     expect(steps.lastVerifiedStepIndex).toBe(3);
     await steps.run('locator', 'locator.waitFor', 'toast → visible', pass, { verifies: true });
+    expect(steps.lastVerifiedStepIndex).toBe(4);
+    await expect(steps.run('assertion', 'expect.toHaveText', 'the row', () => Promise.reject(new Error('mismatch')), { verifies: true })).rejects.toThrow('mismatch');
     expect(steps.lastVerifiedStepIndex).toBe(4);
   });
 
@@ -107,6 +101,21 @@ describe('StepRecorder.lastVerifiedStepIndex', () => {
     expect(`${caught?.message} ${caught?.stack}`).not.toContain('hunter2');
     // The test's own error is not rewritten.
     expect(thrown.message).toContain('hunter2');
+  });
+
+  it('omits private request causes from the step record and the redacted error copy', async () => {
+    const reason = new Error('the caller stopped at hunter2');
+    const thrown = withCallerCause(new TestError('ACTION_FAILED', 'GET /x printed hunter2'), reason);
+    const steps = new StepRecorder('attempt', { redact: text => text.replaceAll('hunter2', '[SECRET]'), redactThrown: true });
+    const caught = await steps.run('resource', 'request.get', 'GET /x', () => Promise.reject(thrown)).then(() => undefined, (cause: Error) => cause);
+    expect(caught).not.toBe(thrown);
+    expect(caught).not.toHaveProperty('cause');
+    expect(caught?.message).toBe('GET /x printed [SECRET]');
+    expect(thrown.cause).toBe(reason);
+    expect(reason.message).toBe('the caller stopped at hunter2');
+    const recorded = JSON.stringify(steps.all());
+    expect(recorded).toContain('GET /x printed [SECRET]');
+    expect(recorded + (caught?.stack ?? '')).not.toContain('the caller stopped');
   });
 
   it.each([
@@ -256,22 +265,6 @@ describe('StepRecorder.lastVerifiedStepIndex', () => {
     expect(steps.all()[0]?.error?.code).toBe('STEP_NOT_AWAITED');
   });
 
-  it('does not advance on a verification step that failed', async () => {
-    const steps = new StepRecorder('attempt');
-    await steps.run('assertion', 'expect.toBeVisible', 'the row', pass, { verifies: true });
-    await expect(
-      steps.run(
-        'assertion',
-        'expect.toHaveText',
-        'the row',
-        async () => {
-          throw new Error('mismatch');
-        },
-        { verifies: true },
-      ),
-    ).rejects.toThrow('mismatch');
-    expect(steps.lastVerifiedStepIndex).toBe(0);
-  });
 });
 
 describe('async step ownership', () => {

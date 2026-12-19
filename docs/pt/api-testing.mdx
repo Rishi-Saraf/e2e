@@ -47,6 +47,41 @@ Quando a API salva o estado depois de responder, use
 [`expect.poll`](/reference/expect#polling-a-value) para ler de novo até um
 matcher passar.
 
+## Parâmetros de consulta, formulários e uploads
+
+`params` adiciona parâmetros de consulta à URL. `body` aceita texto, um
+formulário multipart, um formulário, um `Blob` ou bytes. Formulários definem
+o próprio tipo de conteúdo. O Node.js define o tipo de conteúdo para texto.
+O Bun 1.4.3 não define nenhum. Um `Blob` envia o seu `type`. Bytes não têm
+tipo de conteúdo, a menos que você defina um em `headers`.
+
+```ts title="tests/reports-api.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('attaches a report to an open order', async ({ request }) => {
+  const orders = await request.get('/api/orders', { params: { status: 'open', page: 1 } });
+  const [order] = await orders.json<{ id: number }[]>();
+
+  const upload = new FormData();
+  upload.append('report', new Blob(['id,total\n1,42\n'], { type: 'text/csv' }), 'report.csv');
+  const attached = await request.post(`/api/orders/${order!.id}/reports`, { body: upload });
+  expect(attached).toBeOK();
+});
+```
+
+Para enviar um formulário, passe um `URLSearchParams` como `body`. O rótulo de
+um passo nunca mostra a query string, então um token em `params` fica fora do
+relatório. Veja as [opções de `request`](/reference/request#options) para
+todos os tipos de corpo.
+
+Para uma chamada que só prepara o estado, verifique-a com
+[`toBeOK`](/reference/expect#tobeok), para que uma preparação que o servidor
+recusou falhe ali, e não em um passo posterior:
+
+```ts
+expect(await request.post('/api/orders', { json: order })).toBeOK();
+```
+
 ## Requisições autenticadas
 
 `request` não envia os cookies do navegador. Para chamar a API como o usuário
@@ -83,16 +118,16 @@ import { defineEngine } from 'e2e/engine';
 const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' });
 
 export default {
-  targets: [{ name: 'api', engine: empty }],
+  targets: [{ name: 'api', engine: empty, app: { url: 'http://localhost:3000' } }],
 } satisfies E2EConfig;
 ```
 
-Esse alvo não tem app para abrir. Passe uma URL absoluta para `request`, por
-exemplo a partir de uma variável de ambiente:
+`app.url` e [`app.command`](/reference/config#command) funcionam como em
+qualquer alvo: o e2e inicia o comando, espera pela URL e resolve os caminhos
+de `request` em relação a ela. Sem `app.url`, passe uma URL absoluta para
+`request`.
 
-```ts
-const response = await request.get(`${process.env.API_URL}/api/users`);
-```
+Esse alvo não tem tela, então `app.open()` e `screen` falham.
 
 ## Próximos passos
 

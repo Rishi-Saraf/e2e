@@ -24,6 +24,13 @@ function defaultSpeed(duration: number): number {
   return SPEEDS.findLast((speed) => speed <= 1 && duration / speed >= MIN_WATCH_SECONDS) ?? SPEEDS[0];
 }
 
+/** Recordings without a duration in the header can still report a finite seekable range. */
+function recordingDuration(element: HTMLVideoElement): number {
+  const { duration } = element;
+  if (Number.isFinite(duration)) return duration;
+  return element.seekable.length > 0 ? element.seekable.end(0) : 0;
+}
+
 /**
  * The attempt's video with our own controls: play, a timeline marked at
  * every step's start, the clock, playback speed, recording parts, and full
@@ -81,9 +88,8 @@ export function VideoPlayer({
     else element.pause();
   };
 
-  // A recording without a duration in its header reports Infinity; the seekable range still ends where the file does.
   const readDuration = (element: HTMLVideoElement) => {
-    const end = Number.isFinite(element.duration) ? element.duration : element.seekable.length > 0 ? element.seekable.end(0) : 0;
+    const end = recordingDuration(element);
     setDuration(end);
     element.playbackRate = chosenSpeed ?? defaultSpeed(end);
     if (element.videoWidth > 0 && (element.videoWidth !== shape.width || element.videoHeight !== shape.height)) {

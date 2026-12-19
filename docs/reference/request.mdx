@@ -3,9 +3,9 @@ title: request
 description: "API reference for the request fixture, which sends HTTP calls from a test, each one a step in the report, with URLs, timeouts, and cookies."
 ---
 
-The `request` fixture sends HTTP requests from a test. A path resolves
-against the target's app URL. Each call is a step in the report, and it
-ends when the whole response body is read.
+The `request` fixture sends HTTP requests from a test. It resolves a path against
+the target's app URL. Each call is a step in the report and ends when the response
+headers arrive, unless you set `integrity`.
 
 ```ts title="tests/orders.e2e.ts"
 import { expect, test } from 'e2e';
@@ -19,18 +19,20 @@ test('creates an order', async ({ request }) => {
 
 ## Reference
 
+Every method takes a URL and [options](#options), and returns a
+Fetch [`Response`](#response).
+
+<Fold>
+
 | Method | Returns |
 | --- | --- |
-| [`fetch`](#fetch) | `Promise<WebResponse>` |
-| [`get`](#shorthands) | `Promise<WebResponse>` |
-| [`post`](#shorthands) | `Promise<WebResponse>` |
-| [`put`](#shorthands) | `Promise<WebResponse>` |
-| [`patch`](#shorthands) | `Promise<WebResponse>` |
-| [`delete`](#shorthands) | `Promise<WebResponse>` |
-| [`head`](#shorthands) | `Promise<WebResponse>` |
-
-Every method takes a URL and [options](#options), and returns a
-[`WebResponse`](#webresponse).
+| [`fetch`](#fetch) | `Promise<Response>` |
+| [`get`](#shorthands) | `Promise<Response>` |
+| [`post`](#shorthands) | `Promise<Response>` |
+| [`put`](#shorthands) | `Promise<Response>` |
+| [`patch`](#shorthands) | `Promise<Response>` |
+| [`delete`](#shorthands) | `Promise<Response>` |
+| [`head`](#shorthands) | `Promise<Response>` |
 
 ### `fetch`
 
@@ -40,8 +42,12 @@ Sends a request with the method in `options.method`, `GET` by default.
 const removed = await request.fetch('/api/orders/7', { method: 'DELETE' });
 ```
 
-The method is any HTTP method name but `CONNECT`, `TRACE`, and `TRACK`.
-e2e sends it upper-cased.
+Fetch uppercases `DELETE`, `GET`, `HEAD`, `OPTIONS`, `POST`, and `PUT`.
+Other methods keep their case. If your server expects `PATCH`, use
+`request.patch()` or `method: 'PATCH'`. The fixture rejects `CONNECT`,
+`TRACE`, and `TRACK` in any case. It also rejects a method the runtime would
+change beyond the six standard methods. For example, Bun 1.4.3 would change
+`patch` to `PATCH` and `Purge` to `GET`.
 
 ### Shorthands
 
@@ -61,7 +67,14 @@ A `GET` or `HEAD` request takes no body.
 | `headers` | object, `Headers`, or entries | - |
 | `params` | object, `URLSearchParams`, or string | - |
 | `json` | `unknown` | - |
-| `body` | text, a form, a `Blob`, or bytes | - |
+| `body` | text, a form, a `Blob`, bytes, or a stream | - |
+| `duplex` | `'half'` | - |
+| `referrer` | `string` | `'about:client'` |
+| `referrerPolicy` | Fetch referrer policy | `''` |
+| `cache` | Fetch cache mode except `'only-if-cached'` | `'default'` |
+| `integrity` | `string` | `''` |
+| `keepalive` | `boolean` | `false` |
+| `priority` | `'auto'` \| `'high'` \| `'low'` | `'auto'` |
 | `timeout` | `number` | `actionTimeout` |
 | `redirect` | `'follow' \| 'manual' \| 'error'` | `'follow'` |
 | `signal` | `AbortSignal` | - |
@@ -69,8 +82,9 @@ A `GET` or `HEAD` request takes no body.
 
 - `headers` accepts a plain object, a `Headers` instance, or an iterable of
   `[name, value]` pairs such as a `Map`. Values become strings, so
-  `{ 'x-n': 1 }` sends `x-n: 1`. Omit the key to skip a header. A value of
-  `null` or `undefined` sends the text `null` or `undefined`. A `Secret`
+  `{ 'x-n': 1 }` sends `x-n: 1`. Omit the key to skip a header. TypeScript
+  rejects `null` and `undefined` values; at runtime they still become the
+  text `null` or `undefined`. A `Secret`
   handle as a value fails with `INVALID_ARGUMENT`.
   Header names are case-insensitive. `request` joins
   repeated values in order, just like `fetch`. For example,
@@ -93,70 +107,89 @@ A `GET` or `HEAD` request takes no body.
 
   | `body` | `content-type` |
   | --- | --- |
-  | A string | `text/plain;charset=UTF-8` on Node.js. None on Bun 1.4.3. |
+  | A string | `text/plain;charset=UTF-8` |
   | `URLSearchParams` | `application/x-www-form-urlencoded;charset=UTF-8` |
   | `FormData` | `multipart/form-data` with its boundary |
   | `Blob` | Its `type`, or none |
   | `ArrayBuffer`, a typed array such as a `Buffer`, or a `DataView` | None |
+  | `ReadableStream` or async iterable | None |
 
   With a `FormData` body, a `content-type` in `headers` is refused: only
   fetch knows the boundary. A form or bytes are sent as they were when you
-  made the call, so a later change to them changes nothing. A stream is not
-  supported.
+  made the call, so a later change to them changes nothing.
+- Set `duplex: 'half'` to upload a `ReadableStream` or an async iterable of
+  byte or text chunks. Streams have no default content type. Fetch reads the
+  stream once. With `redirect: 'follow'`, a 301, 302, 307, or 308 redirect fails
+  the call. Only a 303 follows the redirect as a GET without a body. Leave
+  `keepalive` off for streamed uploads. If an upload stream throws before the
+  call returns, `error.cause` holds the original error. Reports omit it.
+- `referrer` takes an absolute URL, `'about:client'`, or `''` for no referrer.
+  `referrerPolicy` controls how much of the URL goes into the `Referer` header.
+- The fixture passes `cache`, `integrity`, `keepalive`, and `priority` to the
+  runtime's Fetch. On Node.js, `cache: 'no-store'` sets cache-control headers.
+  For `integrity`, pass a space-separated list of base64 digests such as
+  `sha256-<base64>`. A non-empty list without a valid `sha256`, `sha384`, or
+  `sha512` digest fails with `INVALID_ARGUMENT`. A mismatch fails with
+  `ACTION_FAILED`. On Bun 1.4.3, `request` rejects
+  integrity checks, explicit referrer URLs, and non-empty referrer policies
+  because Bun ignores them. The fixture does not accept `credentials` or `mode`.
 - `timeout` is in milliseconds, at most 2147483647. `0` sets no timeout of
   its own, so only the running test's or hook's budget bounds the call.
 - `redirect` sets how redirects are handled. `'follow'` follows them;
   `'manual'` returns the 3xx response as is, with its `location` and
   `set-cookie` headers; `'error'` fails the call with `ACTION_FAILED` when
   the server redirects.
-- `signal` ends the call when it aborts. e2e drops the connection, and the
-  call fails with `ACTION_FAILED`. A signal that has already aborted sends
-  nothing. The call's `timeout` and the budget of the test or hook still
-  apply.
-- `method` is an option of `fetch` only.
+- An already aborted `signal` prevents the request from starting. Aborting a
+  pending call rejects it with [`kind: 'aborted'`](#telling-failures-apart).
+  After the call resolves, aborting cancels the body and its clones. Pending
+  reads reject with an `AbortError` whose `cause` holds `signal.reason`.
+- Only `fetch` accepts the `method` option.
+
+### `Response`
+
+Every `request` method returns a Fetch `Response` when headers arrive,
+unless you set `integrity`. You can read a download or event stream as data arrives.
+
+```ts
+const response = await request.get('/api/orders');
+expect(response).toBeOK();
+const copy = response.clone();
+const orders = await response.json();
+const text = await copy.text();
+```
+
+- `ok` is true for status codes 200 through 299. `statusText` holds the server's
+  reason phrase, or an empty string when the server sends none.
+- `url` holds the URL after redirects when `redirect` is `'follow'`, or the
+  requested URL when `redirect` is `'manual'`. The `request` fixture omits
+  the URL fragment for `'follow'` and `'manual'`.
+- `redirected` reports whether Fetch followed a redirect. `type` holds the
+  response type the runtime reports.
+- `headers` is a `Headers` object. Read a header with
+  `headers.get('content-type')`, or call `headers.getSetCookie()` for individual
+  cookies.
+- `body` is a `ReadableStream` of bytes, or `null` on responses such as `HEAD`.
+  Read a non-null body once through the stream or with `text()`, `json()`,
+  `arrayBuffer()`, `bytes()`, `blob()`, or `formData()`. A second read rejects
+  with `TypeError`. Check `bodyUsed` to see whether reading has started.
+- Call `clone()` before reading to create an independent copy. An unread copy can
+  buffer the whole body, so avoid cloning large downloads.
+- A broken connection after headers arrive rejects the body read. Invalid JSON
+  throws `SyntaxError` without quoting the body. Fetch's `json()` takes no type
+  argument. Replace `response.json<T>()` with `response.json()` and validate the
+  result with [`toMatchSchema`](/reference/expect#matching-a-schema).
 
 ### `WebResponse`
 
-The HTTP response returned by `request`. The web engine's `route.fetch()`
-returns the same type.
+The browser's `route.fetch()` returns a `WebResponse`.
 [`context.waitForResponse`](/reference/web#waitforresponse) returns a
-`PageResponse`, which extends `WebResponse` with `request`.
+`WebResponse` with a `request` field. Both keep repeatable `body()`, `text()`, and
+`json<T>()` methods that reject with `ACTION_FAILED` if reading the body fails.
+Their headers use lowercase keys. `route.fetch()` joins cookies with a newline,
+while `waitForResponse` omits them. Upgrade `@e2e-dev/web` with `e2e` so both
+methods supply the required `ok` and `statusText` fields.
 
-| Member | Type |
-| --- | --- |
-| `status` | `number` |
-| `ok` | `boolean`, optional |
-| `statusText` | `string`, optional |
-| `url` | `string` |
-| `headers` | `Record<string, string>` |
-| `body()` | `Promise<Buffer>` |
-| `text()` | `Promise<string>` |
-| `json<T>()` | `Promise<T>` |
-
-- `ok` is `true` for a 2xx status, from 200 to 299: the statuses
-  [`toBeOK`](/reference/expect#tobeok) passes on.
-- `statusText` is the text the server sent with the status, such as
-  `Not Found`. It's empty when the server sent none, as over HTTP/2.
-- `request` always sets `ok` and `statusText`. They are optional in the
-  type because an `@e2e-dev/web` release from before them sets neither on
-  what `route.fetch()` and `context.waitForResponse` return.
-- `url` is the URL after redirects when `redirect` is `'follow'`, or the
-  requested URL when `redirect` is `'manual'`. Node.js strips the fragment from
-  `response.url`, while Bun 1.4.3 keeps it. Neither sends the fragment to the server.
-- `headers` has lower-cased names. Several `set-cookie` values are joined
-  with `\n`. `context.waitForResponse` leaves cookie headers out.
-- If the body can't be read, the `request` call itself rejects with
-  `ACTION_FAILED`. If `route.fetch()` or `context.waitForResponse()`
-  returns a response whose body can't be read, its `body()`, `text()`, and
-  `json()` methods reject with `ACTION_FAILED`. `context.waitForResponse()`
-  can return before the body finishes, so these methods may still have to
-  wait for it.
-- `text()` decodes the body as UTF-8. `json()` rejects with `SyntaxError`
-  if the body isn't valid JSON. The parsed value is typed as `unknown`
-  unless you name a type. Nothing checks that type: use
-  [`toMatchSchema`](/reference/expect#matching-a-schema) to check it.
-- Check a 2xx status with [`toBeOK`](/reference/expect#tobeok), or an exact
-  one with the value matchers: `expect(response.status).toBe(201)`.
+</Fold>
 
 ## URLs
 
@@ -178,7 +211,7 @@ URL goes where it names, on any target.
 | --- | --- |
 | `APP_URL_REQUIRED` | The URL is a path and the target declares no `app.url`. |
 | `POLICY_DENIED` | The URL is malformed, or has a scheme other than `http` or `https`, `about:blank` included. Also a `Secret` in `json` or `params`, as the `body`, or passed as the whole `params` or `headers`. |
-| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), an option has the wrong type or is one `request` does not take (Playwright's `data` or `multipart`, say), `headers` is not a plain object, a `Headers`, or an iterable of `[name, value]` pairs, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, a `content-type` header with a `FormData` body, `params` is not a plain object, a `URLSearchParams`, or a string, a param is not a string, a finite number, or a boolean, `json` and `body` are both set, `json` is not JSON-safe, `body` is not one of its types or its buffer is detached, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, `signal` is not an `AbortSignal`, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
+| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), the runtime would change the method or ignore an explicit integrity check, referrer URL or non-empty referrer policy, an option has an invalid value or is one `request` does not take (Playwright's `data` or `multipart`, say), `headers` is not a plain object, a `Headers`, or an iterable of `[name, value]` pairs, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, a `content-type` header with a `FormData` body, `params` is not a plain object, a `URLSearchParams`, or a string, a param is not a string, a finite number, or a boolean, `json` and `body` are both set, `json` is not JSON-safe, `body` is not one of its types, its buffer is detached, or a stream lacks `duplex: 'half'` or uses `keepalive`, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, `signal` is not an `AbortSignal`, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
 
 ## Steps and timeouts
 
@@ -190,17 +223,46 @@ A call these checks refuse is still a failed step, and its promise rejects;
 the method never throws. When the method or the URL is what was refused, the
 step has no label, and no error message quotes the URL or a header value.
 
-A call is bounded by its `timeout`, `actionTimeout` (default 30000 ms) by default, and by the budget of
-the code that makes it: the test timeout in a test body, the cleanup timeout
-in an `afterEach` hook. When either runs out, e2e aborts the request. A
-test that runs out of time fails with its usual timeout error.
-
-| Throws | When |
-| --- | --- |
-| `ACTION_FAILED` | The call ran past its `timeout`, its `signal` aborted, the server redirected with `redirect: 'error'`, or the network failed, including when the server refused the connection, the host did not resolve, or the response body could not be read. |
+The call waits for headers until its `timeout` or the test or hook budget runs
+out. The default is `actionTimeout` (30000 ms). With `integrity`, the timeout
+also covers reading and verifying the full response body. Otherwise, the body
+can outlive the step, though the test timeout still applies. When an attempt ends,
+e2e cancels unfinished uploads and response bodies, including clones. Finish or cancel
+background readers and await pending reads before the test finishes.
+Unhandled rejections fail the run.
 
 e2e does not retry a call. To retry a read, wrap it in
 [`expect.poll`](/reference/expect#polling-a-value).
+
+### Telling failures apart
+
+When a call rejects with `ACTION_FAILED`, check `APIRequestError.kind`.
+Invalid options and expired test or hook budgets keep their own error codes.
+
+| `kind` | When |
+| --- | --- |
+| `'network'` | The connection, upload, or integrity check fails. |
+| `'redirect'` | The server returns 301, 302, 303, 307, or 308 with `redirect: 'error'`. |
+| `'timeout'` | The call exceeds its own `timeout`. |
+| `'aborted'` | The caller's `signal` aborts, including one from `AbortSignal.timeout()`. |
+
+A refused redirect fails before any integrity check. The message includes
+the HTTP status unless you set `integrity`.
+
+On abort, `error.cause` holds the original `signal.reason`. e2e omits it from
+failure messages and reports. If you log the reason yourself or pass it to
+another assertion library, it can appear in the report.
+
+```ts
+import type { APIRequestError } from 'e2e';
+
+const signal = AbortSignal.timeout(1_000);
+try {
+  await request.get('/api/export', { signal });
+} catch (error) {
+  if ((error as APIRequestError).kind !== 'aborted') throw error;
+}
+```
 
 ## Cookies and scope
 
@@ -210,47 +272,6 @@ between calls. Pass a token or your app's session cookie in `headers`, as
 
 `request` is a test fixture. Test bodies, `beforeEach`, and `afterEach` get
 it. `beforeAll`, `afterAll`, and worker fixtures do not.
-
-## Types
-
-```ts
-export interface APIRequest {
-  fetch(url: string, options?: APIRequestFetchOptions): Promise<WebResponse>;
-  get(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  post(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  put(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  patch(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  delete(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  head(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-}
-
-type RequestHeaderValue = string | number | boolean | bigint | null | undefined;
-
-export interface APIRequestOptions {
-  readonly headers?: Readonly<Record<string, RequestHeaderValue>> | Headers | Iterable<readonly [string, RequestHeaderValue]>;
-  readonly params?: Readonly<Record<string, string | number | boolean>> | URLSearchParams | string;
-  readonly json?: unknown;
-  readonly body?: string | URLSearchParams | FormData | Blob | ArrayBuffer | ArrayBufferView;
-  readonly timeout?: number;
-  readonly redirect?: 'follow' | 'manual' | 'error';
-  readonly signal?: AbortSignal;
-}
-
-export interface APIRequestFetchOptions extends APIRequestOptions {
-  readonly method?: string;
-}
-
-export interface WebResponse {
-  readonly url: string;
-  readonly status: number;
-  readonly ok?: boolean;
-  readonly statusText?: string;
-  readonly headers: Readonly<Record<string, string>>;
-  body(): Promise<Buffer>;
-  json<T = unknown>(): Promise<T>;
-  text(): Promise<string>;
-}
-```
 
 ## Related
 

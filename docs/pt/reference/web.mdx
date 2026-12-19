@@ -5,11 +5,11 @@ description: "Referência da API de @e2e-dev/web: as opções de web(), os membr
 "twitter:image": "https://e2e.com/docs/images/og/reference/web.png?v=66fee465a4"
 ---
 
-`@e2e-dev/web` é a engine de navegador. Ela controla o Chromium, o Firefox e o
-WebKit pelo Playwright. Um alvo web a indica como engine com `web()`, e ela
-adiciona membros exclusivos do navegador a `context`, como `context.route()` e
-`context.cookies()`, os membros da própria página a toda tela, como
-`screen.evaluate()`, e `app.baseUrl`.
+`@e2e-dev/web` é a engine de navegador. Ela controla o Chromium diretamente por
+CDP, e o Firefox e o WebKit pelo Playwright. Um alvo web a indica como engine
+com `web()`, e ela adiciona membros exclusivos do navegador a `context`, como
+`context.route()` e `context.cookies()`, os membros da própria página a toda
+tela, como `screen.evaluate()`, e `app.baseUrl`.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -71,7 +71,6 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
   (`bundleId`, `appPath`, `launchArguments`). O `app.permissions` dele aceita
   apenas `'grant'`, para nomes que o navegador do alvo concede, ou `'all'` para
   todos; veja [`permissions`](/reference/config#permissions).
-- A declaração completa é [`WebOptions`](#weboptions) em Tipos.
 
 | Lança | Quando |
 | --- | --- |
@@ -116,8 +115,8 @@ web({ browser: 'firefox' }); // default: 'chromium'
 
 - `'chromium'`, `'firefox'` ou `'webkit'`.
 - Um `BrowserProvider` reserva navegadores hospedados em vez disso: um por
-  slot de worker durante a execução, ou um por tentativa
-  ([`WebOptions`](#weboptions)). A engine controla cada um como chromium por
+  slot de worker durante a execução, ou um por tentativa. A engine controla
+  cada um como chromium por
   CDP, seja ele o Chromium ou outro servidor CDP, como o
   [Lightpanda](/integrations/lightpanda) ou o [Moli](/integrations/moli).
 - Um provedor com `scope: 'attempt'` usa um contexto persistente, com os
@@ -185,8 +184,7 @@ O viewport inicial da página de cada tentativa.
 web({ viewport: { width: 390, height: 844 } }); // default: { width: 1280, height: 720 }
 ```
 
-`null` não emula nenhum tamanho, então a página preenche a janela do navegador
-([`WebOptions`](#weboptions)). [`context.setViewport`](#setviewport) mesmo
+`null` não emula nenhum tamanho, então a página preenche a janela do navegador. [`context.setViewport`](#setviewport) mesmo
 assim define um tamanho. [Viewports](/web#viewports) mostra uma suíte em
 vários tamanhos.
 
@@ -228,11 +226,20 @@ web({ screencast: { size: { width: 800, height: 450 }, quality: 60 } });
   tamanho do viewport, ou o da janela com `viewport: null`. Um tamanho menor
   gera um arquivo menor.
 - `quality` é a qualidade JPEG de cada frame, um inteiro de 0 a 100. Sem
-  valor definido, vale o padrão do Playwright.
+  valor definido, vale 90 no Chromium e o padrão do Playwright no Firefox e no
+  WebKit.
 - Um provedor que [grava](#recording-on-the-provider) grava no lugar do
   screencast e ignora essas opções.
 - Quais tentativas gravam é definido pelo modo [`video`](/reference/config#video)
   da configuração.
+- No Chromium, codificar `.webm` exige um ffmpeg com VP9 (`libvpx-vp9`): o
+  binário que `E2E_FFMPEG_PATH` indica, senão o build fixado que o e2e guardou
+  em cache, senão o `ffmpeg` no `PATH`, senão o build do ffmpeg instalado pelo
+  Playwright, senão um build fixado baixado do GitHub Releases na primeira
+  gravação (verificado por SHA-256). Um download que falha faz a gravação
+  falhar com `BROWSER_INSTALL_FAILED`; em máquinas offline sem o ffmpeg do
+  Playwright ou em plataformas sem um build fixado, defina `E2E_FFMPEG_PATH`
+  ou coloque um `ffmpeg` com suporte a VP9 no `PATH`.
 
 ```ts
 export interface WebScreencastOptions {
@@ -325,8 +332,6 @@ O que sobrevive:
 - `screen.mouse` e `screen.keyboard` continuam disponíveis sem uma
   observação do agente. Leia a geometria e o foco atuais com
   `screen.evaluate` antes de agir.
-- Um código que usa [`surfaceOf(context)`](#surfaceof) precisa ler os
-  acessores de novo depois da recuperação.
 - [`app.logs`](/reference/app#logs), [`app.errors`](/reference/app#errors) e
   os `logs` e `errors` de cada tela mantêm as entradas registradas antes da
   reconexão, sem duplicá-las. As novas entradas de uma aba continuam aparecendo
@@ -535,8 +540,7 @@ await screen.navigate('/raffle');
 - Um script adicionado depois que a página abriu roda a partir da próxima
   navegação ou recarga.
 - `context.addInitScript` aceita as mesmas três formas, ou uma função com o
-  próprio `arg` JSON. As sobrecargas estão em
-  [`BrowserMembers`](#browser-interface).
+  próprio `arg` JSON.
 
 ```ts
 export type WebInitScript = string | { readonly path: string } | (() => unknown);
@@ -615,6 +619,15 @@ const conditions = screen.locator(
 - `locator` não atravessa um shadow root fechado, no qual as consultas de
   `screen` entram. Veja [Shadow DOM](#shadow-dom).
 
+No Chromium, uma leitura de localizador não restringida que reúne mais de 50.000
+elementos candidatos (ou uma leitura com escopo `:scope`/XPath relativo sem
+filtro em um documento com mais de 50.000 elementos) falha na hora com um
+`ENGINE_FAILURE` que não permite nova tentativa, em vez de retornar
+correspondências parciais. Cadeias de seletores do frame principal que usam
+`.first()`, `.last()`, `.nth()` ou `.filter({ hasText / hasNotText })` são
+restringidas dentro da página antes de o limite valer. Em páginas grandes,
+restrinja as outras consultas a no máximo 50.000 candidatos correspondentes.
+
 Passe `within` para rodar o seletor dentro de outro localizador, como faz o
 `within.locator(selector)` do Playwright:
 
@@ -672,6 +685,10 @@ const editor = screen.frameLocator('#result');
 await editor.locator('#upload').setInputFiles('fixtures/photo.png');
 await expect(editor.frameLocator('#preview').getByRole('heading', 'Uploaded')).toBeVisible();
 ```
+
+O MCP registra seletores de frame com o prefixo `css:light=`. Ele mantém a
+consulta no light DOM, então um frame com o mesmo nome dentro de uma shadow root
+não corresponde também.
 
 Um frame de outro site, como um campo de cartão hospedado, precisa de
 `frameLocator` para os passos dele:
@@ -795,9 +812,9 @@ const title = await screen.evaluate<string>('document.title');
 
 | Lança | Quando |
 | --- | --- |
-| `INVALID_ARGUMENT` | `arg` ou o valor de retorno não é um [`JsonValue`](#jsonvalue). Uma instância de classe, como um `DOMRect` ou um elemento, não é: retorne `rect.toJSON()` ou os campos de que você precisa. |
+| `INVALID_ARGUMENT` | `arg` ou o valor de retorno não é um `JsonValue`. Uma instância de classe, como um `DOMRect` ou um elemento, não é: retorne `rect.toJSON()` ou os campos de que você precisa. |
 | `EVALUATE_FAILED` | O código avaliado lançou um erro, ou a página substituiu um objeto nativo do JavaScript, como `Map`, de que a engine precisa. O erro traz a mensagem. |
-| `ACTION_FAILED` | O Playwright atingiu o tempo limite. |
+| `ACTION_FAILED` | A avaliação atingiu o tempo limite. |
 | `ENGINE_FAILURE` | A página fechou ou o contexto foi perdido. |
 
 <a id="reload-back-forward" />
@@ -1347,7 +1364,7 @@ await context.setCookies([{ url: 'http://localhost:3000', name: 'tz', value: 'UT
 
 | Lança | Quando |
 | --- | --- |
-| `INVALID_ARGUMENT` | Não é um array, ou é um cookie que o tipo `Cookie` não permite (um campo com o tipo errado, nenhum ou ambos entre `url` e `domain`/`path`, um `domain` que não é um host simples, um `expires` que não está em segundos, uma chave desconhecida). Nada é definido. |
+| `INVALID_ARGUMENT` | Não é um array, é um cookie que o tipo `Cookie` não permite (um campo com o tipo errado, nenhum ou ambos entre `url` e `domain`/`path`, um `domain` que não é um host simples, um `expires` que não está em segundos, uma chave desconhecida), ou, no Chromium, `sameSite: 'None'` sem um `secure: true` efetivo (`secure: true` explícito, ou `https:` como esquema da `url`, com `secure` omitido). Nada é definido. |
 | `POLICY_DENIED` | Um destino que não pode ser analisado ou um esquema proibido. Nada é definido. |
 
 ```ts
@@ -1519,11 +1536,11 @@ ativa mais recentemente.
   download, um endereço `mailto:` ou uma resposta sem conteúdo nunca adiciona
   uma aba.
 - No Chromium, uma aba cuja aba de origem fechou antes de a nova aba carregar
-  entra na lista mesmo assim. Uma página aberta por `surfaceOf(context)` fica
-  fora da lista.
-- O screencast grava a aba ativa, um segmento de vídeo por troca. Uma aba que se
-  fecha sozinha não fica com nenhum segmento. A gravação de um provedor cobre
-  todas as abas.
+  entra na lista mesmo assim.
+- O screencast grava a aba ativa, um segmento de vídeo por troca. No Chromium,
+  os frames já capturados de uma aba que se fecha sozinha ficam como um
+  segmento; no Firefox e no WebKit, uma aba que se fecha sozinha não fica com
+  nenhum segmento. A gravação de um provedor cobre todas as abas.
 
 #### `waitForDownload`
 
@@ -1973,11 +1990,6 @@ service worker não são coletados.
 - Quando o código lança um valor que não é um `Error`, como uma string,
   `message` traz o texto inteiro desse valor. No Chromium, `name` e `stack`
   ficam vazios.
-- No Chromium, um valor lançado por um frame de outro site que roda em um
-  processo próprio chega dividido no primeiro sinal de dois-pontos. `name` traz
-  o texto antes do sinal, e `message` o texto depois dele, menos o primeiro
-  caractere. Para `'token:hunter2'`, `name` é `token` e `message` é `unter2`,
-  então a ocultação não consegue encontrar um segredo dividido assim.
 - Quando a rejeição de uma promise não é tratada no WebKit, ele define `name`
   como `Unhandled Promise Rejection`, coloca o valor rejeitado como texto em
   `message` (como `Error: rejected`) e deixa `stack` vazio.
@@ -2057,8 +2069,9 @@ podem se recuperar com uma captura de tela nova do viewport.
 
 ## surfaceOf
 
-Retorna a superfície Playwright ao vivo vinculada a um contexto de `web()`, seja
-o próprio `context` do teste ou um contexto aberto com `launch()`.
+Retorna a superfície Playwright ao vivo vinculada a um contexto de `web()` do
+Firefox ou do WebKit, seja o próprio `context` do teste ou um contexto aberto
+com `launch()`.
 
 ```ts
 import { surfaceOf } from '@e2e-dev/web';
@@ -2068,133 +2081,18 @@ live!.page();                      // the active Page of this context
 live!.context();                   // its BrowserContext
 ```
 
-- Retorna `undefined` para contextos de outras engines e valores sem vínculo.
+- Retorna `undefined` para um contexto do Chromium, já que `web()` controla o
+  Chromium sem o Playwright, e para contextos de outras engines e valores sem
+  vínculo.
 - Cada superfície continua vinculada ao próprio cliente. Fechar esse contexto
   nunca faz `live.page()` nem `live.context()` passar para outro cliente aberto.
 - Chamadas diretas ao Playwright não são registradas como passos, ocultadas nem
   mascaradas.
-- Depois de uma [recuperação do CDP](#recovering-a-cdp-transport), leia os
-  acessores de novo.
 
 | Lança | Quando |
 | --- | --- |
 | `INVALID_CONFIG` | Você passou uma engine `web()`. Passe o contexto em vez disso. Uma engine pode atender vários clientes ao mesmo tempo. |
 | `INVALID_STATE` | Um acessor chamado depois que o contexto fechou, ou `page()` antes de uma página estar aberta. |
-
-## Tipos
-
-O pacote exporta estes tipos para tipar funções auxiliares de configuração e
-fixtures: `WebEngine`, `WebOptions`, `WebLaunchOptions`, `WebMedia`,
-`WebScreencastOptions`, `WebConnectOptions`, `WebInitScript`, `BrowserName`,
-`BrowserProvider`, `BrowserProviderScope`, `BrowserRequest`, `BrowserLease`,
-`BrowserReleaseContext`, `BrowserProviderDownloads`, `BrowserDownloadContext`,
-`ProviderRecordContext`, `ProviderRecording`, `ProviderRecordingResult`,
-`ProviderRecordingStopContext`, `PlaywrightLiveSurface`, `BrowserMembers`,
-`NavigationEvent`, `FrameScreen`, `BrowserClock`, `ClockTime`, `ClockTicks`,
-`WebRoute`, `RouteFulfillResponse`, `RouteContinueOverrides`, `RouteMatcher`,
-`WebRequest`, `WebResponse`, `PageResponse`, `Cookie`, `CookieFields`,
-`CookieFilter`, `Dialog`, `DialogHandler`, `WebContext`, `WebContextMembers`,
-`WebKeyboard`, `WebMouse`, `WebMcp`, `WebMcpTool`, `WebTypeOptions`,
-`WebMetadata`, `WebScreen` e `WebScreenMembers`.
-
-As exportações de runtime são `web`, [`surfaceOf`](#surfaceof) e `test`,
-`describe`, `beforeEach`, `afterEach`, `beforeAll` e `afterAll`, tipados com
-`context` e `screen` como
-[`WebContext` e `WebScreen`](/reference/context#types).
-
-### `WebOptions`
-
-```ts
-export type WebLaunchOptions = Pick<WebOptions, 'dedicatedProcess' | 'viewport' | 'locale' | 'timezoneId'>;
-
-export interface WebOptions {
-  readonly dedicatedProcess?: boolean;
-  readonly browser?: BrowserName | BrowserProvider;
-  readonly chromiumSandbox?: boolean;
-  readonly viewport?: ViewportSize | null;
-  readonly deviceScaleFactor?: number;
-  readonly screencast?: WebScreencastOptions;
-  readonly connect?: WebConnectOptions;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly credentialOrigins?: readonly string[];
-  readonly testIdAttribute?: string;
-  readonly userAgent?: string;
-  readonly locale?: string;
-  readonly timezoneId?: string;
-  readonly colorScheme?: WebMedia['colorScheme'];
-  readonly reducedMotion?: WebMedia['reducedMotion'];
-  readonly initScripts?: readonly WebInitScript[];
-  readonly webMcp?: boolean;
-}
-```
-
-<a id="browser-interface" />
-
-### Tipos do contexto web
-
-`WebContextMembers` lista os métodos e as propriedades que a engine web adiciona
-a `context`. Leia a identidade do navegador em `context.metadata`. As operações
-de página e as entradas de teclado e mouse pertencem a cada
-[tela](#screen-members).
-
-```ts
-export type WebContextMembers = BrowserMembers;
-
-export interface WebApp extends App {
-  readonly baseUrl: string;
-}
-
-export interface WebMetadata {
-  readonly browser: BrowserName;
-  readonly version: string;
-}
-
-export interface BrowserMembers {
-  addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
-  addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
-  route(
-    pattern: string | RegExp | RouteMatcher,
-    handler: (route: WebRoute) => void | Promise<void>,
-  ): Promise<void>;
-  unroute(pattern: string | RegExp | RouteMatcher): Promise<void>;
-  unrouteAll(): Promise<void>;
-  waitForResponse(
-    pattern: string | RegExp | RouteMatcher | ((response: PageResponse) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<PageResponse>;
-  waitForRequest(
-    pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>),
-    options?: { timeout?: number },
-  ): Promise<WebRequest>;
-  cookies(urls?: string | readonly string[]): Promise<Cookie[]>;
-  setCookies(cookies: readonly Cookie[]): Promise<void>;
-  clearCookies(options?: CookieFilter): Promise<void>;
-  setViewport(size: { width: number; height: number }): Promise<void>;
-  emulateMedia(media: WebMedia): Promise<void>;
-  setNetwork(state: 'online' | 'offline'): Promise<void>;
-  onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
-  waitForDownload(
-    trigger: () => Promise<void>,
-    options?: { timeout?: number },
-  ): Promise<{ path: string; suggestedFilename: string }>;
-  waitForDownloads(
-    trigger: () => Promise<void>,
-    options: { count: number; timeout?: number },
-  ): Promise<readonly { path: string; suggestedFilename: string }[]>;
-  readonly clock: BrowserClock;
-}
-```
-
-### JsonValue
-
-```ts
-export type JsonPrimitive = string | number | boolean | null;
-
-export type JsonValue =
-  | JsonPrimitive
-  | { readonly [key: string]: JsonValue }
-  | readonly JsonValue[];
-```
 
 ## Relacionados
 

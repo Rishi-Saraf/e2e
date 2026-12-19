@@ -56,14 +56,6 @@ The app itself is the target's `app`; see
 electron({ executablePath: 'dist/mac/MyApp.app/Contents/MacOS/MyApp', env: { APP_ENV: 'test' } });
 ```
 
-| Option | Type | Default |
-| --- | --- | --- |
-| [`executablePath`](#executablepath) | `string` | the project's `electron` |
-| [`env`](#env) | `Record<string, string>` | `{}` |
-| [`cwd`](#cwd) | `string` | the project root |
-| [`testIdAttribute`](#testidattribute) | `string` | `'data-testid'` |
-| [`settle`](#settle) | `number \| false` | `100` |
-
 Every optional value also accepts `undefined`, so an unset `process.env`
 value needs no conditional spread. Parse a set one for `settle` first: a
 string there is `INVALID_CONFIG`.
@@ -76,6 +68,16 @@ string there is `INVALID_CONFIG`.
 | `INVALID_CONFIG` | `cwd` is not a non-empty string, or, when the worker starts, names a path that is not a directory. |
 | `INVALID_CONFIG` | `testIdAttribute` is not an attribute name such as `data-testid`. |
 | `INVALID_CONFIG` | `settle` is not a non-negative whole number of milliseconds or `false`. |
+
+<Fold>
+
+| Option | Type | Default |
+| --- | --- | --- |
+| [`executablePath`](#executablepath) | `string` | the project's `electron` |
+| [`env`](#env) | `Record<string, string>` | `{}` |
+| [`cwd`](#cwd) | `string` | the project root |
+| [`testIdAttribute`](#testidattribute) | `string` | `'data-testid'` |
+| [`settle`](#settle) | `number \| false` | `100` |
 
 #### `executablePath`
 
@@ -261,6 +263,8 @@ Neither layer can set `ELECTRON_RUN_AS_NODE` or `NODE_OPTIONS`.
 | `artifacts` | Screenshots of the window, or with `fullPage` of the whole page, with password fields painted black, and video as `video/video.webm`. A recording a test starts later in the same attempt is `video/video-part<n>.webm`. |
 | `storage` | Not declared. `test.setup` and `session:` are unavailable. |
 
+</Fold>
+
 ### App
 
 Use `app` to launch and close the
@@ -275,14 +279,6 @@ test('opens on saved settings', async ({ app, screen }) => {
   await expect(screen.getByRole('heading', 'Projects')).toBeVisible();
 });
 ```
-
-| Member | Returns |
-| --- | --- |
-| [`open`](#open) | `Promise<void>` |
-| [`close`](#close) | `Promise<void>` |
-| [`userDataDir`](#userdatadir) | `string` |
-| [`evaluate`](#evaluate) | `Promise<R>` |
-| [`menu`](#menu) | `ElectronMenu` |
 
 Every async member is a recorded step named `app.<method>`. The
 [config](/reference/config) sets each member's budget:
@@ -300,6 +296,16 @@ Every async member is a recorded step named `app.<method>`. The
 | `APP_NOT_OPEN` | The app is not running, has no open window, or quit on its own. Launch it again with `app.open()`. |
 | `APP_NOT_OPEN` | The step follows a dialog that no handler answered. See [`onDialog`](#ondialog). |
 | `ACTION_FAILED` | The member's budget expired. |
+
+<Fold>
+
+| Member | Returns |
+| --- | --- |
+| [`open`](#open) | `Promise<void>` |
+| [`close`](#close) | `Promise<void>` |
+| [`userDataDir`](#userdatadir) | `string` |
+| [`evaluate`](#evaluate) | `Promise<R>` |
+| [`menu`](#menu) | `ElectronMenu` |
 
 <a id="launch" />
 <a id="restart" />
@@ -469,7 +475,6 @@ const items = await app.menu.items();
 - It runs on macOS only, with Accessibility permission for the app that
   starts e2e, through the desktop engine's native driver, as a
   [native press](#keyboard) does.
-- [`ElectronMenu`](#types) has the declaration.
 
 | Throws | When |
 | --- | --- |
@@ -478,6 +483,8 @@ const items = await app.menu.items();
 | `UNSUPPORTED_CAPABILITY` | Off macOS. |
 | `INVALID_STATE` | The app quit before or during the call. |
 | `ENGINE_FAILURE` | No Accessibility permission, or the native driver is not installed. |
+
+</Fold>
 
 ### Context members
 
@@ -493,6 +500,8 @@ its [screens](/reference/context#screens).
 Each is a recorded step named `context.<method>`, bounded by
 [`actionTimeout`](/reference/config#actiontimeout), or `waitForDownload`'s
 own `timeout` option.
+
+<Fold>
 
 #### `waitForDownload`
 
@@ -569,6 +578,8 @@ The other errors surface on the next step, not on `onDialog`:
 | `ASSERTION_FAILED` | The handler's `expect` failed. |
 | `ENGINE_FAILURE` | The handler threw an unclassified error. |
 
+</Fold>
+
 ### Screen members
 
 Each screen of an Electron target, `screen` and every window from
@@ -583,6 +594,8 @@ Each screen of an Electron target, `screen` and every window from
 | [`waitForURL`](#waitforurl) | `Promise<void>` |
 | `url`, `evaluate`, `reload` | see [Windows](#windows-and-the-active-window) |
 | [`expect(screen)`](#window-matchers) | [Browser matchers](/reference/expect#browser-matchers) |
+
+<Fold>
 
 #### `locator`
 
@@ -659,7 +672,6 @@ await screen.keyboard.type('hello');
 - Each call is a `screen.keyboard.<method>` step bounded by
   `actionTimeout`, or its own `timeout`. `type` with a `delay` is bounded by
   the test's timeout.
-- [`ElectronKeyboard`](#types) has the declaration.
 
 | Throws | When |
 | --- | --- |
@@ -709,7 +721,6 @@ await screen.mouse.up();
   slow to confirm visibility, the engine keeps the window drawing for
   that gesture too. Chromium's frame rate limit stays in effect.
 - `button` is `'left'`, `'right'`, or `'middle'`. Default: `'left'`.
-- [`ElectronMouse`](#types) has the declaration.
 
 | Throws | When |
 | --- | --- |
@@ -725,7 +736,9 @@ waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
 await screen.waitForURL(/\/workspace\/[^/]+\/debug$/);
 ```
 
-- Waits for this window's URL until `timeout` or the test deadline.
+- Waits for this window's URL until `timeout` or the test deadline. Resolves as
+  soon as the URL matches without waiting for `load` (unlike Playwright's
+  `page.waitForURL` default).
 - A string is an absolute URL, compared as one. An Electron app has no base
   URL, so a string with no scheme is refused. A string is never a glob: use a
   `RegExp` for a pattern.
@@ -819,6 +832,20 @@ await settings.reload();
   window too. Closing a window that already closed does nothing.
 - When the active window closes, the window that opened it is active again,
   else the one active before it that is still open, else the newest.
+- `click()`, `dblclick()`, `tapAt()`, locator `press()`, and
+  `screen.keyboard.press()` succeed when the action closes its own window
+  and the app stays open.
+- `check()` and `uncheck()` on a native checkbox, and `check()` on a native
+  radio, succeed when the change closes the window and the control ends in
+  the wanted state. They fail with `ACTION_FAILED` if the click is cancelled,
+  the control stays unchanged, or a native checkbox's `change` handler calls
+  `event.stopPropagation()` before closing the window. `check()` and
+  `uncheck()` on a custom ARIA control such as `role="checkbox"`,
+  `role="switch"`, or `role="radio"` can fail with `ACTION_FAILED` when the
+  change closes the window.
+- If the window closes while the app is quitting, or in a packaged app built
+  with the `EnableNodeCliInspectArguments` fuse off, the action fails with
+  `ACTION_FAILED`.
 - The agent sees windows as tabs and switches between them on its own.
 - `title()`, `url()`, `evaluate()`, and `reload()` fail with `ACTION_FAILED`
   if the window closes while the app stays open. If the app quits,
@@ -830,6 +857,8 @@ await settings.reload();
 | `POLICY_DENIED` | `evaluate` with an `arg` that is or holds a secret. |
 | `INVALID_ARGUMENT` | `evaluate` with an `arg` that is not JSON, or an `fn` that is not a function or cannot be sent as source text. |
 | `EVALUATE_FAILED` | The function `evaluate` ran threw. |
+
+</Fold>
 
 ## Behavior on Electron
 
@@ -917,92 +946,6 @@ through [`app.logs`](/reference/app#logs) and
 - **Secrets:** `app.open`, `app.evaluate`, `keyboard`, and a screen's `evaluate`
   refuse a secret with `POLICY_DENIED`. Fill one into a field with
   `locator.fill()`.
-
-## Types
-
-`ElectronEngine`, `ElectronOptions`, `ElectronApp`, `ElectronAppOpenOptions`,
-`ElectronFixtures`, `ElectronContext`, `ElectronContextMembers`,
-`ElectronMetadata`, `ElectronScreen`, `ElectronKeyboard`, `ElectronPressOptions`,
-`ElectronTypeOptions`, `ElectronMouse`, `ElectronMenu`, `ElectronMenuItem`, `ElectronMainModule`, `Dialog`, and
-`DialogHandler` are exported from `@e2e-dev/electron`. The runtime exports
-are `electron`, also the default export, and `test`, `describe`,
-`beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed with
-`context` and `screen` as
-[`ElectronContext` and `ElectronScreen`](/reference/context#types).
-
-`@e2e-dev/electron/engine` exports `electron` and the automation types without `test` or `ElectronFixtures`,
-for a program that drives an Electron app with
-[`@e2e-dev/core`](/reference/core). Without `e2e` installed, `electron()`
-still loads, and `test` from the main entry throws `RUNNER_NOT_INSTALLED`
-when used.
-
-Each `ElectronOptions` member is declared in its
-[Options](#options) entry, and each member of `app`, `context`, and a
-screen in its [App](#app), [Context members](#context-members), or
-[Screen members](#screen-members) entry. `ElectronContextMembers` adds
-`onDialog` and `waitForDownload` to `context`.
-
-```ts
-export type ElectronMainModule = typeof import('electron');
-
-export interface ElectronAppOpenOptions extends AppOpenOptions {
-  readonly launchArguments?: readonly string[] | undefined;
-  readonly env?: Readonly<Record<string, string>> | undefined;
-  readonly cwd?: string | undefined;
-}
-
-export interface ElectronApp extends App<ElectronAppOpenOptions> {
-  readonly userDataDir: string;
-  readonly menu: ElectronMenu;
-  evaluate<R>(fn: (electron: ElectronMainModule) => R | Promise<R>): Promise<R>;
-  evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A): Promise<R>;
-}
-
-export interface ElectronPressOptions extends ActionOptions {
-  readonly native?: boolean;
-}
-
-export interface ElectronTypeOptions extends ActionOptions {
-  readonly delay?: number;
-}
-
-export interface ElectronKeyboard {
-  press(key: string, options?: ElectronPressOptions): Promise<void>;
-  down(key: string): Promise<void>;
-  up(key: string): Promise<void>;
-  type(text: string, options?: ElectronTypeOptions): Promise<void>;
-  insertText(text: string): Promise<void>;
-}
-
-export interface ElectronMouse {
-  move(x: number, y: number): Promise<void>;
-  down(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  up(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
-  wheel(deltaX: number, deltaY: number): Promise<void>;
-}
-
-export interface ElectronMenuItem {
-  readonly label: string;
-  readonly enabled: boolean;
-  readonly checked: boolean;
-  readonly shortcut?: string;
-  readonly submenu?: readonly ElectronMenuItem[];
-}
-
-export interface ElectronMenu {
-  items(): Promise<readonly ElectronMenuItem[]>;
-  click(path: readonly (string | RegExp)[], options?: { readonly timeout?: number }): Promise<void>;
-}
-
-export interface Dialog {
-  readonly type: 'alert' | 'confirm';
-  readonly message: string;
-  accept(): Promise<void>;
-  dismiss(): Promise<void>;
-}
-
-export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | Promise<void>);
-```
 
 ## Related
 

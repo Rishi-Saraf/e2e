@@ -8,8 +8,8 @@
  */
 
 import type { CaptureSnapshotResult, SnapshotNode } from 'agent-device';
-import type { SemanticNode, ViewportSize } from '@e2e-dev/core/engine';
-import type { Rect } from './support.ts';
+import type { ScrollDirection, SemanticNode, ViewportSize } from '@e2e-dev/core/engine';
+import { contains, type Point, type Rect, type ScrollBox } from './support.ts';
 
 /**
  * One agent-device snapshot node as this engine reads it: agent-device's own
@@ -191,9 +191,11 @@ function onScreenRects(rects: readonly Rect[], screen: ViewportSize): Rect[] {
 
 /** The frames of the tree's drawn nodes (a nonzero frame, not hidden from the user) that `include` picks, by default every keyboard element. */
 function drawnKeyboardRects(nodes: readonly RawNode[], include: (node: RawNode) => boolean = isKeyboardElement): Rect[] {
-  return nodes.flatMap((node) =>
-    node.rect !== undefined && node.rect.width > 0 && node.rect.height > 0 && node.visibleToUser !== false && include(node) ? [node.rect] : [],
-  );
+  return nodes.flatMap((node) => {
+    const { rect } = node;
+    if (rect === undefined || !(rect.width > 0 && rect.height > 0)) return [];
+    return node.visibleToUser !== false && include(node) ? [rect] : [];
+  });
 }
 
 /**
@@ -738,7 +740,8 @@ export function projectSnapshot(
     const spelled = android || kind !== 'other' ? undefined : reactNativeValue(source.value);
     const role = editableRole(spelled?.role ?? describedRole(source, echoedTexts.has(position)) ?? roleOf(kind, android, containerKind(parent)), source.editable);
     const editable = source.editable === true || (role !== undefined && TEXT_INPUT_ROLES.has(role));
-    const value = showsHint(source, android, editable) ? '' : spelled === undefined ? source.value : spelled.value;
+    const fieldValue = spelled === undefined ? source.value : spelled.value;
+    const value = showsHint(source, android, editable) ? '' : fieldValue;
     // iOS names a secure field by class; UIAutomator flags a password
     // `EditText` by attribute, the class being the plain one.
     const secure = SECURE_KINDS.has(kind) || source.password === true;
@@ -950,4 +953,63 @@ export function isWithin(entry: ProjectedNode, ancestor: ProjectedNode): boolean
     if (current === ancestor) return true;
   }
   return false;
+}
+
+/**
+ * Returns the nearest vertical scroll container at or above `entry`, or
+ * undefined if none exists.
+ */
+export function scrollBoxOf(entry: ProjectedNode | undefined): ScrollBox | undefined {
+  for (let current = entry; current !== undefined; current = current.parent) {
+    const box = current.kind === HORIZONTAL_SCROLL_KIND ? undefined : scrollBox(current);
+    if (box !== undefined) return box;
+  }
+  return undefined;
+}
+
+/** Android's `HorizontalScrollView`, which scrolls sideways only, so a vertical drag on it moves nothing. */
+const HORIZONTAL_SCROLL_KIND = 'horizontal-scroll-view';
+
+/**
+ * Platform element types that scroll: `scroll-view` (iOS and Android
+ * `ScrollView`, React Native's `ScrollView`), `table` and `collection-view`
+ * (iOS `UITableView` and `UICollectionView`, SwiftUI lists), and the Android
+ * lists (`RecyclerView`, `ListView`, `GridView`, React Native's `FlatList`).
+ */
+const SCROLL_KINDS: ReadonlySet<string> = new Set([
+  'scroll-view',
+  'horizontal-scroll-view',
+  'nested-scroll-view',
+  'table',
+  'collection-view',
+  'recycler-view',
+  'list-view',
+  'abs-list-view',
+  'grid-view',
+]);
+
+/**
+ * Returns the node's `ScrollBox` if it is a visible, non-empty scroll
+ * container in `SCROLL_KINDS` or marked scrollable by Android.
+ */
+function scrollBox(entry: ProjectedNode): ScrollBox | undefined {
+  const rect = entry.node.rect;
+  const scrolls = SCROLL_KINDS.has(entry.kind) || entry.raw.scrollable === true;
+  if (!scrolls || entry.node.states?.hidden === true) return undefined;
+  if (rect === undefined || rect.width <= 0 || rect.height <= 0) return undefined;
+  return { ...rect, hiddenAbove: entry.raw.hiddenContentAbove === true, hiddenBelow: entry.raw.hiddenContentBelow === true };
+}
+
+/**
+ * Returns the smallest scroll container containing `point` that can scroll in
+ * `direction`.
+ */
+export function scrollBoxAt(index: readonly ProjectedNode[], point: Point, direction: ScrollDirection): ScrollBox | undefined {
+  const vertical = direction === 'up' || direction === 'down';
+  let found: ScrollBox | undefined;
+  for (const entry of index) {
+    const box = vertical && entry.kind === HORIZONTAL_SCROLL_KIND ? undefined : scrollBox(entry);
+    if (box !== undefined && contains(box, point) && (found === undefined || box.width * box.height < found.width * found.height)) found = box;
+  }
+  return found;
 }

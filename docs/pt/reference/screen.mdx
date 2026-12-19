@@ -58,7 +58,7 @@ Toda consulta aceita `visible: true`; veja
 
 #### `getByRole`
 
-Corresponde a nós pelo [papel](#types), opcionalmente restritos a um nome
+Corresponde a nós pelo papel, opcionalmente restritos a um nome
 acessível e a estados.
 
 ```ts
@@ -75,7 +75,7 @@ screen.getByRole('heading', /welcome/i, { level: 1 });
 
 O nome acessível vem em segundo lugar, uma string ou uma `RegExp`, com as
 outras opções depois do nome. A forma de objeto, `{ name: 'Save' }`, é a
-mesma consulta. As opções são [`RoleOptions`](#types): `pressed` é o estado
+mesma consulta. As opções são `RoleOptions`: `pressed` é o estado
 pressionado de um botão de alternância, e `level` é um nível de título, de 1
 a 6, ou o `aria-level` de um item de lista, de uma linha ou de um item de
 árvore.
@@ -105,7 +105,7 @@ que pode incluir um nó rolado para fora da área visível: veja
 
 ##### Alias `img`
 
-`img` é um alias, não um papel ([`RoleAlias`](#types)).
+`img` é um alias, não um papel (`RoleAlias`).
 `getByRole('img', { name })` cria a mesma consulta que
 `getByRole('image', { name })`. Na web, `image` abrange `<img>` com texto
 alternativo e qualquer elemento com `role="img"`. Um `<img alt="">` é
@@ -1087,7 +1087,7 @@ await row.click({ modifiers: ['Shift'] });
 await screen.getByText('Shipping address').tap({ count: 3 });
 ```
 
-`click` é um alias de `tap`. As opções são [`TapOptions`](#types):
+`click` é um alias de `tap`. As opções são `TapOptions`:
 
 - `count`: quantos toques seguidos, um inteiro seguro positivo, padrão 1. Em
   um navegador, os cliques chegam como um único clique múltiplo, então um
@@ -1740,190 +1740,6 @@ correspondência que o app substituiu enquanto era lida.
 | `isVisible()`, `isHidden()` | `false`, `true` | `LOCATOR_AMBIGUOUS` |
 | Asserções | Fazem polling até o tempo limite, depois `ASSERTION_FAILED` | `LOCATOR_AMBIGUOUS` |
 | Qualquer uma dessas operações sob um frame que não está no documento | Como zero correspondências para `count()`, `all()`, `allTextContents()`, `isVisible()` e `isHidden()`; ações e leituras fazem polling pelo frame até o tempo limite, depois `LOCATOR_NOT_FOUND`; asserções, depois `ASSERTION_FAILED` | `LOCATOR_AMBIGUOUS` quando vários frames correspondem |
-
-## Tipos
-
-```ts
-export type Role =
-  | 'button'
-  | 'link'
-  | 'textbox'
-  | 'searchbox'
-  | 'combobox'
-  | 'listbox'
-  | 'option'
-  | 'checkbox'
-  | 'radio'
-  | 'radiogroup'
-  | 'switch'
-  | 'slider'
-  | 'spinbutton'
-  | 'progressbar'
-  | 'meter'
-  | 'image'
-  | 'heading'
-  | 'tab'
-  | 'tablist'
-  | 'tabpanel'
-  | 'menu'
-  | 'menubar'
-  | 'menuitem'
-  | 'menuitemcheckbox'
-  | 'menuitemradio'
-  | 'toolbar'
-  | 'tooltip'
-  | 'tree'
-  | 'treeitem'
-  | 'list'
-  | 'listitem'
-  | 'table'
-  | 'grid'
-  | 'row'
-  | 'rowgroup'
-  | 'rowheader'
-  | 'cell'
-  | 'gridcell'
-  | 'columnheader'
-  | 'separator'
-  | 'group'
-  | 'article'
-  | 'figure'
-  | 'form'
-  | 'status'
-  | 'alert'
-  | 'dialog'
-  | 'alertdialog'
-  | 'main'
-  | 'navigation'
-  | 'banner'
-  | 'contentinfo'
-  | 'complementary'
-  | 'region';
-
-export type RoleAlias = 'img';
-
-export type TextMatch = string | RegExp;
-
-export interface TextMatchOptions {
-  exact?: boolean;
-  visible?: boolean;
-}
-
-export interface RoleOptions extends TextMatchOptions {
-  name?: TextMatch;
-  checked?: boolean;
-  disabled?: boolean;
-  selected?: boolean;
-  expanded?: boolean;
-  pressed?: boolean;
-  level?: number;
-}
-
-export interface ActionOptions {
-  timeout?: number;
-}
-
-export interface LongPressOptions extends ActionOptions {
-  duration?: number;
-}
-
-export interface PressSequentiallyOptions extends ActionOptions {
-  delay?: number;
-}
-
-export interface SwipeOptions {
-  direction: ScrollDirection;
-  momentum?: Momentum;
-  from?: never;
-  to?: never;
-  duration?: never;
-}
-
-export interface SwipePathOptions {
-  from: ScreenPoint;
-  to: ScreenPoint;
-  duration?: number;
-  direction?: never;
-  momentum?: never;
-}
-
-export type Point = ViewportPoint; // { x: number; y: number }
-
-export type ScreenCoordinate = number | `${number}%`;
-
-export interface ScreenPoint {
-  readonly x: ScreenCoordinate;
-  readonly y: ScreenCoordinate;
-}
-
-export interface ClickOptions extends ActionOptions {
-  modifiers?: readonly KeyModifier[];
-}
-
-export type KeyModifier = 'Shift' | 'Control' | 'Alt' | 'Meta' | 'ControlOrMeta';
-
-export interface TapOptions extends ClickOptions {
-  position?: Point;
-  count?: number;
-}
-
-export type SelectOption =
-  | string
-  | { label: string; value?: never; index?: never }
-  | { value: string; label?: never; index?: never }
-  | { index: number; label?: never; value?: never };
-
-export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
-
-export type ScrollEdge = 'top' | 'bottom' | 'left' | 'right';
-
-export type Momentum = 'none' | 'slow' | 'fast';
-
-export interface ScreenQueries {
-  getByRole(role: Role | RoleAlias, options?: RoleOptions): Locator;
-  getByRole(role: Role | RoleAlias, name: TextMatch, options?: Omit<RoleOptions, 'name'>): Locator;
-  getByLabel(text: TextMatch, options?: TextMatchOptions): Locator;
-  getByPlaceholder(text: TextMatch, options?: TextMatchOptions): Locator;
-  getByText(text: TextMatch, options?: TextMatchOptions): Locator;
-  getByDisplayValue(value: TextMatch, options?: TextMatchOptions): Locator;
-  getByTestId(id: TextMatch, options?: { visible?: boolean }): Locator;
-}
-
-export type ScreenScope = Omit<Screen, 'navigate' | 'back' | 'screenshot' | 'startRecording' | 'stopRecording'>;
-
-export interface RecordingOptions {
-  readonly name?: string;
-}
-
-export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
-
-export interface RecordedVideoFile {
-  readonly path: string;
-  readonly startedAt: string;
-}
-
-export interface RecordedVideoLink {
-  readonly url: string;
-  readonly mediaType: string;
-  readonly startedAt: string;
-}
-
-export interface ScreenshotClip {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface ScreenScreenshotOptions {
-  fullPage?: boolean;
-  clip?: ScreenshotClip;
-}
-
-```
-
-`Screen` e `Locator` estendem `ScreenQueries`. O escopo de um frame tem só as
-consultas: toque, role e leia por meio de um localizador criado nele.
 
 ## Relacionados
 

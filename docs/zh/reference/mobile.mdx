@@ -176,6 +176,9 @@ mobile({ platform: 'ios', transition: 800 }); // default: 500
 
 - 未移动的控件仅在键盘可见性未变化时才会立即操作。打开或关闭键盘同样使用剩余的过渡预算。
 - 测试中的屏幕滑动会等待剩余预算耗尽后再滚动。
+- 测试中在屏幕某个点上的操作（`screen.tapAt`、`screen.doubleTapAt`、`screen.swipe({ from, to })`），如果上一次操作之后没有读取过屏幕，同样会等待剩余预算耗尽：测试是盲选的这个点，而点没有可用于检查是否移动的控件，因此连续的盲点操作即使在静止的屏幕上也会在彼此之间等待。
+- 根据上一次操作之后的读取确定的点会立即执行：百分比（它会读取视口）、`tap({ position })`、`click({ position })`，以及回放的 `tap_at` 或 `swipe_at`。
+- 这段等待计入操作的超时。超时不足以容纳剩余预算，或不足以容纳其后滑动的 `duration` 时，操作以 `ACTION_FAILED` 失败，且不发送任何输入。
 
 如果控件在等待期间变化，操作会在自身超时范围内重新查找控件，再执行操作。
 
@@ -352,7 +355,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, device, screen 
 | [`clipboard`](#clipboard) | `Promise<string>` |
 | [`setClipboard`](#setclipboard) | `Promise<void>` |
 
-每个异步方法都会记录为名为 `device.<method>` 的步骤，受 `config.actionTimeout` 限制。改变屏幕的方法在 [`transition`](#transition) 预算中计为操作，具体列表见该条目。各条目使用的类型见[类型](#device-fixture)。
+每个异步方法都会记录为名为 `device.<method>` 的步骤，受 `config.actionTimeout` 限制。改变屏幕的方法在 [`transition`](#transition) 预算中计为操作，具体列表见该条目。
 
 | 抛出错误 | 发生条件 |
 | --- | --- |
@@ -764,7 +767,7 @@ await device.pressRemote('play-pause');
 
 大多数 Android TV 遥控器只有一个用于切换播放/暂停的播放键，对应 `play-pause`。`play` 是专用的播放键。
 
-[`RemoteKey`](#device-fixture) 列出了所有按键。在 Apple TV 上，`back` 和 `menu` 对应同一个 Siri Remote 按键。
+`RemoteKey` 列出了所有按键。在 Apple TV 上，`back` 和 `menu` 对应同一个 Siri Remote 按键。
 
 | 抛出错误 | 发生条件 |
 | --- | --- |
@@ -1139,111 +1142,6 @@ await agent.act('Open About and read the iOS version');
 - 声明 `app.bundleId` 并先调用 `app.open()`，让步骤从同一屏幕开始。
 - 通过 `device` 测试夹具在步骤之间切换应用，不要在单个步骤内部切换。
 - 在 [`device.openLink`](#openlink) 之后记录的步骤，会在链接再次到达相同屏幕时回放。
-
-## 类型
-
-### 引擎选项
-
-每个 `MobileOptions` 成员都在相应的[引擎](#engine)条目中声明。
-
-```ts
-export type PermissionState = 'grant' | 'deny' | 'reset';
-
-export type LaunchPermissions = Readonly<Partial<Record<DevicePermission, PermissionState>>> | 'all';
-```
-
-### 设备测试夹具
-
-每个 `Device` 成员都在相应的[设备](#device)条目中声明。
-
-```ts
-export interface OpenAppOptions {
-  readonly relaunch?: boolean;
-  readonly launchArguments?: LaunchArguments;
-  readonly permissions?: LaunchPermissions;
-}
-
-export type DevicePermission =
-  | 'camera'
-  | 'microphone'
-  | 'photos'
-  | 'contacts'
-  | 'notifications'
-  | 'calendar'
-  | 'location'
-  | 'reminders'
-  | 'motion'
-  | 'siri'
-  | 'media-library';
-
-export type RemoteKey =
-  | 'up'
-  | 'down'
-  | 'left'
-  | 'right'
-  | 'select'
-  | 'back'
-  | 'menu'
-  | 'home'
-  | 'play'
-  | 'pause'
-  | 'play-pause'
-  | 'stop'
-  | 'rewind'
-  | 'fast-forward'
-  | 'next'
-  | 'previous';
-
-export type HardwareButton = 'volume-up' | 'volume-down' | 'power';
-
-export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
-
-export type FoldPose = 'closed' | 'half-open' | 'open';
-
-export interface InstallAppOptions {
-  readonly app?: string;
-  readonly reinstall?: boolean;
-}
-
-export interface InstalledApp {
-  readonly app: string;
-  readonly bundleId?: string;
-}
-
-export interface ForegroundApp {
-  readonly name: string;
-  readonly bundleId?: string;
-}
-
-export type BiometricSensor = 'faceid' | 'touchid' | 'fingerprint';
-
-export interface DeviceSession {
-  readonly platform: MobilePlatform;
-  readonly session: string;
-  readonly deviceId: string;
-  readonly deviceName: string;
-  readonly selection: DeviceSelection;
-  readonly client: DeviceSessionClient;
-}
-
-export interface DeviceSelection {
-  readonly platform: MobilePlatform;
-  readonly device?: string;
-  readonly udid?: string;
-  readonly serial?: string;
-}
-```
-
-| 字段 | 说明 |
-| --- | --- |
-| `DeviceSession.session` | `e2e-<target>-<worker slot>`，`launch()` 宿主为 `e2e-<target>-<hostId>-<worker slot>`，设置 [`session`](#session) 选项时为 `<session>-<worker slot>`。 |
-| `DeviceSession.deviceId` | 模拟器 UDID 或 Android 序列号。 |
-| `DeviceSession.selection` | 将其展开到可在 `app.open()` 之前运行的调用中。 |
-| `DeviceSelection` | 平台，以及 `device`（名称）、`udid`（模拟器 UDID）或 `serial`（Android 序列号）之一。 |
-
-### 导出类型
-
-`MobileEngine`、`MobileOptions`、`MobilePlatform`、`DevicePermission`、`LaunchPermissions`、`PermissionState`、`DeviceClientConfig`、`DeviceConnection`、`DeviceDaemon`、`DeviceProvider`、`DeviceLease`、`DeviceReleaseContext`、`DeviceRequest`、`Device`、`DeviceSession`、`DeviceSessionClient`、`DeviceSelection`、`DeviceOrientation`、`BiometricSensor`、`ForegroundApp`、`FoldPose`、`InstallAppOptions`、`InstalledApp`、`OpenAppOptions`、`MobileContext`、`MobileScreen` 和 `MobileKeyboard` 由 `@e2e-dev/mobile` 导出。运行时导出包括 `mobile`，以及带有 `device` 测试夹具类型的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。设备会在测试之间保留状态，因此 `device`、`app` 和 `screen` 是[工作进程测试夹具](/reference/test#worker-fixtures)，`beforeAll` 和 `afterAll` 也会得到它们。`mobileTools`、`tvTools` 和 `foldTools` 来自 `@e2e-dev/mobile/tools`。
 
 ## 相关内容
 

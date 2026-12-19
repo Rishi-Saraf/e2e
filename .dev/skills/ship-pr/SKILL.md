@@ -1,62 +1,36 @@
 ---
 name: ship-pr
-description: Take finished work in e2e-inc/e2e to a PR a human can review without fighting CI or bots - checks, verification against the built packages, a fresh-context self-review, the PR itself, then babysitting to the Ready for Human Review label. Use whenever you are asked to open, create, ship, or submit a PR, or when implementation is done and the next step is review.
+description: Take finished work in e2e-inc/e2e all the way to a PR ready for a human to merge - checks, real user-level verification, fresh-context architectural and bug review, opening the PR, and automatically babysitting until CI is green and e2e-oss-bot applies Ready for Human Review. Use whenever work is ready to ship or open as a PR.
 metadata:
   internal: true
 ---
 
 # Ship a PR
 
-The finish line is a PR labeled `Ready for Human Review`: verified against built packages, reviewed fresh, green, and every thread handled. Run each step; if something cannot run, say so plainly in the handoff.
+Deliver work end-to-end so the PR is fast to merge. Finish line: verified against built packages, reviewed fresh, opened ready, green in CI, all threads handled, and `e2e-oss-bot` has applied `Ready for Human Review`. Never stop after opening the PR to ask whether to babysit - start babysitting automatically.
 
-## 1. Checks
+## 1. Checks and verification
 
-If you edited docs or skills, follow [authoring-docs](../authoring-docs/SKILL.md) before checking. Then build **once** and run targeted tests:
+- Run `pnpm check` and targeted unit tests for touched packages (skip full-repo `pnpm test` and benchmark suites CI already runs).
+- Rebuild (`pnpm build`) and verify the real behavior a user actually sees against built `dist/` (both happy and failure paths), not just mocked unit tests. Capture visual/CLI or `pnpm bench:ab` evidence only when [writing-pr](../writing-pr/SKILL.md) calls for it.
+- Check contracts `pnpm check` cannot infer: changeset for user-visible `packages/*` changes ([writing-changesets](../writing-changesets/SKILL.md)), public `.d.ts` / `sdk-types.ts` / wire schema parity, `.github/filters.yml` for new build/benchmark inputs, and English `docs/` only for user-facing behavior or API changes ([authoring-docs](../authoring-docs/SKILL.md)).
 
-```bash
-pnpm check                                     # builds dist + lint, dead code, typecheck, error codes, peer ranges, changesets, examples, plugins, docs
-pnpm --filter <touched-pkg> run test:unit      # or vitest run <file>; packages/core changes also run packages/e2e
-```
+## 2. Fresh-context review
 
-Skip full-repo `pnpm test`, `pnpm test:testbed`, and `pnpm test:web-benchmark` locally (they rebuild and CI runs the full matrix).
+Spawn independent reviewers with no conversation history using [references/review-prompt.md](references/review-prompt.md) (fill in `<base>`):
+- If the environment can delegate to both OpenAI's and Anthropic's best available models, spawn **two** reviewers (one on each) and reconcile their findings.
+- Otherwise spawn **one** reviewer (or re-read the diff cold against the prompt yourself if subagents are unavailable, and note that in the handoff).
 
-Double-check what `pnpm check` can't see:
-- Changeset for user-visible `packages/*` changes ([writing-changesets](../writing-changesets/SKILL.md)).
-- English docs updated for user-facing API or behavior changes (vendor SVG logo + overview card for new integration/CI/migration pages). Skip docs for bug fixes that just make expected behavior work or only affect implementation details ([authoring-docs](../authoring-docs/SKILL.md#where-a-fact-goes)). Edit `skills/e2e/` only when an existing rule, command, example, or doc-table route changed, and run `pnpm plugins:sync` after any `skills/` edit.
-- Public API diffs checked in emitted `.d.ts` + `packages/e2e/tests/types/sdk-types.ts`; wire changes update schema + valid/invalid fixtures + producer.
-- New build inputs or benchmark deps added to `.github/filters.yml`.
+Fix real user-hittable bugs and architectural complexity; reject academic edge cases, pre-existing issues, and out-of-scope asks. Re-verify after behavioral fixes.
 
-## 2. Verify against built `dist/`
+## 3. Open and babysit (automatic)
 
-Pick the smallest real check that proves the behavior a user sees - don't run an exhaustive checklist of unrelated suites. Rebuild after every edit (`pnpm build`); stale `dist/` is the #1 false result.
-
-- Run the built CLI directly from the app directory (`pnpm run <script> -- --flag` forwards `--` as a file arg):
-  - Runner / CLI / locator / config / reporters: `cd apps/testbed && node node_modules/e2e/dist/cli/bin.js run tests/<file>.e2e.ts`
-  - `@e2e-dev/web` or agent changes: relevant `apps/web-benchmark` test (build the Next app once if scenarios changed; committed recordings replay read-only under `CI=1`; inspect `--ai-trace` with `npx unbox-ai`).
-  - `e2e mcp`: drive `.mcp.json` on the testbed (restart the MCP server after rebuilding `dist/`).
-  - `e2e init` or packaging: verify `init` with packed tarballs in a scratch project under `/tmp`.
-  - Exercise the failure path too, read actual CLI output and artifacts (`.e2e/report.json`, `trace.md`), and `grep -r` secrets under `.e2e/` for secret changes. On `APP_ALREADY_RUNNING`, wait or ask - never kill another process.
-- Capture only the evidence [writing-pr](../writing-pr/SKILL.md) calls for: main-vs-branch comparison for fixes (temporary worktree `/tmp/e2e-main` if already edited; remove when done), `pnpm bench:ab` for perf claims or runner/agent/engine changes, `pnpm record:terminal` for terminal output/UI changes, `--video` for on-screen engine/locator/agent behavior.
-
-## 3. Fresh-context self-review
-
-Spawn **one** reviewer with no conversation history using [references/review-prompt.md](references/review-prompt.md) (fill in `<base>`). Check each finding against the code: fix real in-scope defects, reject pre-existing or out-of-scope asks, re-run targeted tests (skip for docs/comment edits), and re-verify step 2 if observed behavior changed.
-
-If you can't spawn a subagent, re-read the diff cold against the prompt yourself and say so in the handoff.
-
-## 4. Commit and open
-
-- Branch off current `origin/main`; use Conventional Commits.
-- Write title and body per [writing-pr](../writing-pr/SKILL.md) (<=120 visible words, Linear ticket id for team PRs, [unslop](../../../.claude/skills/unslop/SKILL.md)).
-- Open ready, not draft: `gh pr create --base <base> --title ... --body-file <file> --attach <media>` (`gh` 2.99+; use `main`, or the lower branch for a stacked PR). Open all stack layers bottom-up before babysitting.
-
-## 5. Babysit
-
-Run [babysit](../babysit/SKILL.md) until `Ready for Human Review` is on (from a fork, comment `/ready`). After any later push, babysit again to restore the label, and update the PR body in place per [writing-pr](../writing-pr/SKILL.md#after-pushing-to-an-open-pr) if behavior, API, or scope changed.
+- Branch off current `origin/main` with Conventional Commits, open ready (not draft), and write title/body per [writing-pr](../writing-pr/SKILL.md). For stacks, open layers bottom-up.
+- **Immediately run [babysit](../babysit/SKILL.md)** without asking. Stay on it until CI is green, every thread is handled, and `e2e-oss-bot` has applied `Ready for Human Review` (never add `Ready for Human Review` yourself). Update the PR body in place after pushes that change behavior, API, or scope.
 
 ## Handoff
 
-Keep the handoff brief and direct (don't repeat the PR body):
+Only hand back once `Ready for Human Review` is on (or a thread genuinely needs a human decision). Keep it brief:
 - PR URL and label state
-- Review findings fixed vs dismissed
-- Anything needing the human: escalated threads, unverified parts, declined scope, or open questions (questions belong here, never in the PR body)
+- Findings fixed vs dismissed
+- Anything still needing the human (escalated questions, unverifiable parts)

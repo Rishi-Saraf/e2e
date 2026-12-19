@@ -87,6 +87,12 @@ Uma opção sem padrão listado fica desligada, a menos que seja passada.
 Cria a estrutura de um projeto e adiciona o `e2e` a `devDependencies`. Ele
 pula os arquivos de configuração e de teste que já existem.
 
+Para uma configuração nova, `--yes` sem `--gateway` seleciona o Vercel AI
+Gateway. Um agente de código deve primeiro perguntar qual login usar e
+esperar sua escolha. Passe `--gateway codex`, `--gateway claude-code` ou
+`--gateway copilot` para usar um login existente. Escolha `--gateway none`
+para usar só localizadores.
+
 <CodeGroup>
 ```bash npm
 npx e2e init --yes

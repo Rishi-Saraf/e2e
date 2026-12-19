@@ -20,8 +20,9 @@ export const RELEASE = '**Release:**';
 
 /** The `minor` and `major` bumps in `changeset` of a `0.x` package in `versions` that its summary does not allow. */
 export function disallowedBumps(changeset: Changeset, versions: ReadonlyMap<string, string>): { name: string; type: 'minor' | 'major' }[] {
-  const allowed = changeset.summary.startsWith(RELEASE) ? ['minor', 'major'] : changeset.summary.startsWith(BREAKING) ? ['minor'] : [];
+  if (changeset.summary.startsWith(RELEASE)) return [];
+  const breaking = changeset.summary.startsWith(BREAKING);
   return changeset.releases.flatMap(({ name, type }) =>
-    (type === 'minor' || type === 'major') && !allowed.includes(type) && versions.get(name)?.startsWith('0.') === true ? [{ name, type }] : [],
+    ((type === 'minor' && !breaking) || type === 'major') && versions.get(name)?.startsWith('0.') === true ? [{ name, type }] : [],
   );
 }

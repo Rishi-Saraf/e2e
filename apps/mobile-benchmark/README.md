@@ -31,8 +31,8 @@ from the directory it runs in.
 - `e2e.config.ts` + `tests/`: the deterministic suite, locators only.
 - `e2e.agent.config.ts` + `tests-agent/`: the agentic suite, derived from the
   deterministic config. One `agent.act` per scenario (Control Inventory
-  excepted) with the catalog description as its goal and a deterministic
-  check on the success message.
+  and Tap After Scroll excepted) with the catalog description as its goal
+  and a deterministic check on the success message.
   A scenario whose tree is merged or hidden on purpose tells the model so
   and is judged from a screenshot; one whose surface renders out of process
   (PassKit, the photo picker) says the sheet is not in the tree, and the
@@ -41,12 +41,13 @@ from the directory it runs in.
   harness cannot finish yet are declared with a `gap` and skip with that
   reason, so every run shows what is still missing.
 
-The deterministic suite runs in CI on every pull request and push to main
-that reaches it, never in the merge queue (`.github/workflows/mobile.yml`):
+The deterministic suite runs in CI on non-draft pull requests that change
+mobile-specific files (`mobile` in `.github/filters.yml`), and daily on `main`
+via `nightly-agent-device.yml` (`.github/workflows/mobile.yml`):
 an iOS simulator on a macOS runner and an Android emulator on Linux, with the
 Expo build cached per native fingerprint and its JS bundle repacked on a hit.
-The agentic suite runs there too, for this repository's branches and on
-main, where a fork's change first meets it. It replays
+The agentic suite runs there too, for this repository's branches and in the
+nightly run on `main`, where a fork's change first meets it. It replays
 the recordings committed under `.e2e/cache/` and calls the model for a step
 with none. Both platforms' entries are recorded on a Mac with `test:agent`
 (below), an iPhone 17 Pro simulator on the pinned iOS runtime and a Pixel 7
@@ -76,10 +77,10 @@ on the CI simulator only, and strict mode waits on them.
   recorded end state, `Microphone enabled`, does not show.
 Each job posts its run to the pull request as one comment (`e2e ios:
 44 passed`, `e2e android agent: ...`) through `@e2e-dev/github`, like the web
-benchmark's two. A fork's pull request has a read-only token and main has no
-pull request, so there the run goes to the job summary only. The second pass
-over failed tests updates the same report, so a test it recovered reads as
-flaky.
+benchmark's two. A fork's pull request has a read-only token and manual or
+nightly runs have no pull request, so there the run goes to the job summary
+only. The second pass over failed tests updates the same report, so a test it
+recovered reads as flaky.
 
 ## Running
 
@@ -136,7 +137,9 @@ hide or merge the tree on purpose, so success is only visible in pixels.
 Control Inventory is the exception: it is not a hard surface and has no
 success state. It holds plain controls with every state exposed, for the
 deterministic suite (`tests/controls.e2e.ts`, `tests/device-fixture.e2e.ts`);
-the agentic suite leaves it out.
+the agentic suite leaves it out. Tap After Scroll is the same kind of
+screen: a long list under a fixed header that shows the last pressed row
+and the press count, for `tests/scroll-and-tap.e2e.ts`.
 
 The Login Form and Flattened Login account is declared as the `benchmark`
 credential in `e2e.config.ts`, so tests reach it through
@@ -169,6 +172,7 @@ credential in `e2e.config.ts`, so tests reach it through
 | Apple Pay (iOS)             | Out-of-process PassKit sheet the agent must authorize                       |
 | Apple Pay Billing (iOS)     | PassKit sheet requiring a billing address filled from vision before paying  |
 | Control Inventory           | Plain controls, one exercise per runner verb, read, and matcher             |
+| Tap After Scroll            | A fixed header proves each row press after long scrolls in both directions  |
 
 ### Apple Pay fixture
 

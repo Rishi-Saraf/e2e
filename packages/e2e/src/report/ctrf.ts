@@ -8,7 +8,7 @@
 
 import path from 'node:path';
 import { recordedText, sanitizeRecordedText } from '@e2e-dev/core/lib/internal/errors';
-import { builtin } from './builtin-id.ts';
+import { builtinFile } from './builtin-id.ts';
 import type { Reporter } from '../run-types.ts';
 import type { Report1Document, ReportError, ReportResult, ReportSerialGroup, ReportStep } from './build.ts';
 import { repeatSuffix } from './format.ts';
@@ -294,6 +294,14 @@ function representedAttempts(views: readonly AttemptView[], verdict: AttemptView
   };
 }
 
+/** An interruption belongs to the final attempt, even if an earlier attempt determined the verdict. */
+function resultMessage(result: ReportResult, status: CtrfStatus, final: AttemptView, represented: AttemptView | undefined): string | undefined {
+  if (result.status === 'skipped') return skippedMessage(result);
+  if (result.status === 'interrupted') return `interrupted: ${final.error?.message ?? 'the run was stopped'}`;
+  if (status === 'failed') return represented?.error?.message ?? result.status;
+  return undefined;
+}
+
 /** A result as one CTRF test standing for its verdict attempt, with the attempts it ran before that as `retryAttempts`. */
 function renderResult(result: ReportResult, groups: ReadonlyMap<string, ReportSerialGroup>, options: CtrfReportOptions, clean: Clean): CtrfTest {
   const view = outcome(result, groups);
@@ -308,15 +316,8 @@ function renderResult(result: ReportResult, groups: ReadonlyMap<string, ReportSe
   // The represented attempt's mark: a retry the run cut after it set none of its own.
   const expected = result.attempts.find((attempt) => attempt.id === represented?.id)?.expectedFailure;
   const error = represented?.error;
-  const message =
-    result.status === 'skipped'
-      ? clean(skippedMessage(result))
-      : result.status === 'interrupted'
-        ? clean(`interrupted: ${view.final.error?.message ?? 'the run was stopped'}`)
-        : status === 'failed'
-          ? // A result with no error of its own (a test that vanished before it ran) says its status, as `junit` does.
-            clean(error?.message ?? result.status)
-          : undefined;
+  const reason = resultMessage(result, status, view.final, represented);
+  const message = reason === undefined ? undefined : clean(reason);
   const files = represented === undefined ? [] : attachments(represented, options, clean);
   const steps = represented?.steps ?? [];
   const extra = {
@@ -448,17 +449,9 @@ export interface CtrfReporterOptions {
  * when the report itself was not written.
  */
 export function ctrf(options: CtrfReporterOptions = {}): Reporter {
-  return builtin('ctrf', {
-    name: 'ctrf',
-    reportFiles: (run) =>
-      run.reportPath === undefined
-        ? []
-        : [
-            {
-              path: options.outputFile ?? path.join(run.outputDir, 'ctrf.json'),
-              content: renderCtrfReport(run.report, { artifactsDir: attachmentBase(run), redact: run.redact }),
-              label: 'CTRF',
-            },
-          ],
-  });
+  return builtinFile('ctrf', (run) => ({
+    path: options.outputFile ?? path.join(run.outputDir, 'ctrf.json'),
+    content: renderCtrfReport(run.report, { artifactsDir: attachmentBase(run), redact: run.redact }),
+    label: 'CTRF',
+  }));
 }

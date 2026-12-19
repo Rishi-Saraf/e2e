@@ -388,6 +388,12 @@ reproduzi-los em execuções futuras sem nenhuma chamada ao modelo. Passe um
 o nome padrão. O cache também usa o app, as configurações efetivas da engine, o
 nome do agente, a instrução, os params e a ocorrência dentro do contexto.
 
+Para fazer o replay de uma gravação local em um host de preview, passe o mesmo
+[`identity` e `environment`](/reference/core#app) para `launch()` ou `prepare()`
+nos dois hosts, por exemplo `app: { url, identity: 'shop', environment: 'test' }`.
+Defina `cache: 'read-only'` no preview para que ele não possa substituir nem
+apagar a gravação compartilhada.
+
 As gravações são salvas quando o contexto fecha, se uma verificação que passou,
 como `locator.waitFor()`, `agent.assert()` ou `agent.waitFor()`, veio depois do
 passo. Um passo do agente que falha descarta as gravações não confirmadas. Veja

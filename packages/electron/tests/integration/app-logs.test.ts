@@ -155,7 +155,11 @@ describe('the app log', () => {
     await context.onDialog('accept');
     await context.app.open();
 
-    await expect.poll(() => events.map((event) => event.type === 'console' ? `console ${event.traceOnly === true ? 'trace only' : 'kept'}: ${event.text.split(':')[0]}` : event.type === 'system' ? `system: ${event.text}` : event.type)).toEqual(expect.arrayContaining([
+    await expect.poll(() => events.map((event) => {
+      if (event.type === 'console') return `console ${event.traceOnly === true ? 'trace only' : 'kept'}: ${event.text.split(':')[0]}`;
+      if (event.type === 'system') return `system: ${event.text}`;
+      return event.type;
+    })).toEqual(expect.arrayContaining([
       'console trace only: Failed to load resource',
       expect.stringMatching(/^system: alert dialog opened/),
     ]));

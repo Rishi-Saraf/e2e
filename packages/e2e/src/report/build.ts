@@ -728,7 +728,10 @@ function serializeTarget(target: ResolvedTarget): ReportTarget {
 
 /** The exit-code status the report builder starts from; `blocked` is derived from the results there. */
 export function statusOf(exitCode: BuildReportOptions['exitCode']): BuildReportOptions['status'] {
-  return exitCode === 0 ? 'passed' : exitCode === 1 ? 'failed' : exitCode === 130 ? 'interrupted' : 'error';
+  if (exitCode === 0) return 'passed';
+  if (exitCode === 1) return 'failed';
+  if (exitCode === 130) return 'interrupted';
+  return 'error';
 }
 
 /**

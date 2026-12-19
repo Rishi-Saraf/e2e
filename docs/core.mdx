@@ -152,8 +152,10 @@ session holds, whether that is another launch or a worker of `e2e run`.
 
 - Boot one free device per launch. Inside a test, the run's workers hold their
   devices first: by default a local run drives as many booted devices as it
-  has workers and test files. Leave one free with `--workers`, or name the
-  run's devices in the target's `device` option.
+  has workers and test files. Locally, leave one free with `--workers`, or name
+  each target's or launch's devices in `device`. In CI (`CI=true`), leaving an
+  extra unpinned booted device fails with `INVALID_CONFIG`, so set `device` on
+  each target and launch.
 - Without a `device` option, two launches that open at the same moment can read
   the same booted device as free. The one that loses moves to the next free
   device. When none is left, its launch fails. A target
@@ -245,14 +247,25 @@ like a document-based app, needs `headed: true` or
 ## Keep a signed-in state
 
 `context.storage.get()` reads a browser context's cookies and local storage
-as one `Blob`. Pass it to `launch()` to start signed in. `storage.set(blob)` replaces the storage
-of an open context, and `storage.clear()` empties it. An engine with no
-storage to read, such as `mobile()`, throws `UNSUPPORTED_CAPABILITY`.
+or a mobile app's persisted data as one `Blob`. Pass it to
+`launch(engine, { app, storage })` in a later run to start signed in.
+`storage.set(blob)` replaces the storage of an open context. `storage.clear()`
+clears browser storage or resets the mobile app. On iOS, the reset leaves
+keychain items in place, so the app may stay signed in. An engine with no storage to read throws
+`UNSUPPORTED_CAPABILITY`.
+
+In a browser, you can also reuse the login in a second context:
 
 ```ts
 const storage = await context.storage.get();
 await using next = await launch(web(), { app: { url: 'https://shop.example.com' }, storage });
 ```
+
+On mobile, install the app before restoring and call `app.open()` afterward.
+A second local launch needs another free device. Use a dedicated iOS
+simulator because the snapshot includes its entire keychain.
+On Android, reading storage stops the app, and Keystore keys stay on the
+device. See [mobile storage support](/mobile#what-differs-from-the-web).
 
 The blob holds credentials in the clear: keep it out of logs and version
 control, and encrypt it yourself if you write it to disk. It restores only

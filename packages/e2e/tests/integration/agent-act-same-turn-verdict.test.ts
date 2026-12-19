@@ -271,12 +271,24 @@ describe('a verdict sent in the same turn as the last action', () => {
       }
     }, 120_000);
 
-    it('takes the verdict after an iterable that ends well, and the model reads its last output', async () => {
+    it.each([
+      ['an iterable that ends well', tool({
+        description: 'Run the check',
+        inputSchema: z.object({}),
+        execute: () => outputs(['checking', 'all rows present']),
+      })],
+      ['an image result with no text', tool({
+        description: 'Check the screenshot',
+        inputSchema: z.object({}),
+        execute: () => ({ text: undefined, pixels: { data: new Uint8Array([0]) } }),
+        toModelOutput: () => ({ type: 'text', value: '1 image' }),
+      })],
+    ] as const)('takes the verdict after %s without another model call', async (_, check) => {
       const model = installFakeLoopModel((call) => {
         if (call.turn > 1) throw new Error(`unexpected turn ${String(call.turn)}: ${call.lastToolResult}`);
         return [{ toolName: 'check', input: {} }, { toolName: 'complete_step', input: PASSED }];
       });
-      const executor = checkExecutor(tool({ description: 'Run the check', inputSchema: z.object({}), execute: () => outputs(['checking', 'all rows present']) }));
+      const executor = checkExecutor(check);
       const { outcome, project } = await runProject(
         { 'tests/check.e2e.ts': TOOL_SUITE },
         { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model, executor } } } },

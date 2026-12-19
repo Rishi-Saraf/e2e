@@ -43,7 +43,7 @@ e2e 用一个 Node 包替代 Appium 服务器、驱动和客户端库。`@e2e-de
 | `appium:app` | `app: { appPath }`。自行安装构建产物，参阅[指定你的应用](/mobile#point-at-your-app) |
 | `appium:bundleId`, `appium:appPackage` | `app: { bundleId }`，即 `app.open()` 启动的应用 |
 | `appium:processArguments`, `appium:optionalIntentArguments` | `app.launchArguments`，字符串列表 |
-| `appium:permissions` | `app.permissions: { camera: 'grant' }`。每个 [`DevicePermission`](/reference/mobile#device-fixture) 名称接受 `grant`、`deny` 或 `reset` |
+| `appium:permissions` | `app.permissions: { camera: 'grant' }`。每个 [`DevicePermission`](/reference/mobile#launch-arguments-and-permissions) 名称接受 `grant`、`deny` 或 `reset` |
 | `appium:noReset` | 默认为 `true`，因此不会清除应用数据。若需 `false` 的行为，在测试开始时调用 `app.clearState()` |
 | `appium:fullReset` | `device.installApp(path, { reinstall: true })` |
 | `appium:newCommandTimeout`, WebDriverAgent 超时 | 无需设置。操作使用 `actionTimeout`，断言使用 `assertionTimeout`，测试使用 `timeout` |

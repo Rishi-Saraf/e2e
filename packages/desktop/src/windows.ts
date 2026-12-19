@@ -17,7 +17,11 @@ import type { ProjectedScreen } from './nodes.ts';
  * unreadable window of the app, it would let a negative assertion pass.
  */
 export function byPreference(windows: readonly RawWindow[]): RawWindow[] {
-  const rank = (window: RawWindow): number => (window.is_focused === true ? 0 : window.is_main === true ? 1 : window.visible !== false ? 2 : 3);
+  const rank = (window: RawWindow): number => {
+    if (window.is_focused === true) return 0;
+    if (window.is_main === true) return 1;
+    return window.visible !== false ? 2 : 3;
+  };
   return windows.filter((window) => window.system !== true).toSorted((a, b) => rank(a) - rank(b));
 }
 
@@ -96,10 +100,12 @@ export function sheetKey(window: RawWindow): string | undefined {
   return window.sheet_id ?? UNKNOWN_SHEET;
 }
 
-/** Whether two sheet keys name the same sheet: both none, or both sheets with the same key. A sheet with no key matches none. */
-export function sameSheet(a: string | undefined, b: string | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b;
-  return a !== UNKNOWN_SHEET && a === b;
+/** A sheet with no key cannot be identified as the one that held focus before. */
+export function sheetChange(before: string | undefined, now: string | undefined): string | undefined {
+  if (before === now && before !== UNKNOWN_SHEET) return undefined;
+  if (before === undefined) return 'a sheet opened over the window';
+  if (now === undefined) return 'the sheet the point was taken on closed';
+  return 'another sheet took the place of the one the point was taken on';
 }
 
 /** Marks a failure as a read that could tell nothing of the app's windows, rather than one that found none. */

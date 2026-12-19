@@ -300,7 +300,8 @@ function findUrlSpans(text: string): { readonly start: number; readonly end: num
       const ch = text[end]!;
       if (/\s/.test(ch) || ch === '"' || ch === '<' || ch === '>') break;
       // Only treat `'` or `\`` as a closing delimiter when the URL opened with that quote and is followed by whitespace/end.
-      if ((ch === "'" || ch === '`') && ch === openQuote && (end + 1 === cap || /\s/.test(text[end + 1]!))) break;
+      const isClosingQuote = (ch === "'" || ch === '`') && ch === openQuote;
+      if (isClosingQuote && (end + 1 === cap || /\s/.test(text[end + 1]!))) break;
       end += 1;
     }
     const advanceTo = end;

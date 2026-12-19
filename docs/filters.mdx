@@ -10,7 +10,8 @@ import { Video } from './snippets/video.jsx';
 With `--changed-since <ref>`, a test filter leaves out the tests the change
 since that ref can't affect, and starts the files of the likeliest to fail first. The
 decision filter asks a [decision model](/decision-models), such as Jev, about
-each test. Without the flag, as on `main` and locally, every test runs.
+each test. If CI already picks test files from a pull request's diff, you
+can [pass that selection as JSON](#use-a-selection-from-ci).
 
 <Video>
   <video src="/images/filters.mp4" aria-label="Two runs side by side. With --changed-since, the decision filter leaves out 25 of 27 tests and the run passes in 12 seconds. The full run is still going after 30 seconds." muted loop playsInline controls />
@@ -79,6 +80,18 @@ works (for example `typeSafeAi.decisionModel('jev-latest')` directly via
 `@ai-sdk/typesafe-ai` with `TYPESAFE_AI_API_KEY`). Pass `providerOptions`
 for gateway settings like `{ gateway: { zeroDataRetention: true } }`.
 
+By default, diffs over 60 kB run every test. Enabling Jev's long context
+raises the diff limit to 450 kB and the combined limit for the diff and
+test files per call from 80 kB to 600 kB. TypeSafe says this mode is slower
+and less accurate.
+
+```ts
+decisionFilter({
+  model: typeSafeAi.decisionModel('jev-latest'),
+  providerOptions: { typesafe: { longContext: true } },
+});
+```
+
 ## Preview locally
 
 <CodeGroup>
@@ -101,14 +114,14 @@ changes first so the filter can read the diff.
 
 ## What always runs
 
-- The full suite whenever `--changed-since` isn't passed (or nothing changed
-  since the merge base).
+- All selected tests whenever `--changed-since` isn't passed (or nothing
+  changed since the merge base).
 - `--last-failed` reruns and subsequent `--watch` reruns.
 
 The decision filter also always runs:
 
 - Any test whose test file, setup file, or stored screenshots changed.
-- The full suite whenever your `e2e.config.*` or a dependency lockfile
+- All selected tests whenever your `e2e.config.*` or a dependency lockfile
   changes (like `pnpm-lock.yaml`, `Podfile.lock`, `gradle.lockfile`,
   `Gemfile.lock`, `go.sum`, `Cargo.lock`, or `libs.versions.toml`).
 
@@ -185,6 +198,41 @@ on:
       - run: npx e2e run ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'all-tests') && format('--changed-since origin/{0}', github.base_ref) || '' }}
 ```
 
+## Use a selection from CI
+
+Have your CI job write the test files the pull request affects to
+`selection.json` in the project root. Copy the exact `file` paths from
+`e2e list --reporter json`.
+
+```json title="selection.json"
+{ "include": ["tests/login.e2e.ts", "tests/checkout.e2e.ts"] }
+```
+
+Preview and run the selection without git history or a decision model.
+CI skips the `.only` check in excluded files. To check the whole suite
+first, run `e2e list` without file arguments or `--selection`.
+
+<CodeGroup>
+```bash npm
+npx e2e list --selection selection.json
+npx e2e run --selection selection.json
+```
+
+```bash pnpm
+pnpm exec e2e list --selection selection.json
+pnpm exec e2e run --selection selection.json
+```
+
+```bash bun
+bunx e2e list --selection selection.json
+bunx e2e run --selection selection.json
+```
+</CodeGroup>
+
+An empty list selects no tests. If you expect an empty list, pass
+[`--pass-with-no-tests`](/reference/cli#flags). In code, pass the same
+object to [`list` and `run`](/reference/runner#list) as `selection`.
+
 ## Write your own
 
 A filter is `{ name, filter }`: `filter` gets the tests and the change, and
@@ -257,7 +305,7 @@ export default {
 - Keep filtering work inside `filter()` rather than module top level, since
   worker processes also import your config file.
 
-See [`TestFilter`](/reference/config#testfilter) for the types.
+See [`filters`](/reference/config#filters) for every field.
 
 ## Next
 

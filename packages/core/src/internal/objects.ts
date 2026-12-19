@@ -12,6 +12,12 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Name an invalid input's type without including its potentially sensitive contents. */
+export function describeType(value: unknown): string {
+  if (value === null) return 'null';
+  return Array.isArray(value) ? 'an array' : typeof value;
+}
+
 /** Rejects arrays at the type level: the copy is a plain object, so an array-typed result would lie. */
 type PlainObject<T> = T extends readonly unknown[] ? never : T;
 

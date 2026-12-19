@@ -28,7 +28,7 @@ test('invite a teammate', async ({ agent }) => {
 | [`agent.waitFor`](#agent-waitfor) | `Promise<void>` |
 | [`agent.extract`](#agent-extract) | `Promise<InferOutput<Schema>>` |
 
-シグネチャは[型](#types)にあります。[予算](#budgets)では各メソッドのデフォルトタイムアウト、モデル呼び出し回数、アクション数と、それらを引き下げる際のルールを説明します。すべてのメソッドで `agent` を指定できます。設定済みエージェントの名前（`agents.<name>`）を渡すと、その呼び出しだけテストのエージェントに代わって実行します。
+[予算](#budgets)では各メソッドのデフォルトタイムアウト、モデル呼び出し回数、アクション数と、それらを引き下げる際のルールを説明します。すべてのメソッドで `agent` を指定できます。設定済みエージェントの名前（`agents.<name>`）を渡すと、その呼び出しだけテストのエージェントに代わって実行します。
 
 ### agent.act
 
@@ -44,7 +44,7 @@ const { summary, cache } = await agent.act('Sign in', {
 ```
 
 - `instruction` は NFC 正規化後の UTF-8 で 1〜8192 バイトです。
-- [`ActResult`](#types) にはステップの `summary`、消費した `modelCalls` と `actions`、[リプレイキャッシュ](/cache)の利用状況を示す `cache` が含まれます。
+- `ActResult` にはステップの `summary`、消費した `modelCalls` と `actions`、[リプレイキャッシュ](/cache)の利用状況を示す `cache` が含まれます。
 - エージェントは[アクションツール](#action-tools)で操作し、[画像ツール](#pixel-tools-screenshot-and-the-point-verbs)で必要なスクリーンショットを自ら要求します。
 
 | オプション | 型 | デフォルト |
@@ -55,8 +55,8 @@ const { summary, cache } = await agent.act('Sign in', {
 | `maxModelCalls` | `number` | `agents.<name>.maxModelCalls`, 25 |
 | `agent` | `string` | テストのエージェント |
 | [`tools`](/tools#pass-a-tool-to-one-call) | `defineTool` で定義したツール（名前指定） | なし |
-| `onAction` | [`ActionHook`](#types) | なし |
-| `onBeforeAction` | [`BeforeActionHook`](#types) | なし |
+| `onAction` | `ActionHook` | なし |
+| `onBeforeAction` | `BeforeActionHook` | なし |
 
 `params` の値は必ずコードから渡し、モデルには生成させません。実行ごとに変わる値は [`unique()`](#unique) で包みます。モデルに見える `Secret` の情報は名前と用途だけです。ランナーは入力前にモデルが選んだフィールドを確認します。有効で編集可能な入力欄である必要があり、パスワードならパスワード欄でなければなりません。`locator.fill` ではコードがフィールドを選ぶため、この確認は行いません。
 
@@ -65,7 +65,7 @@ const { summary, cache } = await agent.act('Sign in', {
 | イベントフィールド | 説明 |
 | --- | --- |
 | `index` | ステップのアクション予算における 1 始まりの位置。失敗した試行も番号を消費します。 |
-| `action` | [`ActionName`](#types)、または状態を変更するプロジェクトツールの場合は `tool:<name>`。 |
+| `action` | `ActionName`、または状態を変更するプロジェクトツールの場合は `tool:<name>`。 |
 | `summary` | アクションが行った内容（シークレットは秘匿済み）。 |
 | `source` | エグゼキューターがアクションを選んだ場合は `model`、キャッシュが再生した場合は `replay`。 |
 
@@ -371,149 +371,6 @@ await agent.assert('no overlay covers the checkout form', { vision: 'only' }); /
 `vision: true` または `'only'` では、セマンティック情報の取得に回復可能な失敗が起きても、エンジンが独立してマスキングを確認できれば、新しいスクリーンショットを使えます。`vision: false` では、取得の失敗によってモデルを呼ぶ前に判定を停止します。ツリーがないことを根拠に、画面が空だと判断することはできません。
 
 判定前に取得が失敗すると、レポートにはモデル呼び出し 0 回と記録され、`observationRevision` と `explanation` は省略されます。ステップのエラーには取得失敗の内容が入ります。許可された文法に従わない回答は、ステップの `schema` イベントとして記録され、修正のために 1 回再呼び出しします。修正後の回答も拒否された場合、ステップは `MODEL_OUTPUT_INVALID` で失敗し、拒否理由が `explanation` になります。
-
-## 型
-
-```ts
-export interface Agent {
-  act(instruction: string, options?: ActOptions): Promise<ActResult>;
-  waitFor(condition: string, options?: WaitForOptions): Promise<void>;
-  extract<Schema extends StandardSchemaV1>(
-    instruction: string,
-    options: ExtractOptions<Schema>,
-  ): Promise<StandardSchemaV1.InferOutput<Schema>>;
-  assert(assertion: string, options?: AssertOptions): Promise<void>;
-}
-
-export interface ActOptions extends AgentOption {
-  params?: AgentParams;
-  timeout?: number;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  onAction?: ActionHook;
-  onBeforeAction?: BeforeActionHook;
-}
-
-export type BeforeActionHook = (event: BeforeActionEvent) => void | Promise<void>;
-
-export type ActionHook = (event: ActionEvent) => void | Promise<void>;
-
-export interface AgentOption {
-  agent?: string;
-}
-
-export interface AssertOptions extends VisionOption, AgentOption {
-  explore?: boolean;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  params?: AgentParams;
-  timeout?: number;
-  screenshot?: boolean;
-}
-
-export interface WaitForOptions extends VisionOption, AgentOption {
-  params?: AgentParams;
-  timeout?: number;
-  interval?: number;
-  maxModelCalls?: number;
-}
-
-export interface ExtractOptions<Schema extends StandardSchemaV1> extends VisionOption, AgentOption {
-  schema: Schema;
-  timeout?: number;
-}
-
-export interface VisionOption {
-  vision?: VisionMode;
-}
-
-export type VisionMode = boolean | 'only';
-
-export interface ActResult {
-  readonly summary: string;
-  readonly cache?: StepCacheInfo;
-  readonly modelCalls: number;
-  readonly actions: number;
-}
-
-export type ActionName =
-  | 'tap' | 'doubleTap' | 'longPress' | 'secondaryTap' | 'hover' | 'scrollTo'
-  | 'type' | 'typeSecret' | 'press' | 'select' | 'check' | 'upload' | 'drag'
-  | 'scroll' | 'scrollUntil' | 'navigate' | 'back' | 'resize' | 'typeText'
-  | 'pressKey' | 'dismissKeyboard' | 'tapAt' | 'hoverAt' | 'dragAt'
-  | 'swipeAt' | 'switchTab' | 'closeTab';
-
-export interface ActionDetails {
-  readonly tapAt: { readonly point: Point };
-  readonly hoverAt: { readonly point: Point };
-  readonly dragAt: { readonly from: Point; readonly to: Point };
-  readonly swipeAt: { readonly from: Point; readonly to: Point };
-}
-
-interface ActionEventBase {
-  readonly index: number;
-  readonly summary: string;
-  readonly source: 'model' | 'replay';
-}
-
-export type ActionEvent = ActionEventBase &
-  (
-    | { readonly action: 'tapAt' | 'hoverAt'; readonly point: Point }
-    | { readonly action: 'dragAt' | 'swipeAt'; readonly from: Point; readonly to: Point }
-    | { readonly action: Exclude<ActionName, keyof ActionDetails> | `tool:${string}` }
-  );
-
-export interface BeforeActionEvent {
-  readonly index: number;
-  readonly source: 'model' | 'replay';
-}
-
-export interface StepCacheInfo {
-  mode: 'self-finalized' | 'agent-concluded' | 'missed';
-  reason?: TraceReplayMissReason | ReplayHandOffReason;
-  derived?: DerivedReason;
-  notRecorded?: 'param-collision';
-  replayedActions: number;
-  totalActions: number;
-  entry?: string;
-  detail?: string;
-  recordedBy?: { readonly provider: string; readonly model: string };
-}
-
-type TraceReplayMissReason = 'retry' | 'no-entry' | 'invalid-entry' | 'truncated' | 'wrong-context';
-export type ReplayHandOffReason =
-  | 'gap'
-  | 'target-not-found'
-  | 'target-ambiguous'
-  | 'viewport-changed'
-  | 'action-failed'
-  | 'action-uncertain'
-  | 'end-mismatch';
-export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'tool-output' | 'date';
-
-export type AgentParams = Readonly<Record<string, AgentParam>>;
-
-export type AgentParam =
-  | JsonPrimitive
-  | Secret
-  | Unique
-  | readonly AgentParam[]
-  | { readonly [key: string]: AgentParam };
-```
-
-`StepCacheInfo` は、1 つのエージェントステップでリプレイキャッシュがどのように関与したかを示します。
-
-| フィールド | 説明 |
-| --- | --- |
-| `mode` | `self-finalized`: トレース全体がリプレイされ、モデル呼び出し 0 回でステップが成功しました。`agent-concluded`: 先頭部分をリプレイした後、残りをエグゼキューターに引き継ぎました。`missed`: エグゼキューターがステップを最初から実行したか、[`cache.strict`](/reference/config#strict) のもとでエグゼキューターに到達せずにステップが失敗しました。 |
-| `reason` | キャッシュミスまたは引き継ぎの理由です。`self-finalized` のときは省略されます。各理由の詳細は[ステップがリプレイされなかった理由](/cache#why-a-step-was-not-replayed)にあります。 |
-| `derived` | 入力値での `gap` において、その値がフロー固有ではなく今回の実行のデータであると判断されたルールです。ツールがその値を返したかその値で失敗した場合、あるいはステップのツール結果が[そのまま保持するには大きすぎた場合](/cache#limits-and-gaps)は `tool-output` になります。変更を伴うプロジェクトツールでのギャップでは省略されます。 |
-| `notRecorded` | ライブ実行で成功したステップが記録されなかった理由です。`param-collision`: `unique()` の値が別のパラメーターの値と一致するか、その中に含まれるか、あるいはエンコード表現と一致したためです。 |
-| `entry` | ステップのキャッシュキーで、ファイルストア内のエントリーファイル名（`<cache.dir>/<entry>.json`）に対応します。 |
-| `detail` | リプレイが停止した記録済みアクションとその原因、または記録開始時の画面と今回のステップ開始時の画面の違いです。 |
-| `recordedBy` | 参照されたエントリーを記録した時点で設定されていたモデルです。古いエントリーでは省略されます。 |
-
-`Unique` は [`unique()`](#unique) の戻り値です。
 
 ## unique
 

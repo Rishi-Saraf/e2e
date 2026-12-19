@@ -28,7 +28,7 @@ test('invite a teammate', async ({ agent }) => {
 | [`agent.waitFor`](#agent-waitfor) | `Promise<void>` |
 | [`agent.extract`](#agent-extract) | `Promise<InferOutput<Schema>>` |
 
-[类型](#types)包含各方法的签名。[预算](#budgets)列出每个方法的默认超时、模型调用次数、操作步骤数，以及降低这些值的规则。每个方法都接受 `agent`：已配置智能体的名称（`agents.<name>`），用于在这一次调用中替代测试使用的智能体。
+[预算](#budgets)列出每个方法的默认超时、模型调用次数、操作步骤数，以及降低这些值的规则。每个方法都接受 `agent`：已配置智能体的名称（`agents.<name>`），用于在这一次调用中替代测试使用的智能体。
 
 ### agent.act
 
@@ -44,7 +44,7 @@ const { summary, cache } = await agent.act('Sign in', {
 ```
 
 - `instruction` 经 NFC 规范化后为 1 到 8192 个 UTF-8 字节。
-- [`ActResult`](#types) 包含步骤的 `summary`、消耗的 `modelCalls` 和 `actions`，以及 `cache`，说明[回放缓存](/cache)如何参与。
+- `ActResult` 包含步骤的 `summary`、消耗的 `modelCalls` 和 `actions`，以及 `cache`，说明[回放缓存](/cache)如何参与。
 - 智能体通过[操作工具](#action-tools)执行操作，并通过[像素工具](#pixel-tools-screenshot-and-the-point-verbs)自行请求截图。
 
 | 选项 | 类型 | 默认值 |
@@ -55,8 +55,8 @@ const { summary, cache } = await agent.act('Sign in', {
 | `maxModelCalls` | `number` | `agents.<name>.maxModelCalls`，25 |
 | `agent` | `string` | 测试使用的智能体 |
 | [`tools`](/tools#pass-a-tool-to-one-call) | 来自 `defineTool` 的工具，按名称索引 | 无 |
-| `onAction` | [`ActionHook`](#types) | 无 |
-| `onBeforeAction` | [`BeforeActionHook`](#types) | 无 |
+| `onAction` | `ActionHook` | 无 |
+| `onBeforeAction` | `BeforeActionHook` | 无 |
 
 `params` 的值来自你的代码，绝不来自模型。每次运行都不同的值应使用 [`unique()`](#unique) 包装。模型只能看到 `Secret` 的名称和用途。运行器填入机密值之前，会检查模型选择的字段：必须是已启用、可编辑的输入框，密码还必须填入密码字段。`locator.fill` 不执行此检查，因为字段由你的代码选择。
 
@@ -65,7 +65,7 @@ const { summary, cache } = await agent.act('Sign in', {
 | 事件字段 | 说明 |
 | --- | --- |
 | `index` | 在步骤操作预算中从 1 开始的位置。失败的尝试也会占用一个编号。 |
-| `action` | [`ActionName`](#types)，或变更型项目工具的 `tool:<name>`。 |
+| `action` | `ActionName`，或变更型项目工具的 `tool:<name>`。 |
 | `summary` | 该操作执行的内容，机密值已脱敏。 |
 | `source` | 执行器选择该操作时为 `model`，缓存回放该操作时为 `replay`。 |
 
@@ -369,149 +369,6 @@ await agent.assert('no overlay covers the checkout form', { vision: 'only' }); /
 设置 `vision: true` 或 `'only'` 时，如果引擎能独立证明遮挡有效，可恢复的语义捕获失败可以改用新截图。设置 `vision: false` 时，捕获失败会在任何模型调用之前停止判定：缺失语义树无法支持关于空屏幕的判定。
 
 如果在判定前捕获失败，报告会记录零次模型调用，并省略 `observationRevision` 和 `explanation`。步骤错误会说明捕获失败的原因。被封闭语法拒绝的回答会成为步骤上的 `schema` 事件，并获得一次修复轮次。如果修复后的回答仍被拒绝，步骤会以 `MODEL_OUTPUT_INVALID` 失败，其 `explanation` 为拒绝原因。
-
-## 类型
-
-```ts
-export interface Agent {
-  act(instruction: string, options?: ActOptions): Promise<ActResult>;
-  waitFor(condition: string, options?: WaitForOptions): Promise<void>;
-  extract<Schema extends StandardSchemaV1>(
-    instruction: string,
-    options: ExtractOptions<Schema>,
-  ): Promise<StandardSchemaV1.InferOutput<Schema>>;
-  assert(assertion: string, options?: AssertOptions): Promise<void>;
-}
-
-export interface ActOptions extends AgentOption {
-  params?: AgentParams;
-  timeout?: number;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  onAction?: ActionHook;
-  onBeforeAction?: BeforeActionHook;
-}
-
-export type BeforeActionHook = (event: BeforeActionEvent) => void | Promise<void>;
-
-export type ActionHook = (event: ActionEvent) => void | Promise<void>;
-
-export interface AgentOption {
-  agent?: string;
-}
-
-export interface AssertOptions extends VisionOption, AgentOption {
-  explore?: boolean;
-  maxSteps?: number;
-  maxModelCalls?: number;
-  params?: AgentParams;
-  timeout?: number;
-  screenshot?: boolean;
-}
-
-export interface WaitForOptions extends VisionOption, AgentOption {
-  params?: AgentParams;
-  timeout?: number;
-  interval?: number;
-  maxModelCalls?: number;
-}
-
-export interface ExtractOptions<Schema extends StandardSchemaV1> extends VisionOption, AgentOption {
-  schema: Schema;
-  timeout?: number;
-}
-
-export interface VisionOption {
-  vision?: VisionMode;
-}
-
-export type VisionMode = boolean | 'only';
-
-export interface ActResult {
-  readonly summary: string;
-  readonly cache?: StepCacheInfo;
-  readonly modelCalls: number;
-  readonly actions: number;
-}
-
-export type ActionName =
-  | 'tap' | 'doubleTap' | 'longPress' | 'secondaryTap' | 'hover' | 'scrollTo'
-  | 'type' | 'typeSecret' | 'press' | 'select' | 'check' | 'upload' | 'drag'
-  | 'scroll' | 'scrollUntil' | 'navigate' | 'back' | 'resize' | 'typeText'
-  | 'pressKey' | 'dismissKeyboard' | 'tapAt' | 'hoverAt' | 'dragAt'
-  | 'swipeAt' | 'switchTab' | 'closeTab';
-
-export interface ActionDetails {
-  readonly tapAt: { readonly point: Point };
-  readonly hoverAt: { readonly point: Point };
-  readonly dragAt: { readonly from: Point; readonly to: Point };
-  readonly swipeAt: { readonly from: Point; readonly to: Point };
-}
-
-interface ActionEventBase {
-  readonly index: number;
-  readonly summary: string;
-  readonly source: 'model' | 'replay';
-}
-
-export type ActionEvent = ActionEventBase &
-  (
-    | { readonly action: 'tapAt' | 'hoverAt'; readonly point: Point }
-    | { readonly action: 'dragAt' | 'swipeAt'; readonly from: Point; readonly to: Point }
-    | { readonly action: Exclude<ActionName, keyof ActionDetails> | `tool:${string}` }
-  );
-
-export interface BeforeActionEvent {
-  readonly index: number;
-  readonly source: 'model' | 'replay';
-}
-
-export interface StepCacheInfo {
-  mode: 'self-finalized' | 'agent-concluded' | 'missed';
-  reason?: TraceReplayMissReason | ReplayHandOffReason;
-  derived?: DerivedReason;
-  notRecorded?: 'param-collision';
-  replayedActions: number;
-  totalActions: number;
-  entry?: string;
-  detail?: string;
-  recordedBy?: { readonly provider: string; readonly model: string };
-}
-
-type TraceReplayMissReason = 'retry' | 'no-entry' | 'invalid-entry' | 'truncated' | 'wrong-context';
-export type ReplayHandOffReason =
-  | 'gap'
-  | 'target-not-found'
-  | 'target-ambiguous'
-  | 'viewport-changed'
-  | 'action-failed'
-  | 'action-uncertain'
-  | 'end-mismatch';
-export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'tool-output' | 'date';
-
-export type AgentParams = Readonly<Record<string, AgentParam>>;
-
-export type AgentParam =
-  | JsonPrimitive
-  | Secret
-  | Unique
-  | readonly AgentParam[]
-  | { readonly [key: string]: AgentParam };
-```
-
-`StepCacheInfo` 说明回放缓存在一次智能体步骤中的参与方式：
-
-| 字段 | 说明 |
-| --- | --- |
-| `mode` | `self-finalized`：完整追踪记录已回放，步骤在零次模型调用下通过。`agent-concluded`：回放前缀后将步骤交由执行器完成。`missed`：执行器从头运行步骤，或在 [`cache.strict`](/reference/config#strict) 下步骤未到达执行器即失败。 |
-| `reason` | 未命中或移交的原因，`self-finalized` 时不存在。各项含义见[为什么步骤没有回放](/cache#why-a-step-was-not-replayed)。 |
-| `derived` | 输入值处出现 `gap` 时，说明将值判定为本次运行数据而非流程数据的规则；当工具返回该值或因该值失败，或步骤的工具结果[过大而无法完整保留](/cache#limits-and-gaps)时为 `tool-output`。在有副作用的项目工具处出现 `gap` 时不存在。 |
-| `notRecorded` | 实时运行且通过的步骤未被记录的原因。`param-collision`：某个 `unique()` 值等于、包含于或编码自另一个参数的值。 |
-| `entry` | 步骤的缓存键，也是其条目文件名（文件存储中为 `<cache.dir>/<entry>.json`）。 |
-| `detail` | 回放停下的已记录操作及该处的错误，或记录开始时的屏幕与本次步骤开始时的屏幕对比。 |
-| `recordedBy` | 记录所查阅条目时配置的模型。旧条目中不存在。 |
-
-`Unique` 是 [`unique()`](#unique) 的返回值。
 
 ## unique
 

@@ -350,6 +350,54 @@ const POINT_TOOLS: readonly {
  */
 export const createGrammarTools: (context: StepExecutorContext, options?: GrammarToolOptions) => ToolSet = grammarTools;
 
+/** The schema and instructions must offer the same ways to reach a node. */
+function scrollToDefinition(verbs: ActionContext['target']['verbs'], target: z.ZodString) {
+  if (!verbs.has('scrollUntil')) {
+    return {
+      inputSchema: z.object({ target }),
+      description: 'Scroll until one listed node is inside the viewport: for a target the screen lists but that sits above or below what is shown (a button past the fold, a row far down a long page). Prefer it to blind scrolling whenever the node has an id.',
+    };
+  }
+  const text = z
+    .string()
+    .min(1)
+    .max(MAX_SCROLL_TO_TEXT_CHARS)
+    .describe('The visible text of the node to reach, or a distinctive part of it, e.g. "Row 4322". The list is paged screen by screen until a node reading it is in view; the node need not be listed yet.');
+  const direction = z.enum(['up', 'down', 'left', 'right']).optional().describe('Which way to page for text; down by default.');
+  if (!verbs.has('scrollTo')) {
+    return {
+      inputSchema: z.object({ text, direction, target: target.optional().describe('Node id of the list to page; the viewport when omitted.') }),
+      description: 'Scroll until a node reading the given text is inside the viewport: the list named by target (or the viewport) is paged screen by screen until it shows, as one action however far, for a row deep in a long or windowed list the screen does not list yet. Prefer it to blind scrolling whenever you know what the target reads.',
+    };
+  }
+  return {
+    inputSchema: z.object({
+      target: target.optional().describe('Without text, the listed node to bring into view. With text, the list to page; the viewport when omitted.'),
+      text: text.optional(),
+      direction,
+    }),
+    description: 'Scroll until a node is inside the viewport. With target alone, one listed node the screen shows above or below the fold (a button past the fold, a row far down the page). With text, a node the screen does not list yet: the list named by target (or the viewport) is paged screen by screen until a node reading that text shows, as one action however far, for a row deep in a long or windowed list. Prefer either to blind scrolling.',
+  };
+}
+
+/** A keyboard verb can address a listed node, the focused field, or both. */
+function keyboardTarget(targeted: boolean, focused: boolean): 'node' | 'focus' | 'either' {
+  if (!targeted) return 'focus';
+  return focused ? 'either' : 'node';
+}
+
+const TYPE_DESCRIPTIONS = {
+  node: 'Type a plain-text value into one input node, replacing its current value. Several fields can be typed in one turn.',
+  focus: 'Type a plain-text value into whatever has focus. The value is inserted at the caret; set replace to clear it first. Several fields can be typed in one turn.',
+  either: 'Type a plain-text value into one input node, or into whatever has focus when target is omitted. With target the value replaces the node\'s value. After tap_at on a field the screen does not list, call type with NO target (not the document or a container id): the value is inserted at the caret of the focused field; set replace to clear it first. Several fields can be typed in one turn.',
+};
+
+const PRESS_DESCRIPTIONS = {
+  node: 'Send one key (e.g. "Enter", "Escape", "Tab") to one node.',
+  focus: 'Send one key (e.g. "Enter", "Escape", "Tab") to whatever has focus.',
+  either: 'Send one key (e.g. "Enter", "Escape", "Tab") to one node, or to whatever has focus when target is omitted.',
+};
+
 /** `createGrammarTools` for the package's own callers, which may share a screen presenter and hear of failed actions. */
 export function grammarTools(
   context: ActionContext,
@@ -398,31 +446,10 @@ export function grammarTools(
   // separate list field kept putting the list in target. Each form is
   // offered only with its verb.
   if (verbs.has('scrollTo') || verbs.has('scrollUntil')) {
-    const byNode = verbs.has('scrollTo');
-    const byText = verbs.has('scrollUntil');
-    const text = z
-      .string()
-      .min(1)
-      .max(MAX_SCROLL_TO_TEXT_CHARS)
-      .describe('The visible text of the node to reach, or a distinctive part of it, e.g. "Row 4322". The list is paged screen by screen until a node reading it is in view; the node need not be listed yet.');
-    const direction = z.enum(['up', 'down', 'left', 'right']).optional().describe('Which way to page for text; down by default.');
-    const shape = byNode && byText
-      ? z.object({
-          target: target.optional().describe('Without text, the listed node to bring into view. With text, the list to page; the viewport when omitted.'),
-          text: text.optional(),
-          direction,
-        })
-      : byNode
-        ? z.object({ target })
-        : z.object({ text, direction, target: target.optional().describe('Node id of the list to page; the viewport when omitted.') });
-    const description = byNode && byText
-      ? 'Scroll until a node is inside the viewport. With target alone, one listed node the screen shows above or below the fold (a button past the fold, a row far down the page). With text, a node the screen does not list yet: the list named by target (or the viewport) is paged screen by screen until a node reading that text shows, as one action however far, for a row deep in a long or windowed list. Prefer either to blind scrolling.'
-      : byNode
-        ? 'Scroll until one listed node is inside the viewport: for a target the screen lists but that sits above or below what is shown (a button past the fold, a row far down a long page). Prefer it to blind scrolling whenever the node has an id.'
-        : 'Scroll until a node reading the given text is inside the viewport: the list named by target (or the viewport) is paged screen by screen until it shows, as one action however far, for a row deep in a long or windowed list the screen does not list yet. Prefer it to blind scrolling whenever you know what the target reads.';
+    const { description, inputSchema } = scrollToDefinition(verbs, target);
     tools['scroll_to'] = screenTool({
       description,
-      inputSchema: shape,
+      inputSchema,
       execute: (input: { target?: string | undefined; text?: string | undefined; direction?: 'up' | 'down' | 'left' | 'right' | undefined }) => {
         const { target: id, text: reading, direction: way } = input;
         if (reading !== undefined) {
@@ -443,16 +470,11 @@ export function grammarTools(
   // tap_at gave it focus, and how a key reaches a screen with no node to aim at.
   const focused = verbs.has('typeText');
   if (verbs.has('type') || focused) {
-    const canTarget = verbs.has('type');
+    const mode = keyboardTarget(verbs.has('type'), focused);
     tools['type'] = screenTool({
-      description:
-        canTarget && focused
-          ? 'Type a plain-text value into one input node, or into whatever has focus when target is omitted. With target the value replaces the node\'s value. After tap_at on a field the screen does not list, call type with NO target (not the document or a container id): the value is inserted at the caret of the focused field; set replace to clear it first. Several fields can be typed in one turn.'
-          : canTarget
-            ? 'Type a plain-text value into one input node, replacing its current value. Several fields can be typed in one turn.'
-            : 'Type a plain-text value into whatever has focus. The value is inserted at the caret; set replace to clear it first. Several fields can be typed in one turn.',
+      description: TYPE_DESCRIPTIONS[mode],
       inputSchema: z.object({
-        ...(canTarget ? { target: focused ? target.optional() : target } : {}),
+        ...(mode === 'focus' ? {} : { target: mode === 'either' ? target.optional() : target }),
         value: z.string(),
         ...(focused ? { replace: z.boolean().optional().describe('Without target: select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.') } : {}),
       }),
@@ -468,7 +490,7 @@ export function grammarTools(
     });
   }
   if (verbs.has('press') || verbs.has('pressKey')) {
-    const both = verbs.has('press') && verbs.has('pressKey');
+    const mode = keyboardTarget(verbs.has('press'), verbs.has('pressKey'));
     const selecting =
       ' Shift with an arrow key extends the selection in a field one step per press, and the screen then shows the selected text as selection="...".';
     const times = z
@@ -493,14 +515,9 @@ export function grammarTools(
       }
     };
     tools['press'] = screenTool({
-      description:
-        (both
-          ? 'Send one key (e.g. "Enter", "Escape", "Tab") to one node, or to whatever has focus when target is omitted.'
-          : verbs.has('press')
-            ? 'Send one key (e.g. "Enter", "Escape", "Tab") to one node.'
-            : 'Send one key (e.g. "Enter", "Escape", "Tab") to whatever has focus.') + selecting,
+      description: PRESS_DESCRIPTIONS[mode] + selecting,
       inputSchema: z.object({
-        ...(verbs.has('press') ? { target: both ? target.optional() : target } : {}),
+        ...(mode === 'focus' ? {} : { target: mode === 'either' ? target.optional() : target }),
         key: z.string().min(1).max(64),
         times,
       }),
@@ -592,13 +609,14 @@ export function grammarTools(
     tools['scroll'] = verbs.has('tap')
       ? screenTool({
           description:
-            'Scroll the viewport, or one scrollable node when target is given, by a screen or a few. The result reports the rows that came into or left the tree. For a row far down a long or windowed list, prefer scroll_to with the row\'s text: it pages until the row shows, as one action.',
+            'Scroll the target node by half its size, or scroll the screen by half when target is omitted. On web and mobile, scrolling the screen moves the scroll container under the screen\'s center. The result reports which rows entered or left the tree. For a row far down a long or windowed list, prefer scroll_to with the row\'s text so it pages until the row appears in one action.',
           inputSchema: z.object({ direction, target: target.optional(), times }),
           execute: ({ direction: way, target: id, times: count }) =>
             acting(scrolled(way, count ?? 1, id), () => scrolling(way, id, count ?? 1), { expectChange: false }),
         })
       : screenTool({
-          description: 'Scroll the viewport by a screen or a few. The result reports the rows that came into or left the tree. For a row far down a long list, prefer scroll_to with the row\'s text: it pages until the row shows, as one action.',
+          description:
+            'Scroll the screen by half. On web and mobile, this moves the scroll container under the screen\'s center. The result reports which rows entered or left the tree. For a row far down a long list, prefer scroll_to with the row\'s text so it pages until the row appears in one action.',
           inputSchema: z.object({ direction, times }),
           execute: ({ direction: way, times: count }) =>
             acting(scrolled(way, count ?? 1), () => scrolling(way, undefined, count ?? 1), { expectChange: false }),

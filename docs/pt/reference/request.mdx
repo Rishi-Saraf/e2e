@@ -58,21 +58,53 @@ Uma requisição `GET` ou `HEAD` não aceita corpo.
 
 | Opção | Tipo | Padrão |
 | --- | --- | --- |
-| `headers` | `Record<string, string>` | - |
+| `headers` | objeto, `Headers` ou entradas | - |
+| `params` | objeto, `URLSearchParams` ou string | - |
 | `json` | `unknown` | - |
-| `body` | `string` | - |
+| `body` | texto, um formulário, um `Blob` ou bytes | - |
 | `timeout` | `number` | `actionTimeout` |
 | `redirect` | `'follow' \| 'manual' \| 'error'` | `'follow'` |
+| `signal` | `AbortSignal` | - |
 | `method` | `string` | `'GET'` |
 
+- `headers` aceita um objeto simples, uma instância de `Headers` ou um
+  iterável de pares `[name, value]`, como um `Map`. Os valores viram strings,
+  então `{ 'x-n': 1 }` envia `x-n: 1`. Omita a chave para não enviar um
+  cabeçalho. Um valor `null` ou `undefined` envia o texto `null` ou
+  `undefined`. Uma referência `Secret` como valor falha com `INVALID_ARGUMENT`.
+  Nomes de cabeçalho não diferenciam maiúsculas de minúsculas. `request` une
+  valores repetidos em ordem, assim como `fetch`. Por exemplo,
+  `{ 'X-Tag': 'a', 'x-tag': 'b' }` envia `X-Tag: a, b`.
+  Cookies usam `; ` em vez de `, `.
+- `params` adiciona parâmetros de consulta depois da query string que a URL já
+  tem. Essa query string não é codificada de novo. `params` aceita um objeto
+  com valores string, número finito ou booleano, um `URLSearchParams` quando um
+  nome se repete, ou uma query string como `'page=2&q=shoes'`, da qual só o
+  primeiro `?` inicial é removido. Tabulações e quebras de linha sozinhas não adicionam
+  separador. `params` codifica um objeto ou um `URLSearchParams` e adiciona uma
+  query string como texto. Em uma query string, `%20` e `+` ficam como estão.
+  Já um espaço, um `#` ou um caractere não ASCII continua sendo codificado com
+  porcentagem.
 - `json` é enviado como JSON, com `content-type: application/json`, a menos
   que `headers` defina um tipo de conteúdo. Ele aceita só valores seguros para
   JSON: objetos simples, arrays, strings, números finitos, booleanos e `null`.
   Uma chave cujo valor é `undefined`, uma `Date` e uma referência de
   `secrets.get()` são recusadas.
-- `body` é enviado como está, com `content-type: text/plain;charset=UTF-8`, a
-  menos que `headers` defina o tipo de conteúdo. Passe `json` ou `body`, não os
-  dois. Corpos de formulário, multipart e binários ainda não são suportados.
+- `body` é enviado como está. Passe `json` ou `body`, não os dois. Seu tipo
+  define o tipo de conteúdo, a menos que `headers` defina um:
+
+  | `body` | `content-type` |
+  | --- | --- |
+  | Uma string | `text/plain;charset=UTF-8` no Node.js. Nenhum no Bun 1.4.3. |
+  | `URLSearchParams` | `application/x-www-form-urlencoded;charset=UTF-8` |
+  | `FormData` | `multipart/form-data` com o seu boundary |
+  | `Blob` | O seu `type`, ou nenhum |
+  | `ArrayBuffer`, um typed array como um `Buffer`, ou um `DataView` | Nenhum |
+
+  Com um corpo `FormData`, um `content-type` em `headers` é recusado: só o
+  fetch conhece o boundary. Um formulário ou bytes são enviados como estavam
+  quando você fez a chamada, então uma mudança posterior neles não altera nada.
+  Streams não são suportados.
 - `timeout` é em milissegundos, no máximo 2147483647. `0` não define um tempo
   limite próprio, então só o orçamento do teste ou do hook em andamento limita
   a chamada.
@@ -80,6 +112,10 @@ Uma requisição `GET` ou `HEAD` não aceita corpo.
   segue; `'manual'` retorna a resposta 3xx como está, com os cabeçalhos
   `location` e `set-cookie`; `'error'` faz a chamada falhar com
   `ACTION_FAILED` quando o servidor redireciona.
+- `signal` encerra a chamada quando o sinal é abortado. O e2e derruba a
+  conexão, e a chamada falha com `ACTION_FAILED`. Um sinal que já foi abortado
+  não envia nada.
+  O `timeout` da chamada e o orçamento do teste ou do hook continuam valendo.
 - `method` é uma opção só de `fetch`.
 
 ### `WebResponse`
@@ -92,14 +128,25 @@ o mesmo tipo.
 | Membro | Tipo |
 | --- | --- |
 | `status` | `number` |
+| `ok` | `boolean`, opcional |
+| `statusText` | `string`, opcional |
 | `url` | `string` |
 | `headers` | `Record<string, string>` |
 | `body()` | `Promise<Buffer>` |
 | `text()` | `Promise<string>` |
 | `json<T>()` | `Promise<T>` |
 
+- `ok` é `true` para um status 2xx, de 200 a 299: os status em que
+  [`toBeOK`](/reference/expect#tobeok) passa.
+- `statusText` é o texto que o servidor enviou com o status, como
+  `Not Found`. Fica vazio quando o servidor não enviou nenhum, como no HTTP/2.
+- `request` sempre define `ok` e `statusText`. Eles são opcionais no tipo
+  porque uma release do `@e2e-dev/web` anterior a eles não define nenhum dos
+  dois no que `route.fetch()` e `context.waitForResponse` retornam.
 - `url` é a URL depois dos redirecionamentos quando `redirect` é `'follow'`,
-  ou a URL requisitada quando `redirect` é `'manual'`.
+  ou a URL requisitada quando `redirect` é `'manual'`. O Node.js remove o
+  fragmento de `response.url`, enquanto o Bun 1.4.3 o mantém. Nenhum dos dois
+  envia o fragmento ao servidor.
 - `headers` tem os nomes em minúsculas. Vários valores de `set-cookie` são
   unidos com `\n`. `context.waitForResponse` deixa os cabeçalhos de cookie de
   fora.
@@ -135,14 +182,14 @@ Um caminho é resolvido em relação ao `app.url` do alvo, como
 | Lança | Quando |
 | --- | --- |
 | `APP_URL_REQUIRED` | A URL é um caminho e o alvo não declara `app.url`. |
-| `POLICY_DENIED` | A URL está malformada, ou tem um esquema diferente de `http` ou `https`, incluindo `about:blank`. Também um `Secret` em `json`. |
-| `INVALID_ARGUMENT` | A URL não é uma string não vazia ou tem credenciais (`https://user:pass@...`), uma opção tem o tipo errado ou não é aceita por `request` (como `data` ou `params` do Playwright), `headers` não é um objeto simples, um nome ou valor de cabeçalho é inválido, o cabeçalho é `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding` ou `upgrade`, um cabeçalho `connection` diferente de `close` ou `keep-alive`, `accept-encoding` combinado com `range`, `json` e `body` estão definidos ao mesmo tempo, `json` não é seguro para JSON, uma requisição `GET` ou `HEAD` tem corpo, `timeout` é negativo ou maior que 2147483647, `redirect` não é `'follow'`, `'manual'` nem `'error'`, ou o método não é um nome de método HTTP ou é `CONNECT`, `TRACE` ou `TRACK`. |
+| `POLICY_DENIED` | A URL está malformada, ou tem um esquema diferente de `http` ou `https`, incluindo `about:blank`. Também um `Secret` em `json` ou `params`, passado como o `body`, ou passado como o `params` ou o `headers` inteiro. |
+| `INVALID_ARGUMENT` | A URL não é uma string não vazia ou tem credenciais (`https://user:pass@...`), uma opção tem o tipo errado ou não é aceita por `request` (como `data` ou `multipart` do Playwright), `headers` não é um objeto simples, um `Headers` nem um iterável de pares `[name, value]`, um nome ou valor de cabeçalho é inválido, o cabeçalho é `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding` ou `upgrade`, um cabeçalho `connection` diferente de `close` ou `keep-alive`, `accept-encoding` combinado com `range`, um cabeçalho `content-type` com um corpo `FormData`, `params` não é um objeto simples, um `URLSearchParams` nem uma string, um parâmetro não é uma string, um número finito nem um booleano, `json` e `body` estão definidos ao mesmo tempo, `json` não é seguro para JSON, `body` não é de um dos tipos aceitos ou o buffer dele foi desanexado, uma requisição `GET` ou `HEAD` tem corpo, `timeout` é negativo ou maior que 2147483647, `redirect` não é `'follow'`, `'manual'` nem `'error'`, `signal` não é um `AbortSignal`, ou o método não é um nome de método HTTP ou é `CONNECT`, `TRACE` ou `TRACK`. |
 
 ## Passos e tempos limite
 
 Cada chamada é um passo do tipo `resource`, com o método e o caminho como
-rótulo: `POST /api/orders`. O rótulo omite a query string. Um caminho em
-outra origem mostra também a origem.
+rótulo: `POST /api/orders`. O rótulo omite a query string, incluindo
+`params`. Um caminho em outra origem mostra também a origem.
 
 Uma chamada que essas verificações recusam é, mesmo assim, um passo com falha,
 e a promise da chamada é rejeitada; o método nunca lança. Quando o que foi recusado
@@ -158,7 +205,7 @@ sempre.
 
 | Lança | Quando |
 | --- | --- |
-| `ACTION_FAILED` | A chamada passou do próprio `timeout`, o servidor redirecionou com `redirect: 'error'`, ou a rede falhou, inclusive quando o servidor recusou a conexão, o host não foi resolvido ou não foi possível ler o corpo da resposta. |
+| `ACTION_FAILED` | A chamada passou do próprio `timeout`, o `signal` dela abortou, o servidor redirecionou com `redirect: 'error'`, ou a rede falhou, inclusive quando o servidor recusou a conexão, o host não foi resolvido ou não foi possível ler o corpo da resposta. |
 
 O e2e não tenta uma chamada novamente. Para tentar uma leitura novamente,
 envolva-a em [`expect.poll`](/reference/expect#polling-a-value).
@@ -171,41 +218,6 @@ mostra [Requisições autenticadas](/api-testing#signed-in-requests).
 
 `request` é uma fixture de teste. Corpos de teste, `beforeEach` e `afterEach`
 a recebem. `beforeAll`, `afterAll` e fixtures de worker, não.
-
-## Tipos
-
-```ts
-export interface APIRequest {
-  fetch(url: string, options?: APIRequestFetchOptions): Promise<WebResponse>;
-  get(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  post(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  put(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  patch(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  delete(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-  head(url: string, options?: APIRequestOptions): Promise<WebResponse>;
-}
-
-export interface APIRequestOptions {
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly json?: unknown;
-  readonly body?: string;
-  readonly timeout?: number;
-  readonly redirect?: 'follow' | 'manual' | 'error';
-}
-
-export interface APIRequestFetchOptions extends APIRequestOptions {
-  readonly method?: string;
-}
-
-export interface WebResponse {
-  readonly url: string;
-  readonly status: number;
-  readonly headers: Readonly<Record<string, string>>;
-  body(): Promise<Buffer>;
-  json<T = unknown>(): Promise<T>;
-  text(): Promise<string>;
-}
-```
 
 ## Relacionados
 

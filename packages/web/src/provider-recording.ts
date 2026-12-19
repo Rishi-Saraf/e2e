@@ -109,7 +109,8 @@ export async function stopProviderRecording(recording: ProviderRecording, target
 function isWrittenFile(result: unknown, dir: string): result is { readonly file: string } {
   if (typeof result !== 'object' || result === null) return false;
   const { file } = result as { file?: unknown };
-  if (typeof file !== 'string' || file === '' || file === '.' || file === '..' || file !== path.basename(file)) return false;
+  if (typeof file !== 'string' || file === '') return false;
+  if (file === '.' || file === '..' || file !== path.basename(file)) return false;
   try {
     return statSync(path.join(dir, file), { throwIfNoEntry: false })?.isFile() === true;
   } catch {

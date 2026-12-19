@@ -29,6 +29,11 @@ with what that engine adds.
 
 ### Context
 
+`screens`, `waitForScreen`, and `newScreen` exist only where
+[the engine has them](#what-each-engine-has).
+
+<Fold>
+
 | Member | Returns |
 | --- | --- |
 | [`name`, `target`](#name-target) | `string` |
@@ -41,9 +46,6 @@ with what that engine adds.
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
 | [`newScreen`](#newscreen) | `Promise<WebScreen>` |
 | [`dispose`](#dispose) | `Promise<void>` |
-
-`screens`, `waitForScreen`, and `newScreen` exist only where
-[the engine has them](#what-each-engine-has).
 
 #### `storage`
 
@@ -60,7 +62,7 @@ await context.storage.clear();
 | --- | --- |
 | `get()` | Reads the storage. |
 | `set(storage)` | Replaces the whole storage with what `get()` returned and leaves the app closed. A failed web restore keeps the live tabs. |
-| `clear()` | Clears storage and leaves the app closed. If reset is unsupported, the app stays open. |
+| `clear()` | Clears storage and leaves the app closed. On iOS, keychain items remain. If reset is unsupported, the app stays open. |
 
 The app stays closed after `set` and `clear`: call
 [`app.open()`](/reference/app#open) next.
@@ -70,8 +72,9 @@ await context.storage.clear();
 await app.open();
 ```
 
-- `get` and `set` work only on web. In a [persistent web context](/reference/web#recovering-a-cdp-transport)
-  or on another platform, they fail with `UNSUPPORTED_CAPABILITY`.
+- `get` and `set` work on web and on [supported mobile devices](/reference/mobile#session-storage).
+  On local Android devices, `get` stops the app. In a [persistent web context](/reference/web#recovering-a-cdp-transport)
+  or on an unsupported target, they fail with `UNSUPPORTED_CAPABILITY`.
 - `get`, `set`, and `clear` are bounded by
   [`timeout`](/reference/config#timeout).
 
@@ -262,6 +265,10 @@ await reviewer.dispose(); // or let await using do it
 | --- | --- |
 | `INVALID_ARGUMENT` | Called on the test's own context, which ends with the test. |
 
+</Fold>
+
+<Fold>
+
 <a id="create" />
 
 ### `launch`
@@ -313,7 +320,8 @@ test('approve login', { targets: ['web'] }, async ({ screen, launch }) => {
   with `scope: 'attempt'` leases a browser per client. A provider such as
   [smol](/integrations/smol) with `app` also runs a copy of the app per
   browser. Electron starts another app process. Mobile uses another free
-  device and keeps its app data.
+  device in the local pool. It keeps that device's app data unless you pass
+  `session` or `storage` to [restore a snapshot](/reference/mobile#session-storage).
 - A different target gets its own runtime. Allow for startup in the test
   timeout. The launch skips that target's setup tests and rejects a target
   with `app.command`. Start the server separately for that target.
@@ -362,6 +370,8 @@ recordings in place.
 | `CANCELLED` | The signal aborted or the test phase ended during launch. |
 | `SESSION_MISMATCH`, `SESSION_EXPIRED`, `SESSION_INVALID` | The [storage Blob](/reference/core#storage) belongs to a different app or engine, has expired or holds invalid data. |
 
+</Fold>
+
 ### Screens
 
 A screen is a tab on the web, a window on Electron and the desktop, and the
@@ -369,6 +379,18 @@ app on a device. Each screen of a context has the whole
 [`screen` API](/reference/screen), and on an engine with tabs or windows
 these members too, each on the engines
 [that have it](#what-each-engine-has):
+
+Every call goes to that screen, in the background. Only `activate()` makes it
+the active one. The `screen` fixture has these members as well.
+
+```ts
+const popup = await context.waitForScreen(() => screen.getByRole('link', 'Receipt').tap());
+expect(await popup.title()).toBe('Receipt');
+await popup.getByRole('button', 'Print').tap();
+await popup.close();
+```
+
+<Fold>
 
 | Member | Returns |
 | --- | --- |
@@ -385,16 +407,6 @@ these members too, each on the engines
 | [`reload`](#screen-reload) | `Promise<void>` |
 | [`forward`](#screen-forward) | `Promise<void>` |
 | [`keyboard`, `mouse`](#screen-keyboard-screen-mouse) | `Keyboard`, `WebMouse` |
-
-Every call goes to that screen, in the background. Only `activate()` makes it
-the active one. The `screen` fixture has these members as well.
-
-```ts
-const popup = await context.waitForScreen(() => screen.getByRole('link', 'Receipt').tap());
-expect(await popup.title()).toBe('Receipt');
-await popup.getByRole('button', 'Print').tap();
-await popup.close();
-```
 
 #### `screen.title`
 
@@ -506,6 +518,8 @@ await screen.mouse.up();
 await screen.keyboard.up('Shift');
 ```
 
+</Fold>
+
 ## Which screen a call goes to
 
 - `screen` stays on the first screen for the whole test: the first tab or
@@ -562,91 +576,22 @@ await agent.act('Pay with the saved card');
 | `forward` on a screen | yes | - | - | - |
 | `logs`, `errors` on a screen | yes | yes | - | - |
 | [`keyboard.dismiss`, `keyboard.isShown`](/reference/mobile#screen) on a screen | - | - | - | yes |
-| `context.storage.get`, `context.storage.set` | yes | - | - | - |
+| `context.storage.get`, `context.storage.set` | yes | - | - | [yes, on supported devices](/reference/mobile#session-storage) |
 | [`launch({ name })`](#launch) on the same target | yes | yes | - | yes |
-| `launch({ name, session })` | yes | - | - | - |
+| `launch({ name, session })` | yes | - | - | [yes, on supported local devices](/reference/mobile#session-storage) |
 
 A dash usually means a type error with the engine's `test` or
 [`createTest`](/reference/test#createtest). A few calls compile and fail at runtime.
 
 - `screen.navigate()` throws `UNSUPPORTED_CAPABILITY` on Electron and desktop. On desktop, `screen.back()` does too.
-- `context.storage.get()` and `context.storage.set()` throw `UNSUPPORTED_CAPABILITY` on Electron, desktop, and mobile.
-- `launch({ name, session })` fails on Electron and mobile, where setup tests cannot save sessions.
+- `context.storage.get()` and `context.storage.set()` throw `UNSUPPORTED_CAPABILITY` on Electron, desktop, and unsupported mobile devices.
+- `launch({ name, session })` fails on Electron, which can't save sessions, and on leased devices. A second mobile context needs another free device in the local pool.
 - `launch({ name })` fails on a web target without a fresh browser context.
 - `dispose()` fails on the test's own context.
 - `logs` and `errors` on a screen throw `UNSUPPORTED_CAPABILITY` on desktop.
 
 A mobile target has one screen. Electron and the desktop engine save no
 sessions.
-
-## Types
-
-Import `Context`, `LaunchFixture` and `TestLaunchOptions` from `e2e` for
-tests. For a context returned by [standalone `launch()`](/reference/core#context),
-import `Context` from `@e2e-dev/core`.
-
-```ts
-export interface Context<Platform extends string = string, Metadata = object> {
-  readonly name: string;
-  readonly target: string;
-  readonly platform: Platform;
-  readonly metadata: Metadata;
-  readonly app: App;
-  readonly agent: Agent;
-  readonly screen: Screen;
-  readonly storage: ContextStorage;
-  dispose(): Promise<void>;
-  [Symbol.asyncDispose](): Promise<void>;
-}
-
-export interface ContextStorage {
-  get(): Promise<Blob>;
-  set(storage: Blob): Promise<void>;
-  clear(): Promise<void>;
-}
-
-export type TestLaunchOptions<Overrides extends object = object> = {
-  readonly name: string;
-  readonly target?: string;
-  readonly overrides?: Overrides | undefined;
-  readonly signal?: AbortSignal | undefined;
-} & ({ readonly session?: string; readonly storage?: never } | { readonly storage?: Blob; readonly session?: never });
-
-export interface WindowContext<
-  S extends WindowScreen = WindowScreen,
-  Platform extends string = string,
-  Metadata = object,
-> extends Context<Platform, Metadata> {
-  readonly screen: S;
-  screens(match?: ScreenMatcher): Promise<readonly S[]>;
-  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
-  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
-}
-
-export interface WindowScreen extends Screen {
-  title(): Promise<string>;
-  isClosed(): Promise<boolean>;
-  isActive(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-  readonly logs: LogStream<LogEntry>;
-  readonly errors: LogStream<AppError>;
-}
-
-export interface ScreenMatcher {
-  title?: string | RegExp;
-  url?: string | RegExp;
-}
-```
-
-`@e2e-dev/web` exports `WebContext` and `WebScreen`, and `@e2e-dev/electron` exports
-`ElectronContext` and `ElectronScreen`. `@e2e-dev/desktop` exports `DesktopContext`.
-`@e2e-dev/mobile` exports `MobileContext`, `MobileScreen`, and `MobileKeyboard`.
-These types extend `ContextBase` with the platform, metadata and engine
-members. The runner adds `name` and `target` to each context. For the test
-fixture type, use
-`WebFixtures['context']` from `@e2e-dev/web` or the corresponding fixture
-type from your engine's main package entry.
 
 ## Related
 

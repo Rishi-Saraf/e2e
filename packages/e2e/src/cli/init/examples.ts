@@ -189,10 +189,11 @@ async function adaptManifest(projectDir: string, name: string | undefined): Prom
   const { readPackage, serializePackage } = await import('./package.ts');
   const { manifest, original } = readPackage(projectDir);
   const runner = packageVersion(import.meta.url, '../../../package.json', '0.0.0');
+  const runnerRange = runner === '0.0.0' ? undefined : dependencyRange(runner);
   const pin = (section: Readonly<Record<string, string>> | undefined) => section === undefined ? undefined : Object.fromEntries(
     Object.entries(section).map(([dependency, range]) => [
       dependency,
-      (dependency === 'e2e' ? runner === '0.0.0' ? undefined : dependencyRange(runner) : recordedSiblingRange(dependency)) ?? range,
+      (dependency === 'e2e' ? runnerRange : recordedSiblingRange(dependency)) ?? range,
     ]),
   );
   const dependencies = pin(manifest.dependencies);
@@ -255,6 +256,12 @@ interface TarEntry {
   readonly data: Buffer;
 }
 
+/** Only regular files and directories are safe to unpack. */
+function tarEntryType(flag: string): TarEntry['type'] {
+  if (flag === '0' || flag === '\0' || flag === '7') return 'file';
+  return flag === '5' ? 'directory' : 'other';
+}
+
 const BLOCK = 512;
 
 /**
@@ -281,7 +288,7 @@ async function* readTar(source: AsyncIterable<Buffer>): AsyncGenerator<TarEntry>
     }
     const name = longName ?? joinUstarName(text(header.subarray(345, 500)), text(header.subarray(0, 100)));
     longName = undefined;
-    const type = flag === '0' || flag === '\0' || flag === '7' ? 'file' : flag === '5' ? 'directory' : 'other';
+    const type = tarEntryType(flag);
     let data = Buffer.alloc(0);
     if (type === 'file') {
       const body = await reader.read(padded);

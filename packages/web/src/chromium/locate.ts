@@ -167,7 +167,8 @@ function framesAlong(expression: LocatorExpression): readonly string[] {
       return framesAlong(expression.source);
     case 'custom': {
       const node = webNode(expression);
-      return node.kind === 'selector' ? (node.scope === undefined ? [] : framesAlong(node.scope)) : [node.selector, ...framesAlong(node.source)];
+      if (node.kind === 'frame') return [node.selector, ...framesAlong(node.source)];
+      return node.scope === undefined ? [] : framesAlong(node.scope);
     }
   }
 }
@@ -219,7 +220,7 @@ const CANDIDATE_SCOPED_QUERY = `function (ids, selectors) {
 
 /** Whether a selector inside `filter({ has / hasNot })` or `within` depends on each candidate element as its scope. */
 function needsCandidateScope(selector: string): boolean {
-  if (selector.includes(':scope') || selector.includes('>>') || selector.includes(':nth-match(') || /:(?:left-of|right-of|above|below|near)\(/i.test(selector)) return true;
+  if (/:scope(?![a-z0-9_-])/i.test(selector) || selector.includes('>>') || /:nth-match\(/i.test(selector) || /:(?:left-of|right-of|above|below|near)\(/i.test(selector)) return true;
   // Every XPath or text= expression depends on its scope element when scoped (`queryXPath` / `queryText` includes the candidate itself).
   const trimmed = selector.trim();
   if (/^(?:xpath=|text(?::light)?=|["']|\/\/|\.\.|(?:\(+\s*\/))/i.test(trimmed) || /^\.(?:\.|\/|$)/.test(trimmed)) return true;
@@ -236,13 +237,16 @@ function needsCandidateScope(selector: string): boolean {
       if (char === quote) quote = '';
       continue;
     }
-    if (char === '"' || char === "'") quote = char;
-    else if (char === '[') bracketDepth += 1;
-    else if (char === ']') bracketDepth -= 1;
-    else if (char === '(') parenDepth += 1;
-    else if (char === ')') parenDepth -= 1;
-    else if (bracketDepth === 0 && (char === '>' || char === '+' || char === '~' || (parenDepth === 0 && /\s/.test(char)))) return true;
-    else if (bracketDepth === 0 && parenDepth > 0 && /\s/.test(char) && /:(?:is|where|not|has)\(/i.test(selector)) return true;
+    if (char === '"' || char === "'") {quote = char;}
+    else if (char === '[') {bracketDepth += 1;}
+    else if (char === ']') {bracketDepth -= 1;}
+    else if (char === '(') {parenDepth += 1;}
+    else if (char === ')') {parenDepth -= 1;}
+    else if (bracketDepth === 0) {
+      const isCombinator = char === '>' || char === '+' || char === '~' || (parenDepth === 0 && /\s/.test(char));
+      if (isCombinator) return true;
+      if (parenDepth > 0 && /\s/.test(char) && /:(?:is|where|not|has)\(/i.test(selector)) return true;
+    }
   }
   return false;
 }
@@ -787,19 +791,292 @@ export async function locate(page: CdpPage, requested: LocatorExpression, option
       roleTreeCache.set(document, built);
       return built;
     };
+    type QueryPart = Extract<LocatorExpression, { kind: 'query' }>;
+    /** Match DOM text and raw attributes in the same way for document queries and filters. */
+    const pagePredicate = (query: QueryPart['query']): ((node: SemanticNode) => boolean) | undefined => {
+      if (query.kind === 'text') {
+        const key = JSON.stringify(pagePattern(query.value, query.value.kind === 'string' && query.value.exact, true));
+        const ids = textMatches.get(key);
+        return (node) => ids?.has(node.ref.id) === true;
+      }
+      if (query.kind === 'label' && !(query.value.kind === 'string' && query.value.exact)) {
+        const ids = labelMatches.get(JSON.stringify(pagePattern(query.value, false, false)));
+        return (node) => ids?.has(node.ref.id) === true;
+      }
+      if (query.kind === 'placeholder' || query.kind === 'testId') {
+        const test = query.kind === 'placeholder' ? compilePlaceholderMatcher(query.value) : compileTestIdMatcher(query.value);
+        return (node) => {
+          const raw = query.kind === 'placeholder' ? node.attributes?.['placeholder'] : node.testId;
+          return raw !== undefined && test(raw);
+        };
+      }
+      return undefined;
+    };
+    /** Collect matching nodes in locator order within the requested scope. */
+    const pageMatcher = (query: QueryPart['query']) => {
+      const matches = pagePredicate(query);
+      if (matches === undefined) return undefined;
+      return (roots: readonly SemanticNode[], scoped: boolean, document?: string): SemanticNode[] => {
+        const found: SemanticNode[] = [];
+        const visit = (node: SemanticNode): void => {
+          const inDocument = document === undefined || read.documentOf.get(node.ref.id) === document;
+          if (inDocument && (query.visible !== true || node.states?.hidden !== true) && matches(node)) found.push(node);
+          for (const child of node.children ?? []) visit(child);
+        };
+        // A text query can match the scope's own text. Other scoped queries search descendants.
+        for (const root of roots) {
+          if (!scoped || query.kind === 'text') {
+            visit(root);
+          } else {
+            for (const child of root.children ?? []) visit(child);
+          }
+        }
+        return locatorOrder(found);
+      };
+    };
+    /** Preserve each scope's match order, counting overlapping matches only once. */
+    const inScopeOrder = (scopes: readonly SemanticNode[], find: (scope: SemanticNode) => readonly SemanticNode[]): SemanticNode[] => {
+      const ordered = new Map<string, SemanticNode>();
+      for (const scope of scopes) {
+        for (const node of find(scope)) {
+          if (!ordered.has(node.ref.id)) ordered.set(node.ref.id, node);
+        }
+      }
+      return [...ordered.values()];
+    };
+    /** Apply browser-specific name and display-value checks, then restore observation nodes. */
+    const prepareQuery = (part: QueryPart) => {
+      if (part.query.kind !== 'role') {
+        const restore = (nodes: readonly SemanticNode[]) => {
+          if (part.query.kind !== 'displayValue' || !displayValueQueried) return nodes;
+          return nodes.filter((node) => valuedIds.has(node.ref.id));
+        };
+        return { query: part, restore };
+      }
+      const { name, ...withoutName } = part.query;
+      const matcher = name === undefined ? undefined : compileWebRoleNameMatcher(name);
+      const roleName = (node: SemanticNode): string => {
+        const aria = read.ariaReads.get(node.ref.id);
+        if (aria === undefined) return node.name ?? '';
+        const raw = aria.rawName !== undefined ? aria.rawName : aria.name;
+        return raw ?? '';
+      };
+      const restore = (nodes: readonly SemanticNode[]) => {
+        const found = matcher === undefined ? nodes : nodes.filter((node) => matcher(roleName(node)));
+        return roleQueried ? found.map((node) => byId.get(node.ref.id) ?? node) : found;
+      };
+      return { query: { ...part, query: withoutName }, restore };
+    };
     const scopeRoots = new Map<string, readonly SemanticNode[]>([[main, [read.tree]]]);
+    /** Evaluate has and hasNot relative to each match of the rewritten source. */
+    const filterCandidates = async (
+      part: Extract<LocatorExpression, { kind: 'filter' }>,
+      source: LocatorExpression,
+      scope: string,
+    ): Promise<LocatorExpression> => {
+      if (part.has !== undefined || part.hasNot !== undefined) oneDocument(source, scope);
+      // `has` and `hasNot` look inside each match, so in the document the matches are in.
+      const inside = documentIn(source) ?? scope;
+      const { hasText, hasNotText } = part;
+      const kept = hasText === undefined && hasNotText === undefined ? source : textFilterOf(source, hasText, hasNotText);
+      if (part.has === undefined && part.hasNot === undefined) return kept;
+      for (const branch of [part.has, part.hasNot]) {
+        if (branch !== undefined && hasFrame(branch)) {
+          throw unsupported("a filter's has or hasNot locator must be in the same frame as the locator it filters");
+        }
+      }
+      const baseRoots = documentRoots(inside, scopeRoots.get(inside) ?? []);
+      const candidates = resolveExpression(kept, baseRoots, resolveOptions(inside));
+      if (candidates.length === 0) return markOf([], inside);
+      const roleById = new Map<string, SemanticNode>();
+      if (roleQueried) {
+        const indexRole = (node: SemanticNode): void => {
+          roleById.set(node.ref.id, node);
+          for (const child of node.children ?? []) indexRole(child);
+        };
+        for (const root of roleDocumentRoots(inside, baseRoots)) indexRole(root);
+      }
+      const candidateSelectors = new Set<string>();
+      const collectDirectSelectors = (expr: LocatorExpression | undefined): void => {
+        if (expr === undefined) return;
+        switch (expr.kind) {
+          case 'custom': {
+            const node = webNode(expr);
+            if (node.kind === 'selector' && node.scope === undefined && !node.selector.startsWith(MARK) && needsCandidateScope(node.selector)) {
+              candidateSelectors.add(node.selector);
+            }
+            break;
+          }
+          case 'index':
+            collectDirectSelectors(expr.source);
+            break;
+          case 'union':
+            collectDirectSelectors(expr.left);
+            collectDirectSelectors(expr.right);
+            break;
+          case 'filter':
+            collectDirectSelectors(expr.source);
+            break;
+          case 'query':
+            if (expr.scope !== undefined) collectDirectSelectors(expr.scope);
+            break;
+        }
+      };
+      collectDirectSelectors(part.has);
+      collectDirectSelectors(part.hasNot);
+      const rootRegistryId = registry.lookup(read.tree.ref).registryId;
+      const idByNode = new Map<string, string>();
+      const registryIds: string[] = [];
+      if (candidateSelectors.size > 0) {
+        for (const candidate of candidates) {
+          const home = candidate.ref.id === ROOT_NODE_ID ? registry.lookup(candidate.ref) : read.homes.get(candidate.ref.id);
+          if (home !== undefined && home.frameId === inside) {
+            idByNode.set(candidate.ref.id, home.registryId);
+            registryIds.push(home.registryId);
+          }
+        }
+      }
+      const answer = registryIds.length === 0
+        ? {}
+        : (await page.callFunction(inside, CANDIDATE_SCOPED_QUERY, [{ value: registryIds }, { value: [...candidateSelectors] }])).value;
+      const table = (typeof answer === 'object' && answer !== null ? answer : {}) as Record<string, Record<string, unknown>>;
+      /** Page selectors under a filter only search descendants in the candidate's document. */
+      const selectorMatches = (root: SemanticNode, ids: ReadonlySet<string>): SemanticNode[] => {
+        const out: SemanticNode[] = [];
+        const visit = (node: SemanticNode): void => {
+          if (ids.has(node.ref.id) && read.documentOf.get(node.ref.id) === inside) out.push(node);
+          for (const child of node.children ?? []) visit(child);
+        };
+        for (const child of root.children ?? []) visit(child);
+        return locatorOrder(out);
+      };
+      const evalInSubtree = async (
+        expr: LocatorExpression,
+        subRoot: SemanticNode,
+        override?: ReadonlyMap<string, ReadonlySet<string>>,
+      ): Promise<SemanticNode[]> => {
+        switch (expr.kind) {
+          case 'query': {
+            if (expr.scope !== undefined) {
+              const scopes = await evalInSubtree(expr.scope, subRoot, override);
+              const seen = new Set<string>();
+              const ordered: SemanticNode[] = [];
+              const unscoped: LocatorExpression = { kind: 'query', query: expr.query };
+              for (const each of scopes) {
+                for (const node of await evalInSubtree(unscoped, each)) {
+                  if (seen.has(node.ref.id)) continue;
+                  seen.add(node.ref.id);
+                  ordered.push(node);
+                }
+              }
+              return ordered;
+            }
+            const collect = pageMatcher(expr.query);
+            if (collect !== undefined) {
+              const sameDocument = expr.query.kind === 'text' || expr.query.kind === 'label';
+              return collect([subRoot], true, sameDocument ? inside : undefined);
+            }
+            const root = expr.query.kind === 'role' ? (roleById.get(subRoot.ref.id) ?? subRoot) : subRoot;
+            const { query, restore } = prepareQuery(expr);
+            return locatorOrder(restore(resolveExpression(query, root.children ?? [], resolveOptions(inside))));
+          }
+          case 'custom': {
+            const node = webNode(expr);
+            if (node.kind === 'frame') throw unsupported("a filter's has or hasNot locator must be in the same frame as the locator it filters");
+            if (node.scope !== undefined) {
+              const scopes = await evalInSubtree(node.scope, subRoot, override);
+              return scopedMatches(node.selector, scopes, inside);
+            }
+            const precomputed = override?.get(node.selector);
+            if (precomputed !== undefined) {
+              const found: SemanticNode[] = [];
+              for (const id of precomputed) {
+                const matchedNode = byId.get(id);
+                if (matchedNode !== undefined) found.push(matchedNode);
+              }
+              return found;
+            }
+            if (needsCandidateScope(node.selector)) {
+              return scopedMatches(node.selector, [subRoot], inside);
+            }
+            const ids = answers.get(node.selector);
+            if (ids === undefined) return [];
+            return selectorMatches(subRoot, ids);
+          }
+          case 'index': {
+            const items = await evalInSubtree(expr.source, subRoot, override);
+            if (expr.index === 'first') return items.slice(0, 1);
+            if (expr.index === 'last') return items.slice(-1);
+            const picked = items[expr.index];
+            return picked === undefined ? [] : [picked];
+          }
+          case 'filter': {
+            let items = await evalInSubtree(expr.source, subRoot, override);
+            if (expr.hasText !== undefined) {
+              const hasIds = textMatches.get(JSON.stringify(pagePattern(expr.hasText, false, false)));
+              items = items.filter((item) => hasIds?.has(item.ref.id) === true);
+            }
+            if (expr.hasNotText !== undefined) {
+              const hasNotIds = textMatches.get(JSON.stringify(pagePattern(expr.hasNotText, false, false)));
+              items = items.filter((item) => hasNotIds?.has(item.ref.id) !== true);
+            }
+            if (expr.has === undefined && expr.hasNot === undefined) return items;
+            const surviving: SemanticNode[] = [];
+            for (const item of items) {
+              if (expr.has !== undefined && (await evalInSubtree(expr.has, item)).length === 0) continue;
+              if (expr.hasNot !== undefined && (await evalInSubtree(expr.hasNot, item)).length > 0) continue;
+              surviving.push(item);
+            }
+            return surviving;
+          }
+          case 'union': {
+            const left = await evalInSubtree(expr.left, subRoot, override);
+            const right = await evalInSubtree(expr.right, subRoot, override);
+            const merged = new Map<string, SemanticNode>();
+            for (const item of [...left, ...right]) merged.set(item.ref.id, item);
+            return locatorOrder([...merged.values()].toSorted((a, b) => position(a) - position(b)));
+          }
+        }
+      };
+      /** Selector matches returned by the batched lookup for one candidate. */
+      const overridesFor = (candidate: SemanticNode): Map<string, Set<string>> => {
+        const regId = idByNode.get(candidate.ref.id);
+        const per = regId === undefined ? undefined : table[regId];
+        const override = new Map<string, Set<string>>();
+        for (const selector of candidateSelectors) {
+          const raw = per?.[selector];
+          const set = new Set<string>();
+          if (Array.isArray(raw)) {
+            for (const item of raw) {
+              const normalized = inside === main && item === rootRegistryId ? ROOT_NODE_ID : item;
+              if (typeof normalized === 'string') set.add(normalized);
+            }
+          }
+          override.set(selector, set);
+        }
+        return override;
+      };
+      const keptCandidates: SemanticNode[] = [];
+      for (const candidate of candidates) {
+        const override = overridesFor(candidate);
+        if (part.has !== undefined && (await evalInSubtree(part.has, candidate, override)).length === 0) continue;
+        if (part.hasNot !== undefined && (await evalInSubtree(part.hasNot, candidate, override)).length > 0) continue;
+        keptCandidates.push(candidate);
+      }
+      return markOf(keptCandidates, inside);
+    };
     /**
      * Rewrites each `frame` part into a mark whose matches are its source's,
      * resolved in the iframe's document, and each scoped selector into a mark
      * whose matches the page found from its scope's.
      */
-    const rewrite = async (part: LocatorExpression, scope: string, nested = false): Promise<LocatorExpression> => {
+    const rewrite = async (part: LocatorExpression, scope: string): Promise<LocatorExpression> => {
       switch (part.kind) {
         case 'custom': {
           const node = webNode(part);
           if (node.kind === 'selector') {
             if (node.scope === undefined) {
-              if (nested || read.shadowOrder.size === 0 || node.selector.startsWith(MARK)) return part;
+              if (read.shadowOrder.size === 0 || node.selector.startsWith(MARK)) return part;
               const roots = documentRoots(scope, scopeRoots.get(scope) ?? []);
               return markOf(resolveExpression(part, roots, resolveOptions(scope)), scope);
             }
@@ -829,398 +1106,56 @@ export async function locate(page: CdpPage, requested: LocatorExpression, option
           if (within !== undefined) oneDocument(within, scope);
           const document = (within === undefined ? undefined : documentIn(within)) ?? scope;
           const baseRoots = documentRoots(document, scopeRoots.get(document) ?? []);
-          if (part.query.kind === 'text') {
-            const key = JSON.stringify(pagePattern(part.query.value, part.query.value.kind === 'string' && part.query.value.exact, true));
-            const matchedIds = textMatches.get(key) ?? new Set<string>();
-            const keepVisible = part.query.visible === true;
-            const collectFrom = (subRoots: readonly SemanticNode[]): SemanticNode[] => {
-              const collected: SemanticNode[] = [];
-              const visit = (node: SemanticNode): void => {
-                if (matchedIds.has(node.ref.id) && (!keepVisible || node.states?.hidden !== true)) collected.push(node);
-                for (const child of node.children ?? []) visit(child);
-              };
-              for (const root of subRoots) visit(root);
-              return collected;
-            };
-            if (within !== undefined) {
-              const scopes = resolveExpression(within, baseRoots, resolveOptions(document));
-              const seen = new Set<string>();
-              const ordered: SemanticNode[] = [];
-              for (const each of scopes) {
-                for (const node of locatorOrder(collectFrom([each]))) {
-                  if (seen.has(node.ref.id)) continue;
-                  seen.add(node.ref.id);
-                  ordered.push(node);
-                }
-              }
-              return markOf(ordered, document);
-            }
-            const collected = collectFrom(baseRoots);
-            return markOf(nested ? collected : locatorOrder(collected), document);
-          }
-          if (part.query.kind === 'label' && !(part.query.value.kind === 'string' && part.query.value.exact)) {
-            const key = JSON.stringify(pagePattern(part.query.value, false, false));
-            const matchedIds = labelMatches.get(key) ?? new Set<string>();
-            const keepVisible = part.query.visible === true;
-            const collectFrom = (subRoots: readonly SemanticNode[], includeSelf: boolean): SemanticNode[] => {
-              const collected: SemanticNode[] = [];
-              const visit = (node: SemanticNode, checkSelf: boolean): void => {
-                if (checkSelf && matchedIds.has(node.ref.id) && (!keepVisible || node.states?.hidden !== true)) collected.push(node);
-                for (const child of node.children ?? []) visit(child, true);
-              };
-              for (const root of subRoots) visit(root, includeSelf);
-              return collected;
-            };
-            if (within !== undefined) {
-              const scopes = resolveExpression(within, baseRoots, resolveOptions(document));
-              const seen = new Set<string>();
-              const ordered: SemanticNode[] = [];
-              for (const each of scopes) {
-                for (const node of locatorOrder(collectFrom([each], false))) {
-                  if (seen.has(node.ref.id)) continue;
-                  seen.add(node.ref.id);
-                  ordered.push(node);
-                }
-              }
-              return markOf(ordered, document);
-            }
-            const collected = collectFrom(baseRoots, true);
-            return markOf(nested ? collected : locatorOrder(collected), document);
-          }
-          if (part.query.kind === 'placeholder' || part.query.kind === 'testId') {
-            const matchesRaw = part.query.kind === 'placeholder'
-              ? compilePlaceholderMatcher(part.query.value)
-              : compileTestIdMatcher(part.query.value);
-            const keepVisible = part.query.visible === true;
-            const collectFrom = (subRoots: readonly SemanticNode[], includeSelf: boolean): SemanticNode[] => {
-              const collected: SemanticNode[] = [];
-              const visit = (node: SemanticNode, checkSelf: boolean): void => {
-                if (checkSelf && (!keepVisible || node.states?.hidden !== true)) {
-                  const raw = part.query.kind === 'placeholder' ? node.attributes?.['placeholder'] : node.testId;
-                  if (raw !== undefined && matchesRaw(raw)) collected.push(node);
-                }
-                for (const child of node.children ?? []) visit(child, true);
-              };
-              for (const root of subRoots) visit(root, includeSelf);
-              return collected;
-            };
-            if (within !== undefined) {
-              const scopes = resolveExpression(within, baseRoots, resolveOptions(document));
-              const seen = new Set<string>();
-              const ordered: SemanticNode[] = [];
-              for (const each of scopes) {
-                for (const node of locatorOrder(collectFrom([each], false))) {
-                  if (seen.has(node.ref.id)) continue;
-                  seen.add(node.ref.id);
-                  ordered.push(node);
-                }
-              }
-              return markOf(ordered, document);
-            }
-            const collected = collectFrom(baseRoots, true);
-            return markOf(nested ? collected : locatorOrder(collected), document);
+          const collect = pageMatcher(part.query);
+          if (collect !== undefined) {
+            if (within === undefined) return markOf(collect(baseRoots, false), document);
+            const scopes = resolveExpression(within, baseRoots, resolveOptions(document));
+            return markOf(inScopeOrder(scopes, (each) => collect([each], true)), document);
           }
           const roots = part.query.kind === 'role' ? roleDocumentRoots(document, baseRoots) : baseRoots;
-          const roleNameMatcher = part.query.kind === 'role' && part.query.name !== undefined
-            ? compileWebRoleNameMatcher(part.query.name)
-            : undefined;
-          const rolePart = roleNameMatcher !== undefined
-            ? (() => {
-              const { name: _name, ...withoutName } = part.query;
-              return { ...part, query: withoutName };
-            })()
-            : part;
-          const filterRoleName = (nodes: readonly SemanticNode[]): SemanticNode[] => {
-            if (roleNameMatcher === undefined) return [...nodes];
-            return nodes.filter((node) => {
-              const aria = read.ariaReads.get(node.ref.id);
-              const raw = aria !== undefined ? (aria.rawName !== undefined ? aria.rawName : aria.name) : node.name;
-              return roleNameMatcher(raw ?? '');
-            });
-          };
-          const restoreOriginal = (nodes: readonly SemanticNode[]): SemanticNode[] => {
-            const matchedRole = filterRoleName(nodes);
-            const restored = part.query.kind === 'role' && roleQueried ? matchedRole.map((node) => byId.get(node.ref.id) ?? node) : matchedRole;
-            return part.query.kind === 'displayValue' && displayValueQueried ? restored.filter((node) => valuedIds.has(node.ref.id)) : restored;
-          };
+          const { query, restore } = prepareQuery(part);
+          const find = (expr: LocatorExpression) => locatorOrder(restore(resolveExpression(expr, roots, resolveOptions(document))));
           if (within !== undefined && read.shadowOrder.size > 0) {
             const scopes = resolveExpression(within, baseRoots, resolveOptions(document));
-            const seen = new Set<string>();
-            const ordered: SemanticNode[] = [];
-            for (const each of scopes) {
-              const oneScope = { ...rolePart, scope: markOf([each], document) };
-              const found = restoreOriginal(resolveExpression(oneScope, roots, resolveOptions(document)));
-              for (const node of locatorOrder(found)) {
-                if (seen.has(node.ref.id)) continue;
-                seen.add(node.ref.id);
-                ordered.push(node);
-              }
-            }
-            return markOf(ordered, document);
+            return markOf(inScopeOrder(scopes, (each) => find({ ...query, scope: markOf([each], document) })), document);
           }
-          const query = within === undefined ? rolePart : { ...rolePart, scope: within };
-          const found = restoreOriginal(resolveExpression(query, roots, resolveOptions(document)));
-          return markOf(nested ? found : locatorOrder(found), document);
+          return markOf(find(within === undefined ? query : { ...query, scope: within }), document);
         }
-        case 'filter': {
-          const source = await rewrite(part.source, scope, nested);
-          if (part.has !== undefined || part.hasNot !== undefined) oneDocument(source, scope);
-          // `has` and `hasNot` look inside each match, so in the document the matches are in.
-          const inside = documentIn(source) ?? scope;
-          const { hasText, hasNotText } = part;
-          const kept = hasText === undefined && hasNotText === undefined ? source : textFilterOf(source, hasText, hasNotText);
-          if (part.has === undefined && part.hasNot === undefined) return kept;
-          for (const branch of [part.has, part.hasNot]) {
-            if (branch !== undefined && hasFrame(branch)) {
-              throw unsupported("a filter's has or hasNot locator must be in the same frame as the locator it filters");
-            }
-          }
-          const baseRoots = documentRoots(inside, scopeRoots.get(inside) ?? []);
-          const candidates = resolveExpression(kept, baseRoots, resolveOptions(inside));
-          if (candidates.length === 0) return markOf([], inside);
-          const roleById = new Map<string, SemanticNode>();
-          if (roleQueried) {
-            const indexRole = (node: SemanticNode): void => {
-              roleById.set(node.ref.id, node);
-              for (const child of node.children ?? []) indexRole(child);
-            };
-            for (const root of roleDocumentRoots(inside, baseRoots)) indexRole(root);
-          }
-          const candidateSelectors = new Set<string>();
-          const collectDirectSelectors = (expr: LocatorExpression | undefined): void => {
-            if (expr === undefined) return;
-            switch (expr.kind) {
-              case 'custom': {
-                const node = webNode(expr);
-                if (node.kind === 'selector' && node.scope === undefined && !node.selector.startsWith(MARK) && needsCandidateScope(node.selector)) {
-                  candidateSelectors.add(node.selector);
-                }
-                break;
-              }
-              case 'index':
-                collectDirectSelectors(expr.source);
-                break;
-              case 'union':
-                collectDirectSelectors(expr.left);
-                collectDirectSelectors(expr.right);
-                break;
-              case 'filter':
-                collectDirectSelectors(expr.source);
-                break;
-              case 'query':
-                if (expr.scope !== undefined) collectDirectSelectors(expr.scope);
-                break;
-            }
-          };
-          collectDirectSelectors(part.has);
-          collectDirectSelectors(part.hasNot);
-          const rootRegistryId = registry.lookup(read.tree.ref).registryId;
-          const idByNode = new Map<string, string>();
-          const registryIds: string[] = [];
-          if (candidateSelectors.size > 0) {
-            for (const candidate of candidates) {
-              const home = candidate.ref.id === ROOT_NODE_ID ? registry.lookup(candidate.ref) : read.homes.get(candidate.ref.id);
-              if (home !== undefined && home.frameId === inside) {
-                idByNode.set(candidate.ref.id, home.registryId);
-                registryIds.push(home.registryId);
-              }
-            }
-          }
-          const answer = registryIds.length === 0
-            ? {}
-            : (await page.callFunction(inside, CANDIDATE_SCOPED_QUERY, [{ value: registryIds }, { value: [...candidateSelectors] }])).value;
-          const table = (typeof answer === 'object' && answer !== null ? answer : {}) as Record<string, Record<string, unknown>>;
-          const collectIds = (subRoots: readonly SemanticNode[], ids: ReadonlySet<string>, includeSelf: boolean): SemanticNode[] => {
-            const out: SemanticNode[] = [];
-            const visit = (node: SemanticNode, checkSelf: boolean): void => {
-              if (checkSelf && ids.has(node.ref.id) && read.documentOf.get(node.ref.id) === inside) out.push(node);
-              for (const child of node.children ?? []) visit(child, true);
-            };
-            for (const root of subRoots) visit(root, includeSelf);
-            return out;
-          };
-          const evalInSubtree = async (
-            expr: LocatorExpression,
-            subRoot: SemanticNode,
-            override?: ReadonlyMap<string, ReadonlySet<string>>,
-          ): Promise<SemanticNode[]> => {
-            switch (expr.kind) {
-              case 'query': {
-                if (expr.scope !== undefined) {
-                  const scopes = await evalInSubtree(expr.scope, subRoot, override);
-                  const seen = new Set<string>();
-                  const ordered: SemanticNode[] = [];
-                  const unscoped: LocatorExpression = { kind: 'query', query: expr.query };
-                  for (const each of scopes) {
-                    for (const node of await evalInSubtree(unscoped, each)) {
-                      if (seen.has(node.ref.id)) continue;
-                      seen.add(node.ref.id);
-                      ordered.push(node);
-                    }
-                  }
-                  return ordered;
-                }
-                if (expr.query.kind === 'text') {
-                  const key = JSON.stringify(pagePattern(expr.query.value, expr.query.value.kind === 'string' && expr.query.value.exact, true));
-                  const matchedIds = textMatches.get(key) ?? new Set<string>();
-                  const keepVisible = expr.query.visible === true;
-                  const out = collectIds([subRoot], matchedIds, true).filter((node) => !keepVisible || node.states?.hidden !== true);
-                  return locatorOrder(out);
-                }
-                if (expr.query.kind === 'label' && !(expr.query.value.kind === 'string' && expr.query.value.exact)) {
-                  const key = JSON.stringify(pagePattern(expr.query.value, false, false));
-                  const matchedIds = labelMatches.get(key) ?? new Set<string>();
-                  const keepVisible = expr.query.visible === true;
-                  const out = collectIds([subRoot], matchedIds, false).filter((node) => !keepVisible || node.states?.hidden !== true);
-                  return locatorOrder(out);
-                }
-                if (expr.query.kind === 'placeholder' || expr.query.kind === 'testId') {
-                  const matchesRaw = expr.query.kind === 'placeholder'
-                    ? compilePlaceholderMatcher(expr.query.value)
-                    : compileTestIdMatcher(expr.query.value);
-                  const keepVisible = expr.query.visible === true;
-                  const out: SemanticNode[] = [];
-                  const visit = (node: SemanticNode): void => {
-                    if (!keepVisible || node.states?.hidden !== true) {
-                      const raw = expr.query.kind === 'placeholder' ? node.attributes?.['placeholder'] : node.testId;
-                      if (raw !== undefined && matchesRaw(raw)) out.push(node);
-                    }
-                    for (const child of node.children ?? []) visit(child);
-                  };
-                  for (const child of subRoot.children ?? []) visit(child);
-                  return locatorOrder(out);
-                }
-                if (expr.query.kind === 'role') {
-                  const roleSub = roleById.get(subRoot.ref.id) ?? subRoot;
-                  const roleNameMatcher = expr.query.name !== undefined ? compileWebRoleNameMatcher(expr.query.name) : undefined;
-                  const roleExpr = roleNameMatcher !== undefined
-                    ? (() => {
-                      const { name: _name, ...withoutName } = expr.query;
-                      return { ...expr, query: withoutName };
-                    })()
-                    : expr;
-                  const raw = resolveExpression(roleExpr, roleSub.children ?? [], resolveOptions(inside));
-                  const matchedRole = roleNameMatcher === undefined
-                    ? raw
-                    : raw.filter((node) => {
-                      const aria = read.ariaReads.get(node.ref.id);
-                      const rawName = aria !== undefined ? (aria.rawName !== undefined ? aria.rawName : aria.name) : node.name;
-                      return roleNameMatcher(rawName ?? '');
-                    });
-                  const restored = roleQueried ? matchedRole.map((node) => byId.get(node.ref.id) ?? node) : matchedRole;
-                  return locatorOrder(restored);
-                }
-                const raw = resolveExpression(expr, subRoot.children ?? [], resolveOptions(inside));
-                const keptNodes = expr.query.kind === 'displayValue' && displayValueQueried
-                  ? raw.filter((node) => valuedIds.has(node.ref.id))
-                  : raw;
-                return locatorOrder(keptNodes);
-              }
-              case 'custom': {
-                const node = webNode(expr);
-                if (node.kind === 'frame') throw unsupported("a filter's has or hasNot locator must be in the same frame as the locator it filters");
-                if (node.scope !== undefined) {
-                  const scopes = await evalInSubtree(node.scope, subRoot, override);
-                  return scopedMatches(node.selector, scopes, inside);
-                }
-                const precomputed = override?.get(node.selector);
-                if (precomputed !== undefined) {
-                  const found: SemanticNode[] = [];
-                  for (const id of precomputed) {
-                    const matchedNode = byId.get(id);
-                    if (matchedNode !== undefined) found.push(matchedNode);
-                  }
-                  return found;
-                }
-                if (needsCandidateScope(node.selector)) {
-                  return scopedMatches(node.selector, [subRoot], inside);
-                }
-                const ids = answers.get(node.selector);
-                if (ids === undefined) return [];
-                return locatorOrder(collectIds([subRoot], ids, false));
-              }
-              case 'index': {
-                const items = await evalInSubtree(expr.source, subRoot, override);
-                const pos = expr.index === 'first' ? 0 : expr.index === 'last' ? items.length - 1 : expr.index;
-                const picked = items[pos];
-                return picked === undefined ? [] : [picked];
-              }
-              case 'filter': {
-                let items = await evalInSubtree(expr.source, subRoot, override);
-                if (expr.hasText !== undefined) {
-                  const hasIds = textMatches.get(JSON.stringify(pagePattern(expr.hasText, false, false)));
-                  items = items.filter((item) => hasIds?.has(item.ref.id) === true);
-                }
-                if (expr.hasNotText !== undefined) {
-                  const hasNotIds = textMatches.get(JSON.stringify(pagePattern(expr.hasNotText, false, false)));
-                  items = items.filter((item) => hasNotIds?.has(item.ref.id) !== true);
-                }
-                if (expr.has === undefined && expr.hasNot === undefined) return items;
-                const surviving: SemanticNode[] = [];
-                for (const item of items) {
-                  if (expr.has !== undefined && (await evalInSubtree(expr.has, item)).length === 0) continue;
-                  if (expr.hasNot !== undefined && (await evalInSubtree(expr.hasNot, item)).length > 0) continue;
-                  surviving.push(item);
-                }
-                return surviving;
-              }
-              case 'union': {
-                const left = await evalInSubtree(expr.left, subRoot, override);
-                const right = await evalInSubtree(expr.right, subRoot, override);
-                const merged = new Map<string, SemanticNode>();
-                for (const item of [...left, ...right]) merged.set(item.ref.id, item);
-                return locatorOrder([...merged.values()].toSorted((a, b) => position(a) - position(b)));
-              }
-            }
-          };
-          const keptCandidates: SemanticNode[] = [];
-          for (const candidate of candidates) {
-            const regId = idByNode.get(candidate.ref.id);
-            const per = regId === undefined ? undefined : table[regId];
-            const override = new Map<string, Set<string>>();
-            for (const selector of candidateSelectors) {
-              const raw = per?.[selector];
-              const set = new Set<string>();
-              if (Array.isArray(raw)) {
-                for (const item of raw) {
-                  const normalized = inside === main && item === rootRegistryId ? ROOT_NODE_ID : item;
-                  if (typeof normalized === 'string') set.add(normalized);
-                }
-              }
-              override.set(selector, set);
-            }
-            if (part.has !== undefined && (await evalInSubtree(part.has, candidate, override)).length === 0) continue;
-            if (part.hasNot !== undefined && (await evalInSubtree(part.hasNot, candidate, override)).length > 0) continue;
-            keptCandidates.push(candidate);
-          }
-          return markOf(keptCandidates, inside);
-        }
+        case 'filter':
+          return filterCandidates(part, await rewrite(part.source, scope), scope);
         case 'index': {
-          const source = await rewrite(part.source, scope, nested);
-          // Under a `has`, a position picks within each candidate, which the resolver does; elsewhere `source` is already in locator/scope order.
-          if (nested || read.shadowOrder.size === 0) return { ...part, source };
+          const source = await rewrite(part.source, scope);
+          if (read.shadowOrder.size === 0) return { ...part, source };
           const document = documentIn(source) ?? scope;
           const roots = documentRoots(document, scopeRoots.get(document) ?? []);
           return markOf(resolveExpression({ ...part, source }, roots, resolveOptions(document)), document);
         }
         case 'union': {
-          const left = await rewrite(part.left, scope, nested);
-          const right = await rewrite(part.right, scope, nested);
-          if (nested || read.shadowOrder.size === 0) return { ...part, left, right };
+          const left = await rewrite(part.left, scope);
+          const right = await rewrite(part.right, scope);
+          if (read.shadowOrder.size === 0) return { ...part, left, right };
           const document = documentIn(left) ?? documentIn(right) ?? scope;
           const roots = documentRoots(document, scopeRoots.get(document) ?? []);
           return markOf(resolveExpression({ ...part, left, right }, roots, resolveOptions(document)), document);
         }
       }
     };
+    // A walk its deadline cut short left frames unread: it timed out, as a read of the main document does, and a frame
+    // or match missing from it says nothing about the page. A missing frame here would end a wait as not found.
+    if (read.truncated && !read.truncatedByLimit && Date.now() >= deadline) {
+      throw new EngineError('OPERATION_TIMEOUT', 'reading the page timed out', { retryable: false });
+    }
     let resolved: LocatorExpression;
     const hasFilter = allParts(expression).some((part) => part.kind === 'filter' && (part.has !== undefined || part.hasNot !== undefined));
     const hasWebRawQuery = allParts(expression).some((part) =>
       part.kind === 'query' && (part.query.kind === 'placeholder' || part.query.kind === 'testId' || (part.query.kind === 'role' && part.query.name !== undefined)),
     );
-    const rewrote = narrowPlan === undefined && (framed || scopedSelector || roleQueried || displayValueQueried || hasWebRawQuery || read.shadowOrder.size > 0 || patterns.size > 0 || labelPatterns.size > 0 || hasFilter);
+    const needsPageMatches = roleQueried || displayValueQueried || hasWebRawQuery || patterns.size > 0 || labelPatterns.size > 0;
+    const needsScope = framed || scopedSelector || read.shadowOrder.size > 0 || hasFilter;
+    const rewrote = narrowPlan === undefined && (needsPageMatches || needsScope);
     try {
-      resolved = narrowPlan !== undefined ? selectorNode(narrowPlan.selector) : rewrote ? await rewrite(expression, main) : expression;
+      if (narrowPlan !== undefined) resolved = selectorNode(narrowPlan.selector);
+      else resolved = rewrote ? await rewrite(expression, main) : expression;
     } catch (cause) {
       // A frame chain reads only each depth's selector, so a broken inner selector would hide behind a frame that is not there yet.
       if (steps !== undefined && cause instanceof EngineError && (cause.code === 'FRAME_NOT_FOUND' || cause.code === 'FRAME_AMBIGUOUS')) await validateSelectors(page, settings, registry, steps);
@@ -1230,7 +1165,7 @@ export async function locate(page: CdpPage, requested: LocatorExpression, option
     const matched = rewrote || narrowPlan !== undefined ? rawMatched : locatorOrder(rawMatched);
     // A node-cap truncation cannot recover by retrying; fail fast with the limit instead of timing out after 30 s.
     if (read.truncatedByLimit) {
-      throw new EngineError('ENGINE_FAILURE', `the locator matched more than ${MAX_LOCATE_NODES} elements; narrow the query to at most ${MAX_LOCATE_NODES} candidates`, { retryable: false });
+      throw new EngineError('ENGINE_FAILURE', `the locator collected more than ${MAX_LOCATE_NODES} candidate elements; narrow the query to at most ${MAX_LOCATE_NODES} candidates`, { retryable: false });
     }
     // A read cut short by a frame changing under the read can recover on retry.
     if (read.truncated) {

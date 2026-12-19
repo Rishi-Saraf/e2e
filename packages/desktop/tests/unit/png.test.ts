@@ -66,8 +66,9 @@ describe('windowImage', () => {
       for (let x = 0; x < width; x += 1) {
         const at = (y * width + x) * 4;
         const margin = x === 0 || y === 0 || x === width - 1 || y === height - 1;
-        const outline = !margin && (x === 1 || y === 1 || x === width - 2 || y === height - 2);
-        data.set(margin ? [0, 0, 0, 0] : outline ? [90, 90, 90, 255] : [200, 200, 200, 255], at);
+        if (margin) continue;
+        const outline = x === 1 || y === 1 || x === width - 2 || y === height - 2;
+        data.set(outline ? [90, 90, 90, 255] : [200, 200, 200, 255], at);
       }
     }
     const png = encodeSync({ width, height, data }, { format: 'png' });

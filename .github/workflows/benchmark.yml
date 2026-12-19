@@ -142,10 +142,11 @@ jobs:
       # which reads as a product defect. Say what is actually wrong instead.
       - name: Require model credential
         env:
+          E2E_API_KEY: ${{ secrets.E2E_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
         run: |
-          if [ -z "$AI_GATEWAY_API_KEY" ]; then
-            echo "::error::AI_GATEWAY_API_KEY is not set for this repository." \
+          if [ -z "$E2E_API_KEY" ] && [ -z "$AI_GATEWAY_API_KEY" ]; then
+            echo "::error::Neither E2E_API_KEY nor AI_GATEWAY_API_KEY is set for this repository." \
               "The agentic suite needs a real provider credential."
             exit 1
           fi
@@ -161,6 +162,7 @@ jobs:
       - name: Run test:agent
         id: strict
         env:
+          E2E_API_KEY: ${{ secrets.E2E_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           # The reporter posts the comment with the job's token.
           GITHUB_TOKEN: ${{ inputs.agent-device-version == '' && github.token || '' }}
@@ -173,6 +175,7 @@ jobs:
         if: ${{ !cancelled() && (steps.strict.outcome == 'success' || steps.strict.outcome == 'failure') }}
         working-directory: apps/web-benchmark
         env:
+          E2E_API_KEY: ${{ secrets.E2E_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           GITHUB_TOKEN: ${{ inputs.agent-device-version == '' && github.token || '' }}
           E2E_WEB_BENCHMARK_COMMENT: web agent live

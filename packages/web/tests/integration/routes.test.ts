@@ -59,6 +59,10 @@ function startCountingServer(hits: Map<string, number>): Promise<{ server: Serve
       response.write(Buffer.alloc(1024, 'x'));
       return;
     }
+    if (pathname === '/stalled-nav') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      return;
+    }
     if (pathname === '/echo') {
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString(); });
@@ -339,6 +343,60 @@ describe('browser route and waitForResponse decisions', () => {
     }
   });
 
+  it('waitForDownload rejects an unfinished action navigation on timeout without running later trigger steps', async () => {
+    await browser.shown.navigate('/');
+    await page.evaluate(() => {
+      const link = document.createElement('a');
+      link.href = '/stalled-nav';
+      link.textContent = 'Stalled navigation';
+      document.body.append(link);
+    });
+    const [link] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'link', exact: true }, name: { kind: 'string', value: 'Stalled navigation', exact: true } } }, call({ timeoutMs: 5_000 }));
+    let continued = false;
+    let innerError: unknown;
+    try {
+      await expect(browser.waitForDownload(async () => {
+        try {
+          await surface.perform(link!.ref, { kind: 'tap' }, call({ timeoutMs: 5_000 }));
+          continued = true;
+        } catch (cause) {
+          innerError = cause;
+          throw cause;
+        }
+      }, { timeout: 250 })).rejects.toMatchObject({
+        code: 'ACTION_FAILED',
+        message: expect.stringContaining('exceeded its timeout'),
+      });
+      expect(continued).toBe(false);
+      expect(innerError).toBeDefined();
+    } finally {
+      server.closeAllConnections();
+    }
+  });
+
+  it('waitForDownload aborts delayed trigger input so a timed-out trigger never clicks a late-mounted link', async () => {
+    await browser.shown.navigate('/');
+    await page.evaluate(() => {
+      (window as unknown as { lateClicked: boolean }).lateClicked = false;
+      setTimeout(() => {
+        const btn = document.createElement('button');
+        btn.textContent = 'Late download';
+        btn.addEventListener('click', () => { (window as unknown as { lateClicked: boolean }).lateClicked = true; });
+        document.body.append(btn);
+      }, 300);
+    });
+    await expect(browser.waitForDownload(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const [btn] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, name: { kind: 'string', value: 'Late download', exact: true } } }, call({ timeoutMs: 2_000 }));
+      if (btn !== undefined) await surface.perform(btn.ref, { kind: 'tap' }, call({ timeoutMs: 2_000 }));
+    }, { timeout: 150 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('exceeded its timeout'),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await page.evaluate(() => (window as unknown as { lateClicked: boolean }).lateClicked)).toBe(false);
+  });
+
   it('saves each server-chosen name as one plain, numbered file inside the handle\'s folder, and reports a copy', async () => {
     const hostile = ['../../escape.txt', '..', '/etc/cron.d/job', 'C:\\Windows\\win.ini', 'report.pdf:hidden-stream'];
     await page.evaluate((count) => {
@@ -448,6 +506,217 @@ describe('browser route and waitForResponse decisions', () => {
     } finally {
       await off();
     }
+  });
+
+  it('finishes an action when the page opens a dialog right after it and the handler answers later', async () => {
+    let answer = (): void => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const seen: string[] = [];
+    const off = await browser.onDialog(async (dialog) => {
+      seen.push(dialog.message);
+      await answered;
+      await dialog.accept();
+    });
+    const tab = chromiumOf(surface).target(undefined).page;
+    let gateReached = (): void => undefined;
+    const gated = new Promise<void>((resolve) => {
+      gateReached = resolve;
+    });
+    using send = vi.spyOn(tab.session, 'send');
+    // The page blocks in a synchronous request until the engine has sent its check for a navigation,
+    // then opens the alert in the same task, so the page cannot answer the check before the alert opens.
+    // A real tap cannot hold the page in the request until the check is sent, so the test drives `afterAction` directly.
+    await browser.route('**/gate', async (route) => {
+      const sentBefore = send.mock.calls.length;
+      gateReached();
+      await expect.poll(() => send.mock.calls.slice(sentBefore).some(([method]) => method === 'Page.enable'), { timeout: 5_000 }).toBe(true);
+      await route.fulfill({ body: 'saved' });
+    });
+    try {
+      await tab.afterAction(async () => {
+        await page.evaluate(() => {
+          setTimeout(() => {
+            const request = new XMLHttpRequest();
+            request.open('GET', '/gate', false);
+            request.send();
+            alert(request.responseText);
+          }, 0);
+        });
+        await gated;
+      }, 2_000, new AbortController().signal);
+      expect(seen).toEqual(['saved']);
+      expect(tab.hasOpenDialog()).toBe(true);
+    } finally {
+      answer();
+      await off();
+    }
+    await expect.poll(() => tab.hasOpenDialog(), { timeout: 5_000 }).toBe(false);
+  });
+
+  it('finishes an action on the new page when the handler accepts a dialog at once and the page navigates', async () => {
+    const off = await browser.onDialog('accept');
+    const tab = chromiumOf(surface).target(undefined).page;
+    let gateReached = (): void => undefined;
+    const gated = new Promise<void>((resolve) => {
+      gateReached = resolve;
+    });
+    using send = vi.spyOn(tab.session, 'send');
+    // The page opens the confirm right after the engine sent its check for a navigation, as in the test above.
+    await browser.route('**/gate', async (route) => {
+      const sentBefore = send.mock.calls.length;
+      gateReached();
+      await expect.poll(() => send.mock.calls.slice(sentBefore).some(([method]) => method === 'Page.enable'), { timeout: 5_000 }).toBe(true);
+      await route.fulfill({ body: 'go?' });
+    });
+    try {
+      await tab.afterAction(async () => {
+        await page.evaluate(() => {
+          setTimeout(() => {
+            const request = new XMLHttpRequest();
+            request.open('GET', '/gate', false);
+            request.send();
+            if (confirm(request.responseText)) location.href = '/next';
+          }, 0);
+        });
+        await gated;
+      }, 2_000, new AbortController().signal);
+      expect(tab.hasOpenDialog()).toBe(false);
+      expect(await browser.shown.url()).toBe(`${origin}/next`);
+    } finally {
+      await off();
+    }
+  });
+
+  it('reports ACTION_FAILED when navigate is cancelled by a dismissed beforeunload dialog', async () => {
+    await browser.route('/draft-nav', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html>
+        <title>Draft Nav</title>
+        <input id="note" type="text">
+        <script>
+          window.addEventListener('beforeunload', (event) => {
+            event.preventDefault();
+            event.returnValue = '';
+          });
+        </script>`,
+    }));
+    await browser.shown.navigate('/draft-nav');
+    const seen: string[] = [];
+    const off = await browser.onDialog(async (dialog) => {
+      seen.push(dialog.type);
+      await dialog.dismiss();
+    });
+    try {
+      const [input] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true } } }, call({ timeoutMs: 5_000 }));
+      await surface.perform(input!.ref, { kind: 'fill', value: 'unsaved', sensitive: false }, call({ timeoutMs: 5_000 }));
+      await expect(browser.shown.navigate('/other')).rejects.toMatchObject({
+        code: 'ACTION_FAILED',
+        message: expect.stringContaining('net::ERR_ABORTED'),
+      });
+      expect(seen).toEqual(['beforeunload']);
+      await expect(browser.shown.reload()).rejects.toMatchObject({
+        code: 'ACTION_FAILED',
+        message: expect.stringContaining('net::ERR_ABORTED'),
+      });
+      // Chromium can abort a back-to-back reload directly without re-showing beforeunload; every shown dialog must still be beforeunload.
+      expect(seen.every((type) => type === 'beforeunload')).toBe(true);
+      expect(await browser.shown.url()).toBe(`${origin}/draft-nav`);
+    } finally {
+      await off();
+    }
+  });
+
+  it('reports ACTION_FAILED when back() is cancelled by a dismissed beforeunload dialog even if beforeunload calls replaceState', async () => {
+    await browser.route('/draft-back', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html>
+        <title>Draft Back</title>
+        <input id="note" type="text">
+        <script>
+          window.addEventListener('beforeunload', (event) => {
+            history.replaceState(null, '', '/draft-back?dirty=1');
+            event.preventDefault();
+            event.returnValue = '';
+          });
+        </script>`,
+    }));
+    await browser.shown.navigate('/');
+    await browser.shown.navigate('/draft-back');
+    const seen: string[] = [];
+    const off = await browser.onDialog(async (dialog) => {
+      seen.push(dialog.type);
+      await dialog.dismiss();
+    });
+    try {
+      const [input] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true } } }, call({ timeoutMs: 5_000 }));
+      await surface.perform(input!.ref, { kind: 'fill', value: 'unsaved', sensitive: false }, call({ timeoutMs: 5_000 }));
+      await expect(browser.shown.back()).rejects.toMatchObject({
+        code: 'ACTION_FAILED',
+        message: expect.stringContaining('net::ERR_ABORTED'),
+      });
+      expect(seen).toEqual(['beforeunload']);
+      expect(await browser.shown.url()).toContain('/draft-back');
+    } finally {
+      await off();
+    }
+  });
+
+  it('does not abort reload when a second navigation triggers a dismissed beforeunload after commit', async () => {
+    let releaseImage!: () => void;
+    const imageReady = new Promise<void>((resolve) => { releaseImage = resolve; });
+    await browser.route('/reload-commit-then-beforeunload', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html>
+        <title>Reload Committed</title>
+        <input id="note" type="text">
+        <img src="/slow-reload-pixel.png">
+        <script>
+          window.addEventListener('beforeunload', (event) => {
+            event.preventDefault();
+            event.returnValue = '';
+          });
+        </script>`,
+    }));
+    let slowCount = 0;
+    await browser.route('**/slow-reload-pixel.png', async (route) => {
+      slowCount += 1;
+      if (slowCount === 2) await imageReady;
+      await route.fulfill({ status: 200, contentType: 'image/png', body: '' });
+    });
+    await browser.shown.navigate('/reload-commit-then-beforeunload');
+    const seen: string[] = [];
+    const off = await browser.onDialog(async (dialog) => {
+      seen.push(dialog.type);
+      await dialog.dismiss();
+    });
+    try {
+      const reloading = browser.shown.reload();
+      await vi.waitFor(() => expect(slowCount).toBe(2));
+      // Trigger a user gesture and a second navigation while the committed reload is still waiting for load.
+      const [input] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true } } }, call({ timeoutMs: 5_000 }));
+      await surface.perform(input!.ref, { kind: 'fill', value: 'dirty', sensitive: false }, call({ timeoutMs: 5_000 }));
+      await page.evaluate(() => { setTimeout(() => { location.href = '/other'; }, 0); });
+      await vi.waitFor(() => expect(seen).toEqual(['beforeunload']));
+      releaseImage();
+      await reloading;
+      expect(await browser.shown.title()).toBe('Reload Committed');
+    } finally {
+      releaseImage();
+      await off();
+    }
+  });
+
+  it('succeeds on reload when a route aborts only a subresource', async () => {
+    await browser.route('/gallery', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><title>Gallery</title><img src="/pixel.png">',
+    }));
+    await browser.route('**/pixel.png', (route) => route.abort());
+    await browser.shown.navigate('/gallery');
+    await browser.shown.reload();
+    expect(await browser.shown.title()).toBe('Gallery');
   });
 
   it('answers with the route registered last when two fulfill', async () => {

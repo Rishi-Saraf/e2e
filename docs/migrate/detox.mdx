@@ -120,7 +120,7 @@ test('shows the home screen', async ({ app, agent, screen }) => {
 | `.tap()`, `.tap({ x, y })`, `.longPress()`, `.multiTap(2)`, `.multiTap(3)` | `.tap()`, `.tap({ position: { x, y } })`, `.longPress()`, `.doubleTap()`, `.tap({ count: 3 })` |
 | `.typeText(t)` | `.pressSequentially(t)` |
 | `.replaceText(t)`, `.clearText()`, `.tapReturnKey()`, `.tapBackspaceKey()` | `.fill(t)`, `.clear()`, `.press('Enter')`, `.press('Backspace')`. On an Android device from BrowserStack, TestMu AI, or Revyl, and on Revyl iOS, Backspace is [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard): `.fill()` the shorter text there |
-| `.swipe('up', 'fast')` | `.swipe({ direction: 'down', momentum: 'fast' })`. Detox names the finger's direction, e2e the content's |
+| `.swipe('up', 'fast', 0.5)` | `.swipe({ direction: 'down', distance: 0.5, duration: 150 })`. Detox takes finger direction and a fraction of the screen. e2e takes content direction and a fraction of the element. Keep card or pager swipes at `distance: 0.65` or less, because larger values split into two drags |
 | `list.scroll(200, 'down')` | `list.swipe({ direction: 'down' })`, with no offset |
 | `waitFor(el).toBeVisible().whileElement(list).scroll(...)` | `list.scrollUntilVisible(el)`, with `{ direction: 'up' }` when Detox scrolls up |
 | `list.scrollTo('bottom')`, `scrollTo('top')` | `list.scrollTo('bottom')`, `list.scrollTo('top')` |
@@ -211,7 +211,10 @@ on purpose.
 - The engine installs nothing on its own. Call `app.install()`.
 - [Locators](/reference/screen) are strict. An action on several matches fails
   with `LOCATOR_AMBIGUOUS`. Narrow with `.filter()`, `.first()`, or `.nth()`.
-- A device has no `test.setup` or `{ session }`. See
+- `test.setup` and `{ session }` work on local iOS simulators, Android
+  emulators, and `DeviceProvider`s implementing `storage` (the built-in local
+  backend does not support physical iOS devices, and providers without `storage`
+  cannot save sessions). See
   [what differs from the web](/mobile#what-differs-from-the-web).
 
 ## Next

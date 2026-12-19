@@ -318,17 +318,3 @@ if (isE2EError(error) && error.code === 'NO_TESTS') process.exitCode = 0;
 `instanceof` pode não reconhecer um erro do e2e entre cópias diferentes do
 pacote, então use `isE2EError`. Tanto `ConfigurationError` quanto `isE2EError`
 são exportados de `e2e/runner`.
-
-## Tipos
-
-`e2e/runner` exporta estes tipos junto com as funções.
-
-| Tipo | Descreve |
-| --- | --- |
-| `RunOptions`, `RunResult` | As opções e o resultado de [`run`](#run) |
-| `ExploreOptions`, `ExploreResult` | As opções e o resultado de [`explore`](#explore) |
-| `RunEventSink` | O callback `onEvent` |
-| `ListOptions`, `ListResult`, `ListedPair` | As opções, o resultado e um par de [`list`](#list) |
-| `StepProgress` | Um payload de progresso de passo entregue por `onEvent` |
-| `SerializedError` | Um payload de erro serializado entregue por `onEvent` ou por um relatório |
-

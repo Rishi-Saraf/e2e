@@ -1041,6 +1041,48 @@ The runner checks the shape at runtime:
 | `UNSUPPORTED_CAPABILITY` | A fallback without permitted pixels. |
 | `INVALID_STATE` | A fallback whose root carries semantic fields. |
 
+#### Semantic nodes
+
+A `SemanticNode` carries `ref`, and when the platform has them, `role`,
+`name`, `text`, `value`, `selection`, `testId`, `inputPurpose`, `states`,
+`level`, `attributes`, `rect`, `origin`, `selector`, `framePath`,
+`childrenOutOfView`, and `children`. `states` holds the flags the platform
+reports, out of `checked`, `disabled`, `selected`, `expanded`, `pressed`,
+`focused`, `hidden`, `secure`, `readonly`, and `empty`.
+
+| Field | Description |
+| --- | --- |
+| `ref` | Valid against the observation it came from. |
+| `value` | The current input value. Never reported for a secure field. |
+| `selection` | The text selected inside the node, for the focused field or editing host whose selection the platform reports. Absent when the selection is collapsed, and never reported for a secure field. |
+| `testId` | The node's test id, when the platform gives it one: the value of the project's test-id attribute on a document platform, an accessibility identifier on iOS, a resource id on Android, an automation id on a desktop. The `testId` query resolves against this field. An engine may also match the id without its platform's namespacing. |
+| `inputPurpose` | What a field takes, deciding which secrets may fill it: `username`, `password`, `one-time-code`, `generic-secret`, or `none`. |
+| `states.pressed` | A toggle button's pressed state. |
+| `states.secure` | Marks a field whose value is never observed. |
+| `states.expanded` | Present only when the platform reports an expand state: absent means the node cannot expand or its platform does not say, never that it is collapsed, so a role query's `expanded: false` skips it, as Playwright's role selector does. The mobile engine reads it only from React Native's iOS accessibility value, so an Android spinner or a native iOS disclosure has none. |
+| `states.readonly` | Present only on a node that has a read-only state, and only where the platform knows, as Android does: absent means there is no read-only state to read, not `false`. On the web it is what Playwright's `getReadonly` decides: an input, textarea, or select by its `readonly` attribute, an element whose ARIA role takes `aria-readonly` by that attribute, any other editing host `false`. |
+| `states.empty` | Whether the node holds nothing. On the web it is what Playwright's `toBeEmpty` reads: an input or textarea by its raw value, any other element by its trimmed text content. On a device it is a text field by its value, any other node by the text and values in its subtree. Report it on the nodes `locate` returns, never in an observation, and never on a secure field: absent means the engine does not say. |
+| `level` | A heading node's level, `1` through `6` on a document platform, or the one a list item, row, or tree item states. Absent elsewhere. |
+| `attributes` | Platform attributes: what `getAttribute` reads. Report a name the platform reads in any letter case, such as an HTML attribute's, in lower case: `getAttribute` tries the name as written, then in lower case. |
+| `rect` | The node's box in the top-level viewport's logical unit, the same space as `ViewportPoint`, for every node. An engine that measures a child document against its own viewport shifts the boxes by the boundary element's before reporting them. |
+| `origin` | The point an offset into the node is measured from, in `rect`'s space, when it is not `rect`'s top-left corner: a document element's padding box, inside its border, or the corner of a box a frame clipped `rect` from. `tap({ position })` adds the offset to it. |
+| `selector` | A platform selector that addresses the node within its own document, when the platform has one. It is structural, not semantic: it survives the content changes that rename a node, and a runner may store it to re-find the node on a later run. It is never part of the node's identity, so what it resolves to is still checked before use. Anchor it on an attribute naming the node or one of its ancestors. Leave it out rather than make it positional all the way to the document root, since anything inserted above the node shifts such a path. |
+| `framePath` | The enclosing nested-document chain, as the selector of each boundary node, outermost first. Absent for nodes in the main document. |
+| `childrenOutOfView` | How many children the engine left out of `children` because they lie wholly out of view, such as the rows of a long list scrolled away; a scroll brings them into a later observation. Absent when every child read is listed. The harness shows it on the node's line, `(1125 more out of view)`, so the model does not take the rows listed for the whole list. |
+
+#### Observed field limits
+
+| Constant | Value | Cuts |
+| --- | --- | --- |
+| `OBSERVED_NAME_LIMIT` | 256 | `name` |
+| `OBSERVED_TEXT_LIMIT` | 512 | `text`, and any `value` or `selection` the engine cuts |
+
+- An engine that cuts an observed field cuts it at exactly its limit. A field
+  exactly at its limit may have been cut; a shorter one, or a longer one the
+  engine left whole, is complete.
+- Keep the start and cut the end.
+- Single-node reads are unbounded and always carry the full value.
+
 ### Actions
 
 `perform` carries out one `LocatorAction` on a node; `performAt` carries out
@@ -1064,9 +1106,9 @@ dispatch on a handle without it.
 
 | Kind | Fields | `actions.kinds` | `pointerActions.kinds` |
 | --- | --- | --- | --- |
-| `tap` | `modifiers?` on a node | yes | yes |
-| `doubleTap` | `modifiers?` on a node | yes | yes |
-| `multiTap` | `count` (3 or more), `modifiers?`; `tap({ count })` | yes | - |
+| `tap` | `modifiers?` on a node, `pointer?: 'mouse'` from `click()` | yes | yes |
+| `doubleTap` | `modifiers?` on a node, `pointer?: 'mouse'` on a node from `dblclick()` or `click({ count: 2 })` | yes | yes |
+| `multiTap` | `count` (3 or more), `modifiers?`, `pointer?: 'mouse'` from `click({ count })` | yes | - |
 | `secondaryTap` | `modifiers?` on a node | yes | yes |
 | `longPress` | `durationMs?` | yes | yes |
 | `fill` | `value`, `sensitive` | yes | - |
@@ -1082,7 +1124,7 @@ dispatch on a handle without it.
 | `setInputFiles` | `paths`; empty clears the input | yes | - |
 | `setInputFilePayloads` | `files` with `name`, `mimeType`, and `Uint8Array` `buffer`. An empty `files` array clears the input. The runner uses it to clear when the engine declares this action without `setInputFiles`. | yes | - |
 | `dragTo` | `target`: a `NodeRef` or a `ViewportPoint` | yes | yes |
-| `swipe` | `direction`, `momentum?`, `continuation?` | yes | yes |
+| `swipe` | `direction`, `distance`, `durationMs`, `continuation?` | yes | yes |
 | `scrollTo` | `edge`: `'top'`, `'bottom'`, `'left'`, or `'right'`. Not in `LOCATOR_ACTION_KINDS`, so list it explicitly. | yes | - |
 | `swipeTo` | `target`, `durationMs?` | - | yes |
 
@@ -1091,10 +1133,36 @@ an agent tool an engine adds through [`extend`](#agent-tools).
 
 #### Locator actions
 
-On a viewport swipe, `continuation: true` means the same
-`screen.scrollUntilVisible()` call has already swiped and checked the target
-again. Engines can use it to shorten the wait between swipes. The first
-swipe, standalone swipes and agent replay omit it.
+A `swipe` scrolls `distance`, greater than `0` and up to `1`, of the target box
+along `direction`. On a locator, the target is the node itself. On the
+observation root, scroll the viewport or the scroll container under its center.
+Touch engines run each drag for `durationMs`, and wheel engines ignore it. The
+harness always sets both fields. `screen.swipe()` and the agent's `scroll`
+default to `0.5` and `400` ms, while `scrollUntilVisible()` and `scroll_to`
+default to `SCROLL_STEP`.
+
+When a `swipe` or `scrollIntoView` runs out of time before sending any input,
+throw `OPERATION_TIMEOUT`. If input may have gone out, throw
+`ACTION_MAY_HAVE_COMMITTED` with an `OPERATION_TIMEOUT` `cause`. If you refuse
+early because the remaining time can't fit the gesture, attach an
+`OPERATION_TIMEOUT` `cause` in both cases: throw `OPERATION_TIMEOUT` when no
+input went out, or `ACTION_MAY_HAVE_COMMITTED` when some input already did. On
+a `swipe`, `scrollUntilVisible()` treats all of these as its timeout expiring.
+
+When `scrollUntilVisible()` or the agent's `scroll_to({ text })` calls
+`scrollIntoView`, it caps `timeoutMs` at 10 seconds. If that call throws one
+of those timeout errors or `NOT_ACTIONABLE`, the search reads the target again
+and succeeds if it still reads as visible. `scroll_to({ target })` uses the
+normal action timeout.
+
+`scrollUntilVisible()` and `scroll_to({ text })` call `scrollIntoView` after
+finding the target, even if it matched on the first check. Leave a node alone
+when it's already fully in view. For example, the web engine scrolls only when
+part of the node lies outside the viewport, and the mobile engine drags a node
+toward its container's middle only when an edge cuts it off.
+
+Only repeat viewport swipes inside `screen.scrollUntilVisible()` set
+`continuation: true`, so engines can shorten the wait between swipes.
 
 ```ts
 async perform(ref, action, call) {
@@ -1112,13 +1180,19 @@ async perform(ref, action, call) {
 ```ts
 export type LocatorAction =
   | {
-      readonly kind: 'tap' | 'doubleTap' | 'secondaryTap';
+      readonly kind: 'tap' | 'doubleTap';
+      readonly modifiers?: readonly KeyModifier[];
+      readonly pointer?: 'mouse';
+    }
+  | {
+      readonly kind: 'secondaryTap';
       readonly modifiers?: readonly KeyModifier[];
     }
   | {
       readonly kind: 'multiTap';
       readonly count: number;
       readonly modifiers?: readonly KeyModifier[];
+      readonly pointer?: 'mouse';
     }
   | {
       readonly kind:
@@ -1140,16 +1214,21 @@ export type LocatorAction =
       readonly files: readonly { readonly name: string; readonly mimeType: string; readonly buffer: Uint8Array }[];
     }
   | { readonly kind: 'dragTo'; readonly target: NodeRef }
-  | {
-      readonly kind: 'swipe';
-      readonly direction: ScrollDirection;
-      readonly momentum?: Momentum;
-      readonly continuation?: true;
-    }
+  | SwipeAction
   | {
       readonly kind: 'scrollTo';
       readonly edge: ScrollEdge;
     };
+
+export type SwipeAction = {
+  readonly kind: 'swipe';
+  readonly direction: ScrollDirection;
+  readonly distance: number;
+  readonly durationMs: number;
+  readonly continuation?: true;
+};
+
+export const SCROLL_STEP = { distance: 0.65, durationMs: 800 } as const;
 
 export type LocatorActionKind = LocatorAction['kind'];
 
@@ -1180,6 +1259,10 @@ export const LOCATOR_ACTION_KINDS = [
   verb and `screen.swipe()` both arrive as `perform(root, swipe)`.
 - `multiTap` is `count` taps in a row: one multi-click in a browser, presses
   at the device's cadence on a device. Two taps are a `doubleTap`.
+- `click()` and `dblclick()` send `pointer: 'mouse'` on `tap`, `doubleTap`, and
+  `multiTap`, while `tap()` and `doubleTap()` omit it. An engine that emulates
+  a touchscreen sends a mouse click for it; any other engine can ignore the
+  field.
 - `scrollTo` scrolls a container to one of its edges, as far as it goes. On a
   node, that is the node when it scrolls along the edge's axis, else its
   nearest ancestor that does; an engine that cannot tell which node scrolls
@@ -1203,6 +1286,10 @@ export const LOCATOR_ACTION_KINDS = [
 Pointer actions use viewport coordinates when no semantic node is available.
 
 - `dragTo` ends at another point.
+- `click({ position })` sends `pointer: 'mouse'` on `tap`, while
+  `tap({ position })` and `screen.tapAt()` omit it. An engine that emulates a
+  touchscreen sends a mouse click for it; any other engine can ignore the
+  field.
 - `swipe` starts a scroll gesture at the given point.
 - `swipeTo` is the one kind with no node form: the finger's path from the
   point to `target`, a touch swipe on a device and a pointer drag on a
@@ -1217,14 +1304,11 @@ Pointer actions use viewport coordinates when no semantic node is available.
 
 ```ts
 export type PointerAction =
-  | { readonly kind: 'tap' | 'doubleTap' | 'secondaryTap' | 'hover' }
+  | { readonly kind: 'tap'; readonly pointer?: 'mouse' }
+  | { readonly kind: 'doubleTap' | 'secondaryTap' | 'hover' }
   | { readonly kind: 'longPress'; readonly durationMs?: number }
   | { readonly kind: 'dragTo'; readonly target: ViewportPoint }
-  | {
-      readonly kind: 'swipe';
-      readonly direction: ScrollDirection;
-      readonly momentum?: Momentum;
-    }
+  | Omit<SwipeAction, 'continuation'>
   | {
       readonly kind: 'swipeTo';
       readonly target: ViewportPoint;
@@ -1765,9 +1849,9 @@ async locate(expression) {
   such a node, and `visible` reads `states.hidden`.
 - With `mixed`, a `role` query that asks for `checked` or `pressed` skips
   each node the option answers `true` for, whichever value it asks for. On
-  the web that's an indeterminate checkbox, or `aria-checked` or
-  `aria-pressed` set to `mixed`, which Playwright's role selector also treats
-  as neither checked nor unchecked.
+  the web that's an indeterminate checkbox or radio under a checked role, or
+  `aria-checked` or `aria-pressed` set to `mixed`, which Playwright's role
+  selector also treats as neither checked nor unchecked.
 - With `labels`, a `label` query matches the strings the callback returns for
   a node instead of its `name`. On the web, that includes `aria-label`, each
   `aria-labelledby` target, and each associated `<label>`, so a button named
@@ -1777,7 +1861,7 @@ async locate(expression) {
 - An engine whose tree is the whole truth (a device, a desktop app) calls
   it. A browser engine answers with its own query engine, where `text` reads
   text content and never an accessible name.
-- A [`custom`](#queries) node needs the `custom` option, which answers
+- A [`custom`](#custom-locator-nodes) node needs the `custom` option, which answers
   synchronously with the nodes it addresses among `candidates`, in document
   order. `candidates` are the descendants of what the node's `scope`
   matches, in one call, or the whole range without one. `resolve` resolves
@@ -1785,6 +1869,39 @@ async locate(expression) {
   on its own, merged in document order (or over the whole range without a
   scope). Without the option, a custom node is `UNSUPPORTED_CAPABILITY`.
 - A `union` expression matches either branch in document order, without duplicate nodes.
+
+#### Custom locator nodes
+
+A `LocatorExpression` has the `query`, `filter`, `index`, and `union` kinds,
+and one open node, `custom`, for what the shared vocabulary has no word for:
+a platform selector, or a query inside a nested document or a WebView. A
+`query` node's kind is `role`, `label`, `placeholder`, `text`,
+`displayValue`, or `testId`.
+
+| `custom` field | Description |
+| --- | --- |
+| `type` | The engine's name for this kind of node, such as `selector` or `frame`. |
+| `value` | The node's payload, as JSON. |
+| `source` | The expression this node wraps, such as the query inside a frame or a WebView. |
+| `scope` | The scope this node runs within, from each node the scope matches. |
+
+- Core passes a custom node to `locate` untouched and never reads `type` or
+  `value`. It walks `source` and `scope` for descriptions, redaction, and
+  absence checks.
+- A node with a `scope` runs from each node the scope matches, the way the
+  platform chains one selector after another. The web engine's
+  `screen.locator(selector, { within })` builds one with
+  [`customLocator`](#context-and-screen-members), and `resolveExpression`
+  passes the scope's descendants to its `custom` option.
+- An engine that resolves expressions itself must honor every `scope`: one
+  that ignores it matches the whole screen.
+
+A `SemanticQuery` with `visible: true` must match only nodes whose
+`states.hidden` is not `true` (a present node with `states.hidden` omitted
+counts as visible). Use the same predicate the engine reports on
+`SemanticNode`, so `getByText('x', { visible: true })` and `toBeVisible()`
+never disagree. Apply it wherever the query sits in the expression, under a
+scope, filter, or index too.
 
 #### `urlMatches`
 
@@ -2422,7 +2539,7 @@ extend(step) {
 ```
 
 `customLocator` and `scopeScreen`, imported from `e2e/engine`, build
-locators for an engine's own [`custom`](#queries) expression nodes, such as a
+locators for an engine's own [`custom`](#custom-locator-nodes) expression nodes, such as a
 CSS selector or a query inside a frame:
 
 ```ts
@@ -2478,143 +2595,6 @@ extend() {
   return { agentTools: { open_app: openAppTool(session) } };
 },
 ```
-
-## Types
-
-### Exported names
-
-`EngineCall`, `isTimeoutReason`, `TextPattern`, `QueryKind`, `SemanticQuery`,
-`LocatorExpression`, `CustomLocatorExpression`, `NodeRef`, `SemanticNode`,
-`ViewportPoint`, `ViewportSize`, `ViewportIntersection`, `ObservationPixels`,
-`LocatorAction`, `LocatorActionKind`, `PointerAction`, `PointerActionKind`,
-`ScrollDirection`, `ScrollEdge`, `Momentum`, `SelectOption`, `Key`,
-`KeyModifier`, `KeyName`, `ParsedKey`, `LogLevel`, `LogLocation`, `FIRST_SCREEN`, `LOCATOR_ACTION_KINDS`,
-`POINTER_ACTION_KINDS`, `KEY_NAMES`, `parseKey`, `EngineErrorCode`,
-`Locator`, `Screen`, `ScreenQueries`, `ScreenScope`, `Secret`, `isSecret`, `TextMatch`,
-`JsonValue`, `JsonValueRules`, `ResolveExpressionOptions`,
-`PollConditionOptions`, `Deadline`, `CallFailureTranslation`,
-`OBSERVED_NAME_LIMIT`, and `OBSERVED_TEXT_LIMIT` are exported from
-`e2e/engine`, beside every interface on this page.
-
-### `SemanticNode`
-
-```ts
-export interface SemanticNode {
-  readonly ref: NodeRef;
-  readonly role?: string;
-  readonly name?: string;
-  readonly text?: string;
-  readonly value?: string;
-  readonly selection?: string;
-  readonly testId?: string;
-  readonly inputPurpose?: 'username' | 'password' | 'one-time-code' | 'generic-secret' | 'none';
-  readonly states?: Readonly<
-    Partial<
-      Record<
-        | 'checked'
-        | 'disabled'
-        | 'selected'
-        | 'expanded'
-        | 'pressed'
-        | 'focused'
-        | 'hidden'
-        | 'secure'
-        | 'readonly'
-        | 'empty',
-        boolean
-      >
-    >
-  >;
-  readonly level?: number;
-  readonly attributes?: Readonly<Record<string, string>>;
-  readonly rect?: {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  };
-  readonly origin?: ViewportPoint;
-  readonly selector?: string;
-  readonly framePath?: readonly string[];
-  readonly childrenOutOfView?: number;
-  readonly children?: readonly SemanticNode[];
-}
-```
-
-| Field | Description |
-| --- | --- |
-| `ref` | Valid against the observation it came from. |
-| `value` | The current input value. Never reported for a secure field. |
-| `selection` | The text selected inside the node, for the focused field or editing host whose selection the platform reports. Absent when the selection is collapsed, and never reported for a secure field. |
-| `testId` | The node's test id, when the platform gives it one: the value of the project's test-id attribute on a document platform, an accessibility identifier on iOS, a resource id on Android, an automation id on a desktop. The `testId` query resolves against this field. An engine may also match the id without its platform's namespacing. |
-| `inputPurpose` | What a field takes, deciding which secrets may fill it. |
-| `states.pressed` | A toggle button's pressed state. |
-| `states.secure` | Marks a field whose value is never observed. |
-| `states.expanded` | Present only when the platform reports an expand state: absent means the node cannot expand or its platform does not say, never that it is collapsed, so a role query's `expanded: false` skips it, as Playwright's role selector does. The mobile engine reads it only from React Native's iOS accessibility value, so an Android spinner or a native iOS disclosure has none. |
-| `states.readonly` | Present only on a node that has a read-only state, and only where the platform knows, as Android does: absent means there is no read-only state to read, not `false`. On the web it is what Playwright's `getReadonly` decides: an input, textarea, or select by its `readonly` attribute, an element whose ARIA role takes `aria-readonly` by that attribute, any other editing host `false`. |
-| `states.empty` | Whether the node holds nothing. On the web it is what Playwright's `toBeEmpty` reads: an input or textarea by its raw value, any other element by its trimmed text content. On a device it is a text field by its value, any other node by the text and values in its subtree. Report it on the nodes `locate` returns, never in an observation, and never on a secure field: absent means the engine does not say. |
-| `level` | A heading node's level, `1` through `6` on a document platform, or the one a list item, row, or tree item states. Absent elsewhere. |
-| `attributes` | Platform attributes: what `getAttribute` reads. Report a name the platform reads in any letter case, such as an HTML attribute's, in lower case: `getAttribute` tries the name as written, then in lower case. |
-| `rect` | The node's box in the top-level viewport's logical unit, the same space as `ViewportPoint`, for every node. An engine that measures a child document against its own viewport shifts the boxes by the boundary element's before reporting them. |
-| `origin` | The point an offset into the node is measured from, in `rect`'s space, when it is not `rect`'s top-left corner: a document element's padding box, inside its border, or the corner of a box a frame clipped `rect` from. `tap({ position })` adds the offset to it. |
-| `selector` | A platform selector that addresses the node within its own document, when the platform has one. It is structural, not semantic: it survives the content changes that rename a node, and a runner may store it to re-find the node on a later run. It is never part of the node's identity, so what it resolves to is still checked before use. Anchor it on an attribute naming the node or one of its ancestors. Leave it out rather than make it positional all the way to the document root, since anything inserted above the node shifts such a path. |
-| `framePath` | The enclosing nested-document chain, as the selector of each boundary node, outermost first. Absent for nodes in the main document. |
-| `childrenOutOfView` | How many children the engine left out of `children` because they lie wholly out of view, such as the rows of a long list scrolled away; a scroll brings them into a later observation. Absent when every child read is listed. The harness shows it on the node's line, `(1125 more out of view)`, so the model does not take the rows listed for the whole list. |
-
-### Observed field limits
-
-| Constant | Value | Cuts |
-| --- | --- | --- |
-| `OBSERVED_NAME_LIMIT` | 256 | `name` |
-| `OBSERVED_TEXT_LIMIT` | 512 | `text`, and any `value` or `selection` the engine cuts |
-
-- An engine that cuts an observed field cuts it at exactly its limit. A field
-  exactly at its limit may have been cut; a shorter one, or a longer one the
-  engine left whole, is complete.
-- Keep the start and cut the end.
-- Single-node reads are unbounded and always carry the full value.
-
-### Queries
-
-`LocatorExpression` has the `query`, `filter`, `index`, and `union` kinds,
-and one open node, `custom`, for what the shared vocabulary has no word for:
-a platform selector, or a query inside a nested document or a WebView.
-
-```ts
-export type QueryKind = 'role' | 'label' | 'placeholder' | 'text' | 'displayValue' | 'testId';
-
-export interface CustomLocatorExpression {
-  readonly kind: 'custom';
-  readonly type: string;
-  readonly value: JsonValue;
-  readonly source?: LocatorExpression;
-  readonly scope?: LocatorExpression;
-}
-```
-
-| Field | Description |
-| --- | --- |
-| `type` | The engine's name for this kind of node, such as `selector` or `frame`. |
-| `value` | The node's payload, as JSON. |
-| `source` | The expression this node wraps, such as the query inside a frame or a WebView. |
-| `scope` | The scope this node runs within, from each node the scope matches. |
-
-- Core passes a custom node to `locate` untouched and never reads `type` or
-  `value`. It walks `source` and `scope` for descriptions, redaction, and
-  absence checks.
-- A node with a `scope` runs from each node the scope matches, the way the
-  platform chains one selector after another. The web engine's
-  `screen.locator(selector, { within })` builds one with
-  [`customLocator`](#context-and-screen-members), and `resolveExpression`
-  passes the scope's descendants to its `custom` option.
-- An engine that resolves expressions itself must honor every `scope`: one
-  that ignores it matches the whole screen.
-
-A `SemanticQuery` with `visible: true` must match only nodes whose
-`states.hidden` is false. Use the same predicate the engine reports on
-`SemanticNode`, so `getByText('x', { visible: true })` and `toBeVisible()`
-never disagree. Apply it wherever the query sits in the expression, under a
-scope, filter, or index too.
 
 ## Related
 

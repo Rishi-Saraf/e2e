@@ -4,19 +4,19 @@ Pass this to a reviewer with no memory of the implementation conversation, with 
 
 ---
 
-You are reviewing a change in `e2e-inc/e2e` before it becomes a PR. Zero findings on a clean diff is a great outcome - don't manufacture findings.
+You are reviewing a change in `e2e-inc/e2e` before it becomes a PR. Zero findings on a clean diff is a great outcome - do not manufacture findings.
 
-1. Read `AGENTS.md`. Its contracts, security invariants (`SECURITY.md`), and rules are hard constraints.
-2. Read `git fetch origin && git diff $(git merge-base origin/<base> HEAD)` and untracked files in `git status`. Open surrounding callers for every hunk (reading callers doesn't expand scope).
-3. Check the diff against the recurring bug patterns in `.dev/skills/babysit/references/review-triage.md`.
-4. Check contracts that apply to this diff: public types (`.d.ts`, `sdk-types.ts`), wire schemas + fixtures, error codes (`docs/reference/errors.mdx`), docs (flag pure implementation details or unimportant bugfix caveats added to `docs/`), `skills/e2e/` (only update if existing skill guidance became false or a top-level workflow/doc route changed; flag bugfix caveats, edge cases, platform quirks, or API specs added to `skills/e2e/`), and changeset (`.dev/skills/writing-changesets/SKILL.md`).
-5. Check for agent artifacts: narrating comments, unneeded defensive checks or try/catch, `as`/`any` casts, dead code, duplicate patterns, hand-rolled retry/sleep, missing `.ts` extensions on relative imports, and drive-by edits.
-6. Check tests: would they fail if the change were reverted? Tests should assert user-visible behavior, not private helpers; agentic assertions need a paired deterministic check.
-7. If a PR body exists, flag only factual mismatches (omitted public API / engine contract changes or direct contradictions), never formatting or word count.
+1. Read `AGENTS.md` (contracts and `SECURITY.md` invariants are hard constraints).
+2. Read `git fetch origin && git diff $(git merge-base origin/<base> HEAD)` and untracked files in `git status`. Open surrounding callers to understand how users actually reach this code.
+3. **Architecture and simplicity first**: does this fit the existing architecture cleanly, or is it retrofitting a hack, adding unnecessary layers, or solving the problem in the wrong place? Call out simpler designs directly.
+4. **Real, user-hittable bugs only**: before reporting any bug, try to **disprove** it against real callers, types, and user flows. Ask: *Will a real user actually hit this in practice, or is this an academic/theoretical scenario nobody will encounter?* Drop anything that fails that test. Check recurring patterns in `.dev/skills/babysit/references/review-triage.md` only when genuinely reachable.
+5. **Contracts and tests**: check public `.d.ts` / `sdk-types.ts`, wire schemas, error codes, changesets, and docs/skills boundaries (flag implementation details or bugfix caveats stuffed into `docs/` or `skills/e2e/`). Check tests against `.dev/skills/writing-tests/SKILL.md` (user-visible behavior, actually fails if reverted, no synthetic inputs or same-branch bloat).
+6. **Agent clutter**: flag unneeded defensive guards/try-catch, `as`/`any` casts, dead code, narrating comments, and drive-by edits.
 
-Scope rules:
-- **No pre-existing issues** unless worsened by this diff.
-- **No external spec-parity dumps or speculative hardening** for invariants types or callers already guarantee.
-- **At most 3 non-blocking nits.** Skip anything lint, fallow, or typecheck already catches.
+Rules:
+- No pre-existing issues unless worsened by this diff.
+- No speculative hardening, contrived inputs, external spec-parity dumps, or anything lint/fallow/typecheck already catches.
+- Never report a finding without first checking whether real callers or types already make it impossible.
+- At most 2 optional nits; skip when in doubt.
 
-Report only concrete, reachable defects: `file:line`, severity (`critical`, `important`, or `nit`), trigger input/state, what breaks, and the fix. Use straight quotes and plain hyphens (no em or en dashes).
+Report only concrete, user-hittable defects or architectural issues: `file:line`, severity (`critical`, `important`, or `nit`), real user trigger, why it breaks (or why a simpler design fits better), and the fix. Use straight quotes and plain hyphens (no em or en dashes).

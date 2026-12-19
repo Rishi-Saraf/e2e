@@ -37,6 +37,15 @@ export interface RevylBrowsersOptions {
   readonly idleTimeoutSeconds?: number | undefined;
 }
 
+/** Revyl accepts only integer CSS pixels within the bounds for each axis. */
+function validViewport(viewport: WebViewport): boolean {
+  if (typeof viewport !== 'object' || viewport === null) return false;
+  const { width, height } = viewport;
+  const validWidth = Number.isInteger(width) && width >= 320 && width <= 3840;
+  const validHeight = Number.isInteger(height) && height >= 240 && height <= 2160;
+  return validWidth && validHeight;
+}
+
 /**
  * Revyl browsers for `web({ browser: revylBrowsers({ app, url }) })`: a fresh
  * Revyl web session per test attempt, started when the attempt starts and
@@ -61,10 +70,7 @@ export function revylBrowsers(options: RevylBrowsersOptions): BrowserProvider {
     throw new ConfigurationError('INVALID_CONFIG', 'revylBrowsers: `url` must be an http(s) URL, without credentials, that Revyl can open');
   }
   const { viewport } = options;
-  if (
-    viewport !== undefined &&
-    !(typeof viewport === 'object' && viewport !== null && Number.isInteger(viewport.width) && Number.isInteger(viewport.height) && viewport.width >= 320 && viewport.width <= 3840 && viewport.height >= 240 && viewport.height <= 2160)
-  ) {
+  if (viewport !== undefined && !validViewport(viewport)) {
     throw new ConfigurationError('INVALID_CONFIG', 'revylBrowsers: `viewport` must be whole CSS pixels, width 320 to 3840 and height 240 to 2160');
   }
   const idleTimeoutSeconds = options.idleTimeoutSeconds ?? 600;
