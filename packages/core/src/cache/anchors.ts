@@ -283,15 +283,20 @@ function isStructuredToken(token: string): boolean {
   return stripped !== token && stripped.length > 0 && STRUCTURED_TOKEN.some((pattern) => pattern.test(stripped));
 }
 
+function charKind(code: number): number {
+  if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) return 0;
+  if (code >= 48 && code <= 57) return 1;
+  return 2;
+}
+
 /** Counts transitions between letters, digits, symbols, and camelCase `a`->`A` jumps. */
 function tokenTransitions(token: string): number {
-  const kind = (code: number): number =>
-    (code >= 65 && code <= 90) || (code >= 97 && code <= 122) ? 0 : code >= 48 && code <= 57 ? 1 : 2;
   let transitions = 0;
   for (let index = 1; index < token.length; index += 1) {
     const prev = token.charCodeAt(index - 1);
     const curr = token.charCodeAt(index);
-    if (kind(prev) !== kind(curr) || (prev >= 97 && prev <= 122 && curr >= 65 && curr <= 90)) {
+    const isCamelJump = prev >= 97 && prev <= 122 && curr >= 65 && curr <= 90;
+    if (charKind(prev) !== charKind(curr) || isCamelJump) {
       transitions += 1;
     }
   }
