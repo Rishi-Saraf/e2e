@@ -210,6 +210,7 @@ describe('describeDelta', () => {
       'Xk7q-R2p_Lm9Tz4w',
       '!9kL@m2$pQ7#xZ',
       'Xk7qR2p!Lm9Tz4',
+      'xKpq7492!Rtwm5836',
       'k9!m2@p7#q4$r8%t',
       'dG9rZW4xMjM0NTY3ODkw+aB/c=',
       '/aB3+kQ9/xZ2+mN7',
@@ -217,6 +218,7 @@ describe('describeDelta', () => {
       'rT5(kL9)mP2[wQ7]',
       '"aB3!kQ9#xZ2."',
       'token=aB3!kQ9#xZ2.',
+      'token=aB3+kQ9+xZ2+mN7',
       'abcd:3!xY9#kQ7',
       'Temporary password: "aB3!kQ9#xZ2$mN7%".',
     ]) {
@@ -243,13 +245,16 @@ describe('describeDelta', () => {
       'Alice <alice2026@example.com>',
       'https://api2.example.com/v1?a=1',
       '/api/v2/settings',
+      '/api/v2/report3.csv',
       '/api/v2/userData3.json',
+      '/v2/getUser2FA3.json',
       '/api/v2/users/{userId}',
       '/orders/42?status=paid',
       '/docs/v2#section-1',
       'src/v2/UserProfile.ts',
       '/Users/Alice/v2/app.ts',
       'C:\\Users\\Alice\\v2\\config.json',
+      'Server:10.0.0.1',
       '<secret:db1>',
       '@e2e-dev/core',
       'react-native@0.76.5',
@@ -258,6 +263,8 @@ describe('describeDelta', () => {
       'Total: $1,299.00/month!',
       '$12/user/month',
       '+$5.00/month',
+      '$1/GB/month',
+      '$0.10/GB/month',
       'page=1&sort=asc',
       '?page=2&sort=price+tax',
       'Ctrl+Shift+F12',
@@ -482,17 +489,22 @@ describe('deltaMismatch', () => {
     expect(holds([{ role: 'alert', text: 'approved:aB3!kQ9#xZ2$mN7.' }], [alert('a', 'approved:zY9@pL4$wR8!cT2%')])).toBe(true);
     expect(holds([{ role: 'alert', text: 'approved:aB3!kQ9#xZ2$mN7%' }], [alert('a', 'declined:zY9@pL4$wR8!cT2&')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'requestFailed:aB3!kQ9#xZ2$mN7%' }], [alert('a', 'requestSucceeded:zY9@pL4$wR8!cT2&')])).toBe(false);
-    // Punctuated structured tokens, relative URLs, paths, queries, and compound prices stay exact in alerts.
+    // Punctuated structured tokens, relative URLs, paths, queries, labels, and compound prices stay exact in alerts.
     expect(holds([{ role: 'alert', text: 'Remove alice2026@example.com?' }], [alert('a', 'Remove bob2026@example.com?')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Total: $1,299.00/month!' }], [alert('a', 'Total: $99.00/month!')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Plan: $12/user/month' }], [alert('a', 'Plan: $99/user/month')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Plan: $1/GB/30days' }], [alert('a', 'Plan: $2/GB/60days')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Plan: $0.10/GB/month' }], [alert('a', 'Plan: $0.25/GB/month')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Addon: +$5.00/month' }], [alert('a', 'Addon: +$9.00/month')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Alice <alice2026@example.com>' }], [alert('a', 'Alice <bob2026@example.com>')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Account (alice2026@example.com' }], [alert('a', 'Account (bob2026@example.com')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Saved /api/v2/userData3.json' }], [alert('a', 'Saved /api/v2/userData4.json')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Saved /v2/getUser2FA3.json' }], [alert('a', 'Saved /v2/getUser2FA4.json')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'GET /orders/42?status=paid' }], [alert('a', 'GET /orders/42?status=failed')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Modified src/v2/UserProfile.ts' }], [alert('a', 'Modified src/v2/BillingPage.ts')])).toBe(false);
     expect(holds([{ role: 'alert', text: 'Query ?page=2&sort=price+tax' }], [alert('a', 'Query ?page=2&sort=price+shipping')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'Server:10.0.0.1' }], [alert('a', 'Server:10.0.0.2')])).toBe(false);
+    expect(holds([{ role: 'alert', text: 'token=aB3+kQ9+xZ2+mN7' }], [alert('a', 'token=zY9+pL4+wR8+cT2')])).toBe(true);
   });
 
   it('forgives a churned test id when other fields identify the node, and matches minted-id-only anchors by shape for appeared only', () => {

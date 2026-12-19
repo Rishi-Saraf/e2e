@@ -227,7 +227,8 @@ const VOLATILE_TEXT: readonly RegExp[] = [
 /**
  * Structured tokens that combine letters, digits, and punctuation by syntax
  * rather than randomness: redaction markers (`<secret:name>`), URLs, emails,
- * scoped or versioned packages, query strings, and currency rates.
+ * scoped or versioned packages, query strings, currency rates, shortcuts, and
+ * display modes.
  */
 const STRUCTURED_TOKEN: readonly RegExp[] = [
   /^<secret:[^>]+>$/,
@@ -235,8 +236,11 @@ const STRUCTURED_TOKEN: readonly RegExp[] = [
   /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/,
   /^@[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+(?:@\S+)?$/,
   /^[A-Za-z0-9][A-Za-z0-9._-]*@v?\d+(?:\.\d+){1,2}(?:[-+][A-Za-z0-9.-]+)?$/,
-  /^\??[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.~%+-]+(?:&[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.~%+-]+)*$/,
-  /^(?:[A-Za-z_]+=)?(?:[A-Z]{2,3})?\$\d[\d,]*(?:\.\d+)?(?:\/[A-Za-z0-9]+)?$/,
+  /^\?[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.~%+-]+(?:&[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.~%+-]+)*$/,
+  /^[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.~%+-]+(?:&[A-Za-z_][A-Za-z0-9_.-]*=[A-Za-z0-9_.~%+-]+)+$/,
+  /^(?:[A-Za-z_]+=)?[+-]?(?:[A-Z]{2,3})?\$\d[\d,]*(?:\.\d+)?(?:\/[A-Za-z0-9-]+)*$/,
+  /^(?:Ctrl|Cmd|Alt|Opt|Shift|Meta)(?:\+[A-Za-z0-9]+)+$/i,
+  /^\d+x\d+@\d+[A-Za-z]+$/,
 ];
 
 const SECRET_SYMBOL = /[!@#$%^&*+=?~|\\]/;
@@ -298,7 +302,9 @@ function isPathSegment(segment: string): boolean {
   if (!/^[A-Za-z0-9._-]+$/.test(segment)) return false;
   const stem = segment.replace(/\.[A-Za-z0-9]{1,8}$/, '');
   const hasMixedWithDigit = /[a-z]/.test(stem) && /[A-Z]/.test(stem) && /\d/.test(stem);
-  return !hasMixedWithDigit || tokenTransitions(stem) < 4;
+  if (!hasMixedWithDigit || stem.length < 2) return true;
+  const transitions = tokenTransitions(stem);
+  return transitions < 4 || transitions / (stem.length - 1) < 0.55;
 }
 
 /** Linear-time check for Unix/Windows file paths and relative URLs (with optional query/fragment). */
@@ -358,13 +364,12 @@ function isSymbolSecret(token: string): boolean {
   if (!/[^A-Za-z0-9._-]/.test(token)) return false;
   if (isStructuredToken(token)) return false;
   const transitions = tokenTransitions(token);
-  const density = transitions / (token.length - 1);
   const hasMixedCase = /[a-z]/.test(token) && /[A-Z]/.test(token);
   if (SECRET_SYMBOL.test(token)) {
-    if (hasMixedCase) return transitions >= 6 && density >= 0.5;
-    return transitions >= 6 && density >= 0.55 && countDistinctSecretSymbols(token) >= 2;
+    if (hasMixedCase) return transitions >= 4;
+    return transitions >= 5 && countDistinctSecretSymbols(token) >= 2;
   }
-  return hasMixedCase && transitions >= 8 && density >= 0.5;
+  return hasMixedCase && transitions >= 8;
 }
 
 function matchSecretBody(raw: string): { readonly prefix: string; readonly suffix: string } | undefined {
@@ -382,20 +387,34 @@ function matchSecretBody(raw: string): { readonly prefix: string; readonly suffi
   return undefined;
 }
 
+function matchLabeledSecret(
+  raw: string,
+  lead: string,
+  label: string,
+  rest: string,
+  trail: string,
+): { readonly prefix: string; readonly suffix: string } | undefined {
+  const inner = matchSecretBody(rest);
+  if (inner) return { prefix: `${lead}${label}${inner.prefix}`, suffix: `${inner.suffix}${trail}` };
+  const hasSecretChars = SECRET_SYMBOL.test(rest) && /[A-Za-z]/.test(rest) && /\d/.test(rest);
+  if (hasSecretChars && !isStructuredToken(rest) && isSymbolSecret(raw)) {
+    return { prefix: `${lead}${label}`, suffix: trail };
+  }
+  return undefined;
+}
+
 /** Splits one whitespace-delimited token into stable prefix/suffix and a secret body, if present. */
 function matchSymbolSecretToken(raw: string): { readonly prefix: string; readonly suffix: string } | undefined {
   if (isStructuredToken(raw)) return undefined;
   const directLabel = LABEL_PREFIX.exec(raw);
   if (directLabel) {
-    const inner = matchSecretBody(directLabel[2]!);
-    if (inner) return { prefix: `${directLabel[1]!}${inner.prefix}`, suffix: inner.suffix };
+    return matchLabeledSecret(raw, '', directLabel[1]!, directLabel[2]!, '');
   }
   const { lead, body, trail } = unwrapToken(raw);
   if (lead.length > 0) {
     const wrappedLabel = LABEL_PREFIX.exec(body);
     if (wrappedLabel) {
-      const inner = matchSecretBody(wrappedLabel[2]!);
-      if (inner) return { prefix: `${lead}${wrappedLabel[1]!}${inner.prefix}`, suffix: `${inner.suffix}${trail}` };
+      return matchLabeledSecret(body, lead, wrappedLabel[1]!, wrappedLabel[2]!, trail);
     }
   }
   return matchSecretBody(raw);
